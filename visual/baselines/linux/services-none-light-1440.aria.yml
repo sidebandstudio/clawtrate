@@ -32,6 +32,7 @@
   - button "Add app"
   - heading "No connections yet" [level=4]
   - paragraph: Connect an account to choose what bots can do.
+  - paragraph: Emails and Google accounts aren't available yet for bots on this Mac.
   - button "Add an app"
   - status
 - status

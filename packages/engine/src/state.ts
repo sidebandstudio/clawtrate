@@ -32,7 +32,8 @@ import {
 } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
-import { SEVERAL, speakerColumns, speakerFrom } from "./turns/speaker.ts";
+import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
+import { SEVERAL, speakerColumns, speakerFrom, titlePerson } from "./turns/speaker.ts";
 import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
   LinkState,
@@ -216,12 +217,18 @@ function handedFile(json: unknown): TaskFile | null {
 }
 
 /** A message's line as its row keeps it; some kinds are a field of the message of their own. */
-function keptLine(row: Row): Pick<Message, "line" | "limitLowered" | "unfinished"> {
+function keptLine(row: Row): Pick<Message, "line" | "limitLowered" | "unfinished" | "weekLine"> {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
-    | NonNullable<Message["limitLowered"] | Message["unfinished"]>;
+    | NonNullable<Message["limitLowered"] | Message["unfinished"] | Message["weekLine"]>;
   if (line.kind === "run-unfinished") return { line: null, unfinished: line };
+  if (
+    line.kind === "week-limit-reached" ||
+    line.kind === "week-uncounted" ||
+    line.kind === "week-routine-skipped"
+  )
+    return { line: null, weekLine: line };
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
@@ -353,12 +360,29 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
+const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PEOPLE_IN = `SELECT ${WHOSE} AS person_id FROM messages
            WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
              AND (person_id IS NOT NULL OR ${UNKNOWN_WORDS})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND (person_id IS NOT NULL OR ${UNKNOWN_REPLY})`;
+// Any words not known to be the person's: another's, nobody's, from a service, or carried for them
+// with such words behind (`unproven`; not kept for what is from before it was). One read of another
+// chat by any run of the task counts too, and a name someone else gave the task, which its bot is
+// told. An answer that only chose an option is among them here.
+const SQL_NOT_FROM = `SELECT 1 FROM messages
+           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL)
+             AND (${WHOSE} IS NOT ?2 OR (by_client IS NOT 1 AND unproven IS NOT 0))
+           UNION ALL SELECT 1 FROM handoffs
+           WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
+             AND (person_id IS NOT ?2 OR unproven IS NOT 0)
+           UNION ALL SELECT 1 FROM turns
+           WHERE task_id = ?1 AND (read_unproven = 1 OR read_service = 1)
+           UNION ALL SELECT 1 FROM tasks
+           WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
+           LIMIT 1`;
+const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
              AND NOT ${PRESSED}
            UNION SELECT person_id FROM handoffs
@@ -485,10 +509,18 @@ export function stateView(
       return readMeta(db, LOCAL_PERSON) ?? null;
     },
     team: () => stmt(db, SQL_TEAM).get() !== undefined,
+    severalPeople: () => stmt(db, SQL_SEVERAL).get() !== undefined,
     peopleIn: (taskId) =>
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId)
         .map((row) => speakerFrom(row).person),
+    allFrom: (taskId, person) => stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined,
+    namedFrom(taskId, person) {
+      const row = stmt(db, SQL_TITLE).get(taskId);
+      if (row?.title_person != null) return row.title_person === person;
+      const words = stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined;
+      return row !== undefined && row.title_source !== "person" && words;
+    },
     person(id) {
       const row = stmt(db, "SELECT name FROM people WHERE id = ?").get(id);
       return row && { name: String(row.name) };
@@ -553,6 +585,7 @@ export function stateView(
         .map(toRequest),
     ...retryView(db),
     ...runLimitView(db),
+    ...weekLimitView(db),
     ...botView(db, botsRoot),
     ...makeView(db),
     ...botTeamView(db),
@@ -624,8 +657,8 @@ export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
     db.prepare(
       `INSERT INTO tasks (id, bot_id, title, title_source, status, created_at, updated_at,
-         last_sequence, main, person_id)
-       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?)`,
+         last_sequence, main, person_id, title_person)
+       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       text(event, "botId"),
@@ -640,11 +673,14 @@ export const PROJECTORS: Record<string, Projector> = {
       event.sequence,
       event.payload.main === true ? 1 : 0,
       speakerColumns(db, event.payload.speaker)[0],
+      titlePerson(db, event.payload.titledBy),
     );
   },
   "message.sent"(db, event) {
     const { missedRun, runsUsed } = event.payload;
-    const line = event.payload.line ?? event.payload.limitLowered ?? event.payload.unfinished;
+    const weekLine = event.payload.weekLine as Message["weekLine"];
+    const line =
+      event.payload.line ?? event.payload.limitLowered ?? event.payload.unfinished ?? weekLine;
     const handed = keptHandedTo(event.payload.handedTo);
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
@@ -655,8 +691,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, runs_used, first_message_id, handed_to_json, via)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -698,7 +734,12 @@ export const PROJECTORS: Record<string, Projector> = {
     // Returned answers of this bot follow the same read rule as its other answers, based on who
     // follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
-    if ((late && event.payload.role === "person") || typeof runsUsed === "number")
+    if (weekLine !== undefined) keepWeekTold(db, weekLine, event.occurredAt);
+    if (
+      (late && event.payload.role === "person") ||
+      typeof runsUsed === "number" ||
+      weekLine !== undefined
+    )
       db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
         event.taskId,
       );

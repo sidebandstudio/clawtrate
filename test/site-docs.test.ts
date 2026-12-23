@@ -2,7 +2,9 @@
 // readers rely on: every link inside the page lands somewhere, the rail lists exactly the
 // chapters and sections the page has, each picture exists in both themes, and the install
 // commands are the home page's.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const DOCS = new URL("../site/docs/", import.meta.url);
@@ -64,6 +66,23 @@ describe("the docs page (site/docs/index.html)", () => {
     const inside = values(page, "href").filter((href) => href.startsWith("#"));
     expect(inside.length).toBeGreaterThan(0);
     expect(inside.filter((href) => !ids.includes(href.slice(1)))).toEqual([]);
+  });
+
+  it("#4654: every link to a place on the page, old ones too, lands on one it has", () => {
+    // The app builds one of its links from DOCS_URL.
+    const link = "(docs/(index\\.html)?|DOCS_URL\\})#[A-Za-z0-9_-]+";
+    const cwd = fileURLToPath(new URL("..", import.meta.url));
+    const found = execFileSync("git", ["grep", "-hoIE", link], { cwd, encoding: "utf8" });
+    const asked = [...new Set(found.match(/(?<=#).+/g))];
+    expect(asked).toEqual(expect.arrayContaining(["troubleshooting", "watch-a-bot-s-computer"]));
+    expect(asked.filter((id) => !ids.includes(id))).toEqual([]);
+    // The script sends an old link on to today's nearest place.
+    const script = readFileSync(new URL("docs.js", DOCS), "utf8");
+    const table = /const MOVED = \{([^}]*)\}/.exec(script)![1]!;
+    const moved = [...table.matchAll(/"?([a-z0-9-]+)"?: "([^"]+)"/g)];
+    expect(moved).toHaveLength(table.trim().split("\n").length);
+    expect(moved.filter(([, from]) => ids.includes(from!))).toEqual([]);
+    expect(moved.filter(([, , to]) => !ids.includes(to!))).toEqual([]);
   });
 
   it("names what each tab, panel and labelled part points at", () => {

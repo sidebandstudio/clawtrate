@@ -95,6 +95,7 @@ export function connectionsOf(
       grantsKnown: row.confirmed !== undefined,
       bots: access,
       ...(row.revokePending === true && { revokePending: true as const }),
+      ...(row.readsAsk === true && { readsAsk: true as const }),
       ...(scopeLoss.length > 0 && { scopeLoss }),
     };
   });

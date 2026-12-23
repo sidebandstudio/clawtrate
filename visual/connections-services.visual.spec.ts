@@ -764,6 +764,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       }) => {
         const list = await connections(page, "offered", theme, { google: false });
         await expect(list).toContainText("No connections yet");
+        await expect(list).toContainText(
+          "Emails and Google accounts aren't available yet for bots on ",
+        );
         await expect(page.getByRole("button", { name: "Activity" })).toHaveCount(0);
         await expect(page.getByRole("radiogroup", { name: "Show connections" })).toHaveCount(0);
         await picture(page, name("none"));

@@ -692,6 +692,8 @@ export const BRIEF_PROJECTORS: Record<string, Projector> = {
     );
     if (event.payload.readService === true)
       db.prepare("UPDATE turns SET read_service = 1 WHERE id = ?").run(String(turnId));
+    if (event.payload.readUnproven === true)
+      db.prepare("UPDATE turns SET read_unproven = 1 WHERE id = ?").run(String(turnId));
   },
 };
 

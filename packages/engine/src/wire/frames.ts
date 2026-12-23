@@ -158,6 +158,24 @@ export interface Message {
    * as a message of its own, from a retry after its plan's limit.
    */
   unfinished?: { kind: "run-unfinished" };
+  /**
+   * On a line in a bot's main chat about its weekly limit (`turns/week-limit.ts`): `reached`, a
+   * run's end took it to `tokens` (`pause` as the limit had it); `uncounted`, a run of it ended
+   * saying nothing of what it used; `skipped`, a routine's run that came due there didn't run
+   * (`name` as it was then; `once`: a one-time one, which `checkin.run` still runs). Separate from
+   * `line`, as `missedRun` is, so an app from before shows the text.
+   */
+  weekLine?:
+    | { kind: "week-limit-reached"; botId: string; tokens: number; pause: boolean }
+    | { kind: "week-uncounted"; botId: string }
+    | {
+        kind: "week-routine-skipped";
+        botId: string;
+        tokens: number;
+        checkInId: string;
+        name: string;
+        once: boolean;
+      };
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -1032,7 +1050,40 @@ export type TaskLine =
         time: string;
         timeZone: string;
       } | null;
+    }
+  /**
+   * `bot-team-proposed`: the task's bot proposed a bot team (`propose_bot_team`): what `team` would
+   * be, whole, each bot with its name as it was then. Nothing is made or changed by it: a person
+   * reviews it on its card and saves it with `botTeam.create`, or `botTeam.update` for a change to
+   * the team `teamId` as it was at `revision`, both null for a new one. `receipt`: the team that
+   * save left, by the name it was saved under, set once in the save's own write
+   * (`botTeam.proposal.receipt`); null until then.
+   */
+  | {
+      kind: "bot-team-proposed";
+      botId: string;
+      proposalId: string;
+      teamId: string | null;
+      revision: number | null;
+      team: ProposedBotTeam;
+      receipt: BotTeamReceipt | null;
     };
+
+/** A bot team as a bot proposed it: words and bots, never a permission. */
+export interface ProposedBotTeam {
+  name: string;
+  goal: string | null;
+  example: string | null;
+  leadBotId: string;
+  members: { botId: string; name: string; role: string }[];
+}
+
+/** What a save from a proposal's card did, and the team it left. */
+export interface BotTeamReceipt {
+  did: "created" | "changed";
+  teamId: string;
+  name: string;
+}
 
 /**
  * What a bot ran on, or runs on, as a `runs-on-changed` line keeps it: the agent, the subscription
@@ -2091,6 +2142,12 @@ export interface ShellBot {
    */
   runsADay?: number | null;
   /**
+   * How many tokens it may use in a week, as a person set it with `bot.update`; null for no limit.
+   * Absent from an engine that has none to set. Past a one-week limit's `until` it holds nothing,
+   * and `bot.week` answers null. `bot.week` says how many it has used.
+   */
+  weekLimit?: WeekLimit | null;
+  /**
    * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
    * clears them); there only when set. Its own agent can't change them.
    */
@@ -2590,8 +2647,24 @@ export interface ShellTask extends Task {
    * before it.
    */
   activityAt?: number | null;
+  /**
+   * It is a chat of a bot team that is not removed, to a connection that follows with `botTeams`.
+   * Its own bot leads in it, whoever leads the team now.
+   */
+  teamChat?: ShellTeamChat;
   /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
   routine?: ShellRoutine;
+}
+
+/** What the shell says of a bot team's chat, beside the team itself (`Shell.botTeams`). */
+export interface ShellTeamChat {
+  teamId: string;
+  /** The way it began with, which it keeps: who reads what is said in it. */
+  route: BotTeamRoute;
+  /** The bots it began with, its lead first. */
+  botIds: string[];
+  /** A bot is at work in it: `botTeam.stop` would end a run now. */
+  atWork: boolean;
 }
 
 /** The routine a run's task belongs to, also once the routine is deleted. */
@@ -2759,6 +2832,72 @@ export interface UsageBuckets {
    * whole. Those before it are unknown, never empty.
    */
   cut?: number;
+}
+
+/** The fewest and the most tokens a bot's weekly limit can be set to. */
+export const WEEK_TOKENS_MIN = 1000;
+export const WEEK_TOKENS_MAX = 1_000_000_000_000;
+
+/** A bot's weekly limit in tokens (`turns/week-limit.ts`). */
+export interface WeekLimit {
+  /** From `WEEK_TOKENS_MIN` to `WEEK_TOKENS_MAX`. */
+  tokens: number;
+  /** True: at the limit new work is refused, a routine skipped. False: only its chat is told. */
+  pause: boolean;
+  /** For one week only: when that week ends, an engine time in milliseconds. Absent: every week. */
+  until?: number;
+  /**
+   * False when its agent's program doesn't say what a run used, so it can't be held to it there:
+   * a bot moved to such a program keeps its number, and nothing is counted or refused.
+   */
+  held: boolean;
+}
+
+/** What `bot.update` takes as `weekLimit`; null removes it. `once`: for this week only. */
+export interface WeekLimitAsked {
+  tokens: number;
+  pause: boolean;
+  once: boolean;
+}
+
+/** What `bot.week` answers: the week as the engine's computer has it, from Monday at midnight. */
+export interface BotWeek {
+  /** As it holds now: null for none, and past a one-week limit's end. */
+  limit: WeekLimit | null;
+  /** Tokens counted for the runs of this bot that ended this week. */
+  used: number;
+  /** Whether `used` is at or past the limit's tokens; false with no limit. */
+  reached: boolean;
+  /** Runs that ended this week and said what they used. */
+  counted: number;
+  /** Runs that ended this week and said nothing: `used` is at least what it says. */
+  unreported: number;
+  /** Runs that said part of what they used: `used` is at least what it says. */
+  partly: number;
+  /** Runs of the bot going now: what they use is counted when each ends. */
+  going: number;
+  /** When this week started and when the next starts: engine times in milliseconds. */
+  from: number;
+  resetsAt: number;
+  /** When counting began, when that is after `from`: nothing earlier is counted. */
+  countedFrom: number | null;
+  /** Whether its agent's program says what a run used; a limit holds only when it does. */
+  reports: boolean;
+}
+
+/** What a refusal of the kind `week-limit` carries, beside its words, for an app's box. */
+export interface WeekLimitRefused {
+  botId: string;
+  /** The bot's name as it was refused. */
+  botName: string;
+  tokens: number;
+  /** When new work can start: the next week's start, an engine time in milliseconds. */
+  resetsAt: number;
+  /**
+   * Whether this connection may change the limit and send once anyway (`pastWeekLimit`). When it
+   * may not, only an Owner or a Manager can, and the words say so.
+   */
+  mayChange: boolean;
 }
 
 /** What `bot.runs` answers. */
@@ -2932,6 +3071,8 @@ export interface ShellConnection {
    * be deleted. The owner can retry or remove the sign-in here. No bot can use it.
    */
   revokePending?: true;
+  /** A read on it asks each time, whatever its switch says: several people use this engine. */
+  readsAsk?: true;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }
@@ -2951,6 +3092,15 @@ export interface ConnectionAccess {
   count: number;
   itemIds: readonly string[];
 }
+
+/** A bot's try on an account that isn't connected: refused, and never what the bot called it. */
+export type UnknownAccess = Pick<
+  ConnectionAccess,
+  "id" | "at" | "botId" | "botSequence" | "agent"
+> & {
+  capability: ConnectionCapability;
+  outcome: "blocked";
+};
 
 /**
  * A machine bots work on, as the shell carries it to a connection with `manage`: as
@@ -3312,6 +3462,8 @@ export type RefusalKind =
   | "undo-unfinished"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
+  // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
+  | "week-limit"
   | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
@@ -3328,6 +3480,11 @@ export type ServerFrame =
       t: "welcome";
       /** This owner can see account grants and change them with grant.set. */
       connections?: true;
+      /**
+       * `connection.log` with no account gives that owner bots' tries on one that isn't connected
+       * (`UnknownAccess`): an engine without it refuses the read, and an app doesn't ask.
+       */
+      unknownAccounts?: true;
       /**
        * Only to the owner on the engine's own computer, even with no account: the groups a new
        * sign-in may ask for (none when sign-in is off) and whether a saved account can be
@@ -3391,9 +3548,11 @@ export type ServerFrame =
       /**
        * It keeps bot teams: the `botTeam.*` commands, and a shell that carries them to a client that
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
-       * told inside, as `open: true` will be for Team chat.
+       * told inside: `proposals`, that a bot can propose one, and `botTeam.create` and
+       * `botTeam.update` take the `proposal` they were reviewed from and write its receipt or refuse
+       * whole; `open: true` will be for Team chat.
        */
-      botTeams?: { open?: true };
+      botTeams?: { proposals?: true; open?: true };
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -3479,7 +3638,16 @@ export type ServerFrame =
    * `message.send` that cannot be made), is that task's id as the command sent it. `kind`, when the
    * refusal is one a client acts on (`RefusalKind`).
    */
-  | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
+  | {
+      t: "result";
+      id: string;
+      ok: false;
+      reason: string;
+      taskId?: string;
+      kind?: RefusalKind;
+      /** With `week-limit`: what the box needs. */
+      weekLimit?: WeekLimitRefused;
+    }
   | { t: "answer"; id: string; ok: true; value: unknown }
   /**
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with

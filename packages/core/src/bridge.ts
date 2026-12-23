@@ -120,6 +120,7 @@ import {
   BOT_TEAM_MAX_BOTS,
   BOT_TEAM_NAME_MAX_CHARS,
   BOT_TEAM_ROLE_MAX_CHARS,
+  type BotTeamPress,
   type BotTeamSettings,
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
@@ -1671,10 +1672,18 @@ export type BridgeCommand =
     }
   /** The person's answer to that question, once, from the page that asked it. */
   | { type: "googleRemovalAnswer"; id: string; yes: boolean }
-  /** An account's attempts since `since`, newest first, without its attempts to send email. */
-  | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
-  /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
-  | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
+  /**
+   * An account's attempts since `since`, newest first, without its attempts to send email. With
+   * null for the account, those on one that isn't connected.
+   */
+  | { type: "readGoogleActivity"; connectionId: string | null; since: number; stamp: HelloStamp }
+  /** Each attempt to send email since `since`, with its outcome, newest first; the account as above. */
+  | {
+      type: "readGoogleSendActivity";
+      connectionId: string | null;
+      since: number;
+      stamp: HelloStamp;
+    }
   /**
    * An Owner starts linking a bot to Slack or Discord: the service opens in the browser. One at a
    * time: what comes back is read from `serviceLinks.linking`.
@@ -1738,14 +1747,23 @@ export type BridgeCommand =
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
   // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
-  /** Makes a bot team, and answers with its id. */
-  | { type: "createBotTeam"; team: BotTeamSettings; stamp: GatewayStamp }
+  /**
+   * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
+   * its receipt and is saved once; so for `updateBotTeam`.
+   */
+  | {
+      type: "createBotTeam";
+      team: BotTeamSettings;
+      proposal?: BotTeamPress;
+      stamp: GatewayStamp;
+    }
   /** Changes one as it was read at `revision`: refused after any other change to it. */
   | {
       type: "updateBotTeam";
       teamId: string;
       revision: number;
       team: BotTeamSettings;
+      proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
@@ -1753,6 +1771,8 @@ export type BridgeCommand =
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
   /** The chat to go on with, a task of its lead's: made when the team has none. */
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
+  /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
+  | { type: "stopBotTeam"; key: string }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -2272,6 +2292,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
+  stopBotTeam: void;
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -3154,6 +3175,19 @@ function botTeamSettings(value: unknown): BotTeamSettings {
         role: shortText(member.role, BOT_TEAM_ROLE_MAX_CHARS * 2, "role"),
       };
     }),
+  };
+}
+
+/** The card a bot team was reviewed on, for a command that names one. */
+function botTeamPress(value: unknown): { proposal?: BotTeamPress } {
+  if (value === undefined) return {};
+  const { messageId, proposalId, ...rest } = record(value, "proposal");
+  if (Object.keys(rest).length > 0) throw new Error("invalid proposal");
+  return {
+    proposal: {
+      messageId: id(messageId, "proposal message"),
+      proposalId: id(proposalId, "proposal"),
+    },
   };
 }
 
@@ -5870,6 +5904,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
     case "updateBotTeam":
@@ -5878,8 +5913,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         teamId: id(command.teamId, "team"),
         revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "stopBotTeam":
+      return { type: command.type, key: sessionKey(command.key) };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":
@@ -5931,7 +5969,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readGoogleSendActivity":
       return {
         type: command.type,
-        connectionId: id(command.connectionId, "account"),
+        connectionId: command.connectionId === null ? null : id(command.connectionId, "account"),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "since"),
         stamp: phoneStampOf(command.stamp),
       };

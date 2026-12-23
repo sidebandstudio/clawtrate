@@ -774,7 +774,14 @@ export function Settings({
         return {
           title: TEAMS_NAME,
           back: toNav,
-          body: <BotTeamsSection announce={announce} onOpenTask={onOpenTask} />,
+          body: (
+            <BotTeamsSection
+              announce={announce}
+              openedAtRef={openedAtRef}
+              onOpenBot={onOpenBot}
+              onOpenTask={onOpenTask}
+            />
+          ),
           foot: null,
         };
       case "skills":

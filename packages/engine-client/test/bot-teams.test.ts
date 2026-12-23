@@ -12,6 +12,7 @@ import {
   reviewOf,
   type BotTeamSettings,
 } from "@clawtrate/core";
+import { BOT_TEAM_PROPOSAL_ANSWERED } from "../../engine/src/bots/team-proposal.ts";
 import * as kept from "../../engine/src/bots/teams.ts";
 import * as wire from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
@@ -34,6 +35,91 @@ async function setUp(options: Parameters<typeof peer>[1] = {}) {
   return { me, pip, june, members: [pip, june].map((botId) => ({ botId, role: "Reads" })) };
 }
 const teams = (me: Peer) => me.client.state.botTeams;
+
+/** The card in the task, as the app holds it. */
+const cardIn = (me: Peer, key: string) => {
+  const item = me.client.state.transcripts[key]?.items.find(
+    (each) => each.engineLine?.kind === "bot-team-proposed",
+  );
+  return item?.engineLine?.kind === "bot-team-proposed"
+    ? { messageId: item.messageId!, line: item.engineLine }
+    : undefined;
+};
+
+describe("a bot team a bot proposed, in the app", () => {
+  const input = {
+    ...{ name: "Homes", goal: "Find a flat.", lead: "June" },
+    bots: [
+      { bot: "Pip", role: "Plans the week" },
+      { bot: "June", role: "Reads the listings" },
+    ],
+  };
+  async function proposed(options: Parameters<typeof peer>[1] = {}) {
+    const { address } = await engine([
+      [{ type: "tool", id: "propose", tool: "propose_bot_team", input }],
+    ]);
+    const me = await peer(address, options);
+    const pip = await bot(me, "Pip");
+    const june = await bot(me, "June");
+    const { key } = await me.apply({
+      ...{ type: "createTask", botId: pip, text: "Set up a bot team", label: null },
+    });
+    await me.apply({ type: "openSession", key });
+    const card = await until(me.client, () => cardIn(me, key));
+    return { me, address, pip, june, key, card };
+  }
+
+  it("#4322: a proposal is a card with every field, and a save from it is refused a second time", async () => {
+    const { me, address, pip, june, key, card } = await proposed();
+    expect(card.line).toMatchObject({
+      ...{ botId: pip, teamId: null, revision: null, receipt: null },
+      team: {
+        ...{ name: "Homes", goal: "Find a flat.", example: null, leadBotId: june },
+        members: [
+          { botId: pip, name: "Pip", role: "Plans the week" },
+          { botId: june, name: "June", role: "Reads the listings" },
+        ],
+      },
+    });
+    expect(teams(me)).toEqual([]);
+    const save = (name: string) =>
+      me.apply({
+        type: "createBotTeam",
+        team: settings({ name, members: card.line.team.members }),
+        proposal: { messageId: card.messageId, proposalId: card.line.proposalId },
+        stamp: stamp(me.client),
+      });
+    const { teamId } = await save("Flats");
+    const receipt = { did: "created", teamId, name: "Flats" };
+    await until(me.client, () => cardIn(me, key)?.line.receipt);
+    expect(cardIn(me, key)?.line.receipt).toEqual(receipt);
+    await expect(save("Flats again")).rejects.toThrow(BOT_TEAM_PROPOSAL_ANSWERED);
+    expect(teams(me)?.map(({ name }) => name)).toEqual(["Flats"]);
+    // Opened anew, the card has it from the engine's record.
+    const again = await peer(address);
+    await again.apply({ type: "openSession", key });
+    await until(again.client, () => cardIn(again, key));
+    expect(cardIn(again, key)?.line.receipt).toEqual(receipt);
+  });
+
+  it("#4322: an engine that doesn't take proposals is sent no save from a card", async () => {
+    const { me, card } = await proposed({
+      reshape: (frame) => {
+        if (frame.t === "welcome") frame.botTeams = {};
+      },
+    });
+    expect(me.client.state.connection).toMatchObject({ botTeams: true, botTeamProposals: false });
+    await expect(
+      me.apply({
+        type: "createBotTeam",
+        team: settings({ members: card.line.team.members }),
+        proposal: { messageId: card.messageId, proposalId: card.line.proposalId },
+        stamp: stamp(me.client),
+      }),
+    ).rejects.toThrow(NotAvailable);
+    expect(teams(me)).toEqual([]);
+  });
+});
 
 describe("a person's bot teams in the app", () => {
   it("#4322: a team is made, changed, removed and put back, and the state has it each time", async () => {
@@ -136,6 +222,33 @@ describe("a person's bot teams in the app", () => {
     });
     await make("One more");
     expect(teams(me)?.at(-1)?.name).toBe("One more");
+  });
+
+  it("#4322: a team's chat says which team it is and who is in it, until the team is removed, and has its own Stop", async () => {
+    const { me, pip, june, members } = await setUp();
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      team: settings({ members }),
+      stamp: stamp(me.client),
+    });
+    const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
+    const { key: plain } = await me.apply({ type: "newTask", botId: pip, label: null });
+    for (const each of [key, plain]) await me.apply({ type: "openSession", key: each });
+    const task = (each: string) =>
+      me.client.state.tasksByBot[pip]?.find((listed) => listed.key === each);
+    const chat = { teamId, route: "lead", botIds: [pip, june], atWork: false };
+    expect(task(key)?.teamChat).toEqual(chat);
+    expect(task(plain)).not.toHaveProperty("teamChat");
+    // With nobody at work it is accepted, and in any other task it is refused.
+    await me.apply({ type: "stopBotTeam", key });
+    await expect(me.apply({ type: "stopBotTeam", key: plain })).rejects.toThrow(
+      "That isn't a bot team's chat.",
+    );
+
+    await me.apply({ type: "removeBotTeam", teamId, stamp: stamp(me.client) });
+    expect(task(key)).not.toHaveProperty("teamChat");
+    await me.apply({ type: "restoreBotTeam", teamId, stamp: stamp(me.client) });
+    expect(task(key)?.teamChat).toEqual(chat);
   });
 
   it("#4322: a removed bot keeps its place in the team under the name it had", async () => {

@@ -10,6 +10,10 @@ export class EngineProxy {
   /** Each connection's way from the engine to the app. */
   readonly #links = new Set<[Socket, Socket]>();
   #holding = false;
+  /** The kind of the app's message that starts the hold, while one is asked for. */
+  #holdAt: string | null = null;
+  /** The engine's sockets of the connections whose app's message waits here. */
+  readonly #corked = new Set<Socket>();
   readonly #target: URL;
   readonly #record: boolean;
   /** When each connection that requested a WebSocket upgrade opened. */
@@ -51,16 +55,27 @@ export class EngineProxy {
     return this.#listen(this.port);
   }
 
-  /** What the engine sends the app waits here, in order, until `release`; the app's frames go. */
-  hold() {
-    this.#holding = true;
-    for (const [upstream, client] of this.#links) upstream.unpipe(client);
+  /**
+   * From the app's next message of `kind` on, everything waits here, in order, until `release`:
+   * that message and what follows it, and what the engine sends the app. Until that message comes
+   * the connection stays live, however long the app takes to send it.
+   */
+  holdFrom(kind: string) {
+    this.#holdAt = kind;
+  }
+
+  /** Whether the message `holdFrom` named has come and waits here. */
+  get holding() {
+    return this.#holding;
   }
 
   release() {
+    this.#holdAt = null;
     if (!this.#holding) return;
     this.#holding = false;
     for (const [upstream, client] of this.#links) upstream.pipe(client);
+    for (const upstream of this.#corked) upstream.uncork();
+    this.#corked.clear();
   }
 
   /**
@@ -104,6 +119,14 @@ export class EngineProxy {
         if (text) {
           const message = Buffer.concat(parts).toString("utf8");
           this.sent.push(message);
+          if (this.#holdAt !== null && JSON.parse(message).kind === this.#holdAt) {
+            this.#holdAt = null;
+            this.#holding = true;
+            // This reads each chunk before the pipe writes it, so the message's own end waits too.
+            upstream.cork();
+            this.#corked.add(upstream);
+            for (const [engine, app] of this.#links) engine.unpipe(app);
+          }
           if (this.holdHistory && JSON.parse(message).kind === "task.history") {
             upstream.pause();
             void this.holdHistory.then(() => upstream.resume());

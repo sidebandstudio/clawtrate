@@ -1,0 +1,983 @@
+// How many tokens a bot may use in a week (`turns/week-limit.ts`): what counts, what is refused at
+// the limit with Pause, what always runs, and what its main chat is told. Each command is committed
+// as the runner, the scheduler and the tools commit it, against the engine's record alone, on the
+// engine's own clock, so every order below is exact.
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import type { CheckIn, CheckInRun, EngineRecord } from "../src/index.ts";
+import { messageBot } from "../src/tools/message-bot.ts";
+import { startTask } from "../src/tools/start-task.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
+import { weekOf } from "../src/turns/week-limit.ts";
+import { WEEK_LIMIT_MIGRATION } from "../src/schema.ts";
+import type { BotWeek, WeekLimitRefused } from "../src/wire/frames.ts";
+import { commandScope, readScope } from "../src/wire/scopes.ts";
+import { recordAt, recordPath, testRecord } from "./helpers.ts";
+import { manualClock, owner, serve } from "./socket.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY_MS = 24 * HOUR;
+/** A Wednesday at noon in this computer's own time zone, and its week. */
+const WEEK = weekOf(Date.UTC(2026, 11, 9, 12));
+const T0 = WEEK.from + 2 * DAY_MS + 12 * HOUR;
+
+type Started = { taskId: string; turnId: string };
+type Sent = Record<string, unknown>;
+
+const usage = (tokens: number) => [
+  { of: "turn", count: { tokens: { read: tokens, reread: 0, written: 0 } }, conversation: null },
+];
+
+/** A record with ready bots Otto and Fern on Codex and Kit on Kiro, and a clock the test sets. */
+function engine() {
+  const path = recordPath();
+  let record: EngineRecord = testRecord(path, { newId: randomUUID });
+  const raw = <T>(use: (db: DatabaseSync) => T): T => {
+    const db = new DatabaseSync(path);
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  };
+  let at = T0;
+  const send = (
+    kind: string,
+    payload: Sent,
+    more: Partial<Parameters<EngineRecord["commit"]>[0]> = {},
+  ) => record.commit({ id: randomUUID(), kind, payload, at: ++at, ...more });
+  const commit = (kind: string, payload: Sent) => {
+    const result = send(kind, payload);
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  raw((db) => {
+    db.exec("DELETE FROM bots");
+    for (const [id, name, agent] of [
+      ["otto", "Otto", "codex"],
+      ["fern", "Fern", "codex"],
+      ["kit", "Kit", "kiro"],
+    ])
+      db.prepare(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+         VALUES (?, ?, 'null', ?, 'full', 0, 'ready')`,
+      ).run(id!, name!, agent!);
+  });
+  commit("task.main.check", {});
+  const main = (botId = "otto") => record.view((state) => state.mainTask(botId)!.id);
+  const begun = (events: readonly { kind: string; payload: Sent }[]) =>
+    String(events.find((event) => event.kind === "message.sent")?.payload.startsTurn);
+  const begin = (turnId: string) => {
+    commit("turn.begin", { turnId, canSteer: true });
+    commit("turn.hand", { turnId });
+  };
+  const end = (turnId: string, tokens?: number, more: Sent = {}) =>
+    commit("turn.end", {
+      turnId,
+      status: "finished",
+      ...(tokens !== undefined && { usage: usage(tokens) }),
+      ...more,
+    });
+  /** A person's message in a chat of the bot, its run going. */
+  const asked = (botId = "otto", taskId = main(botId)): Started => {
+    const turnId = begun(commit("message.send", { taskId, text: "Go" }).events);
+    begin(turnId);
+    return { taskId, turnId };
+  };
+  /** A run of the bot in a chat of its own that used `tokens`, done. */
+  const ran = (tokens: number, botId = "otto") => {
+    const taskId = String(commit("task.create", { botId }).events[0]?.taskId);
+    end(asked(botId, taskId).turnId, tokens);
+    return taskId;
+  };
+  const limit = (
+    weekLimit: { tokens: number; pause?: boolean; once?: boolean } | null,
+    botId = "otto",
+  ) =>
+    commit("bot.update", {
+      botId,
+      weekLimit: weekLimit && { pause: true, once: false, ...weekLimit },
+    });
+  const week = (botId = "otto"): BotWeek =>
+    (record.readers()["bot.week"]!({ botId, now: at }) as { value: BotWeek }).value;
+  const shown = (botId = "otto") => record.shell().bots.find((bot) => bot.id === botId)?.weekLimit;
+  /** The lines about the weekly limit in the bot's chats. */
+  const told = (botId = "otto") =>
+    record
+      .shell()
+      .tasks.filter((task) => task.botId === botId)
+      .flatMap((task) => record.snapshot(task.id).messages)
+      .filter((message) => message.weekLine !== undefined)
+      .map(({ taskId, role, text, line, weekLine }) => ({ taskId, role, text, line, weekLine }));
+  const routine = (schedule: Sent, name = "Look") =>
+    (
+      commit("checkin.create", { botId: "otto", name, text: "Look around.", schedule }).events[0]
+        ?.payload.checkIn as CheckIn
+    ).id;
+  /** Fires the routine at its next time, as the scheduler does. */
+  const due = (id: string) => {
+    const slot = record.view((state) => state.checkIn(id))!.nextRunAt!;
+    at = Math.max(at, slot);
+    return commit("checkin.fire", { checkInId: id, slot });
+  };
+  const fire = (id: string): CheckInRun =>
+    due(id).events.find((event) => event.kind === "checkin.ran")?.payload.run as CheckInRun;
+  /** The routine's row as an app's list has it. */
+  const row = (id: string) => {
+    const read = record.readers()["checkins.list"]!({ botId: "otto" }) as {
+      value: { checkIns: CheckIn[] };
+    };
+    return read.value.checkIns.find((each) => each.id === id)!;
+  };
+  const tools = (botId: string, from: Started) =>
+    ({
+      botId,
+      taskId: from.taskId,
+      turnId: from.turnId,
+      record,
+      commit: send,
+      refusal: (kind: string, payload: Sent) =>
+        record.refusal({ id: randomUUID(), kind, payload, at: at + 1 }),
+      startedThisTurn: () => ({ count: 0 }),
+    }) as unknown as ToolContext;
+  const effects = () =>
+    raw((db) => Number(db.prepare("SELECT COUNT(*) AS n FROM effects").get()!.n));
+  return {
+    path,
+    raw,
+    record: () => record,
+    now: () => at,
+    set: (to: number) => void (at = to),
+    send,
+    commit,
+    main,
+    begun,
+    begin,
+    end,
+    asked,
+    ran,
+    limit,
+    week,
+    shown,
+    told,
+    routine,
+    due,
+    fire,
+    row,
+    tools,
+    effects,
+    reopen(change?: (db: DatabaseSync) => void) {
+      record.close();
+      if (change) raw(change);
+      record = testRecord(path, { newId: randomUUID });
+    },
+  };
+}
+
+type Engine = ReturnType<typeof engine>;
+
+const REACHED = "Otto has used its 1,000 tokens this week. New work can start on Monday.";
+const MEMBER = { from: { allowed: "operate" as const, owner: false } };
+const HOURLY = { kind: "every", ms: HOUR, anchor: T0 };
+
+/** The message `from`'s bot sends `botId`, as its tool does: what it answers, or why it can't. */
+const messages = async (e: Engine, from: Started, by: string, bot: string) => {
+  try {
+    const said = await messageBot.run({ bot, message: "Help" }, e.tools(by, from));
+    return typeof said === "string" ? said : said.text;
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
+
+describe("a bot's week", () => {
+  it("#4659: a week runs from Monday's midnight to the next in its time zone, 167 hours as the clock goes forward and 169 as it goes back", () => {
+    const newYork = (at: string) => weekOf(Date.parse(at), "America/New_York");
+    const ordinary = { from: Date.parse("2026-06-08T04:00Z"), to: Date.parse("2026-06-15T04:00Z") };
+    expect(newYork("2026-06-10T15:00Z")).toEqual(ordinary);
+    expect(newYork("2026-06-08T04:00Z")).toEqual(ordinary);
+    expect(newYork("2026-06-15T03:59:59.999Z")).toEqual(ordinary);
+    expect(newYork("2026-06-15T04:00Z").from).toBe(ordinary.to);
+    const spring = newYork("2026-03-08T12:00Z");
+    expect(spring).toEqual({
+      from: Date.parse("2026-03-02T05:00Z"),
+      to: Date.parse("2026-03-09T04:00Z"),
+    });
+    expect(spring.to - spring.from).toBe(167 * HOUR);
+    const autumn = newYork("2026-11-01T12:00Z");
+    expect(autumn).toEqual({
+      from: Date.parse("2026-10-26T04:00Z"),
+      to: Date.parse("2026-11-02T05:00Z"),
+    });
+    expect(autumn.to - autumn.from).toBe(169 * HOUR);
+  });
+
+  it("#4659: in a changed time zone the week's edges are worked out again from the record: a run near an edge may change week, and none is lost", () => {
+    const e = engine();
+    // Two runs, either side of Monday's midnight in New York: Sunday night there is Monday in London.
+    e.set(Date.parse("2026-12-14T03:00Z"));
+    e.ran(1000);
+    e.set(Date.parse("2026-12-14T06:00Z"));
+    e.ran(2000);
+    const used = (zone: string) => {
+      const week = weekOf(e.now(), zone);
+      const before = weekOf(week.from - 1, zone);
+      return [before, week].map((each) =>
+        e.record().view((state) => state.weekUse("otto", each).tokens),
+      );
+    };
+    expect(used("America/New_York")).toEqual([1000, 2000]);
+    expect(used("Europe/London")).toEqual([0, 3000]);
+  });
+});
+
+describe("a bot's weekly limit", () => {
+  it("#4659: a person who may manage the bot sets it with bot.update, every week or this week only, Pause or Warn, and removes it", () => {
+    const e = engine();
+    expect(e.shown()).toBeNull();
+    e.limit({ tokens: 2_000_000 });
+    expect(e.shown()).toEqual({ tokens: 2_000_000, pause: true, held: true });
+    e.limit({ tokens: 1000, pause: false, once: true });
+    expect(e.shown()).toEqual({ tokens: 1000, pause: false, until: WEEK.to, held: true });
+    e.limit(null);
+    expect(e.shown()).toBeNull();
+    for (const weekLimit of [
+      { tokens: 999, pause: true, once: false },
+      { tokens: 1e12 + 1, pause: true, once: false },
+      { tokens: 1500.5, pause: true, once: false },
+      { tokens: 1000, pause: "yes", once: false },
+      { tokens: 1000, pause: true },
+      { tokens: 1000, pause: true, once: false, more: 1 },
+      1000,
+    ]) {
+      expect(e.send("bot.update", { botId: "otto", weekLimit }).receipt.status).toBe("refused");
+    }
+    expect(e.shown()).toBeNull();
+    expect(commandScope("bot.update")).toBe("manage");
+    expect(readScope("bot.week")).toBe("read");
+  });
+
+  it("#4659: is refused, with the reason, for a bot whose agent doesn't say what a run used; one moved to such an agent keeps its number and isn't held to it", () => {
+    const e = engine();
+    const asked = { tokens: 1000, pause: true, once: false };
+    expect(e.send("bot.update", { botId: "kit", weekLimit: asked }).receipt.error).toBe(
+      "Kiro doesn't say how many tokens a run used, so a weekly limit can't be held there. Use the daily run limit instead.",
+    );
+    expect(e.shown("kit")).toBeNull();
+    e.ran(5000);
+    e.limit({ tokens: 1000 });
+    e.raw((db) => db.exec("UPDATE bots SET agent = 'kiro' WHERE id = 'otto'"));
+    expect(e.shown()).toEqual({ tokens: 1000, pause: true, held: false });
+    expect(e.week()).toMatchObject({ limit: { tokens: 1000, held: false }, reports: false });
+    // Able to run there, it starts: past its number, nothing refuses it and nothing is said.
+    e.raw((db) =>
+      db.exec(`UPDATE bots SET subscription = 'kiro', subscription_chosen = 1, model = 'auto',
+        model_subscription = 'kiro' WHERE id = 'otto'`),
+    );
+    e.end(e.asked().turnId);
+    expect(e.told()).toEqual([]);
+  });
+
+  it("#4659: counts the tokens of the bot's runs that ended this week, all three kinds once each, and a deleted chat gives nothing back", () => {
+    const e = engine();
+    const taskId = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    const { turnId } = e.asked("otto", taskId);
+    const tokens = { read: 100, reread: 2000, written: 30 };
+    e.end(turnId, undefined, { usage: [{ of: "turn", count: { tokens }, conversation: null }] });
+    e.ran(900, "fern");
+    expect(e.week()).toMatchObject({
+      used: 2130,
+      counted: 1,
+      unreported: 0,
+      partly: 0,
+      from: WEEK.from,
+      resetsAt: WEEK.to,
+      reports: true,
+      limit: null,
+      reached: false,
+    });
+    e.commit("task.delete", { taskId });
+    expect(e.week().used).toBe(2130);
+    expect(e.week("fern").used).toBe(900);
+  });
+
+  it("#4659: a run counts whole in the week it ends, so one that crosses Monday is the new week's and the finished week never changes", () => {
+    const e = engine();
+    e.ran(1000);
+    e.set(WEEK.to - MINUTE);
+    const over = e.asked();
+    e.set(WEEK.to + MINUTE);
+    e.end(over.turnId, 4000);
+    expect(e.week().used).toBe(4000);
+    expect(e.record().view((state) => state.weekUse("otto", WEEK).tokens)).toBe(1000);
+  });
+
+  it("#4659: a bot made under the id of one deleted for good counts from nothing", () => {
+    const e = engine();
+    e.ran(5000);
+    e.raw((db) => db.exec("UPDATE bots SET status = 'removed' WHERE id = 'otto'"));
+    e.commit("bot.settle", { botId: "otto", work: "purge", ok: true });
+    e.raw((db) =>
+      db.exec(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+         VALUES ('otto', 'Otto', 'null', 'codex', 'full', 0, 'ready')`,
+      ),
+    );
+    expect(e.week()).toMatchObject({ used: 0, counted: 0, limit: null });
+  });
+
+  it("#4659: a run that said nothing is not counted: the read says how many, and a limited bot's chat says so once a week", () => {
+    const e = engine();
+    e.limit({ tokens: 1_000_000 });
+    e.ran(1000);
+    e.end(e.asked().turnId);
+    e.end(e.asked().turnId);
+    expect(e.week()).toMatchObject({ used: 1000, counted: 1, unreported: 2 });
+    expect(e.told()).toEqual([
+      {
+        taskId: e.main(),
+        role: "system",
+        text: "Clawtrate couldn't count one of Otto's runs, so its weekly limit may be reached later than it should.",
+        line: null,
+        weekLine: { kind: "week-uncounted", botId: "otto" },
+      },
+    ]);
+    e.set(WEEK.to + MINUTE);
+    e.end(e.asked().turnId);
+    expect(e.told()).toHaveLength(2);
+    // A bot with no limit is told nothing.
+    e.end(e.asked("fern").turnId);
+    expect(e.told("fern")).toEqual([]);
+  });
+
+  it("#4659: a run the plan's own limit ended before it did anything, one never given to its program and one a restart cut are no run it couldn't count", () => {
+    const e = engine();
+    e.limit({ tokens: 1_000_000 });
+    const spent = { status: "failed", failureKind: "usage-limit", failureMessage: "No." };
+    e.end(e.asked().turnId, undefined, spent);
+    expect(e.told()).toEqual([]);
+    const early = e.begun(e.commit("message.send", { taskId: e.main(), text: "Go" }).events);
+    e.commit("turn.begin", { turnId: early });
+    e.end(early, undefined, { status: "failed", failureKind: "other", failureMessage: "No." });
+    expect(e.told()).toEqual([]);
+    const { turnId } = e.asked();
+    e.reopen();
+    e.commit("turns.recover", {});
+    expect(e.record().view((state) => state.turn(turnId))?.failureKind).toBe("engine-restarted");
+    expect(e.told()).toEqual([]);
+    // One that worked before the plan's limit ended it did use something.
+    const worked = e.asked().turnId;
+    e.commit("turn.message", { turnId: worked, messageId: "part", text: "So far.", whole: true });
+    e.end(worked, undefined, spent);
+    expect(e.told()).toMatchObject([{ weekLine: { kind: "week-uncounted" } }]);
+  });
+});
+
+describe("at a bot's weekly limit, with Pause", () => {
+  it("#4659: a person's new message is refused with a kind, what the box needs and the words, and leaves nothing behind", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const before = e.record().snapshot(e.main());
+    const effects = e.effects();
+    e.commit("task.mark", { taskId: e.main(), unread: false });
+    const id = randomUUID();
+    const command = {
+      id,
+      kind: "message.send",
+      payload: { taskId: e.main(), text: "Go" },
+      at: e.now(),
+    };
+    const { receipt } = e.record().commit(command);
+    const detail: WeekLimitRefused = {
+      botId: "otto",
+      botName: "Otto",
+      tokens: 1000,
+      resetsAt: WEEK.to,
+      mayChange: true,
+    };
+    expect(receipt).toMatchObject({
+      status: "refused",
+      error: REACHED,
+      refusedKind: "week-limit",
+      refusedDetail: detail,
+    });
+    const after = e.record().snapshot(e.main());
+    expect(after.messages).toEqual(before.messages);
+    expect(after.turns).toEqual(before.turns);
+    expect(after.task?.unread).toBe(false);
+    expect(e.effects()).toBe(effects);
+    // The same command again gets the same answer, and writes nothing.
+    expect(e.record().commit({ ...command, at: e.now() + 5 }).receipt).toEqual(receipt);
+    expect(e.record().snapshot(e.main()).messages).toEqual(before.messages);
+  });
+
+  it("#4659: a person who may not change the bot's settings is told who can, and can't send once anyway", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    for (const pastWeekLimit of [undefined, true]) {
+      const payload = { taskId: e.main(), text: "Go", ...(pastWeekLimit && { pastWeekLimit }) };
+      const { receipt } = e.send("message.send", payload, MEMBER);
+      expect(receipt).toMatchObject({
+        status: "refused",
+        error: `${REACHED} Only an Owner or a Manager can change its limit.`,
+        refusedKind: "week-limit",
+        refusedDetail: { mayChange: false },
+      });
+    }
+    expect(e.record().snapshot(e.main()).messages).toEqual([]);
+  });
+
+  it("#4659: send once anyway lets that one message through, by someone who may manage, and it counts", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const once = e.commit("message.send", { taskId: e.main(), text: "Go", pastWeekLimit: true });
+    const turnId = e.begun(once.events);
+    e.begin(turnId);
+    e.end(turnId, 500);
+    expect(e.week().used).toBe(1500);
+    expect(e.send("message.send", { taskId: e.main(), text: "Again" }).receipt.error).toBe(REACHED);
+  });
+
+  it("#4659: what was accepted before runs to its end: a message that joins the run going, one already waiting and Send now", () => {
+    const e = engine();
+    const going = e.asked();
+    const waiting = e.begun(
+      e.commit("message.send", { taskId: e.main(), text: "Then", queue: true }).events,
+    );
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    // Joins the run going: no new run.
+    const joined = e.commit("message.send", { taskId: e.main(), text: "Also" });
+    expect(joined.events[0]?.payload.status).toBe("steered");
+    // Asked to wait for a run of its own, it is new work.
+    expect(
+      e.send("message.send", { taskId: e.main(), text: "Later", queue: true }).receipt.error,
+    ).toBe(REACHED);
+    // The one already waiting runs when the run going ends.
+    e.end(going.turnId, 10);
+    e.begin(waiting);
+    e.end(waiting, 10);
+    expect(e.week().used).toBe(1020);
+    // Send now of a message already waiting joins the run going.
+    const first = e.commit("task.create", { botId: "otto", text: "Go", pastWeekLimit: true });
+    const taskId = String(first.events[0]?.taskId);
+    e.begin(e.begun(first.events));
+    const queued = e.commit("message.send", {
+      taskId,
+      text: "After",
+      queue: true,
+      pastWeekLimit: true,
+    });
+    const message = queued.events.find((event) => event.kind === "message.sent");
+    const messageId = String(message?.payload.messageId);
+    expect(e.send("queued.send-now", { messageId }).receipt.status).toBe("accepted");
+  });
+
+  it("#4659: a run put back after a restart goes on", () => {
+    const e = engine();
+    const turnId = e.begun(e.commit("message.send", { taskId: e.main(), text: "Go" }).events);
+    e.commit("turn.begin", { turnId });
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    e.reopen();
+    e.commit("turns.recover", {});
+    // Put back, never ended as a restart ends one.
+    expect(e.record().view((state) => state.turn(turnId))).toMatchObject({
+      status: "running",
+      failureKind: null,
+    });
+  });
+
+  it("#4659: a retry after a plan's limit runs, and so does a reply that comes back", () => {
+    const e = engine();
+    const failedTurn = e.begun(e.commit("message.send", { taskId: e.main(), text: "Go" }).events);
+    e.commit("turn.begin", { turnId: failedTurn, subscriptionId: "codex" });
+    e.commit("turn.hand", { turnId: failedTurn });
+    const failed = { taskId: e.main(), turnId: failedTurn };
+    const resetsAt = e.now() + HOUR;
+    e.end(failed.turnId, undefined, {
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "No.",
+      resetsAt,
+    });
+    e.commit("turn.retry.schedule", { turnId: failed.turnId });
+    // Otto asks Fern, and its limit is reached while Fern works.
+    const from = e.asked(
+      "otto",
+      String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId),
+    );
+    const startedBy = { botId: "otto", ...from, tool: "message_bot" };
+    const fern = e.begun(
+      e.commit("task.start", { botId: "fern", text: "Help", replyBack: true, startedBy }).events,
+    );
+    e.end(from.turnId, 1000);
+    e.limit({ tokens: 1000 });
+    e.set(resetsAt);
+    e.commit("turn.retry", { turnId: failed.turnId });
+    expect(e.record().view((state) => state.lastTurn(failed.taskId))?.status).toBe("queued");
+    e.begin(fern);
+    e.commit("turn.message", { turnId: fern, messageId: "reply", text: "Here.", whole: true });
+    e.end(fern, 10);
+    const back = e.record().view((state) => state.lastTurn(from.taskId))!;
+    expect(back).toMatchObject({ status: "queued" });
+    expect(back.id).not.toBe(from.turnId);
+  });
+
+  it("#4659: a message from Slack or Discord is refused as a send is, and one taken before the limit still starts", () => {
+    const e = engine();
+    const person = e.record().view((state) => state.ownerPerson());
+    const message = (waits: boolean) => ({
+      ...{ botId: "otto", person, text: "Go", via: "slack", waits },
+    });
+    const early = e.commit("chat.message", message(true)).events.at(-1)!;
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const tasks = e.record().shell().tasks.length;
+    for (const waits of [false, true])
+      expect(e.send("chat.message", message(waits)).receipt.error).toBe(REACHED);
+    expect(e.record().shell().tasks).toHaveLength(tasks);
+    e.commit("chat.start", { messageId: early.payload.messageId, botId: "otto", person });
+    expect(e.record().view((state) => state.lastTurn(early.taskId!))?.status).toBe("queued");
+  });
+
+  it("#4659: an answer to a question the bot asked in an earlier run goes through, as it finishes accepted work", () => {
+    const e = engine();
+    const { taskId, turnId } = e.asked();
+    e.commit("turn.request", {
+      ...{ turnId, requestId: "q1", kind: "question", prompt: "Which colour?" },
+      ...{ options: [], status: "open" },
+    });
+    e.end(turnId, 1000);
+    e.limit({ tokens: 1000 });
+    e.commit("request.answer", { turnId, requestId: "q1", answer: { text: "Blue" } });
+    expect(e.record().view((state) => state.lastTurn(taskId))?.status).toBe("queued");
+  });
+
+  it("#4659: a new chat's first message, a message handed to the bot from another chat and Run now are refused as a send is", () => {
+    const e = engine();
+    const id = e.routine(HOURLY);
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const tasks = e.record().shell().tasks.length;
+    const refused = (kind: string, payload: Sent) => {
+      const { receipt } = e.send(kind, payload);
+      expect(receipt, kind).toMatchObject({ error: REACHED, refusedKind: "week-limit" });
+    };
+    refused("task.create", { botId: "otto", text: "Go" });
+    refused("task.handTo", { taskId: e.main("fern"), botId: "otto", text: "Go" });
+    refused("checkin.run", { checkInId: id });
+    expect(e.record().shell().tasks).toHaveLength(tasks);
+    expect(e.record().snapshot(e.main("fern")).messages).toEqual([]);
+    // Each takes send once anyway.
+    e.commit("task.create", { botId: "otto", text: "Go", pastWeekLimit: true });
+  });
+
+  it("#4659: a routine is skipped with its reason and its schedule moves on", () => {
+    const e = engine();
+    const id = e.routine(HOURLY);
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const due = e.record().view((state) => state.checkIn(id))!.nextRunAt!;
+    expect(e.fire(id)).toMatchObject({
+      status: "skipped-run-limit",
+      reason: "Its bot had used its tokens for the week.",
+      taskId: null,
+      turnId: null,
+    });
+    expect(e.record().view((state) => state.checkIn(id))).toMatchObject({
+      enabled: true,
+      nextRunAt: due + HOUR,
+    });
+  });
+
+  it("#4659: a routine skipped for the week says nothing of the daily limit the bot has too; with both reached, the week's reason is given", () => {
+    const e = engine();
+    const id = e.routine(HOURLY);
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const skipped = () => {
+      const { reason } = e.fire(id);
+      const { messages } = e.record().snapshot(e.main());
+      return { reason, daily: messages.filter((message) => message.runsUsed !== undefined).length };
+    };
+    const week = { reason: "Its bot had used its tokens for the week.", daily: 0 };
+    e.commit("bot.update", { botId: "otto", runsADay: 5 });
+    expect(skipped()).toEqual(week);
+    e.commit("bot.update", { botId: "otto", runsADay: 1 });
+    expect(skipped()).toEqual(week);
+    e.limit(null);
+    expect(skipped()).toEqual({ reason: "Its bot had used its 1 run for the day.", daily: 1 });
+  });
+
+  it("#4659: a one-time routine at a limit set below what was already used doesn't run, stays marked as not run with its reason, and the main chat says so in the commit that skips it", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const id = e.routine({ kind: "once", at: T0 + HOUR }, "Remind me to call");
+    e.commit("task.mark", { taskId: e.main(), unread: false });
+    const effects = e.effects();
+    const { events } = e.due(id);
+    expect(events.map(({ kind, taskId }) => [kind, taskId])).toEqual([
+      ["message.sent", e.main()],
+      ["checkin.ran", null],
+    ]);
+    expect(e.told()).toEqual([
+      {
+        taskId: e.main(),
+        role: "system",
+        text: "Otto reached its weekly limit, so Remind me to call didn't run.",
+        line: null,
+        weekLine: {
+          kind: "week-routine-skipped",
+          botId: "otto",
+          tokens: 1000,
+          checkInId: id,
+          name: "Remind me to call",
+          once: true,
+        },
+      },
+    ]);
+    // Unread, and nothing starts: no run, no name asked for.
+    expect(e.record().view((state) => state.mainTask("otto")!.unread)).toBe(true);
+    expect(e.record().snapshot(e.main()).turns).toEqual([]);
+    expect(e.effects()).toBe(effects);
+    expect(e.row(id)).toMatchObject({
+      enabled: false,
+      nextRunAt: null,
+      lastStatus: "skipped-run-limit",
+      lastError: "Its bot had used its tokens for the week.",
+      notRun: "week-limit",
+    });
+  });
+
+  it("#4659: Run now of a one-time routine that didn't run is refused as a message is, let through once anyway, and runs again when the week turns", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const [one, two] = [1, 2].map((hours) => {
+      const id = e.routine({ kind: "once", at: T0 + hours * HOUR });
+      expect(e.fire(id).status).toBe("skipped-run-limit");
+      return id;
+    }) as [string, string];
+    const run = (checkInId: string, more: Sent = {}) =>
+      e.send("checkin.run", { checkInId, ...more });
+    expect(run(one).receipt).toMatchObject({ error: REACHED, refusedKind: "week-limit" });
+    expect(e.row(one).notRun).toBe("week-limit");
+    expect(run(one, { pastWeekLimit: true }).receipt.status).toBe("accepted");
+    expect(e.row(one)).toMatchObject({ enabled: false, lastStatus: "sent" });
+    expect(e.row(one).notRun).toBeUndefined();
+    // The other is as it was, and nothing more was said of either.
+    expect(e.row(two).notRun).toBe("week-limit");
+    expect(e.told()).toHaveLength(2);
+    e.set(WEEK.to + MINUTE);
+    expect(run(two).receipt.status).toBe("accepted");
+    expect(e.row(two).notRun).toBeUndefined();
+  });
+
+  it("#4659: each one-time routine has one line of its own, never two for the same time; one set to another time is no longer marked, and has its line if that comes at the limit too", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const call = e.routine({ kind: "once", at: T0 + HOUR }, "Call");
+    const post = e.routine({ kind: "once", at: T0 + HOUR }, "Post");
+    e.fire(call);
+    e.fire(post);
+    const said = () => e.told().map((line) => line.text.replace(/^.*, so /u, ""));
+    expect(said()).toEqual(["Call didn't run.", "Post didn't run."]);
+    // Its time fires once, whoever asks again.
+    expect(e.commit("checkin.fire", { checkInId: call, slot: T0 + HOUR }).events).toEqual([]);
+    e.raw((db) => db.exec("DELETE FROM events"));
+    e.reopen();
+    expect(e.commit("checkin.fire", { checkInId: call, slot: T0 + HOUR }).events).toEqual([]);
+    expect(said()).toHaveLength(2);
+    e.commit("checkin.update", { checkInId: call, schedule: { kind: "once", at: T0 + 9 * HOUR } });
+    expect(e.row(call).notRun).toBeUndefined();
+    e.commit("checkin.enable", { checkInId: call });
+    e.fire(call);
+    expect(said()).toEqual(["Call didn't run.", "Post didn't run.", "Call didn't run."]);
+    expect(e.row(call).notRun).toBe("week-limit");
+    // None of them took the repeating ones' line of the week.
+    e.fire(e.routine(HOURLY));
+    expect(said().at(-1)).toBe("Look didn't run.");
+  });
+
+  it("#4659: repeating routines say it once for a limit in a week, also where no run's end reached it, once more for a raised one, and again the next week", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const look = e.routine(HOURLY);
+    const post = e.routine(HOURLY, "Post");
+    e.fire(look);
+    e.fire(look);
+    e.fire(post);
+    expect(e.told()).toMatchObject([
+      {
+        text: "Otto reached its weekly limit, so Look didn't run.",
+        line: null,
+        weekLine: { kind: "week-routine-skipped", checkInId: look, tokens: 1000, once: false },
+      },
+    ]);
+    // Each one's row says why, and it is no one-time routine left to run.
+    for (const id of [look, post]) {
+      expect(e.row(id)).toMatchObject({
+        enabled: true,
+        lastStatus: "skipped-run-limit",
+        lastError: "Its bot had used its tokens for the week.",
+      });
+      expect(e.row(id).notRun).toBeUndefined();
+    }
+    // A one-time routine's line is its own, and leaves the repeating ones' as it was.
+    e.fire(e.routine({ kind: "once", at: e.now() + MINUTE }, "Call"));
+    e.fire(look);
+    expect(e.told()).toHaveLength(2);
+    // Raised, and already past that number too.
+    e.limit({ tokens: 2000 });
+    e.ran(1000);
+    const reached = e.told().length;
+    e.fire(look);
+    e.fire(look);
+    expect(e.told()).toHaveLength(reached + 1);
+    e.limit({ tokens: 1500 });
+    e.fire(look);
+    expect(e.told()).toHaveLength(reached + 1);
+    e.set(WEEK.to + MINUTE);
+    e.ran(1500);
+    const monday = e.told().length;
+    e.fire(look);
+    e.fire(look);
+    expect(e.told()).toHaveLength(monday + 1);
+  });
+
+  it("#4659: another bot's request and a task the bot starts or writes to for itself are refused; a person's request it hands on runs", async () => {
+    const e = engine();
+    const otto = e.asked();
+    const startedBy = { botId: "otto", ...otto, tool: "start_task" };
+    const own = String(
+      e.commit("task.start", { botId: "otto", text: "Sort", startedBy }).events[0]?.taskId,
+    );
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const from = e.asked("fern");
+    expect(await messages(e, from, "fern", "Otto")).toBe(
+      "Otto has used its 1,000 tokens this week. Nothing was sent.",
+    );
+    expect(() =>
+      startTask.run({ message: "Sort them", handoff: "background" }, e.tools("otto", otto)),
+    ).toThrow("You have used your 1,000 tokens this week. Nothing was started.");
+    expect(
+      e.send("task.write", { botId: "otto", taskId: own, text: "More", from: otto }).receipt.error,
+    ).toBe("You have used your 1,000 tokens this week. Nothing was started.");
+    const handed = e.commit("task.start", {
+      botId: "otto",
+      text: "All of it",
+      handoff: "task",
+      startedBy,
+    });
+    expect(e.begun(handed.events)).not.toBe("undefined");
+  });
+
+  it("#4659: two messages at once near the limit are both taken, and the next is refused once a run's end reaches it", () => {
+    const e = engine();
+    e.ran(900);
+    e.limit({ tokens: 1000 });
+    const one = e.asked();
+    const other = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    const two = e.begun(e.commit("message.send", { taskId: other, text: "Go" }).events);
+    e.end(one.turnId, 200);
+    expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.error).toBe(REACHED);
+    // The second was taken before: it runs, and counts.
+    e.begin(two);
+    e.end(two, 50);
+    expect(e.week().used).toBe(1150);
+  });
+
+  it("#4659: the main chat says once a week that the limit was reached, once more for a raised one, in the commit that ends the run, apart from `line`", () => {
+    const e = engine();
+    e.limit({ tokens: 1000 });
+    e.commit("task.mark", { taskId: e.main(), unread: false });
+    const chat = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    const ended = e.end(e.asked("otto", chat).turnId, 1000);
+    const line = {
+      taskId: e.main(),
+      role: "system",
+      text: REACHED,
+      line: null,
+      weekLine: { kind: "week-limit-reached", botId: "otto", tokens: 1000, pause: true },
+    };
+    expect(ended.events.at(-1)).toMatchObject({ kind: "message.sent", taskId: e.main() });
+    expect(e.told()).toEqual([line]);
+    expect(e.record().view((state) => state.mainTask("otto")!.unread)).toBe(true);
+    // Nothing more that week for that number, even past it.
+    const more = () => {
+      const sent = e.commit("message.send", { taskId: chat, text: "Go", pastWeekLimit: true });
+      const turnId = e.begun(sent.events);
+      e.begin(turnId);
+      e.end(turnId, 1000);
+    };
+    more();
+    expect(e.told()).toHaveLength(1);
+    // A raised limit reached is said once more; a lowered one says nothing again.
+    e.limit({ tokens: 2500 });
+    more();
+    expect(e.told()).toHaveLength(2);
+    expect(e.told()[1]?.text).toBe(
+      "Otto has used its 2,500 tokens this week. New work can start on Monday.",
+    );
+    e.limit({ tokens: 1000 });
+    more();
+    expect(e.told()).toHaveLength(2);
+    // The next week it is said again.
+    e.set(WEEK.to + MINUTE);
+    e.ran(1000);
+    expect(e.told()).toHaveLength(3);
+  });
+
+  it("#4659: the line comes after what the same commit writes in the main chat, such as the result of a task the bot started", () => {
+    const e = engine();
+    const from = e.asked();
+    const startedBy = { botId: "otto", ...from, tool: "start_task" };
+    const started = e.commit("task.start", {
+      botId: "otto",
+      text: "Sort",
+      handoff: "here",
+      startedBy,
+    });
+    e.end(from.turnId, 10);
+    e.limit({ tokens: 1000 });
+    const turnId = e.begun(started.events);
+    e.begin(turnId);
+    e.commit("turn.message", { turnId, messageId: "sorted", text: "Sorted.", whole: true });
+    const written = e
+      .end(turnId, 1000)
+      .events.filter((event) => event.kind === "message.sent" && event.taskId === e.main());
+    expect(written).toHaveLength(2);
+    expect(written[1]?.payload.weekLine).toMatchObject({ kind: "week-limit-reached" });
+    const [result, line] = written.map((event) => Number(event.payload.ordinal));
+    expect(line).toBe(result! + 1);
+    const { messages } = e.record().snapshot(e.main());
+    expect(messages.at(-1)?.weekLine).toMatchObject({ kind: "week-limit-reached" });
+  });
+});
+
+describe("a bot's weekly limit on the wire", () => {
+  it("#4659: a refused send's result carries what the box needs, and bot.week is read by the engine's clock, whatever time the app sends", async () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const clock = manualClock();
+    clock.jump(e.now() + MINUTE);
+    const peer = await owner((await serve(e.record(), { clock })).port);
+    const answered = async (frame: Sent) => {
+      peer.send({ ...frame, id: "asked" });
+      for (;;) {
+        const got = await peer.next();
+        if (got.id === "asked") return got;
+      }
+    };
+    const payload = { taskId: e.main(), text: "Go" };
+    expect(await answered({ t: "command", kind: "message.send", payload })).toEqual({
+      t: "result",
+      id: "asked",
+      ok: false,
+      reason: REACHED,
+      kind: "week-limit",
+      weekLimit: {
+        botId: "otto",
+        botName: "Otto",
+        tokens: 1000,
+        resetsAt: WEEK.to,
+        mayChange: true,
+      },
+    });
+    const later = { botId: "otto", now: WEEK.to + DAY_MS };
+    expect(await answered({ t: "read", kind: "bot.week", payload: later })).toMatchObject({
+      ok: true,
+      value: { used: 1000, reached: true, from: WEEK.from, resetsAt: WEEK.to },
+    });
+  });
+});
+
+describe("a bot's weekly limit with Warn", () => {
+  it("#4659: refuses nothing, and the main chat is told once a week that it is only a warning", async () => {
+    const e = engine();
+    const id = e.routine(HOURLY);
+    e.ran(1000);
+    e.limit({ tokens: 1000, pause: false });
+    e.ran(10);
+    expect(e.told()).toMatchObject([
+      {
+        text: "Otto has used its 1,000 tokens this week. It can go on: this is only a warning.",
+        weekLine: { kind: "week-limit-reached", tokens: 1000, pause: false },
+      },
+    ]);
+    expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.status).toBe(
+      "accepted",
+    );
+    expect(e.fire(id).status).not.toBe("skipped-run-limit");
+    const from = e.asked("fern");
+    expect(await messages(e, from, "fern", "Otto")).toMatch(/^Started task /);
+    expect(e.week()).toMatchObject({ reached: true, limit: { pause: false } });
+  });
+});
+
+describe("a weekly limit for this week only", () => {
+  it("#4659: holds until the week it was set in ends, then reads as none and refuses nothing", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000, once: true });
+    expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.error).toBe(REACHED);
+    expect(e.week().limit).toEqual({ tokens: 1000, pause: true, until: WEEK.to, held: true });
+    e.set(WEEK.to);
+    e.ran(5000);
+    expect(e.week()).toMatchObject({ limit: null, reached: false, used: 5000 });
+    expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.status).toBe(
+      "accepted",
+    );
+  });
+});
+
+describe("a weekly limit as the bot changes", () => {
+  it("#4659: a copy and a bot it makes have the same limit and count from nothing; a removed bot restored keeps both", () => {
+    const e = engine();
+    e.ran(1000);
+    e.limit({ tokens: 1000 });
+    const copy = e.commit("bot.duplicate", { botId: "otto", name: "Otto two" }).receipt.made[0]!;
+    const taskId = e.main();
+    const sent = e.commit("message.send", { taskId, text: "Go", pastWeekLimit: true });
+    e.begin(e.begun(sent.events));
+    const made = e.commit("bot.make", { botId: "otto", taskId, name: "Scout", job: "Looks." });
+    const reserved = made.events.find((event) => event.kind === "bot.reserved");
+    const scout = (reserved?.payload.bot as { id: string }).id;
+    for (const id of [copy, scout]) {
+      expect(e.record().view((state) => state.bot(id))?.weekLimit).toEqual({
+        tokens: 1000,
+        pause: true,
+        until: null,
+      });
+      expect(e.week(id).used).toBe(0);
+    }
+    e.raw((db) => db.exec("UPDATE bots SET status = 'removed' WHERE id = 'otto'"));
+    e.raw((db) => db.exec("UPDATE bots SET status = 'ready' WHERE id = 'otto'"));
+    expect(e.week()).toMatchObject({ used: 1000, limit: { tokens: 1000 } });
+  });
+
+  it("#4659: a record from before the limit opens with no bot limited, and the runs of the week counted", () => {
+    const e = engine();
+    e.ran(1000);
+    e.reopen((db) => {
+      recordAt(db, WEEK_LIMIT_MIGRATION - 1);
+      const columns = db.prepare("SELECT name FROM pragma_table_info('bots')").all();
+      expect(columns.map(({ name }) => name)).not.toContain("week_tokens");
+    });
+    expect(e.shown()).toBeNull();
+    expect(e.week()).toMatchObject({ used: 1000, limit: null });
+    e.limit({ tokens: 1000 });
+    expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.error).toBe(REACHED);
+  });
+});

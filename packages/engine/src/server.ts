@@ -65,6 +65,7 @@ import {
   type ClientFrame,
   type RefusedReason,
   type RequestAction,
+  type WeekLimitRefused,
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
@@ -538,6 +539,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
+    "bot.week": (payload: Payload) => recordReads["bot.week"]!({ ...payload, now: clock.now() }),
     ...readers,
   };
   const startId = randomUUID();
@@ -598,7 +600,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...shared,
         // Which machine a bot works on, or a run waits for, goes with the machines alone.
         bots: managing ? bots : bots.map(({ worksOn: _, ...bot }) => bot),
-        tasks: managing ? tasks : tasks.map(({ waitsFor: _, ...task }) => task),
+        tasks: tasks.map(({ waitsFor, teamChat, ...task }) => ({
+          ...task,
+          ...(managing && waitsFor !== undefined && { waitsFor }),
+          ...(connection.botTeams && teamChat && { teamChat }),
+        })),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.botTeams && { botTeams }),
         // Each subscription with its own sign-in, from the looks of it alone.
@@ -977,7 +983,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
       }
       if (receipt.status === "refused") {
-        const { refusedFor, refusedKind } = receipt;
+        const { refusedFor, refusedKind, refusedDetail } = receipt;
         const reason = receipt.error ?? "refused";
         return {
           t: "result",
@@ -986,6 +992,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           reason,
           ...(refusedFor !== null && { taskId: refusedFor }),
           ...(refusedKind !== null && { kind: refusedKind }),
+          ...(refusedKind === "week-limit" &&
+            refusedDetail !== null && { weekLimit: refusedDetail as unknown as WeekLimitRefused }),
         };
       }
       const { resultSequence: sequence, made, acceptedAt: at } = receipt;
@@ -1560,7 +1568,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const key = options.key?.now();
     send(connection, {
       t: "welcome",
-      ...(scopes.includes("owner") && { connections: true as const }),
+      ...(scopes.includes("owner") && {
+        connections: true as const,
+        unknownAccounts: true as const,
+      }),
       // What a new Google sign-in offers here and whether Disconnect works: the owner on this
       // computer alone is told, and nothing of any account.
       ...(options.google &&
@@ -1579,9 +1590,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       queueSends: true,
       ...(scopes.includes("operate") && { handTo: {} }),
-      botTeams: {},
+      botTeams: { proposals: true },
       // A machine's own bots may be moved here on its link (`move.ts`).
-      ...(scopes.includes("work") && { moves: true as const }),
+      // One moved here keeps its weekly limit.
+      ...(scopes.includes("work") && { moves: true as const, movesWeekLimit: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(Object.hasOwn(readTable, "library.own") &&
         scopes.includes("read") && { library: true as const, libraryOwn: true as const }),

@@ -131,6 +131,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "usage.buckets": "read",
   // A bot's runs today, against its limit.
   "bot.runs": "read",
+  // A bot's tokens this week, against its weekly limit.
+  "bot.week": "read",
   // The bot teams, and what deleting one bot for good would take from them.
   "botTeams.list": "read",
   "bot.teams": "read",

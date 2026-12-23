@@ -2,6 +2,7 @@
 // there. Joining changes nothing of a bot: its rules, access, memory, folder and subscription stay
 // its own, and a role is words, never a permission. Nothing here starts a run.
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import type { Decider, Payload, Projector, Reader, StateView, StoredEvent } from "../types.ts";
 import {
   BOT_TEAM_GOAL_MAX_CHARS,
@@ -21,6 +22,7 @@ import {
 } from "../wire/frames.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
+import { botTeamProposed, botTeamReceipt, proposalUnfit } from "./team-proposal.ts";
 
 /** How long a removed team is kept, so Undo can put it back. */
 export const BOT_TEAM_KEEP_MS = 60 * 60 * 1000;
@@ -47,7 +49,7 @@ type Member = Pick<BotTeamMember, "botId" | "role">;
 /** A team as its rows keep it, without what its bots are now. */
 export type KeptBotTeam = Omit<BotTeam, "members"> & { members: Member[] };
 /** What a command gives of a team, and its event carries whole. */
-type Settings = Omit<KeptBotTeam, "id" | "revision">;
+export type BotTeamSettings = Omit<KeptBotTeam, "id" | "revision">;
 
 export interface BotTeamView {
   /** The teams not removed, in the order they were made. */
@@ -99,6 +101,23 @@ function text(value: unknown, max: number, oneLine: boolean): string | undefined
   return refused || trimmed.length > max ? undefined : trimmed;
 }
 
+/** What a screen doesn't show, but for the two marks that shape the emoji before them. */
+const UNSEEN =
+  /(?<!\p{Emoji})\ufe0f|(?<!\p{Emoji}\ufe0f?)\u200d|(?![\ufe0f\u200d])[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]/gu;
+
+/**
+ * A proposal without the characters a person couldn't see in its goal and example: a save carries
+ * only what they could read. A name and a role with one are refused, as in a person's own save.
+ */
+function shown(payload: Payload): Payload {
+  const seen = { ...payload };
+  for (const field of ["goal", "example"]) {
+    const given = seen[field];
+    if (typeof given === "string") seen[field] = given.replace(UNSEEN, "");
+  }
+  return seen;
+}
+
 /** Whether a team other than `self` has the name, in any case. */
 const nameTaken = (state: StateView, name: string, self?: string): boolean =>
   state.botTeams().some((team) => team.id !== self && sameName(team.name, name));
@@ -112,7 +131,7 @@ function settingsOf(
   state: StateView,
   payload: Payload,
   before?: KeptBotTeam,
-): Settings | { refused: string } {
+): BotTeamSettings | { refused: string } {
   const given: Payload = { route: "lead", ...before, ...payload };
   const name = text(given.name ?? "", BOT_TEAM_NAME_MAX_CHARS, true);
   if (name === "") return { refused: BOT_TEAM_UNNAMED };
@@ -172,24 +191,79 @@ function settingsOf(
 const teamNamed = (state: StateView, payload: Payload): KeptBotTeam | undefined =>
   state.botTeams().find((team) => team.id === payload.teamId);
 
+export const BOT_TEAM_PROPOSE_NOT_HERE =
+  "A bot team is proposed only in an open chat the person started.";
+export const BOT_TEAM_PROPOSE_NOT_ASKED =
+  "You can propose a bot team only in a run the person wrote in.";
+export const BOT_TEAM_PROPOSE_OLD =
+  "That bot team changed since you read it. Read it again with list_bot_teams.";
+export const BOT_TEAM_PROPOSE_SAME = "The bot team is already like that.";
+
 export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
   /** The new team's id is the receipt's `made`. */
   "botTeam.create"(state, { payload }, newId) {
+    const unfit = proposalUnfit(state, payload);
+    if (unfit !== undefined) return { refused: unfit };
     const settings = settingsOf(state, payload);
     if ("refused" in settings) return settings;
     const team = { id: newId(), ...settings };
-    return { events: [{ kind: "botTeam.created", payload: { team } }], effects: [] };
+    const receipt = botTeamReceipt(state, payload, { did: "created", team });
+    return { events: [{ kind: "botTeam.created", payload: { team } }, ...receipt], effects: [] };
   },
 
   /** Changes only the fields given, on the team as it was read at `revision`. */
   "botTeam.update"(state, { payload }) {
     const before = teamNamed(state, payload);
     if (before === undefined) return { refused: BOT_TEAM_GONE };
+    const unfit = proposalUnfit(state, payload, before);
+    if (unfit !== undefined) return { refused: unfit };
     if (payload.revision !== before.revision) return { refused: BOT_TEAM_CHANGED };
     const settings = settingsOf(state, payload, before);
     if ("refused" in settings) return settings;
     const team = { id: before.id, ...settings };
-    return { events: [{ kind: "botTeam.changed", payload: { team } }], effects: [] };
+    const receipt = botTeamReceipt(state, payload, { did: "changed", team });
+    return { events: [{ kind: "botTeam.changed", payload: { team } }, ...receipt], effects: [] };
+  },
+
+  /**
+   * `{ botId, taskId, turnId, teamId?, revision?, … }`, `propose_bot_team`'s for the bot its token
+   * stands for: a line in the task proposing a bot team, or with `teamId` a change to one, by the
+   * rules a save of it has. It touches no team. Only in an open chat a person started, and in a run
+   * their own message began: never a routine's, nor one another bot asked for.
+   */
+  "botTeam.propose"(state, { payload }, newId) {
+    const { botId, taskId, turnId } = payload;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    if (
+      task === undefined ||
+      task.botId !== botId ||
+      task.archivedAt !== null ||
+      task.startedBy !== null
+    ) {
+      return { refused: BOT_TEAM_PROPOSE_NOT_HERE };
+    }
+    const turn = state.runningTurn(task.id);
+    if (
+      turn === undefined ||
+      turn.id !== turnId ||
+      turn.stopRequested ||
+      !(state.sentByClient(turn.messageId) || state.personSpokeIn(turn.id))
+    ) {
+      return { refused: BOT_TEAM_PROPOSE_NOT_ASKED };
+    }
+    const change = payload.teamId !== undefined;
+    const before = change ? teamNamed(state, payload) : undefined;
+    if (change && before === undefined) return { refused: BOT_TEAM_GONE };
+    if (before !== undefined && payload.revision !== before.revision) {
+      return { refused: BOT_TEAM_PROPOSE_OLD };
+    }
+    const settings = settingsOf(state, shown(payload), before);
+    if ("refused" in settings) return settings;
+    if (before !== undefined) {
+      const { id: _id, revision: _revision, ...now } = before;
+      if (isDeepStrictEqual(settings, now)) return { refused: BOT_TEAM_PROPOSE_SAME };
+    }
+    return { events: [botTeamProposed(state, task, settings, before, newId)], effects: [] };
   },
 
   /** Its bots stay as they are, and its chats are their lead's ordinary tasks. */
@@ -212,7 +286,7 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
   },
 };
 
-function writeMembers(db: DatabaseSync, team: Settings & { id: string }): void {
+function writeMembers(db: DatabaseSync, team: BotTeamSettings & { id: string }): void {
   db.prepare("DELETE FROM bot_team_members WHERE team_id = ?").run(team.id);
   const add = db.prepare(
     "INSERT INTO bot_team_members (team_id, bot_id, role, position) VALUES (?, ?, ?, ?)",
@@ -220,7 +294,7 @@ function writeMembers(db: DatabaseSync, team: Settings & { id: string }): void {
   team.members.forEach(({ botId, role }, position) => add.run(team.id, botId, role, position));
 }
 
-const teamIn = (event: StoredEvent) => event.payload.team as Settings & { id: string };
+const teamIn = (event: StoredEvent) => event.payload.team as BotTeamSettings & { id: string };
 
 export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
   "botTeam.created"(db, event) {
@@ -250,6 +324,18 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bot_teams SET removed_at = ? WHERE id = ?").run(
       event.occurredAt,
       String(event.payload.teamId),
+    );
+  },
+  /** A save's receipt on its proposal's line: written once, never over another. */
+  "botTeam.proposal.receipt"(db, event) {
+    db.prepare(
+      `UPDATE messages SET line_json = json_set(line_json, '$.receipt', json(?))
+       WHERE id = ? AND json_extract(line_json, '$.receipt') IS NULL`,
+    ).run(JSON.stringify(event.payload.receipt), String(event.payload.messageId));
+    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+      event.occurredAt,
+      event.sequence,
+      event.taskId,
     );
   },
   "botTeam.restored"(db, event) {

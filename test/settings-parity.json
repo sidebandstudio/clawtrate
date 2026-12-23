@@ -215,6 +215,8 @@
     "change_routine_message",
     "remove_routine",
     "make_bot",
+    "list_bot_teams",
+    "propose_bot_team",
     "start_brief",
     "publish_brief",
     "propose_brief",
@@ -271,6 +273,8 @@
       "notifications.showing",
       "notifications.subscribe",
       "speechLanguage.read",
+      "speechServices.now",
+      "speechServices.subscribe",
       "spokenReplies.forCall",
       "spokenReplies.get",
       "spokenReplies.names"
@@ -295,6 +299,9 @@
       "appearance.uninstallTheme",
       "dictate.set",
       "speechLanguage.choose",
+      "speechServices.disconnect",
+      "speechServices.leave",
+      "speechServices.use",
       "spokenReplies.chooseSpeed",
       "spokenReplies.chooseVoice"
     ]

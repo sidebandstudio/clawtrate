@@ -569,7 +569,10 @@ describe("the shared skills' migration", () => {
     old.close();
     const db = openDatabase(path);
     onTestFinished(() => db.close());
-    expect(db.prepare("SELECT * FROM bots").all()).toEqual(before);
+    // Later migrations add columns of their own to the row.
+    expect(db.prepare("SELECT * FROM bots").all()).toEqual(
+      before.map((row) => expect.objectContaining(row)),
+    );
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'library_%'")
       .all()

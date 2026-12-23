@@ -200,6 +200,11 @@ describe("#4249: what an account needs, in the state", () => {
     expect("revokePending" in seen(account())).toBe(false);
   });
 
+  it("#4249: an account says that a read on it asks each time, only when the engine says so", () => {
+    expect(seen(account({ readsAsk: true }))).toMatchObject({ readsAsk: true });
+    expect("readsAsk" in seen(account())).toBe(false);
+  });
+
   it("#4249: an account that isn't connected offers nothing, and says what its kept sign-in had", () => {
     const scopes: ShellConnection["scopes"] = ["gmail.readonly", "calendar.events.readonly"];
     expect(seen(account({ state: "needs-reconnect", scopes }))).toMatchObject({
@@ -1134,6 +1139,55 @@ describe("the owner's Ask for sending, and Remove", () => {
     const others = await d.viewer.apply({ type: "readGoogleActivity", ...asked });
     expect(others.map(({ id, ability }) => [id, ability])).toEqual([[8, "read"]]);
     expect(grantsSent(d.viewer)).toHaveLength(before);
+  });
+
+  it("#4249: tries on an account that isn't connected are read on their own, by the same rules", async () => {
+    const tried = { botId: "", botSequence: 0 };
+    const asked: unknown[] = [];
+    const d = await desk({
+      reshape: (frame) => {
+        const value = frame.value as { entries?: Record<string, unknown>[] } | undefined;
+        if (frame.t !== "answer" || !value?.entries) return;
+        asked.push(value.entries.length);
+        const entry = { ...tried, at: 50, agent: "codex", outcome: "blocked" };
+        value.entries = [
+          { ...entry, id: 4, capability: "calendar-read" },
+          { ...entry, id: 3, capability: "send" },
+          { ...entry, id: 2, capability: "read", botSequence: -1 },
+          { ...entry, id: 1, capability: "read", at: 10 },
+        ];
+      },
+    });
+    const { botSequence } = d.viewer.client.bot(d.ledger)!;
+    Object.assign(tried, { botId: d.ledger, botSequence });
+    const ask = { connectionId: null, since: 20, stamp: d.stamp() };
+    const used = await d.viewer.apply({ type: "readGoogleActivity", ...ask });
+    expect(used.map(({ id, ability, botName }) => [id, ability, botName])).toEqual([
+      [4, "calendar-read", "Ledger"],
+      [2, "read", null],
+    ]);
+    const sent = await d.viewer.apply({ type: "readGoogleSendActivity", ...ask });
+    expect(sent.map(({ id, outcome }) => [id, outcome])).toEqual([[3, "blocked"]]);
+    // The engine took each read as it was sent: it names no account.
+    expect(asked).toEqual([0, 0]);
+    const reads = d.viewer.sockets
+      .flatMap((each) => each.sent)
+      .filter((frame) => frame.kind === "connection.log");
+    expect(reads.map((frame) => frame.payload)).toEqual([{}, {}]);
+  });
+
+  it("#4249: an engine from before is never asked for tries on an account that isn't connected", async () => {
+    const d = await desk({
+      reshape: (frame) => {
+        if (frame.t === "welcome") delete frame.unknownAccounts;
+      },
+    });
+    expect(d.viewer.client.state.connection.unknownAccounts).toBe(false);
+    const ask = { connectionId: null, since: 20, stamp: d.stamp() };
+    for (const type of ["readGoogleActivity", "readGoogleSendActivity"] as const)
+      await expect(d.viewer.apply({ type, ...ask })).rejects.toThrow("available yet");
+    const sent = d.viewer.sockets.flatMap((each) => each.sent);
+    expect(sent.filter((frame) => frame.kind === "connection.log")).toEqual([]);
   });
 
   /** Each `grant.remove` the app sent, on every connection. */

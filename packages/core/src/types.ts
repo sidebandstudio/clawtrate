@@ -2,7 +2,7 @@
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
 import type { ChatServiceName } from "./chat-service.ts";
-import type { BotTeam } from "./bot-teams.ts";
+import type { BotTeam, BotTeamReceipt, ProposedBotTeam, TeamChat } from "./bot-teams.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -196,6 +196,11 @@ export type ConnectionState = {
    */
   google?: GoogleOffer;
   /**
+   * The engine lists bots' tries on an account that isn't connected to its owner (its welcome's
+   * `unknownAccounts`). False on an engine from before, which is never asked for them.
+   */
+  unknownAccounts?: boolean;
+  /**
    * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
    * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
    * marked on a page would come back as a separate page: marking isn't offered there.
@@ -208,6 +213,12 @@ export type ConnectionState = {
   botEdits?: boolean;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
+  /**
+   * The engine takes the proposal a bot team was saved from, and writes its receipt with the save
+   * (its welcome's `botTeams.proposals`). False on an engine from before, which would make the team
+   * and leave the card without one: the card offers no Review there.
+   */
+  botTeamProposals?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
@@ -681,6 +692,8 @@ export type Task = {
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
   activityAt?: number | null;
+  /** On the engine, it is a chat of a bot team, not of one since removed. */
+  teamChat?: TeamChat;
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
   /** Paths of fields cut to their bound. */
@@ -1584,6 +1597,20 @@ export type EngineLine =
       receipt: ProposalReceipt | null;
     }
   /**
+   * `bot-team-proposed`: the task's bot proposed the bot team `team`, or with `teamId` that change
+   * to the one it read at `revision`. No team changed; a person saves it from its card. `receipt`:
+   * what that save wrote, kept by the engine in the same write; null until then.
+   */
+  | {
+      kind: "bot-team-proposed";
+      botId: string;
+      proposalId: string;
+      teamId: string | null;
+      revision: number | null;
+      team: ProposedBotTeam;
+      receipt: BotTeamReceipt | null;
+    }
+  /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`
    * with its Clawtrate tool; `undoRunsOn` naming `changeId` puts `from` back while the bot still
    * runs on `to`. `undone` once the record says so.
@@ -2259,6 +2286,8 @@ export interface GoogleAccount {
    * so it can be removed: no bot can use the account until the owner removes it or signs in again.
    */
   revokePending?: true;
+  /** A read on it asks each time, whatever its switch says: several people use the engine. */
+  readsAsk?: true;
   /**
    * Each ability its sign-in doesn't hold, as the engine recorded why: `removed` from the account,
    * or asked for and `not-granted`. Absent when there is none, and from an engine that sends none.

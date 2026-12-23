@@ -1157,8 +1157,8 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      // Migration 35's, 45's and 55's columns and `CHAT_MIGRATION`'s, at their defaults, come with
-      // them.
+      // Migration 35's, 45's and 55's columns, and those from `CHAT_MIGRATION` on, at their
+      // defaults, come with them.
       before.map((row) => ({
         ...row,
         subscription_id: null,
@@ -1167,6 +1167,7 @@ describe("migration 34", () => {
         recovery_json: null,
         read_service: 0,
         used_account: 0,
+        read_unproven: 0,
       })),
     );
     after
@@ -1821,6 +1822,14 @@ describe("migration 11", () => {
       arrived: 0,
       runs_a_day: null,
       arrival_join: null,
+      week_tokens: null,
+      week_pause: 1,
+      week_until: null,
+      week_told_at: null,
+      week_told_tokens: null,
+      week_skipped_at: null,
+      week_skipped_tokens: null,
+      week_uncounted_at: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

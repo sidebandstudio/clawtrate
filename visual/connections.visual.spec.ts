@@ -152,7 +152,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
         await expect(calendar).toHaveAttribute("aria-checked", "false");
         await expect(
-          shown.getByText("Turned off when Otto's setup changed. Turn it on to allow it again."),
+          shown.getByText(
+            "Turned off when Otto's setup changed. Once it's on, Otto reads without asking each time.",
+          ),
         ).toBeVisible();
         await picture(page, name("renew"));
         await calendar.click();
@@ -564,6 +566,18 @@ test("#4249: sending on Ask shows as Ask, says who approves, and today's emails 
   const rows = page.getByTestId("access-today").getByRole("listitem");
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toContainText("Pip · Send email");
+  await expect(rows.first()).toContainText("Refused");
+});
+
+test("#4249: Activity lists a bot's try on an account that isn't connected, without what the bot called it", async ({
+  page,
+}) => {
+  await connections(page, "guessed");
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const rows = page.getByTestId("access-today").getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Pip · Read Gmail");
+  await expect(rows.first()).toContainText("An account that isn't connected · ");
   await expect(rows.first()).toContainText("Refused");
 });
 

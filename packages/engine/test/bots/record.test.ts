@@ -424,6 +424,7 @@ describe("bots in the record", () => {
       "status",
       "subscription",
       "usesProfile",
+      "weekLimit",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");
   });

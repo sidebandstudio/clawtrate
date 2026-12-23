@@ -439,7 +439,7 @@ test("#4249: a bot whose access was turned off as its setup changed can have it 
   const desk = card(page, "desk@example.com");
   const gmail = desk.getByRole("switch", { name: "Read Gmail", exact: true });
   const line = desk.getByText(
-    "Turned off when Marlow's setup changed. Turn it on to allow it again.",
+    "Turned off when Marlow's setup changed. Once it's on, Marlow reads without asking each time.",
   );
   // On the one ability it was allowed there, and no other.
   await expect(line).toHaveCount(1);

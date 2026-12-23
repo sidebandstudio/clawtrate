@@ -394,6 +394,10 @@ async function asksOnceMore(e: Engine, email: Frame = EMAIL) {
   await tells(e, SENT, email);
 }
 
+/** The outcomes with refusals side by side as one: the same again within an hour is one entry. */
+const runs = (outcomes: string[]) =>
+  outcomes.filter((each, at) => each !== "blocked" || outcomes[at + 1] !== "blocked");
+
 /**
  * The call is told `told` with no new card and nothing sent. The account's history gets a row only
  * for a refusal.
@@ -404,7 +408,7 @@ async function tells(e: Engine, told: Told, email: Frame = EMAIL) {
   expect(await e.call(email)).toEqual(told);
   expect(await e.cards()).toEqual(before);
   expect(e.fake.api).toHaveLength(api);
-  expect(await e.history()).toEqual(told.error ? ["blocked", ...history] : history);
+  expect(runs(await e.history())).toEqual(runs(told.error ? ["blocked", ...history] : history));
 }
 
 describe("what a retried run does about an email the run before it asked to send (#4233)", () => {
@@ -618,7 +622,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: `You may not send Gmail from ${DESK}. Only the owner can set it to ask first.`,
+      text: "No Google account lets you send Gmail. Only the owner can set it to ask first, in Settings › Connections.",
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);
@@ -636,7 +640,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: `${DESK} is not connected. The owner needs to reconnect it.`,
+      text: "No Google account lets you send Gmail. Only the owner can set it to ask first, in Settings › Connections.",
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);
@@ -771,7 +775,7 @@ describe("an email that was answered before a retry (#4233)", () => {
     await e.retry();
     const told = await e.call();
     expect(told).toEqual({
-      text: "Not everything said in this task is known to be from the person who connected this account, so you may not send Gmail from it here.",
+      text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not send Gmail here.",
       error: true,
     });
     expect(await e.states()).toEqual(["sent"]);
@@ -1175,7 +1179,7 @@ async function drafter(options?: Parameters<typeof engine>[0]) {
       const [api, history] = [e.fake.api.length, await e.history()];
       expect(await draft(words)).toEqual(told);
       expect(e.fake.api).toHaveLength(api);
-      expect(await e.history()).toEqual(told.error ? ["blocked", ...history] : history);
+      expect(runs(await e.history())).toEqual(runs(told.error ? ["blocked", ...history] : history));
     },
     /** The call's draft is saved in Gmail, and its answer is lost. */
     async loses(words: Frame = DRAFT) {
@@ -1350,7 +1354,7 @@ describe("a draft the run before a retry saved in Gmail (#4504)", () => {
     });
     await e.retry();
     await e.told({
-      text: "Not everything said in this task is known to be from the person who connected this account, so you may not save Gmail drafts on it here.",
+      text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not save Gmail drafts here.",
       error: true,
     });
   });

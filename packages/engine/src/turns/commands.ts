@@ -22,6 +22,7 @@ import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
 import { carried, waitsForStart } from "./speaker.ts";
+import { personPastWeek } from "./week-limit.ts";
 import {
   cancelRetriesForMessage,
   deleteAttempts,
@@ -1339,6 +1340,10 @@ const PERSON: Record<string, Decider> = {
       running.stopRequested ||
       !mayJoin(state, running, command, { spoken: call !== undefined })
     ) {
+      // New work: refused at the bot's weekly limit, last, before anything is kept.
+      const bot = state.bot(task.botId);
+      const pastWeek = bot && personPastWeek(state, bot, command);
+      if (pastWeek !== undefined) return pastWeek;
       return sendToTask(state, taskId, body, newId, carries);
     }
     const messageId = newId();

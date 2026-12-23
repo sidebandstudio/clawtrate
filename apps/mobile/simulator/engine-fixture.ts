@@ -131,10 +131,10 @@ export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.
 export const ENGINE_DRAFT_REPLY =
   "Here's one for the thread.\n\nDraft reply for X\n\nIn reply to Ivy Marsh (@ivy)\n\n> Raised beds aren't worth the wood. Change my mind.\n\nMine warm up a week sooner in spring, and the weeds gave up first.\n\nEnd draft\n\nWant it shorter?";
 
-/** The job of a bot that says nothing for `PONDER_MS` of each turn, then `ENGINE_REPLY`. */
-export const ENGINE_PONDERER = "Thinks a while before it answers.";
-// Longer than the check holds the engine's frames, on a hosted runner too.
-const PONDER_MS = 120_000;
+/** The job of a bot whose every turn says nothing until let go on (`engineGoOn`), then `ENGINE_REPLY`. */
+export const ENGINE_PONDERER = "Thinks until it is told to go on, then answers.";
+/** When a pondering turn nobody lets go on ends by itself: no check waits this long. */
+const PONDER_MS = 30 * 60_000;
 
 /** The job of a bot that answers each message with "Noted: " and the message. */
 export const ENGINE_NOTER = "Notes down what it is told.";
@@ -837,13 +837,6 @@ class LookedAgent extends ScriptedAgent {
       ],
     ],
   });
-  readonly #ponderer = new ScriptedAgent({
-    clock: { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()) },
-    turns: Array.from(
-      { length: 10 },
-      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
-    ),
-  });
   readonly #drafter = new ScriptedAgent({
     turns: [[{ type: "say", pieces: [ENGINE_DRAFT_REPLY] }]],
   });
@@ -870,7 +863,7 @@ class LookedAgent extends ScriptedAgent {
     const own = input?.instructions.split("Other bots you can ask")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
-    if (own.includes(ENGINE_PONDERER)) return this.#ponderer.openSession(input);
+    if (input !== undefined && own.includes(ENGINE_PONDERER)) return ponderer(input);
     if (input !== undefined && own.includes(ENGINE_CHANGER)) return changer(input);
     if (own.includes(ENGINE_REFUSER)) return this.#refuser.openSession(input);
     if (own.includes(ENGINE_THINKER)) return this.#thinker.openSession(input);
@@ -966,6 +959,44 @@ class LookedAgent extends ScriptedAgent {
     };
     return session;
   }
+}
+
+/** How many of its go-ons each ponderer has used, by its folder. */
+const pondered = new Map<string, number>();
+
+/**
+ * A ponderer's session: each turn waits for a go-on of its own (`engineGoOn`), then says
+ * `ENGINE_REPLY`. One that gets none within `PONDER_MS` fails, and says why.
+ */
+async function ponderer(input: OpenSessionInput): Promise<AgentSession> {
+  let timer: NodeJS.Timeout | undefined;
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      const used = pondered.get(input.cwd) ?? 0;
+      const end = Date.now() + ms;
+      timer = setInterval(() => {
+        if (goneOn(input.cwd) > used) {
+          pondered.set(input.cwd, used + 1);
+          clearInterval(timer);
+          resolve();
+        } else if (Date.now() > end) {
+          const why = `No check let this turn go on within ${ms / 60_000} minutes, so it ended by itself.`;
+          console.error(why);
+          reject(new Error(why));
+        }
+      }, 250);
+    });
+  const session = await new ScriptedAgent({
+    clock: { sleep },
+    turns: Array.from(
+      { length: 10 },
+      () => [{ type: "pause", ms: PONDER_MS }, say(ENGINE_REPLY)] as const,
+    ),
+  }).openSession(input);
+  session.subscribe((event) => {
+    if (event.type === "turn_ended") clearInterval(timer);
+  });
+  return session;
 }
 
 /** A noter's session: each turn says "Noted: " and its message, the turn's last line. */
