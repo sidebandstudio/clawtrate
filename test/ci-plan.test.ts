@@ -1291,37 +1291,13 @@ describe("ci.yml", () => {
     });
   });
 
-  it("#2761: main reuses compiler work on the first push attempt and still checks every project", () => {
+  it("#2761: every run checks the types of every project from nothing", () => {
     const steps = workflow.jobs.typecheck!.steps;
-    const check = steps.findIndex((step) => step.run === "pnpm typecheck");
-    expect(steps[check]).toEqual({ run: "pnpm typecheck" });
-    const path = "node_modules/.cache/tsgo";
-    const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
-    expect(steps[check - 1]).toMatchObject({
-      uses: expect.stringMatching(/^actions\/cache\/restore@/),
-      if:
-        "github.event_name == 'pull_request' || github.event_name == 'merge_group' || " +
-        "(github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1')",
-      with: {
-        path,
-        key:
-          prefix +
-          "${{ needs.changes.outputs.pr-base || github.event.merge_group.base_sha || " +
-          "(github.event_name == 'push' && github.event.before) || github.sha }}",
-        "restore-keys": prefix,
-      },
-    });
-    expect(steps[check + 1]).toMatchObject({
-      uses: expect.stringMatching(/^actions\/cache\/save@/),
-      if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-      with: { path, key: prefix + "${{ github.sha }}" },
-    });
+    expect(steps.at(-1)).toEqual({ run: "pnpm typecheck" });
+    expect(JSON.stringify(steps)).not.toContain("actions/cache/");
   });
 
   it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
-    expect(workflow.jobs.changes).toMatchObject({
-      outputs: { "pr-base": "${{ steps.plan.outputs.pr-base }}" },
-    });
     expect(workflow.jobs.changes!.steps[0]).toMatchObject({
       with: {
         "fetch-depth": 2,

@@ -87,6 +87,24 @@ export interface Task {
   cantDelete?: true;
 }
 
+/** A bot's change to one of Clawtrate's settings, as its line keeps it (`Message.change`). */
+export interface SettingChange {
+  /** The change's own command: `setting.undo` names it. */
+  changeId: string;
+  /** Which setting, and of what: "new-bots-start:codex". */
+  setting: string;
+  /** The bot that made it. */
+  botId: string;
+  /** What the setting was, and what the change set, as the setting's own command takes them. */
+  from: unknown;
+  to: unknown;
+  undone: boolean;
+  /** Once it is undone, the line's sentence, with the names as they were at the Undo. */
+  undoneText?: string;
+  /** The command of a newer write of the same setting, by anyone: the line's Undo is gone. */
+  replacedBy?: string;
+}
+
 export interface Message {
   id: string;
   taskId: string;
@@ -218,6 +236,12 @@ export interface Message {
   chatGiven?: ChatGiven;
   /** On the line a Stop of a bot team's open chat leaves there: what it found of each bot. */
   chatStopped?: ChatStopped;
+  /**
+   * On the line that says a bot changed one of Clawtrate's settings from its chat
+   * (`setting-changes.ts`): the change, for its Undo. Separate from `line`, as `missedRun` is, so an
+   * app from before shows `text`, the whole sentence, without Undo.
+   */
+  change?: SettingChange;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -1002,6 +1026,49 @@ export const MAX_FILE_NAME_BYTES = 255;
 export const TOO_MUCH_WAITING = "Too many files are waiting to be sent. Send or remove some first.";
 
 /**
+ * A part of what a bot goes by: `name` is a skill's or a file's, `memory` is all of it, `allowed`
+ * what it may do without asking, and `asking` Ask before changes.
+ */
+export interface ChangedPart {
+  what: "instructions" | "job" | "memory" | "skill" | "file" | "rules" | "allowed" | "asking";
+  name?: string;
+}
+
+/**
+ * The last change of a part of what a bot goes by, as `bot.changes` answers the owner, newest
+ * first; empty to anyone else. Only changes made with a team are kept. `by` is absent when it isn't
+ * known who made it. With `run` it was found as a run ended, and nobody is known to have made it:
+ * `run.by` is who started that run, absent when it isn't known.
+ */
+export interface BotChange extends ChangedPart {
+  at: number;
+  /** It is gone since. */
+  removed?: true;
+  by?: PersonShown;
+  run?: { by?: PersonShown };
+}
+
+/** What a `bot-changed` line says of some changes: whose, what, and when the first and last was. */
+export interface BotChangesSaid {
+  /** Their names then, two at most. */
+  people: string[];
+  /** How many more people. */
+  others?: number;
+  /** Some of it is from nobody known. */
+  unknown?: true;
+  /** Each kind once: of several skills or files, only how many (`count`). */
+  changes: (ChangedPart & { count?: number; removed?: true })[];
+  since: number;
+  at: number;
+}
+
+/** Someone besides the owner who may change a bot, as `bots.changers` answers the owner. */
+export interface BotChanger {
+  name: string;
+  role: "owner" | "manager";
+}
+
+/**
  * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
  * bot starts fresh from here. `at` is when the import wrote it.
  */
@@ -1084,6 +1151,13 @@ export type TaskLine =
       name?: string;
       answered?: true;
     }
+  /**
+   * `bot-changed`: what other people changed of what the bot goes by since the owner was last told,
+   * said once, to the owner's devices alone. `runs` are those found in its files as runs ended, by
+   * the `people` who started the runs, as who made them isn't known. With those alone, `people` and
+   * `changes` are empty, and `since` and `at` are theirs.
+   */
+  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
   /**
    * `run-stopped`: with a team, who stopped the turn `turnId`: the owner (`owner`), or the person
    * `name` was then. None is kept for a device nobody was given.
@@ -1943,6 +2017,8 @@ export interface MailSend {
   state: MailState;
   /** With `sent`: when Gmail said it was sent, by the engine's clock. */
   sentAt?: number;
+  /** With `refused`: its account needs to sign in again. An older engine never says so. */
+  signInEnded?: true;
 }
 
 export interface AgentRequest {
@@ -4060,6 +4136,12 @@ export type ServerFrame =
       reason: RefusedReason;
       /** To a machine whose session has ended: this engine, and that session. */
       ended?: { engineId: string; machineId: string };
+      /**
+       * With `credential`, to a device whose code is right and still good: it needs a yes, no device
+       * may give one, and the bots' account isn't an administrator, who could let it in with the
+       * command of `join.waiting`. Never from an engine that has none.
+       */
+      nobody?: true;
     }
   | {
       t: "result";

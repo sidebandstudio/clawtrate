@@ -137,6 +137,12 @@ export const LINE_COMMANDS = {
     const { botId, changeId } = command;
     await client.command("bot.run-setting.undo", { botId, changeId });
   },
+  // One write in the engine: the setting is the record's from that commit, and its line says it is
+  // undone in the same one.
+  async undoSetting(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("setting.undo", { changeId: command.changeId });
+  },
   // Resolves once the engine has put the routine back; its line says so as the record does.
   async undoRoutineChange(command, { client }) {
     heldTo(client, command.stamp);

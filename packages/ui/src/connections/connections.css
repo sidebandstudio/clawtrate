@@ -200,6 +200,11 @@
   margin-top: 10px;
 }
 
+/* Over the switches it is about. */
+.cx-line.cx-changers {
+  margin: 0 2px 12px;
+}
+
 /* The permissions stand further in on their card, and the line between two starts at their words. */
 .cx-permissions > .sp-card {
   padding: 3px 41px 5px;

@@ -840,7 +840,7 @@ export function pairByCode(options: {
     const refusedOrDropped = (error: ConnectionError | null = null): Paired => ({
       refused: !sent
         ? { kind: "unreachable", name }
-        : waited
+        : waited || client.state.connection.join !== undefined
           ? { kind: "not-let-in", ended: client.state.connection.join?.ended ?? "expired" }
           : expired()
             ? { kind: "expired" }

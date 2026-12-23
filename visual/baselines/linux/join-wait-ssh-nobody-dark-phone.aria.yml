@@ -1,0 +1,19 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "This app can't be let in yet":
+  - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
+  - heading "Where your bots live" [level=3]
+  - list:
+    - listitem:
+      - heading "This app can't be let in yet" [level=2]
+      - paragraph: It needs a yes on another device, and there isn't one. An administrator of studio can make your account there an administrator too. Then press Try again. Your account can be changed back afterwards.
+      - button "Try again"
+- status

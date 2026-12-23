@@ -37,6 +37,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.rename.undo": "manage",
   "bot.runs-on.undo": "manage",
   "bot.run-setting.undo": "manage",
+  // Any bot's change from its chat to one of the settings `setting-changes.ts` lists, undone from its
+  // line: the server holds it to that setting's own command's right too.
+  "setting.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
   // Where a bot works, and on what there: as `bot.update` changes what it runs on.
@@ -99,6 +102,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.change": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
   "bot.references": "read",
+  // Who last changed each part of what a bot goes by, and who else may, to the owner alone.
+  "bot.changes": "read",
+  "bots.changers": "read",
   "bot.reference": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",

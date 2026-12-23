@@ -307,6 +307,16 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
   });
 
+  it("#4726: Delete bot… says a link ends for the bot that has it, and not for another", async () => {
+    const { ada, bea, confirm, me, start } = await linking();
+    const { finish } = await start();
+    await finish("good");
+    await confirm(DIRECT.placeId, ada);
+    const ends = async (botId: string) => (await me.apply({ type: "readBotDelete", botId })).ends;
+    expect(await ends(ada)).toEqual({ accounts: false, links: true });
+    expect(await ends(bea)).toEqual({ accounts: false, links: false });
+  });
+
   it("#4187: starts nothing where the host can't open a browser, and leaves with the connection", async () => {
     const { e, me } = await linking();
     const other = await peer(e.address);

@@ -1,5 +1,6 @@
 import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
+import type { ChangesView } from "./bots/changes.ts";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
 import type { BotTeamChatView } from "./bots/team-chat.ts";
@@ -13,6 +14,7 @@ import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
 import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
+import type { SettingChangeView } from "./setting-changes.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -160,12 +162,14 @@ export interface StateView
     BotTeamView,
     BotTeamChatView,
     CheckInView,
+    ChangesView,
     CallView,
     ConnectionView,
     ImportView,
     SubscriptionView,
     SettingsView,
-    T3View {
+    T3View,
+    SettingChangeView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**

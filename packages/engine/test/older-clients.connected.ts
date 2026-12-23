@@ -2902,6 +2902,46 @@ describe.each(PINNED)(
   },
 );
 
+// A bot's change of a setting keeps its sentence as the message's text and the change beside it
+// (#3873), so a released app shows the sentence as it is, with no Undo.
+describe.each(PINNED)(
+  "$tag, following a chat where its bot changed a setting",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3873: shows the whole sentence of a bot's setting change", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const home = realpathSync(tempDir("work-home-"));
+      const work = String(
+        e.ok("subscription.add", { agent: "codex", name: "Work", home }).receipt.made[0],
+      );
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await older.look((seen) => seen.status === "ready");
+      e.ok("message.send", { taskId, text: "Start new Codex bots on Work." });
+      const turnId = e.turns(taskId)[0]!.id;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("setting.change.bot", {
+        botId: "ada",
+        taskId,
+        turnId,
+        setting: "new-bots-start",
+        of: "codex",
+        to: work,
+      });
+      const changed = e.record().snapshot(taskId).messages.at(-1);
+      expect(changed?.change).toMatchObject({ to: work });
+      await older.look((seen) => seen.history.includes(changed!.id));
+      const seen = (await older.ask("words")) as { words: { role: string }[]; thrown: string[] };
+      expect(seen.thrown).toEqual([]);
+      expect(seen.words.filter(({ role }) => role === "system")).toEqual([
+        { role: "system", text: changed!.text },
+      ]);
+    });
+  },
+);
+
 // A release from before `fromBot` names a found message only by its role and the bot whose task it
 // is in, and opens it under that bot. The brief of a task a bot started is sent as that bot's own
 // words, so it names that bot (#4355). A message another bot sent stays under the task it is in,

@@ -59,6 +59,8 @@ import type { HelpSubject } from "./diagnostics-bot.ts";
 import { MAX_CONNECT_ATTEMPTS, type ConnectAttempt } from "./connect-errors.ts";
 import { MAX_OPEN_QUESTIONS, type OpenQuestion } from "./open-questions.ts";
 import type { TaskFast } from "./fast-mode.ts";
+import { MAX_BOT_FILE_GIVEN_NAME } from "./bot-file.ts";
+import { MAX_DEVICE_NAME_CHARS } from "./paired-devices.ts";
 import {
   MAX_SKILL_NAME_CHARS,
   MAX_SKILL_NOTE_AGENT_CHARS,
@@ -275,6 +277,7 @@ import type {
   ServiceLinking,
   ServiceLinksState,
   EngineUpdateState,
+  BotChangesSaid,
   EngineLine,
   ProposalReceipt,
   RunsOnSide,
@@ -1092,6 +1095,25 @@ const runsOnSide = object<RunsOnSide>()({
   model: LINE_NAME,
   effort: LINE_EFFORT,
 });
+// The engine names two people and each of the 8 kinds once. A person's name is at most a device's,
+// with room for its two quotes and an escape at every character; a skill's or a file's is a plain name.
+const changesSaid = {
+  people: list(2, text(MAX_DEVICE_NAME_CHARS * 2 + 2)),
+  others: NUMBER,
+  unknown: FLAG,
+  changes: list(
+    8,
+    object<BotChangesSaid["changes"][number]>()({
+      what: ENUM,
+      name: text(MAX_BOT_FILE_GIVEN_NAME + 2),
+      count: NUMBER,
+      removed: FLAG,
+    }),
+  ),
+  more: NUMBER,
+  since: NUMBER,
+  at: NUMBER,
+};
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
   "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
@@ -1149,6 +1171,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
       to: ENUM,
     }),
     undone: FLAG,
+  }),
+  "bot-changed": object<Extract<EngineLine, { kind: "bot-changed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    ...changesSaid,
+    runs: object<BotChangesSaid>()(changesSaid),
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
     kind: ENUM,
@@ -1406,6 +1434,11 @@ const item = flagged<TranscriptItem>()({
   limitLowered,
   teamStopped,
   unfinishedIn: BRIEF_ID,
+  settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
+    changeId: ID,
+    undone: FLAG,
+    replaced: FLAG,
+  }),
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,

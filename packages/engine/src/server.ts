@@ -16,6 +16,7 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
+import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import {
   markFromTerminal,
   markRequests,
@@ -144,6 +145,7 @@ import {
   readScope,
 } from "./wire/scopes.ts";
 import type { MachineHub, MachineLink } from "./remote.ts";
+import { cardSetting, settingCommand } from "./setting-changes.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -478,7 +480,10 @@ interface Connection {
   kinds: ReadonlySet<string>;
   /** A machine's session: its link to the turns it runs. */
   work?: MachineLink | undefined;
-  /** It gave a code and waits for a yes: the request's id. It is sent nothing else meanwhile. */
+  /**
+   * It gave a code and waits for a yes: the request's id, or empty while the engine looks whether
+   * anybody could let it in. It is sent nothing else meanwhile.
+   */
   waiting?: string | undefined;
   /** It said it carries out a change to the person's computers: the engine may ask it one. */
   carrier?: ComputerCarrier;
@@ -666,6 +671,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         record.view((state) => state.team()),
       ),
     }),
+    "bot.changes": ({ botId }: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: caller?.owner ? record.view((state) => botChanges(state, String(botId))) : [],
+    }),
+    "bots.changers": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: caller?.owner ? record.view(botChangers) : [],
+    }),
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
@@ -826,13 +837,35 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * Whether the connection's role lets it answer a device waiting to join (`devices/roles.ts`): with
    * a team, one that may not isn't shown any.
    */
-  const answersJoins = ({ scopes = [], deviceId }: Connection): boolean =>
+  const answersJoins = ({ scopes = [], deviceId }: Partial<Connection>): boolean =>
     roleRefusal(standing(scopes, deviceId), "device.join.answer") === undefined;
   /** Whether the connection's device may say yes to one. */
   const letsIn = (connection: Connection): boolean =>
     connection.deviceId !== undefined &&
     devices.mayLetIn(connection.deviceId) &&
     answersJoins(connection);
+  /**
+   * Whether no device may say yes to one. One that is away counts, and so does one that hasn't said
+   * where it runs: it may once it has.
+   */
+  const nobodyLetsIn = (): boolean =>
+    !devices
+      .list(deviceConnected)
+      .some(({ id }) => devices.mightLetIn(id) && answersJoins({ deviceId: id }));
+  let looking: Promise<boolean | undefined> | undefined;
+  /**
+   * Whether the bots' account is an administrator, asked anew each time, as an account can become
+   * an administrator's; undefined where that can't be told, or not in time (`WAIT_TOLD_MS`). One
+   * look runs at a time (`look`): whoever asks meanwhile is given its answer.
+   */
+  const administratorNow = (
+    look: () => Promise<boolean | undefined>,
+  ): Promise<boolean | undefined> =>
+    new Promise((resolve) => {
+      const cancelLate = clock.after(WAIT_TOLD_MS, () => resolve(undefined));
+      looking ??= look().finally(() => (looking = undefined));
+      void looking.then(resolve, () => resolve(undefined)).finally(cancelLate);
+    });
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, and whether
    * it brings its own engine's bots here now.
@@ -1080,6 +1113,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       roleRefusal(role, "computer.settings") === undefined
     );
   };
+  /** Whether a connection may change the setting `key` a bot asks to change: by its own command's right. */
+  const maySet = (key: string, scopes: readonly Scope[]): boolean => {
+    const command = settingCommand(key);
+    const needs = command === undefined ? undefined : commandScope(command);
+    return needs !== undefined && scopes.includes(needs);
+  };
   /** What `command` takes from `viewer` for the open request: its answer, or yes, and its no. */
   const takenFrom = (state: StateView, request: AgentRequest, viewer: Viewer) => {
     const { standing: role, scopes, person } = viewer;
@@ -1162,8 +1201,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** A snapshot or a page of history as the connection is sent it. */
   const heldFor = <T extends Parameters<typeof callsFor>[0]>(given: T, to: Connection): T => {
-    const held = callsFor(given, to);
     const viewer = viewerOf(to);
+    const all = callsFor(given, to);
+    const held = viewer.owner
+      ? all
+      : { ...all, messages: all.messages.filter(({ line }) => !isOwnersLine(line)) };
     if (!record.view((state) => state.team())) {
       if (!given.requests?.some(opensTheirs)) return held;
       const requests = record.view((state) =>
@@ -1223,6 +1265,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ((kind === "request.changed" && opensTheirs(payload)) || record.view((state) => state.team()))
       ? viewerOf(to)
       : undefined;
+  /** Whether the connection is sent the event at all: a line for the owner only if it is theirs. */
+  const isSent = ({ payload }: StoredEvent, to: Connection): boolean =>
+    !isOwnersLine(payload.line) || viewerOf(to).owner;
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (given: StoredEvent, to: Connection, viewer = eventViewer(given, to)) => {
     const event = viewEvent(given, to);
@@ -1444,6 +1489,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           }
         }
       }
+      // A bot's change of a setting is undone with that setting's own right.
+      if (kind === "setting.undo" && typeof payload.changeId === "string") {
+        const { changeId } = payload;
+        const key = record.view((state) => state.settingChange(changeId))?.change.setting;
+        if (key !== undefined && !maySet(key, scopes))
+          return { t: "result", id, ok: false, reason: "not allowed" };
+      }
       if (kind === "request.skip") {
         const turnId = String(payload.turnId);
         if (!record.view((state) => maySettle(state, role, turnId, person)))
@@ -1483,6 +1535,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // "Always allow" changes what the bot does from now on, as its settings do.
         const always = (payload.answer as { always?: unknown } | null)?.always === true;
         if (always && !scopes.includes("manage"))
+          return { t: "result", id, ok: false, reason: "not allowed" };
+        // A setting's card: Allow, once, from whoever may make that change; anyone may decline.
+        const setting = request && cardSetting(request.id);
+        if (setting !== undefined && (always || (!declines && !maySet(setting, scopes))))
           return { t: "result", id, ok: false, reason: "not allowed" };
         if (request !== undefined) {
           // Only the owner may allow this one. Whoever may answer it may still decline it.
@@ -1930,7 +1986,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
       const sent = events
-        .filter((event) => sentTo(event, connection))
+        .filter((event) => sentTo(event, connection) && isSent(event, connection))
         .map((event) => eventFor(event, connection));
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
@@ -1989,7 +2045,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.live.delete(taskId);
   };
 
-  const hello = (connection: Connection, frame: ClientFrame): void => {
+  /** `looked`: whether the bots' account is an administrator, where that was looked at first. */
+  const hello = (
+    connection: Connection,
+    frame: ClientFrame,
+    looked?: { administrator: boolean | undefined },
+  ): void => {
     if (frame.t !== "hello") return refuse(connection, "malformed");
     // The credential first, so a caller without it cannot learn what answers here. A wrong code
     // is refused as a wrong credential is, and so is a code of the other kind: a device code never
@@ -2015,11 +2076,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         welcome(connection, scopes, id, { device: { id, token } });
         paired({ codeId, deviceId: id, name, pairedAt: createdAt });
       };
+      const { administratorCommand: command } = options;
+      const look = command === undefined ? undefined : options.markAdministrator;
+      // With no device that may say yes, whether an administrator could let it in is looked at before
+      // a wait starts: the code stays good meanwhile, and what is so then counts. With no command to
+      // send, an administrator's account would help nobody, and it waits.
+      if (look && !looked && frame.waits && devices.waits(code) && nobodyLetsIn()) {
+        connection.waiting = "";
+        return void administratorNow(look)
+          .then((administrator) => {
+            connection.waiting = undefined;
+            if (connection.socket.readyState === WebSocket.OPEN)
+              hello(connection, frame, { administrator });
+          })
+          .catch(() => connection.socket.close(1011));
+      }
       /** Tells the device that it waits, once: with the command where `typed`. */
       let tell: ((typed: boolean) => void) | undefined;
       const redeemed = devices.redeem(code, name, {
         ...(frame.here !== undefined && { here: frame.here }),
         ...(frame.waits && { waits: true }),
+        nobody: () => looked?.administrator === false && nobodyLetsIn(),
         ended: (end) => {
           // It knows how a wait ended only once it knows that it waits.
           tell?.(false);
@@ -2028,11 +2105,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         there: () => connection.socket.readyState === WebSocket.OPEN,
         letIn,
       });
-      if ("refused" in redeemed) return refuse(connection, redeemed.refused);
+      if ("refused" in redeemed)
+        return redeemed.refused === "nobody"
+          ? cut(connection, { t: "refused", reason: "credential", nobody: true })
+          : refuse(connection, redeemed.refused);
       if ("session" in redeemed) return letIn(redeemed.session);
       const { id, expiresAt } = redeemed.waiting;
       connection.waiting = id;
-      const { administratorCommand: command, markAdministrator } = options;
       tell = (typed) => {
         tell = undefined;
         // Let in while the system was asked, or gone.
@@ -2040,15 +2119,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const shown = typed && command !== undefined;
         send(connection, { t: "join.waiting", expiresAt, ...(shown && { command }) });
       };
-      if (command === undefined || markAdministrator === undefined) return tell(true);
-      // Asked anew each time, as an account can become an administrator's.
-      const cancelLate = clock.after(WAIT_TOLD_MS, () => tell?.(true));
-      void markAdministrator()
-        .then(
-          (administrator) => tell?.(administrator !== false),
-          () => tell?.(true),
-        )
-        .finally(cancelLate);
+      if (looked !== undefined) return tell(looked.administrator !== false);
+      if (look === undefined) return tell(true);
+      void administratorNow(look).then((administrator) => tell?.(administrator !== false));
       return;
     }
     // The owner comes in only by the hosts it was given.
@@ -2878,7 +2951,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const last = connection.tasks.get(event.taskId);
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
-      if (!sentTo(event, connection)) continue;
+      if (!sentTo(event, connection) || !isSent(event, connection)) continue;
       const taskId = event.taskId;
       const viewer = eventViewer(event, connection);
       const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${JSON.stringify(viewer)}`;

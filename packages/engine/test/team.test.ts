@@ -1466,6 +1466,7 @@ describe("#3617: what each role may ask for", () => {
   for (const [what, t, kind, another] of [
     ["an Owner moves this computer's bots to another engine", "call", "bots.move", true],
     ["the original owner undoes what a bot added", "command", "subscription.add.undo", false],
+    ["the original owner undoes a setting a bot changed", "command", "setting.undo", false],
   ] as const) {
     it(`#3617: with a team, only ${what}, not a device nobody was given either`, async () => {
       const e = engine();
@@ -1485,7 +1486,7 @@ describe("#3617: what each role may ask for", () => {
       const refused = async () => {
         const who: Record<string, unknown> = {};
         for (const [name, peer] of peers) {
-          const { reason } = await request(peer, t, kind, { addId: "none" });
+          const { reason } = await request(peer, t, kind, { addId: "none", changeId: "none" });
           if (reason === "not allowed" || reason === "Only the owner can do this.")
             who[name] = reason;
         }
@@ -1926,6 +1927,9 @@ describe("#3617: what each role may ask for", () => {
       "bot.file",
       "bot.memory",
       "bot.memory.change",
+      // Both answer everyone but the owner with nothing (`bot-changes.test.ts`).
+      "bot.changes",
+      "bots.changers",
       "bot.references",
       "bot.references.check",
       "bot.reference",
@@ -2006,6 +2010,12 @@ describe("#3617: what each role may ask for", () => {
       // The original owner's alone.
       owner: [
         "add_subscription",
+        "set_new_bots_start",
+        "rename_subscription",
+        "set_run_time_limit",
+        "set_messages_from",
+        "set_reads_about_you",
+        "ask_again",
         "set_mac_level",
         "connect_computer_again",
         "list_computers",

@@ -36,6 +36,13 @@ const ENDS = [
   ["expired", "No one answered in time."],
   ["closed", "The connection closed before anyone answered."],
 ] as const;
+/** With nobody there to say yes: on this Mac, and on another computer. */
+const NOBODY = [
+  "This app can't be let back in yet",
+  "It needs a yes on another device, and there isn't one. An administrator of this Mac can make your account an administrator too. Then press Connect again. Your account can be changed back afterwards.",
+] as const;
+const nobodyThere = (computer: string, then: string) =>
+  `It needs a yes on another device, and there isn't one. An administrator of ${computer} can make your account there an administrator too. Then ${then}. Your account can be changed back afterwards.`;
 
 type Fixture = {
   sent: BridgeCommand[];
@@ -332,6 +339,68 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
         await picture(page, `join-wait-code-${ended}-dark-${size.name}.png`);
       });
+
+    test("#4124: with nobody there to say yes, the setup code's sheet says what helps and keeps its code", async ({
+      page,
+    }) => {
+      const { sheet, field, connect } = await codeSheet(page, "not-let-in-nobody");
+      await connect();
+      await expect(sheet.getByRole("alert")).toHaveText(
+        `This app can't be let in yet.${nobodyThere("studio.example.net", "connect again")}`,
+      );
+      await expect(field).toHaveValue(LINK);
+      await picture(page, `join-wait-code-nobody-dark-${size.name}.png`);
+      // The same code again, once it can work.
+      await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+      await expect.poll(() => sent(page, "otherComputerConnect")).toBe(2);
+    });
+
+    test("#4124: with nobody there to say yes, an add over SSH says what helps, with Try again", async ({
+      page,
+    }) => {
+      await firstRun(page, "other=waiting");
+      await page.getByRole("button", { name: "Use studio" }).click();
+      await adding(
+        page,
+        { status: "stopped", results: { connect: { state: "join-nobody" } } },
+        false,
+      );
+      const shown = page.getByTestId("machine-run");
+      await expect(shown.getByRole("heading", { name: /^This app/ })).toHaveText(
+        "This app can't be let in yet",
+      );
+      await expect(shown.getByText(nobodyThere("studio", "press Try again"))).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `join-wait-ssh-nobody-dark-${size.name}.png`);
+    });
+
+    test("#4124: with nobody to say yes, the window and this Mac's card say what helps, with the buttons of a wait that ended", async ({
+      page,
+    }) => {
+      const [title, line] = NOBODY;
+      await openFixture(page, `${ON}&background=nobody`);
+      const cover = page.getByTestId("background-screen").getByTestId("background-engine");
+      await expect(cover.getByText(title, { exact: true })).toBeVisible();
+      await expect(cover.locator("small")).toHaveText(line);
+      await expect(cover.getByRole("button")).toHaveText(["Open without them", "Connect again"]);
+      await picture(page, `join-wait-cover-nobody-dark-${size.name}.png`);
+      await firstRun(page, "background=nobody-beside");
+      const card = page.getByTestId("where-bots-live").getByTestId("background-engine");
+      await expect(card.getByText(title, { exact: true })).toBeVisible();
+      await expect(card.locator("small")).toHaveText(line);
+      await expect(card.getByRole("button")).toHaveText(["Connect again"]);
+      await picture(page, `join-wait-first-run-nobody-dark-${size.name}.png`);
+    });
+
+    test("#4124: with nobody to say yes, this Mac's card says what helps in Settings › Computers, light", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ON}&background=nobody-beside`, "light");
+      const card = (await computers(page)).getByTestId("background-engine");
+      await expect(card.getByText(NOBODY[0], { exact: true })).toBeVisible();
+      await expect(card.getByRole("button")).toHaveText(["Connect again"]);
+      await picture(page, `join-wait-computers-nobody-light-${size.name}.png`);
+    });
 
     test("#4124: an add over SSH waits for a yes in its last step, and Cancel goes back to the computers", async ({
       page,

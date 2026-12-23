@@ -41,6 +41,10 @@ export const DAY_SKIPPED_MIGRATION = 113;
 export const T3_WATCH_MIGRATION = 114;
 /** The tools a bot asks about before each use (`bots/record.ts`). Its number is given here alone. */
 export const ASK_FIRST_MIGRATION = 115;
+/** A bot's change to a setting, beside its line (`setting-changes.ts`). Its number is here alone. */
+export const SETTING_LINES_MIGRATION = 116;
+/** Who changed what a bot goes by (`bots/changes.ts`). Its number is given here alone. */
+export const BOT_CHANGES_MIGRATION = 117;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2247,6 +2251,42 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // The tools a bot asks about before each use, as a person set them with `bot.update`, a JSON
     // list; null when it has none. Kept here alone, as its rules are.
     sql: "ALTER TABLE bots ADD COLUMN ask_first_json TEXT;",
+  },
+  {
+    version: SETTING_LINES_MIGRATION,
+    // A bot's change to one of Clawtrate's settings, beside its line's sentence
+    // (`setting-changes.ts`), and the index its Undo finds it by.
+    sql: `
+      ALTER TABLE messages ADD COLUMN change_json TEXT;
+      CREATE INDEX messages_by_change ON messages (json_extract(change_json, '$.changeId'))
+        WHERE change_json IS NOT NULL;
+    `,
+  },
+  {
+    version: BOT_CHANGES_MIGRATION,
+    // With a team, the last change of each part of what a bot goes by, by each person, empty for
+    // nobody known (`bots/changes.ts`), those found in its files as a run that person started ended
+    // (`found`) apart from those they made: what tells its state then, null once gone; when the first
+    // of its changes the owner wasn't told of was made; whether they were told; and when they
+    // were last sent a line for the bot. And, while a turn runs, the look at its bot's files it began
+    // with, so a restart in the middle doesn't lose what it changed: each path's part and state.
+    sql: `
+      CREATE TABLE bot_changes (
+        bot_id TEXT NOT NULL,
+        what TEXT NOT NULL,
+        name TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        found INTEGER NOT NULL,
+        state TEXT,
+        since INTEGER NOT NULL,
+        changed_at INTEGER NOT NULL,
+        sequence INTEGER NOT NULL,
+        said INTEGER NOT NULL DEFAULT 0,
+        told_at INTEGER,
+        PRIMARY KEY (bot_id, what, name, person_id, found)
+      );
+      ALTER TABLE turns ADD COLUMN files_before TEXT;
+    `,
   },
 ];
 

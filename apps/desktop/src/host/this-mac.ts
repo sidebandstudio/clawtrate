@@ -743,10 +743,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   /** A code's one try ended with nothing joined, `refused`: how a wait for a yes ended is said. */
   const unfinished = (refused: OtherComputerAnswer) => {
     status.offer = "unfinished";
-    waitOn =
-      refused.kind === "not-let-in" && lastWait !== null
-        ? { ...lastWait, ended: refused.ended }
-        : null;
+    // With nobody there to say yes no wait started, so none was told.
+    if (refused.kind === "not-let-in")
+      lastWait = { ...(lastWait ?? { expiresAt: 0 }), ended: refused.ended };
+    waitOn = refused.kind === "not-let-in" ? lastWait : null;
   };
 
   /** Puts back the note an engine had, or none. */

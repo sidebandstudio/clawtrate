@@ -19,6 +19,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { keepChanges, keepCutOff, lookAt, lookKept } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { botCreate } from "./bots/record.ts";
@@ -86,7 +87,13 @@ import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
-import { createToolEndpoint, NOT_ELSEWHERE, type ToolEndpoint } from "./tools/server.ts";
+import {
+  createToolEndpoint,
+  givesT3Changes,
+  NOT_ELSEWHERE,
+  T3_CHANGES,
+  type ToolEndpoint,
+} from "./tools/server.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
 import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
@@ -1028,6 +1035,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const made = { record, namer, tools, shared: library.copies };
     const runWork = (): void => {
       const { record, namer, tools, shared } = made;
+      // First, before anything here writes to a bot's folder.
+      keepCutOff(record, botsRoot);
       removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
@@ -1050,7 +1059,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         botsRoot,
         clock,
         ...(computer && { computer }),
-        notElsewhere: NOT_ELSEWHERE,
+        notGiven(bot, elsewhere) {
+          if (elsewhere) return NOT_ELSEWHERE;
+          const can = agents.get(bot.agent)?.capabilities();
+          const known = can?.engineTickets === true || can?.engineReceipts === true;
+          const reached = t3Code !== undefined && bot.forWork === undefined;
+          return reached && givesT3Changes(bot.botRules?.deny ?? [], known) ? [] : T3_CHANGES;
+        },
       });
       runner = createTurnRunner({
         record,
@@ -1075,6 +1090,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           place: shared.place,
         },
         onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes),
+        changes: {
+          look: (botId, turnId) => {
+            const look = lookAt(record, botsRoot, botId);
+            record.keepLook(turnId, lookKept(look));
+            return look;
+          },
+          keep: (before, turnId, beside) => {
+            if (before === undefined) return;
+            keepChanges(record, botsRoot, before, { turnId, beside, found: true });
+            record.keepLook(turnId, null);
+          },
+        },
         ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;

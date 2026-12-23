@@ -132,8 +132,9 @@ export function scopesFor(
 export function roleRefusal(standing: Standing | undefined, kind: string): string | undefined {
   if (standing === undefined || standing === "original") return undefined;
   if (IMPORT_KINDS.has(kind)) return OWNER_DOES;
-  // What a bot adds is the original owner's to ask for and allow, so its Undo is theirs too.
-  if (kind === "subscription.add.undo") return OWNER_DOES;
+  // What a bot adds, or changes of the owner's settings, is the original owner's to ask for and
+  // allow, so its Undo is theirs too.
+  if (kind === "subscription.add.undo" || kind === "setting.undo") return OWNER_DOES;
   if (standing === "owner") return undefined;
   if (PEOPLE_KINDS.has(kind)) return ownerDoes(kind);
   if (standing !== "unassigned" && COMPUTER_KINDS.has(kind)) return ownerDoes(kind);

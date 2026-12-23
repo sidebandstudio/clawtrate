@@ -12311,7 +12311,6 @@ describe("the iOS app", () => {
         scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
         still,
         ...said.map((text) => see({ text: lit(text) })),
-        notSee({ id: "progress-note" }),
       ]);
       // Each note is a message of the bot's own, in the order it was said, and the answer comes last.
       const tops = async () => {
@@ -12324,12 +12323,7 @@ describe("the iOS app", () => {
       await tops();
       await shoot("engine-notes-closed");
       // The run's line opens to its actions alone: the notes stay where they were said.
-      await steps("engine-notes-open", [
-        tap(line),
-        waitFor({ id: "action-line" }),
-        notSee({ id: "progress-note" }),
-        still,
-      ]);
+      await steps("engine-notes-open", [tap(line), waitFor({ id: "action-line" }), still]);
       await tops();
       await shoot("engine-notes-open");
     },

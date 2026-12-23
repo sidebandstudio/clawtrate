@@ -1431,6 +1431,8 @@ export function createFixtureBridge(
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
+    // Nobody but the person has changed the fixture's bots, or may: a test says otherwise itself.
+    if (command.type === "readBotChanges" || command.type === "listBotChangers") return [];
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";

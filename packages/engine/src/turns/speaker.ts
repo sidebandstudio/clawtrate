@@ -175,7 +175,12 @@ export function besideSender(value: unknown): Payload {
 }
 
 /** The events that keep only which person's command made them. */
-const NAMES_WHO: ReadonlySet<string> = new Set(["request.answered", "file.put", "files.returned"]);
+const NAMES_WHO: ReadonlySet<string> = new Set([
+  "request.answered",
+  "file.put",
+  "files.returned",
+  "bot.changed",
+]);
 
 /**
  * The events of a client's command, each message it sends, each routine it makes and each change
@@ -387,6 +392,18 @@ function peopleBehind(
   const owner = state.ownerPerson();
   const said = words.map((each) => each.person ?? (each.unknown ? null : owner));
   return personOf([...said, ...state.peopleIn(turn.taskId, forWork)]);
+}
+
+/**
+ * Who a change a turn made to its bot is from: the one person behind every word of it and its
+ * chat; undefined for several people's, for words with no person and for no such turn.
+ */
+export function turnSpeaker(state: StateView, turnId: string): Payload | undefined {
+  const turn = state.turn(turnId);
+  const person = turn === undefined ? null : peopleBehind(state, turn, wordsOf(state, turn));
+  return person === null || person === SEVERAL
+    ? undefined
+    : speakerMark({ person, allowed: null }, state.ownerPerson());
 }
 
 /**

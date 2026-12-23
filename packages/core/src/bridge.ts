@@ -159,6 +159,8 @@ import {
 import type {
   AgentAskEnd,
   AskableSubscriptions,
+  BotChange,
+  BotChanger,
   BotClosedTo,
   BotRuns,
   BotWeek,
@@ -283,6 +285,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotDeleteReview,
+  type BotRestoreOutcome,
 } from "./bot-delete.ts";
 import {
   COPY_ITEMS,
@@ -1425,10 +1428,23 @@ export type BridgeCommand =
    */
   | { type: "undoRunSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
+   * On the engine: undo a bot's change to one of the person's settings, its line's
+   * `settingChange.changeId`: what was there before is put back. Refused once the setting changed
+   * again, whoever changed it.
+   */
+  | { type: "undoSetting"; changeId: string; stamp: GatewayStamp }
+  /**
    * On the engine: undo a bot's own change to its routine, its `routine-changed` line's message
    * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
    */
   | { type: "undoRoutineChange"; messageId: string; stamp: GatewayStamp }
+  /**
+   * On the engine, to its owner: who last changed each part of what the bot goes by. Empty to
+   * anyone else and with no team; an engine from before refuses it.
+   */
+  | { type: "readBotChanges"; botId: string }
+  /** On the engine, to its owner: who else may change a bot. Empty or refused as that is. */
+  | { type: "listBotChangers" }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -2004,6 +2020,8 @@ export type BridgeCommand =
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
+  /** Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. */
+  | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string }
@@ -2327,7 +2345,10 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoBotSetting: void;
   undoMacLevel: void;
   undoRunSetting: void;
+  undoSetting: void;
   undoRoutineChange: void;
+  readBotChanges: BotChange[];
+  listBotChangers: BotChanger[];
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -2471,6 +2492,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readBotDelete: BotDeleteRead;
   deleteBot: BotDeleteOutcome;
   finishBotDelete: BotDeleteOutcome;
+  restoreBot: BotRestoreOutcome;
   readBotCopy: BotCopySource;
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
@@ -4767,6 +4789,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "undoSetting":
+      return {
+        type: "undoSetting",
+        changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "undoRunsOn":
       return {
         type: "undoRunsOn",
@@ -4786,6 +4814,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readBotChanges":
+      return { type: command.type, botId: botId(command.botId) };
+    case "listBotChangers":
+      return { type: command.type };
     case "listBotSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
@@ -6510,8 +6542,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
       };
     case "finishBotDelete":
+    case "restoreBot":
       return {
-        type: "finishBotDelete",
+        type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };

@@ -8,8 +8,7 @@
 // while the connection is lost or closed, and the history that lands when it
 // ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
 // and a message from another bot is its "Message from" card, or line where it started no run here
-// (presentation/messaged.ts). A message the engine marks as a progress note is a `progress` row,
-// which the chat folds into its run's work beside the actions (#3742). History's row of its
+// (presentation/messaged.ts). History's row of its
 // reply, read before then, gives up the reply's text where its place ties it to the run (`replyRow`), as on the
 // desktop: the reply is drawn once, as the live text. An ended run's reply stays
 // the live text until history holds a row at its place (`replyAwaited`), so it
@@ -117,11 +116,6 @@ export type ChatRow =
       cut?: "local" | "gateway";
     }
   | { kind: "thought"; id: string; thought: Thought; revision: number }
-  /**
-   * A bot's words on the way to its answer, as the engine marks them (`TranscriptItem.progress`):
-   * drawn in its run's work, beside its actions, never as the reply.
-   */
-  | { kind: "progress"; id: string; text: string; runId?: string; followsCall?: string }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -621,23 +615,14 @@ function rowsOf(
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
     if (group.type === "bubble") {
       if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
-      if (item.progress)
-        turn.push({
-          kind: "progress",
-          id: group.key,
-          text: group.ref.text,
-          ...(item.runId ? { runId: item.runId } : {}),
-          ...(item.followsCall ? { followsCall: item.followsCall } : {}),
-        });
-      else
-        turn.push({
-          kind: "bot",
-          id: group.key,
-          text: group.ref.text,
-          ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
-          ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
-          ...(group.ref.cut ? { cut: group.ref.cut } : {}),
-        });
+      turn.push({
+        kind: "bot",
+        id: group.key,
+        text: group.ref.text,
+        ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
+        ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
+        ...(group.ref.cut ? { cut: group.ref.cut } : {}),
+      });
     } else if (group.type === "thought") {
       thought(group.thought);
     } else if (group.type === "action") {

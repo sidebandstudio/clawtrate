@@ -11,6 +11,7 @@ import {
   type NoticeTarget,
   type Task,
   type Transcript,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
@@ -34,6 +35,7 @@ import { flushSync } from "react-dom";
 import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
 import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
+import { couldnt } from "./task-menu.ts";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -143,7 +145,9 @@ import {
   offerScope,
 } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
+import { UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
+import { UNDO } from "./bots/line-words.ts";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
 import { DuplicateBot } from "./bots/DuplicateBot.tsx";
@@ -235,6 +239,9 @@ export const GRANTED_FOR_MS = 4000;
 
 /** Opens a bot's conversation, or one of its tasks with `words` for its message box. */
 export type OpenBot = (botId: string, task?: { key: string; words?: string | undefined }) => void;
+
+/** A bot as it was when Delete bot… was chosen; `open`: its conversation, if it was on screen. */
+type DeletedBot = { id: string; name: string; isDefault: boolean; open: string | null };
 
 export function Shell({
   state: read,
@@ -861,8 +868,13 @@ export function Shell({
     setAgentsPage(false);
     setSignedInBacks((count) => count + 1);
   }
+  // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
+  const [deleting, setDeleting] = useState<DeletedBot | null>(null);
+  // The last bot gone under its delete's dialog opens no first run over the dialog or its Undo.
   const agentsPageOpen =
-    interactive && engineAgents.length > 0 && (agentsPage === null ? firstRunOn : !!agentsPage);
+    interactive &&
+    engineAgents.length > 0 &&
+    (agentsPage === null ? firstRunOn && deleting === null : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
@@ -878,11 +890,42 @@ export function Shell({
     state.connection.scopes.includes("owner");
   const ranOnMachine = addedMachine?.results.keepRunning;
   const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
-  // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
-  const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
-    null,
-  );
   const deletingOpen = deleting !== null;
+  const latestSelection = useRef(selection);
+  latestSelection.current = selection;
+  const askDelete = ({ id, name, isDefault }: Omit<DeletedBot, "open">) =>
+    setDeleting({
+      ...{ id, name, isDefault },
+      open: selection.bot?.id === id ? (selection.task?.key ?? null) : null,
+    });
+  /** Said once the bot is gone, with Undo, as a settled task is: shown while it is still gone. */
+  const offerRestore = (gone: DeletedBot, name: string, stamp: GatewayStamp) => {
+    const still = () => !bridge.getState().bots.some((bot) => bot.id === gone.id);
+    const action = { label: UNDO, undo: true, onSelect: () => void restore() };
+    const on = stamp.gatewayId === null ? {} : { on: stamp.gatewayId };
+    const restore = async () => {
+      const outcome = await bridge
+        .invoke({ type: "restoreBot", botId: gone.id, stamp })
+        .catch((failure: unknown) => ({
+          kind: "refused" as const,
+          message: failure instanceof Error ? failure.message : String(failure),
+          again: true,
+        }));
+      if (outcome.kind === "refused")
+        return themeNotice.tell({
+          text: couldnt(UNDO_DELETE.failed(name), outcome.message),
+          tone: "danger",
+          ...(outcome.again && { action }),
+          ...on,
+          still,
+        });
+      haptic("return");
+      setChatNote(UNDO_DELETE.back(name));
+      // The conversation that was open opens again.
+      if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+    };
+    themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
+  };
   // Duplicate <Bot>: the bot as it was when chosen.
   const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
   // Export <Bot> and Import a bot.
@@ -2658,7 +2701,7 @@ export function Shell({
                         onOpenPanel={() => setPanel(true)}
                         onBack={backToList}
                         onReload={reload}
-                        onDeleteBot={setDeleting}
+                        onDeleteBot={askDelete}
                         strip={
                           strip && (
                             <StatusStrip
@@ -2793,9 +2836,7 @@ export function Shell({
                       ? null
                       : () => void send({ type: "requestAccess" }).catch(() => {})
                   }
-                  onDeleteBot={(each) =>
-                    setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
-                  }
+                  onDeleteBot={askDelete}
                   onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
                   onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
@@ -2853,7 +2894,7 @@ export function Shell({
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
             onDeleteBot={(each) => {
               setNewBot(null);
-              setDeleting(each);
+              askDelete(each);
             }}
             onCreated={(id, key, setup, unsent, made) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
@@ -3004,8 +3045,13 @@ export function Shell({
           <DeleteBot
             bot={deleting}
             connection={state.connection}
-            onClose={(deleted) => {
+            onClose={(deleted, undo) => {
               setDeleting(null);
+              if (undo) {
+                offerRestore(deleting, undo.name, undo.stamp);
+                // It was the last bot: Undo stays in reach, and the chat's Get started opens it.
+                setAgentsPage((page) => page ?? false);
+              }
               // The rail already follows the gateway's list; the app lands on the Main Bot's latest
               // task, or the Main Bot alone when it has none. While the gateway's own bot is out of
               // view (F-562), on the first other bot the rail lists, or on it once it is the only one.

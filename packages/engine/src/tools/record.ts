@@ -10,6 +10,7 @@ import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
+import { LAST_SHOWN } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
@@ -221,7 +222,7 @@ export function toolView(
           SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
             COALESCE(last.created_at, tasks.created_at) AS sort_at
           FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-            AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
+            AND last.ordinal = ${LAST_SHOWN}
           WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
             ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";

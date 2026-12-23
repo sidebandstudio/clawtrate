@@ -6,6 +6,7 @@
 // written, and a change to `bot.json` is counted in `pending` until it is written.
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   type AllowedAction,
   ASKS_HELD,
@@ -28,6 +29,7 @@ import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
+import { settingKey, settingWritten } from "../setting-written.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
   Command,
@@ -1265,7 +1267,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
-      // Only Remove: an action is added to the list by "Always allow" alone (`request.answer`).
+      // Only Remove: an action gets on the list by a person's "Always allow" alone (`putOnAllowed`).
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
       if ("refused" in allowed) return { refused: allowed.refused };
@@ -1360,6 +1362,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("permissions" in change && change.permissions !== row.permissions)
         events.push(...closedByChange(state, row.id));
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
+      // A bot's lines of its earlier changes of these lose their Undo.
+      const written = (setting: string) =>
+        settingWritten(state, settingKey(setting, row.id), command.id);
+      if (closing && !isDeepStrictEqual(closedTo, row.closedTo))
+        events.push(...written("messages-from"));
+      if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
+        events.push(...written("reads-about-you"));
       events.push(...recordOnly);
       const to = {
         agent,
@@ -1590,7 +1599,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (!isOffered(agent)) continue;
       const kept = closedTo.filter((each) => !adopted.has(each));
       const payload = { botId: id, closedTo: kept.length === 0 ? null : kept };
-      events.push({ kind: "bot.closed", payload });
+      const key = settingKey("messages-from", id);
+      events.push({ kind: "bot.closed", payload }, ...settingWritten(state, key, command.id));
     }
     return { events, effects };
   },
@@ -1957,10 +1967,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
+  // A removed bot asked to be put back, or deleted for good, again has no reason until this try has
+  // its own: who waits on it can tell the two apart.
   "bot.requested"(db, event) {
-    db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
-      String(event.payload.botId),
-    );
+    db.prepare(
+      `UPDATE bots SET pending = pending + 1,
+         failure = CASE WHEN status = 'removed' THEN NULL ELSE failure END WHERE id = ?`,
+    ).run(String(event.payload.botId));
   },
   "bot.settled"(db, event) {
     const { payload } = event;
@@ -2079,6 +2092,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     leaveBotTeams(db, id);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
+    db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
     // A bot made later under its id gets none of its shared skills' switches, copies or credit.

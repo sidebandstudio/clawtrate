@@ -555,6 +555,7 @@ describe("migration 35", () => {
         read_service: 0,
         used_account: 0,
         read_unproven: 0,
+        files_before: null,
       })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
@@ -568,7 +569,8 @@ describe("migration 35", () => {
     // message of one from before; 96 no message from before another bot it was handed to; 97 no
     // request from before who answered it; and from `CHAT_MIGRATION` no message from before the
     // service it came through, nor a turn from before words from one or an account used, and from
-    // `WORK_MIGRATION` none that started real work there.
+    // `WORK_MIGRATION` none that started real work there; from `SETTING_LINES_MIGRATION` no message
+    // from before a bot's change to a setting.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({
       ...row,
@@ -590,6 +592,7 @@ describe("migration 35", () => {
       via: null,
       unproven: null,
       work: null,
+      change_json: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,
