@@ -934,9 +934,9 @@ export class ChatServices {
     const event = alone && eventId !== undefined && { alone: eventId };
     const why = this.chat.unanswered(seq);
     if (why === undefined) return { as: "status", status: "done", ...event };
-    if (why !== "kept" && why.failureKind === "engine-restarted")
+    if (typeof why !== "string" && why.failureKind === "engine-restarted")
       return { as: "status", status: "restarted", ...event };
-    const failed = why === "kept" ? { why } : failedOf(why, this.#options.clock.now());
+    const failed = typeof why === "string" ? { why } : failedOf(why, this.#options.clock.now());
     return { as: "status", status: "failed", ...failed, ...event };
   }
 

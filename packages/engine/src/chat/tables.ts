@@ -2,7 +2,7 @@
 // socket or program reaches it. No message, answer or sign-in is kept in them, and nothing here is
 // an event of the record or a line of a log.
 import type { DatabaseSync } from "node:sqlite";
-import { DECLINES, QUIET_TOOLS, WEB_TOOLS } from "@clawtrate/agents";
+import { DECLINES, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "@clawtrate/agents";
 import type { AgentRequest } from "../wire/frames.ts";
 
 /** How someone else's words came into a chat: a web page, a command, or anything else. */
@@ -71,7 +71,9 @@ const inList = (values: Iterable<string>): string =>
   [...values].map((each) => `'${each}'`).join(", ");
 // The first of a turn's calls that showed its bot something from outside: a command, a web page or
 // another server's tool, or one of the engine's that may. What a command or another server's tool
-// showed can't be told, so each counts. One the person was asked about counts by their answer.
+// showed can't be told, so each counts. One the person was asked about counts by their answer. In
+// real work a helper that started without asking brought nothing by itself: each of its own calls
+// counts as the bot's do. In any other run its calls aren't all told of, so its start counts.
 const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
     WHEN kind = 'search' OR title IN (${inList(WEB_TOOLS)}) THEN 'page' ELSE 'words' END AS how
   FROM items WHERE turn_id = ?1 AND (?2 IS NULL OR id = ?2)
@@ -81,6 +83,9 @@ const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
         AND (engine_tool <> 'read_task'
           OR COALESCE(json_extract(input_json, '$.task_id'), task_id) <> task_id)
       ELSE title NOT IN (${inList(INSIDE)})
+        AND NOT (kind = 'tool_call' AND title IN (${inList(HELPER_TOOLS)})
+          AND EXISTS (SELECT 1 FROM turns JOIN messages ON messages.id = turns.message_id
+            WHERE turns.id = items.turn_id AND messages.work IS NOT NULL))
         AND NOT EXISTS (SELECT 1 FROM requests
           WHERE requests.turn_id = items.turn_id AND requests.item_id = items.id) END
   ORDER BY ordinal LIMIT 1`;

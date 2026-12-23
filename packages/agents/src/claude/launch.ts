@@ -44,7 +44,8 @@
 //   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
 //   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
 //   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
-//   the hook above.
+//   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
+//   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`).
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server. Its
@@ -355,6 +356,7 @@ export function queryOptions(
       ...(input.ownFolderOnly === true && {
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
         CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
       }),
