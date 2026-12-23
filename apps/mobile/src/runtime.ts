@@ -35,6 +35,7 @@ import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createPush, type Push } from "./push.ts";
+import type { MarkEngine } from "./own-mark.ts";
 import { answerApproval } from "./approval-answers.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
 import type { Pickers } from "./host/pickers.ts";
@@ -134,6 +135,8 @@ export type Runtime = {
   away?: (background: boolean) => void;
   /** Notifications while the app is closed, on an engine in a build that names their sender. */
   push?: Push;
+  /** This iPhone marked as the owner's own there, on an engine it joined (`own-mark.ts`). */
+  ownMark?: MarkEngine;
 };
 
 /**
@@ -409,6 +412,7 @@ function createRuntime(
     ...(push && { push }),
     ...(engine &&
       joined && {
+        ownMark: engine,
         machines,
         engineSession: {
           ...(joined.engineId && { engineId: joined.engineId }),
@@ -500,7 +504,12 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
       throw new Error(SAMPLE_READ_ONLY);
     },
   });
-  const { setupCodes: _setupCodes, engineSession: _engineSession, ...shell } = base;
+  const {
+    setupCodes: _setupCodes,
+    engineSession: _engineSession,
+    ownMark: _ownMark,
+    ...shell
+  } = base;
   return {
     ...shell,
     sample: {

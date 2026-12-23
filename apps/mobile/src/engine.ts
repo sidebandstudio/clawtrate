@@ -160,6 +160,8 @@ export function engineClient(
     shownComputer,
     // The approval card lists the files a bot asks to send another bot.
     showsFiles: true,
+    // A computer's page shows the code that marks this iPhone as the owner's own (`own-mark.ts`).
+    showsMarkCode: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
   });

@@ -111,6 +111,14 @@ import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import { OwnMarkSheet } from "../components/OwnMarkSheet.tsx";
+import {
+  ownMark,
+  ownMarkView,
+  type MarkButton,
+  type MarkEngine,
+  type OwnMarkModel,
+} from "../own-mark.ts";
 import {
   updateOn,
   updateAsked,
@@ -592,6 +600,65 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
   );
 }
 
+/** This iPhone's own mark on the computer whose page is open, while it is (`own-mark.ts`). */
+function useOwnMark(engine: MarkEngine | undefined) {
+  const [model, setModel] = useState<OwnMarkModel | null>(null);
+  useEffect(() => {
+    if (!engine) return;
+    const made = ownMark(engine, (text) =>
+      AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true }),
+    );
+    setModel(made);
+    return () => {
+      made.stop();
+      setModel(null);
+    };
+  }, [engine]);
+  const state = useSyncExternalStore(model?.store.subscribe ?? idle, () => model?.store.get());
+  return model && state && { model, state };
+}
+
+/** Mark this iPhone as yours, or Not mine: a name, one grey line and its button. */
+function OwnMarkRow({
+  row: { title, line, button, failed },
+  onPress,
+}: {
+  row: { title: string; line: string; button: MarkButton | null; failed: string | null };
+  onPress: (press: MarkButton["press"]) => void;
+}) {
+  useSaid(failed);
+  return (
+    <Group>
+      <HStack spacing={12}>
+        <VStack alignment="leading" spacing={2}>
+          <Words testID="own-mark-title">{title}</Words>
+          <Words style="subheadline" color="text-muted" testID="own-mark-line">
+            {line}
+          </Words>
+        </VStack>
+        <Spacer />
+        {button && (
+          <UIButton
+            testID="own-mark-button"
+            label={button.label}
+            onPress={() => onPress(button.press)}
+            modifiers={[
+              buttonStyle("bordered"),
+              accessibilityLabel(button.spoken),
+              ...(button.busy ? [disabled(true)] : []),
+            ]}
+          />
+        )}
+      </HStack>
+      {failed && (
+        <Words color="danger" testID="own-mark-failed">
+          {failed}
+        </Words>
+      )}
+    </Group>
+  );
+}
+
 function GatewayDetails({
   connection,
   look,
@@ -608,6 +675,9 @@ function GatewayDetails({
   const machine = engine
     ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  const mark = useOwnMark(runtime.ownMark);
+  const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
+  const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
@@ -733,6 +803,7 @@ function GatewayDetails({
           </VStack>
         )}
       </Group>
+      {marking?.row && <OwnMarkRow row={marking.row} onPress={press} />}
       <Hosted>
         <View style={{ gap: S["space-5"] }}>
           <Access
@@ -743,6 +814,9 @@ function GatewayDetails({
             briefReadOnly
           />
           {engineSession && <ForgetComputer computer={machine!} destructive />}
+          {marking?.sheet && (
+            <OwnMarkSheet sheet={marking.sheet} onPress={press} onClose={() => press("close")} />
+          )}
         </View>
       </Hosted>
     </Form>

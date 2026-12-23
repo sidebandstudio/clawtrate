@@ -183,6 +183,11 @@ export type EngineClientOptions = {
    */
   showsServiceWaits?: boolean;
   /**
+   * The app shows the code that marks this device as the owner's own (`device.owner.ask`). An app
+   * says so for itself, as `markCode`.
+   */
+  showsMarkCode?: boolean;
+  /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
@@ -409,6 +414,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsT3Code = false,
     readsProgress = false,
     showsServiceWaits = false,
+    showsMarkCode = false,
     liveness = false,
     here,
     waits,
@@ -709,6 +715,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its email card shows an email's files: no other app is sent them.
         // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
+        // And whether it shows a code to be marked as the owner's own.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -724,6 +731,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             mailFiles: showsMailFiles,
             dailyNotRun: true,
             t3Code: showsT3Code,
+            markCode: showsMarkCode,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
