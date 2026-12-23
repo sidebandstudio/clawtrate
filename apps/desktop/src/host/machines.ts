@@ -948,6 +948,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.current !== last.current ||
           home.connected !== last.connected ||
           home.gatewayId !== last.gatewayId ||
+          home.engineVersion !== last.engineVersion ||
+          home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
           home.replaced !== last.replaced ||
           home.connecting !== last.connecting ||
