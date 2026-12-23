@@ -1208,6 +1208,15 @@ describe("#4320: T3 Code's send and start among the tools a bot asks about befor
     },
   );
 
+  it.each([SEND, START])("#4320: a Stop closes the card of $tool as unanswered", async (call) => {
+    const e = await asking([call]);
+    await e.say(GO);
+    const { turnId } = await e.card();
+    expect(await send(e.peer, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    expect((await e.ended(1)).requests).toMatchObject([{ status: "closed", unanswered: true }]);
+    expect(await e.rows()).toEqual([]);
+  });
+
   it("#4320: a yes to the owner's switch is no yes to the send, also when the tool was put on the list meanwhile", async () => {
     const e = await engineWith({ [GO]: [START, SEND] }, { switchOn: false });
     await update(e, { askFirst: [BOTH[1]!] });
