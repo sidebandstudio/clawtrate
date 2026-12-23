@@ -140,6 +140,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.teams": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",
+  // Whether T3 Code is on this computer, never where: what the row in Connections is there for.
+  "t3code.look": "read",
   "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",

@@ -24,7 +24,7 @@ export const ACCESS_WORDS = {
   noAccess: "No access",
   notHereYet: (computer: string) =>
     `Emails and Google accounts aren't available yet for bots on ${computer}.`,
-  listNote: "Access is separate for every bot and account. A new bot starts with everything off.",
+  listNote: "Access to an account is separate for every bot. A new bot starts with none.",
   bot: "Bot",
   allBots: "All bots",
   today: "Today",
@@ -91,6 +91,18 @@ export const ACCESS_WORDS = {
   sendPressed: (bot: string | null) => `Send ${bot ?? "a removed bot"}'s email`,
   unknown:
     "No answer came, so this may not have gone through. Check the access shown here before trying again.",
+} as const;
+
+/** T3 Code's row, and its line under Add an app where it isn't installed. */
+export const T3_WORDS = {
+  name: "T3 Code",
+  nameOn: (computer: string) => `T3 Code on ${computer}`,
+  line: "Lets every bot read your T3 Code threads, write in them and start new ones.",
+  on: "On",
+  off: "Off",
+  turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
+  install: (computer: string) =>
+    `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
 } as const;
 
 /**

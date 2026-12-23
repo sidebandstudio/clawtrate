@@ -1243,6 +1243,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
       showsMailFiles: true,
+      showsT3Code: true,
       readsProgress: true,
       showsServiceWaits: true,
     });
@@ -1425,6 +1426,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
         showsMailFiles: true,
+        showsT3Code: true,
         readsProgress: true,
         showsServiceWaits: true,
       });

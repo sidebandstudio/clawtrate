@@ -345,6 +345,13 @@ export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 export const MAX_TITLE_CHARS = 256;
 /** Each of a step's arguments, output and result as displayed; the raw table holds them whole. */
 export const MAX_STEP_BODY_CHARS = 2_048;
+/**
+ * The start of what a bot sent to T3 Code, on its step. The engine keeps up to 20,000 characters;
+ * the open card reads the whole of a longer one with its call (`readStepRaw`).
+ */
+export const MAX_T3_SENT_CHARS = 2_000;
+/** What became of a call to T3 Code, in the engine's words, which are at most 1,000 characters. */
+export const MAX_T3_REASON_CHARS = 1_024;
 /** How much of a long step text's end a step keeps (`StepText.tail`): where tools write notices. */
 export const MAX_TEXT_TAIL = 400;
 /** An error message, on a step, a run or a card. */
@@ -677,6 +684,16 @@ export const STEP: Bound = flagged<Step>()({
     replied: FLAG,
   }),
   startedTask: ID,
+  t3: object<NonNullable<Step["t3"]>>()({
+    tool: ENUM,
+    title: text(MAX_TITLE_CHARS),
+    // An id or a path: a cut one would name another project.
+    project: ID,
+    computer: NAME,
+    sent: text(MAX_T3_SENT_CHARS),
+    outcome: ENUM,
+    reason: text(MAX_T3_REASON_CHARS),
+  }),
   // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
   // letters and digits (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client
   // drops a longer one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at
@@ -953,6 +970,9 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
+  byOwner: FLAG,
+  declineLabel: NAME,
+  t3Code: ENUM,
   stopAsking: ENUM,
   you: json(MAX_RECORD_CHARS),
   canAnswer: json(MAX_RECORD_CHARS),
@@ -1626,6 +1646,7 @@ const connection = object<ConnectionState>()({
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
+  ownersDevice: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: object<JoinWait>()({
     expiresAt: NUMBER,
@@ -1837,6 +1858,7 @@ const task = flagged<Task>()({
       tool: text(MAX_ASKING_CALL_CHARS),
     }),
     ownerOnly: FLAG,
+    byOwner: FLAG,
     live: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
@@ -2609,6 +2631,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  t3Code: FLAG,
   // One row for each agent kind the engine knows, with room for the ones still to come.
   engineAgents: list(
     8,

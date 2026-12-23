@@ -4,6 +4,7 @@ import {
   FILE_SEARCH_WAIT_MS,
   LabelChangedError,
   MAX_FILE_HITS,
+  randomId,
   type FileSearch,
   type MacView,
   type StepRead,
@@ -12,13 +13,14 @@ import {
   BOT_LABEL_CHANGED,
   ITEM_INPUT_MAX_BYTES,
   MAC_OWN_WINDOW,
+  type T3CodeHere,
   type WorkItem,
 } from "@clawtrate/engine/wire";
 import { shownItem } from "../fold/record.ts";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo, heldToHello } from "./bots.ts";
-import { ReadCutOff } from "../errors.ts";
+import { NotAvailable, ReadCutOff } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import { Dropped, folderRead, holdHere, NotSentOffline, Unanswered, Unsent } from "./work-files.ts";
 
@@ -116,6 +118,23 @@ export const EXTRA_COMMANDS = {
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {
     await client.command("settings.set", { turnLimitMinutes: command.minutes });
+  },
+  async lookT3Code({ stamp }, { client }) {
+    heldToHello(client, stamp);
+    const look = await client.read("t3code.look", {}).catch((error: unknown) => {
+      // An engine from before the read, whose bots have no T3 Code tools.
+      if (error instanceof NotAvailable) return null;
+      throw error;
+    });
+    heldToHello(client, stamp);
+    const { found, why } = (look ?? {}) as Partial<T3CodeHere>;
+    if (typeof found !== "boolean") return null;
+    return { found, ...(typeof why === "string" && { why }) };
+  },
+  /** Sent once and never again: the row then shows the switch as the engine recorded it. */
+  async setT3Code({ stamp, on }, { client }) {
+    heldToHello(client, stamp);
+    await client.commandOnce("settings.set", { t3Code: on }, `t3-code:${randomId()}`);
   },
   /** The engine cleans and cuts the label; the list then shows it as the engine kept it. */
   async setBotLabel(command, { client }) {
@@ -217,7 +236,9 @@ export const EXTRA_COMMANDS = {
     const line = item.kind === "command" ? commandArgs(item) : null;
     const args =
       item.input !== undefined ? { input: item.input } : line === null ? {} : { arguments: line };
-    const call = { kind: item.kind, title: item.title, ...args };
+    // What it sent to T3 Code, whole: the step may hold only its start.
+    const sent = item.t3Call === undefined ? {} : { sent: item.t3Call.sent };
+    const call = { kind: item.kind, title: item.title, ...args, ...sent };
     const raw = {
       source: "history",
       runId: item.turnId,

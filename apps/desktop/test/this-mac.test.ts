@@ -439,14 +439,14 @@ describe("joining this Mac's background engine", () => {
         socket.send = (data) => {
           const { kind, payload } = JSON.parse(String(data));
           if (kind === "connection.understands")
-            said.push([payload.files, payload.progress, payload.mailFiles]);
+            said.push([payload.files, payload.progress, payload.mailFiles, payload.t3Code]);
           send(data);
         };
         return socket;
       },
     });
     await connected(client!);
-    expect(said.at(-1)).toEqual([true, true, true]);
+    expect(said.at(-1)).toEqual([true, true, true, true]);
   });
 
   it("#4124: ten starts leave one device", async () => {

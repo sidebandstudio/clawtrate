@@ -36,7 +36,6 @@ import {
   createContext,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -930,50 +929,16 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
   }, [env.taskKey, first, memberKey, single]);
   const open = single ? cardOpen : foldOpen;
   const setOpen = single ? setCardOpen : setFoldOpen;
-  // A call that becomes the T3 Code card once its result names it hands that
-  // card how the reader left it: open or closed, and whether focus was in it.
+  // A call that becomes the T3 Code card once the engine has its record hands that card how the
+  // reader left it: open or closed, and whether focus was in it.
   const handover = useStepHandover();
   const note = (element: HTMLDetailsElement, focused: boolean) => {
-    if (single) handover?.note(first, { open: element.open, focused, from: "step" });
+    if (single) handover?.note(first, { open: element.open, focused });
   };
-  // Drawn again after its T3 Code card, when the result named another tool: as the card was.
-  const element = useRef<HTMLDetailsElement>(null);
-  useLayoutEffect(() => {
-    if (!single) return;
-    const state = handover?.stateOf(first);
-    const details = element.current;
-    if (state?.from !== "card" || !(state.open || state.focused) || !details) return;
-    if (state.open) {
-      writeView(env.taskKey, viewKeys.call(first), true);
-      // The card's Raw view becomes the action's Raw tab.
-      if (state.raw) writeView(env.taskKey, viewKeys.view(first), "raw");
-      details.open = true;
-    }
-    if (!state.focused) return;
-    // Focus goes to the same control as on the card, once the view it is in is drawn.
-    const control = state.control ?? null;
-    const focus = () => {
-      const named = control
-        ? [...details.querySelectorAll<HTMLElement>("button, [role=tab], a, summary")].find(
-            (each) =>
-              each.offsetParent !== null &&
-              (each.getAttribute("aria-label") ?? each.textContent?.trim()) === control,
-          )
-        : undefined;
-      (named ?? details.querySelector<HTMLElement>(":scope > summary"))?.focus({
-        preventScroll: true,
-      });
-    };
-    if (control) requestAnimationFrame(() => requestAnimationFrame(focus));
-    else focus();
-    // Once, as it is drawn.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const arrival = useArrival(env, first);
   // A card that only moved, open, shows its body as it was; opened again, the body fades in.
   const [kept, setKept] = useState(arrival === "again" && open);
   const common = {
-    ref: element,
     className: "card action",
     "data-fresh": arrival === "new" || undefined,
     "data-kept": kept || undefined,

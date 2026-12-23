@@ -36,22 +36,6 @@ import {
   type VerbForms,
 } from "./action-words.ts";
 
-/**
- * T3 Code's published tools. A tool-server call is T3 Code's when its own
- * tool is one of these, on any server: by the result's `details.mcpTool`, or
- * before its result by the gateway's map of effective names, which the result
- * overrules. Nothing makes a server as a whole T3 Code.
- */
-export const T3_CODE_TOOLS: readonly string[] = [
-  "t3_project_list",
-  "t3_thread_launch",
-  "t3_thread_send",
-  "t3_thread_read",
-  "t3_thread_wait",
-  "t3_thread_list",
-  "t3_thread_interrupt",
-];
-
 type Rec = Record<string, unknown>;
 
 // The call ---------------------------------------------------------------------------
@@ -136,6 +120,8 @@ export type ActionCall = {
   engineTitle?: string;
   /** With `engineTool`: it found its item already there and made nothing (`Step.existed`). */
   existed?: true;
+  /** On the engine, what it sent to T3 Code, as its record says (`Step.t3`): the call has a card. */
+  t3?: string;
 };
 
 /** What the reading needs to know beyond the call. */
@@ -553,9 +539,9 @@ export function kindOf(call: ActionCall, ctx: ReadingContext = {}): KindInfo {
     key,
     leaves: LEAVES[kind] === true,
   });
+  if (call.t3 !== undefined) return info("t3", null);
   const server = toolServerOf(call, ctx);
   if (server) {
-    if (T3_CODE_TOOLS.includes(server.tool)) return info("t3", null);
     // Folds only when the gateway's map named it at its start (7.4), by the server and tool it
     // turned out to be: a result that names another operation keeps it apart.
     const atStart = ctx.toolServers?.[call.name];
@@ -1347,7 +1333,7 @@ export const DONE_EVIDENCE: Readonly<Record<ActionKind, { done: string; lesser: 
       'Not run: `details.status: "blocked"` or the gateway\'s own block sentences. Unknown: `aborted`, `cancelled`. Call made: an empty result',
   },
   t3: {
-    done: "T3 Code: the T3 Code card (section 11)",
+    done: "A send or a start in T3 Code (`Step.t3`): the T3 Code card (section 11)",
     lesser: "The T3 Code card's own states",
   },
   tool: {
@@ -1893,7 +1879,7 @@ function wordsOf(call: ActionCall, kind: ActionKind, ctx: ReadingContext): Words
             ? (ctx.botName?.(agent) ?? agent)
             : str(a.label) || OBJECTS.anotherBot;
       return {
-        ...three(VERBS.message, who, firstLine(a.message ?? a.prompt)),
+        ...three(VERBS.message, who, firstLine(kind === "t3" ? call.t3 : a.message)),
         noun: [NOUNS.messaging, who],
       };
     }

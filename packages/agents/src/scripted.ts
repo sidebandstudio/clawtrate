@@ -157,6 +157,7 @@ const CAPABILITIES: AgentCapabilities = {
   hasSpeedOption: false,
   asksEveryTime: true,
   ownFolderOnly: true,
+  engineTickets: true,
 };
 
 export class ScriptedAgent implements AgentAdapter {
