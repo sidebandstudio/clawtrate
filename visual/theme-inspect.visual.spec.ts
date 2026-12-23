@@ -693,13 +693,16 @@ for (const rate of [6, 30]) {
     await open(page);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const session = await page.context().newCDPSession(page);
+    await toggle(page).click();
+    const show = editor(page).getByRole("button", {
+      name: "Show where Accent is used",
+      exact: true,
+    });
+    await expect(show).toBeVisible();
+    // Only the transition and its way back run slowed down: all of it at 30x takes most of a
+    // test's minute on a good machine, and more than that on a slow one.
     await session.send("Emulation.setCPUThrottlingRate", { rate });
     try {
-      await toggle(page).click();
-      const show = editor(page).getByRole("button", {
-        name: "Show where Accent is used",
-        exact: true,
-      });
       // Hold the transition as it is created. No race against how fast a frame draws.
       const halfway = await show.evaluate(async (button) => {
         (button as HTMLButtonElement).click();
@@ -728,23 +731,23 @@ for (const rate of [6, 30]) {
         return Number(getComputedStyle(shade).opacity);
       });
       expect(start).toBeCloseTo(halfway.opacity, 2);
-      await finish(page);
-      await expect(root(page)).toHaveAttribute("data-inspect", "hover");
-      await expect(chip(page)).toHaveCount(0);
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await show.click();
-      await expect(chip(page)).toHaveAttribute("data-token", "--accent");
-      expect(
-        await page
-          .locator(".ti-layer")
-          .evaluate((layer) => layer.getAnimations({ subtree: true }).length),
-      ).toBe(0);
-      await expect(page.locator(".ti-shade")).toHaveCSS("opacity", "1");
-      await page.keyboard.press("Escape");
-      await expect(chip(page)).toHaveCount(0);
     } finally {
       await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     }
+    await finish(page);
+    await expect(root(page)).toHaveAttribute("data-inspect", "hover");
+    await expect(chip(page)).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await show.click();
+    await expect(chip(page)).toHaveAttribute("data-token", "--accent");
+    expect(
+      await page
+        .locator(".ti-layer")
+        .evaluate((layer) => layer.getAnimations({ subtree: true }).length),
+    ).toBe(0);
+    await expect(page.locator(".ti-shade")).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(chip(page)).toHaveCount(0);
   });
 }
 
