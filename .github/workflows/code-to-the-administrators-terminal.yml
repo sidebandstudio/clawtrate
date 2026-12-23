@@ -1,0 +1,101 @@
+name: code-to-the-administrators-terminal
+
+# `pair` run with `sudo` on GitHub's hosted runners, which are discarded after each job: the one
+# place root is real. The engine is packaged from this commit, unsigned, and installed into the
+# runner's own home by the repository's install script. No account and no key.
+
+on:
+  push:
+    branches: [ci-try/code-to-the-administrators-terminal]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-to-the-administrators-terminal
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: macos-latest
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      TARGET: ${{ matrix.target }}
+      VERSION: 0.0.0-try.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      # The Linux packaging sets Node.js's RUNPATH with patchelf at its pinned version, as ci.yml does.
+      - if: runner.os == 'Linux'
+        env:
+          PATCHELF: patchelf-0.19.3-x86_64.tar.gz
+          # Written as two halves, as ci.yml writes it.
+          PATCHELF_SHA256_A: 38861b171079e440b25ac86483284f69
+          PATCHELF_SHA256_B: 0d0ee7921dba98b0c8fe04a9b0a11667
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/$PATCHELF" "https://github.com/NixOS/patchelf/releases/download/0.19.3/$PATCHELF"
+          echo "$PATCHELF_SHA256_A$PATCHELF_SHA256_B  $RUNNER_TEMP/$PATCHELF" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/$PATCHELF" -C /usr/local ./bin/patchelf
+      # A normal-user FUSE mount for the probe that a mounted file system can't fake root's disk.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y bindfs
+      - run: pnpm engine:package --unsigned --targets "$TARGET" --version "$VERSION"
+        timeout-minutes: 15
+      - run: node packages/engine/test/administrator-hosted.ts
+        timeout-minutes: 5
+        env:
+          PACKAGE: ${{ github.workspace }}/.release/engine/${{ env.VERSION }}/clawtrate-engine-${{ env.VERSION }}-${{ matrix.target }}.tar.gz
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - run: node tools/typecheck.ts
+      - if: always()
+        run: node_modules/.bin/oxlint $(git diff --name-only HEAD~2 -- '*.ts')
+      - if: always()
+        run: node_modules/.bin/vitest run packages/engine/test/administrator.test.ts packages/engine/test/join-wait.test.ts
+      # As root too: the expected owner in these tests is never the one who runs them.
+      - if: always()
+        run: sudo env "PATH=$PATH" node_modules/.bin/vitest run packages/engine/test/administrator.test.ts
+      - if: always()
+        run: sudo chown -R "$(id -u)" node_modules
+      - if: always()
+        run: |
+          bad=0
+          for name in $(python3 packages/engine/test/undo-try.py . list); do
+            python3 packages/engine/test/undo-try.py . "$name"
+            if timeout 60 node_modules/.bin/vitest run packages/engine/test/administrator.test.ts > /tmp/trial.txt 2>&1; then
+              echo "PASSES WITHOUT IT: $name"; bad=1
+            else
+              echo "fails without it: $name: $(sed 's/\x1b\[[0-9;]*m//g' /tmp/trial.txt | grep -E '^ +(Tests|Test Files) ' | tr -s ' ' | tr '\n' ';')"
+            fi
+            git checkout -q -- packages/engine/src
+          done
+          exit $bad
