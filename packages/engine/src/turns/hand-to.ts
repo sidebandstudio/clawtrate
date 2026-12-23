@@ -9,6 +9,7 @@ import {
   whyCommandRefused,
   whyNotRunnable,
 } from "./commands.ts";
+import { personPastWeek } from "./week-limit.ts";
 
 /** Why a message handed to another bot is refused with what it can't carry yet. */
 export const CARRIES_ONLY = "A message to another bot can carry only words and links.";
@@ -64,6 +65,9 @@ export const HAND_TO_DECIDERS: Record<string, Decider> = {
     const others = Array.isArray(links) ? links.filter((id) => id !== task.id) : links;
     const here = checkedMessage(state, task.id, { text, links: others });
     if ("refused" in here) return here;
+    // New work for that bot: refused at its weekly limit, last, before anything is kept.
+    const pastWeek = personPastWeek(state, target, command);
+    if (pastWeek !== undefined) return pastWeek;
     const keptId = newId();
     const kept: NewEvent = {
       kind: "message.sent",

@@ -88,9 +88,14 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "undo-blocked" ||
-    row.refused_kind === "group-unavailable"
+    row.refused_kind === "group-unavailable" ||
+    row.refused_kind === "week-limit"
       ? row.refused_kind
       : null,
+  refusedDetail:
+    row.refused_detail_json == null
+      ? null
+      : (JSON.parse(String(row.refused_detail_json)) as Payload),
 });
 
 /** Keeps on a turn that it was given words from Slack or Discord, or used an account; or takes it back. */
@@ -647,6 +652,7 @@ export class EngineRecord {
           made: [],
           refusedFor: null,
           refusedKind: null,
+          refusedDetail: null,
         };
         return { result: { committed: false, receipt, events: [] }, queued: false };
       }
@@ -666,12 +672,13 @@ export class EngineRecord {
     });
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
-         refused_for = ?, refused_kind = ? WHERE command_id = ?`,
+         refused_for = ?, refused_kind = ?, refused_detail_json = ? WHERE command_id = ?`,
     );
     if ("refused" in decision) {
-      const { refused, refusedFor = null, refusedKind = null } = decision;
+      const { refused, refusedFor = null, refusedKind = null, refusedDetail } = decision;
       const head = log.headSequence(db);
-      settle.run("refused", refused, head, "[]", refusedFor, refusedKind, command.id);
+      const detail = refusedDetail === undefined ? null : JSON.stringify(refusedDetail);
+      settle.run("refused", refused, head, "[]", refusedFor, refusedKind, detail, command.id);
       return {
         result: { committed: true, receipt: this.#receipt(command.id), events: [] },
         queued: false,
@@ -728,6 +735,7 @@ export class EngineRecord {
       null,
       log.headSequence(db),
       JSON.stringify(made),
+      null,
       null,
       null,
       command.id,

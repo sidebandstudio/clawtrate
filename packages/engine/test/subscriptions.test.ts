@@ -1821,6 +1821,14 @@ describe("migration 11", () => {
       arrived: 0,
       runs_a_day: null,
       arrival_join: null,
+      week_tokens: null,
+      week_pause: 1,
+      week_until: null,
+      week_told_at: null,
+      week_told_tokens: null,
+      week_skipped_at: null,
+      week_skipped_tokens: null,
+      week_uncounted_at: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

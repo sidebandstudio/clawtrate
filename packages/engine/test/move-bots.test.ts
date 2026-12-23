@@ -33,6 +33,7 @@ import {
   MOVE_OTHER_JOIN,
   MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
+  MOVE_NO_WEEK_LIMIT,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MOVE_UPDATE_THERE,
@@ -409,7 +410,7 @@ async function cutAfterDrop(at: At) {
  * This computer's own session at home, on a socket of its own as a hostile machine would hold it:
  * each part of a move it sends gets the home's answer.
  */
-async function machineParts(at: At) {
+async function machineParts(at: At, agents = ["codex"]) {
   const machine = await connect(at.home.running.port);
   const credential = readWork(at.work).home!.token;
   machine.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
@@ -420,7 +421,8 @@ async function machineParts(at: At) {
     permissionModes: [],
     hasSpeedOption: false,
   };
-  machine.send({ t: "work", body: { kind: "agents", agents: { codex: caps } } });
+  const offered = Object.fromEntries(agents.map((agent) => [agent, caps]));
+  machine.send({ t: "work", body: { kind: "agents", agents: offered } });
   let parts = 0;
   return async (body: Frame) => {
     const id = `p${++parts}`;
@@ -495,6 +497,88 @@ describe("moving this computer's bots to the engine it joined", () => {
     );
     expect(at.atWork.length).toBeGreaterThan(0);
     for (const input of at.atWork) expect(input.cwd).toBe(folder);
+  });
+
+  it("#4659: a moved bot takes its weekly limit home, and its week is counted there from nothing", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const link = at.startLink();
+    await at.allowed();
+    const weekLimit = { tokens: 50_000, pause: false, once: false };
+    await command(at.mac.me, "bot.update", { botId: at.wren, weekLimit });
+    const moved = await link.running.move([at.wren]);
+    const { botId } = moved[0]!;
+    expect(await wrenAtHome(at)).toEqual([
+      expect.objectContaining({
+        id: botId,
+        weekLimit: { tokens: 50_000, pause: false, held: true },
+      }),
+    ]);
+    expect(await ask(at.home.me, "read", "bot.week", { botId })).toMatchObject({
+      value: { used: 0, counted: 0, limit: { tokens: 50_000 } },
+    });
+  });
+
+  it("#4659: a bot whose agent doesn't count tokens there, or whose one-week limit has ended, lands with no limit", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const part = await machineParts(at, ["codex", "kiro"]);
+    await at.allowed(3);
+    const land = async (name: string, agent: string, weekLimit: Payload) => {
+      const settings = { label: null, picture: null, model: null, effort: null, fast: false };
+      const more = { permissions: "full", usesProfile: true, rules: null, weekLimit };
+      const bot = { name, agent, ...settings, ...more };
+      const key = { from: name.toLowerCase(), born: 1 };
+      const landed = await part({ ...key, part: "bot", bot, tasks: [] });
+      expect(landed, name).toMatchObject({ ok: true, value: { arrived: false } });
+      // On a connection of its own, so no shell sent earlier is read for it.
+      const { bots } = (await shellNow(await owner(at.home.running.port))) as { bots: Frame[] };
+      return bots.find((each) => each.name === name)?.weekLimit;
+    };
+    const every = { tokens: 50_000, pause: true };
+    expect(await land("Kit", "kiro", every)).toBeNull();
+    expect(await land("Pip", "codex", { ...every, until: Date.now() - 1000 })).toBeNull();
+    // One that still holds lands, for that engine's own week.
+    const until = Date.now() + 8 * 24 * 60 * 60 * 1000;
+    expect(await land("Wes", "codex", { ...every, until })).toEqual({
+      ...every,
+      until: expect.any(Number),
+      held: true,
+    });
+  });
+
+  it("#4659: a bot held to a weekly limit isn't sent to an engine from before those, and the move says why; with the limit removed it goes", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const own = at.mac.running.own!;
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const sent: Payload[] = [];
+    const move = (weekLimits?: boolean) =>
+      moveOut(
+        own,
+        async (body) => {
+          sent.push(body);
+          throw new MoveRefused(MOVE_NOT_ALLOWED);
+        },
+        parent,
+        "home/join",
+        [at.wren],
+        "0.2.190",
+        weekLimits,
+      );
+    const limit = (weekLimit: Payload | null) =>
+      command(at.mac.me, "bot.update", { botId: at.wren, weekLimit });
+    await limit({ tokens: 50_000, pause: true, once: false });
+    await expect(move()).rejects.toThrow(MOVE_NO_WEEK_LIMIT);
+    expect(sent).toEqual([]);
+    await stillHere(at);
+    // One that takes the limit is sent it, and one with none goes to any.
+    await expect(move(true)).rejects.toThrow(MOVE_NOT_ALLOWED);
+    expect(sent.at(-1)?.bot).toMatchObject({ weekLimit: { tokens: 50_000, pause: true } });
+    await limit(null);
+    await expect(move()).rejects.toThrow(MOVE_NOT_ALLOWED);
+    expect(sent).toHaveLength(2);
+    expect(moveWords("studio", "office")(MOVE_NO_WEEK_LIMIT)).toBe(
+      "Clawtrate on office is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.",
+    );
   });
 
   it("F-713 #4357: a bot moved in from a machine needs a subscription chosen here once that machine goes, though Codex is signed in here", async () => {
@@ -2161,6 +2245,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     const said = [
       ...[MOVE_STOPPED, MOVE_UNCONFIRMED, MOVE_NOT_JOINED, MOVE_NOT_LINKED, MOVE_LOST],
       ...[MOVE_NOT_ALLOWED, MOVE_TOO_OLD, MOVE_TOO_MANY, MOVE_NOT_TAKEN, WORK_HELD, MOVE_CHANGED],
+      MOVE_NO_WEEK_LIMIT,
       ...[FOLDER_GONE, OTHER_DISK, OTHER_SIGN_IN, MOVE_OTHER_JOIN, MOVE_UNKNOWN_JOIN],
       MOVE_UPDATE_THERE,
     ];

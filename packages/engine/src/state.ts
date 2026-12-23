@@ -32,6 +32,7 @@ import {
 } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
+import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
 import { SEVERAL, speakerColumns, speakerFrom } from "./turns/speaker.ts";
 import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
@@ -216,12 +217,18 @@ function handedFile(json: unknown): TaskFile | null {
 }
 
 /** A message's line as its row keeps it; some kinds are a field of the message of their own. */
-function keptLine(row: Row): Pick<Message, "line" | "limitLowered" | "unfinished"> {
+function keptLine(row: Row): Pick<Message, "line" | "limitLowered" | "unfinished" | "weekLine"> {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
-    | NonNullable<Message["limitLowered"] | Message["unfinished"]>;
+    | NonNullable<Message["limitLowered"] | Message["unfinished"] | Message["weekLine"]>;
   if (line.kind === "run-unfinished") return { line: null, unfinished: line };
+  if (
+    line.kind === "week-limit-reached" ||
+    line.kind === "week-uncounted" ||
+    line.kind === "week-routine-skipped"
+  )
+    return { line: null, weekLine: line };
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
@@ -553,6 +560,7 @@ export function stateView(
         .map(toRequest),
     ...retryView(db),
     ...runLimitView(db),
+    ...weekLimitView(db),
     ...botView(db, botsRoot),
     ...makeView(db),
     ...botTeamView(db),
@@ -644,7 +652,9 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   "message.sent"(db, event) {
     const { missedRun, runsUsed } = event.payload;
-    const line = event.payload.line ?? event.payload.limitLowered ?? event.payload.unfinished;
+    const weekLine = event.payload.weekLine as Message["weekLine"];
+    const line =
+      event.payload.line ?? event.payload.limitLowered ?? event.payload.unfinished ?? weekLine;
     const handed = keptHandedTo(event.payload.handedTo);
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
@@ -698,7 +708,12 @@ export const PROJECTORS: Record<string, Projector> = {
     // Returned answers of this bot follow the same read rule as its other answers, based on who
     // follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
-    if ((late && event.payload.role === "person") || typeof runsUsed === "number")
+    if (weekLine !== undefined) keepWeekTold(db, weekLine, event.occurredAt);
+    if (
+      (late && event.payload.role === "person") ||
+      typeof runsUsed === "number" ||
+      weekLine !== undefined
+    )
       db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
         event.taskId,
       );

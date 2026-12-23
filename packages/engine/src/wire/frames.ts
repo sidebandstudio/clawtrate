@@ -158,6 +158,24 @@ export interface Message {
    * as a message of its own, from a retry after its plan's limit.
    */
   unfinished?: { kind: "run-unfinished" };
+  /**
+   * On a line in a bot's main chat about its weekly limit (`turns/week-limit.ts`): `reached`, a
+   * run's end took it to `tokens` (`pause` as the limit had it); `uncounted`, a run of it ended
+   * saying nothing of what it used; `skipped`, a routine's run that came due there didn't run
+   * (`name` as it was then; `once`: a one-time one, which `checkin.run` still runs). Separate from
+   * `line`, as `missedRun` is, so an app from before shows the text.
+   */
+  weekLine?:
+    | { kind: "week-limit-reached"; botId: string; tokens: number; pause: boolean }
+    | { kind: "week-uncounted"; botId: string }
+    | {
+        kind: "week-routine-skipped";
+        botId: string;
+        tokens: number;
+        checkInId: string;
+        name: string;
+        once: boolean;
+      };
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -2091,6 +2109,12 @@ export interface ShellBot {
    */
   runsADay?: number | null;
   /**
+   * How many tokens it may use in a week, as a person set it with `bot.update`; null for no limit.
+   * Absent from an engine that has none to set. Past a one-week limit's `until` it holds nothing,
+   * and `bot.week` answers null. `bot.week` says how many it has used.
+   */
+  weekLimit?: WeekLimit | null;
+  /**
    * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
    * clears them); there only when set. Its own agent can't change them.
    */
@@ -2761,6 +2785,72 @@ export interface UsageBuckets {
   cut?: number;
 }
 
+/** The fewest and the most tokens a bot's weekly limit can be set to. */
+export const WEEK_TOKENS_MIN = 1000;
+export const WEEK_TOKENS_MAX = 1_000_000_000_000;
+
+/** A bot's weekly limit in tokens (`turns/week-limit.ts`). */
+export interface WeekLimit {
+  /** From `WEEK_TOKENS_MIN` to `WEEK_TOKENS_MAX`. */
+  tokens: number;
+  /** True: at the limit new work is refused, a routine skipped. False: only its chat is told. */
+  pause: boolean;
+  /** For one week only: when that week ends, an engine time in milliseconds. Absent: every week. */
+  until?: number;
+  /**
+   * False when its agent's program doesn't say what a run used, so it can't be held to it there:
+   * a bot moved to such a program keeps its number, and nothing is counted or refused.
+   */
+  held: boolean;
+}
+
+/** What `bot.update` takes as `weekLimit`; null removes it. `once`: for this week only. */
+export interface WeekLimitAsked {
+  tokens: number;
+  pause: boolean;
+  once: boolean;
+}
+
+/** What `bot.week` answers: the week as the engine's computer has it, from Monday at midnight. */
+export interface BotWeek {
+  /** As it holds now: null for none, and past a one-week limit's end. */
+  limit: WeekLimit | null;
+  /** Tokens counted for the runs of this bot that ended this week. */
+  used: number;
+  /** Whether `used` is at or past the limit's tokens; false with no limit. */
+  reached: boolean;
+  /** Runs that ended this week and said what they used. */
+  counted: number;
+  /** Runs that ended this week and said nothing: `used` is at least what it says. */
+  unreported: number;
+  /** Runs that said part of what they used: `used` is at least what it says. */
+  partly: number;
+  /** Runs of the bot going now: what they use is counted when each ends. */
+  going: number;
+  /** When this week started and when the next starts: engine times in milliseconds. */
+  from: number;
+  resetsAt: number;
+  /** When counting began, when that is after `from`: nothing earlier is counted. */
+  countedFrom: number | null;
+  /** Whether its agent's program says what a run used; a limit holds only when it does. */
+  reports: boolean;
+}
+
+/** What a refusal of the kind `week-limit` carries, beside its words, for an app's box. */
+export interface WeekLimitRefused {
+  botId: string;
+  /** The bot's name as it was refused. */
+  botName: string;
+  tokens: number;
+  /** When new work can start: the next week's start, an engine time in milliseconds. */
+  resetsAt: number;
+  /**
+   * Whether this connection may change the limit and send once anyway (`pastWeekLimit`). When it
+   * may not, only an Owner or a Manager can, and the words say so.
+   */
+  mayChange: boolean;
+}
+
 /** What `bot.runs` answers. */
 export interface BotRuns {
   /** The bot's limit, null for none. */
@@ -3312,6 +3402,8 @@ export type RefusalKind =
   | "undo-unfinished"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
+  // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
+  | "week-limit"
   | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
@@ -3479,7 +3571,16 @@ export type ServerFrame =
    * `message.send` that cannot be made), is that task's id as the command sent it. `kind`, when the
    * refusal is one a client acts on (`RefusalKind`).
    */
-  | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
+  | {
+      t: "result";
+      id: string;
+      ok: false;
+      reason: string;
+      taskId?: string;
+      kind?: RefusalKind;
+      /** With `week-limit`: what the box needs. */
+      weekLimit?: WeekLimitRefused;
+    }
   | { t: "answer"; id: string; ok: true; value: unknown }
   /**
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with

@@ -65,6 +65,7 @@ import {
   type ClientFrame,
   type RefusedReason,
   type RequestAction,
+  type WeekLimitRefused,
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
@@ -538,6 +539,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
+    "bot.week": (payload: Payload) => recordReads["bot.week"]!({ ...payload, now: clock.now() }),
     ...readers,
   };
   const startId = randomUUID();
@@ -977,7 +979,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
       }
       if (receipt.status === "refused") {
-        const { refusedFor, refusedKind } = receipt;
+        const { refusedFor, refusedKind, refusedDetail } = receipt;
         const reason = receipt.error ?? "refused";
         return {
           t: "result",
@@ -986,6 +988,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           reason,
           ...(refusedFor !== null && { taskId: refusedFor }),
           ...(refusedKind !== null && { kind: refusedKind }),
+          ...(refusedKind === "week-limit" &&
+            refusedDetail !== null && { weekLimit: refusedDetail as unknown as WeekLimitRefused }),
         };
       }
       const { resultSequence: sequence, made, acceptedAt: at } = receipt;
@@ -1581,7 +1585,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(scopes.includes("operate") && { handTo: {} }),
       botTeams: {},
       // A machine's own bots may be moved here on its link (`move.ts`).
-      ...(scopes.includes("work") && { moves: true as const }),
+      // One moved here keeps its weekly limit.
+      ...(scopes.includes("work") && { moves: true as const, movesWeekLimit: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(Object.hasOwn(readTable, "library.own") &&
         scopes.includes("read") && { library: true as const, libraryOwn: true as const }),

@@ -2585,3 +2585,49 @@ describe.each(PINNED)(
     });
   },
 );
+
+// A bot at its weekly limit refuses a person's new message, with its kind and words (#4659). A
+// release from before the limit knows no such kind: its send is refused with the words, which it
+// shows as any refusal's, and its outbox lets go of the message, so the composer gives back what was
+// typed. The engine keeps nothing of it.
+describe.each(PINNED)(
+  "$tag, sending to a bot at its weekly limit",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4659: an older app's refused send shows the reason and keeps what was typed", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const clock = manualClock();
+      // A Wednesday noon: the week the run ends in is the one the send comes in.
+      clock.advance(Date.parse("2026-12-09T12:00:00Z"));
+      const taskId = String(e.ok("task.create", { botId: "ada" }, clock.now()).events[0]?.taskId);
+      const weekLimit = { tokens: 1000, pause: true, once: false };
+      e.ok("bot.update", { botId: "ada", weekLimit }, clock.now());
+      e.ok("message.send", { taskId, text: "Go" }, clock.now());
+      const turnId = e.turns(taskId)[0]!.id;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" }, clock.now());
+      const tokens = { read: 600, reread: 300, written: 100 };
+      const usage = [{ of: "turn", count: { tokens }, conversation: null }];
+      e.ok("turn.end", { turnId, status: "finished", usage }, clock.now());
+      const { port } = await serve(e.record(), { clock });
+      const older = await app(dir, port, taskId);
+      const before = await older.look((seen) => seen.runs.length === 1);
+      clock.advance(1000);
+
+      const answered = (await older.ask("send One more thing")) as { error?: string };
+      expect(answered.error).toBe(
+        "Ada has used its 1,000 tokens this week. New work can start on Monday.",
+      );
+      const after = await older.look(() => true);
+      expect(after.history).toEqual(before.history);
+      expect(after.outbox).toEqual([]);
+      expect(
+        e
+          .record()
+          .snapshot(taskId)
+          .messages.map((message) => message.text),
+      ).toEqual(["Go"]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
