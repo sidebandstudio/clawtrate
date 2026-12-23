@@ -314,7 +314,7 @@ function fitsEvent(event: Members): boolean {
         ) && (event.commands as unknown[]).length <= MOST_COMMANDS
       );
     case "tools":
-      return [event.tools, event.unheld ?? []].every(
+      return [event.tools, event.unheld ?? [], event.unheldTools ?? []].every(
         (names) => Array.isArray(names) && names.length <= TOOLS_MAX && names.every(isName),
       );
     case "notice": {
@@ -825,7 +825,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         CALL_WAIT_MS,
         // Opened there after this side stopped waiting: nothing here runs it.
         closeThere,
-        remote.calls.signal,
+        AbortSignal.any([remote.calls.signal, ...(input.signal ? [input.signal] : [])]),
       );
     } catch (error) {
       link.sessions.delete(sid);

@@ -2,11 +2,11 @@
 // the app reads whether each holds, a call they deny is blocked and its row reaches the app, and the
 // tools the bot's agent reported are there to choose from. A viewer of the web host sends what a
 // screen sends, on an engine whose scripted agents report made-up tools (recording-engine.ts). Then
-// the Rules page and the chat of a bot whose program can't hold a rule for one of its servers, and
-// the way from the chat's card to that page.
+// the Rules page and the chat of a bot on Codex, with a rule about one tool of a server and with one
+// Codex can't hold, and the way from the chat's card to that page.
 // Last, the chat of a bot that tries one of the engine's own tools its rules deny.
 import { expect, test } from "@playwright/test";
-import { SCRIPTED_TOOLS } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { SCRIPTED_TOOLS, USED } from "../apps/desktop/src/engine/scripted-agents.ts";
 import type { ScriptStep } from "../packages/agents/src/index.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
@@ -82,10 +82,11 @@ test("#3548: rules set through the bridge block a denied call, its row reaches t
   await expect.poll(() => botOf(botId)?.rules).toBeUndefined();
 });
 
-test("#4320: a rule Codex can't be held to is not offered, says it isn't enforced, and stops the run", async ({
+test("#4320: on Codex a person turns off one tool of a server and the bot runs; a rule Codex can't be held to is not offered, says it isn't enforced, and stops the run", async ({
   page,
 }) => {
-  const codex = await startRecordingEngine({ tools: ["mcp__mail"], unheld: ["mcp__docs"] });
+  const tools = ["mcp__mail", "mcp__mail__read", "mcp__mail__send"];
+  const codex = await startRecordingEngine({ tools, unheld: ["mcp__docs"] });
   const screen = await openViewer(codex.url);
   try {
     const { botId } = await screen.call<{ botId: string }>({
@@ -103,7 +104,7 @@ test("#4320: a rule Codex can't be held to is not offered, says it isn't enforce
     await expect.poll(() => bot()?.name).toBe("Juniper");
     const key = await openMain(screen, botId);
     await sendFrom(screen, key, "Hello");
-    await expect.poll(() => bot()?.tools).toEqual(["mcp__mail"]);
+    await expect.poll(() => bot()?.tools).toEqual(tools);
 
     await page.goto(codex.url);
     await page
@@ -119,6 +120,16 @@ test("#4320: a rule Codex can't be held to is not offered, says it isn't enforce
     await expect(choices).toContainText("Can't use mail");
     await expect(choices).not.toContainText("docs");
 
+    await choices.selectOption({ label: "Can't use mail to send — Blocks mail's send tool." });
+    await settings.getByRole("button", { name: "Add", exact: true }).click();
+    const send = settings.locator('[data-rule="mcp__mail__send"]');
+    await expect(send).toContainText("Can't use mail to send");
+    await expect(send).toContainText("Bypassable");
+    await expect.poll(() => bot()?.rules?.deny).toEqual(["mcp__mail__send"]);
+    await sendFrom(screen, key, "use mcp__mail__read");
+    await expect(page.getByTestId("transcript")).toContainText(USED);
+    await expect(page.getByTestId("transcript").getByRole("alert")).toHaveCount(0);
+
     // One set all the same, as when a bot moves here from another program.
     await screen.call({
       type: "setBotRules",
@@ -130,7 +141,7 @@ test("#4320: a rule Codex can't be held to is not offered, says it isn't enforce
     await expect(row).toContainText("Can't use docs");
     await expect(row).toContainText("Not enforced on Codex");
     const turns = codex.turns.length;
-    await sendFrom(screen, key, "Hello again");
+    await sendFrom(screen, key, "Hello once more");
     await expect(page.getByTestId("transcript").getByRole("alert")).toContainText(
       "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.",
     );
