@@ -13,6 +13,7 @@ import type { Shell, ShellConnection } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
+import { welcomed, type Welcome } from "../src/fold/connection.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
@@ -138,6 +139,89 @@ describe("the owner's Google accounts in the state", () => {
     expect(bots).toHaveLength(MAX_BOTS);
     expect(bots.at(-1)).toEqual({ botId: last, allowed: ["read"], renew: [], stored: true });
     expect(bots.some((each) => each.botId === "not-listed")).toBe(false);
+  });
+});
+
+describe("#4249: what the engine offers for Google, in the state", () => {
+  const welcome = (more: Partial<Welcome> = {}): Welcome =>
+    ({
+      t: "welcome",
+      protocol: 1,
+      engineId: "e1",
+      startId: "s1",
+      version: "1",
+      scopes: ["owner", "operate", "manage"],
+      ...more,
+    }) as Welcome;
+  const offered = (frame: Welcome, before = initialState.connection) =>
+    welcomed(before, frame, 0).google;
+
+  it("#4249: the owner's welcome gives the groups a sign-in may ask for and whether an account can be disconnected", () => {
+    expect(
+      offered(welcome({ google: { groups: ["mail", "calendar"], disconnect: true } })),
+    ).toEqual({ groups: ["mail", "calendar"], disconnect: true });
+    // With sign-in off, still said: removal can work with no group offered.
+    expect(offered(welcome({ google: { groups: [], disconnect: true } }))).toEqual({
+      groups: [],
+      disconnect: true,
+    });
+    expect(offered(welcome({ google: { groups: ["calendar"], disconnect: false } }))).toEqual({
+      groups: ["calendar"],
+      disconnect: false,
+    });
+    // Only the groups this app knows, each once.
+    const odd = { groups: ["drive", "calendar", "calendar"], disconnect: true };
+    expect(offered(welcome({ google: odd as NonNullable<Welcome["google"]> }))).toEqual({
+      groups: ["calendar"],
+      disconnect: true,
+    });
+  });
+
+  it("#4249: it is absent for anyone but the owner, from an engine before it, and after a welcome that says nothing of it", () => {
+    const google = { groups: ["mail" as const], disconnect: true };
+    expect(offered(welcome({ scopes: ["operate", "manage"], google }))).toBeUndefined();
+    expect(offered(welcome())).toBeUndefined();
+    const before = welcomed(initialState.connection, welcome({ google }), 0);
+    expect(before.google).toEqual(google);
+    expect(offered(welcome(), before)).toBeUndefined();
+    expect("google" in welcomed(before, welcome(), 0)).toBe(false);
+  });
+});
+
+describe("#4249: what an account needs, in the state", () => {
+  const seen = (row: ShellConnection) =>
+    connectionsOf(as(["owner"]), shellWith([row]), [])!.accounts[0]!;
+
+  it("#4249: an account says its removal waits, only when the engine says so", () => {
+    expect(seen(account({ state: "needs-reconnect", revokePending: true }))).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+    });
+    expect("revokePending" in seen(account())).toBe(false);
+  });
+
+  it("#4249: each ability its sign-in doesn't hold says whether it was removed or not granted", () => {
+    const row = account({
+      scopes: ["gmail.readonly"],
+      scopeLoss: [
+        { scope: "gmail.compose", reason: "not-granted" },
+        { scope: "calendar.events.readonly", reason: "removed" },
+        // No ability of the app's: nothing to say.
+        { scope: "calendar.events", reason: "not-granted" },
+      ],
+    });
+    expect(seen(row).scopeLoss).toEqual([
+      { ability: "draft", reason: "not-granted" },
+      { ability: "calendar-read", reason: "removed" },
+    ]);
+    // A permission held again says nothing of an older loss.
+    const back = account({
+      scopes: ["gmail.readonly", "calendar.events.readonly"],
+      scopeLoss: [{ scope: "calendar.events.readonly", reason: "removed" }],
+    });
+    expect("scopeLoss" in seen(back)).toBe(false);
+    // An engine that sends none says nothing.
+    expect("scopeLoss" in seen(account({ scopes: [] }))).toBe(false);
   });
 });
 
@@ -834,12 +918,12 @@ describe("the owner's Ask for sending, and Remove", () => {
         await until(d.viewer.client, (state) => state.connection.status === "connected");
         await until(d.viewer.client, (state) => state.connections?.accounts[0]);
       };
-      expect(d.viewer.client.state.connection.googleMail).toBe(true);
+      expect(d.viewer.client.state.connection.google?.groups).toContain("mail");
       await d.send("ask");
       await shows(d, "ask");
       changed = true;
       await reconnect();
-      expect(d.viewer.client.state.connection.googleMail).toBe(mail);
+      expect(d.viewer.client.state.connection.google?.groups.includes("mail") === true).toBe(mail);
       const before = grantsSent(d.viewer).length;
       await expect(d.send("ask")).rejects.toBeInstanceOf(NotAvailable);
       expect(grantsSent(d.viewer)).toHaveLength(before);
@@ -863,7 +947,7 @@ describe("the owner's Ask for sending, and Remove", () => {
     });
     const viewer = await peer(host.address);
     await until(viewer.client, (state) => state.connections?.accounts[0]);
-    expect(viewer.client.state.connection.googleMail).toBe(false);
+    expect(viewer.client.state.connection.google?.groups).toEqual(["calendar"]);
     const command = (mode: string) =>
       viewer.client.command("grant.set", {
         connectionId: d.connectionId,
@@ -1146,7 +1230,7 @@ describe("the owner's Ask for sending, and Remove", () => {
       state: "needs-reconnect",
       grantsKnown: true,
     });
-    expect(client.state.connection.googleMail).toBe(false);
+    expect(client.state.connection.google?.groups).toEqual([]);
     const { gatewayId, target, hello } = client.state.connection;
     const went = await viewer.apply({
       type: "removeGoogleAccess",
