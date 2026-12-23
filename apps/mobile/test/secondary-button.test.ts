@@ -1,9 +1,35 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
-import { contrastOf, mix } from "../../../packages/ui/src/appearance/colour.ts";
 import { Button, Txt, type ButtonVariant } from "../src/components/ui.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+// Measured here, as `design.test.ts` does: CI runs phone tests on desktop appearance changes only
+// for files the phone already reads.
+const channels = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+/** `over` laid on `base` at `amount`, as one colour. */
+const mix = (base: string, over: string, amount: number) => {
+  const a = channels(base);
+  const b = channels(over);
+  return `#${a
+    .map((v, i) =>
+      Math.round(v + (b[i]! - v) * amount)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+};
+const luminance = (hex: string) => {
+  const [r, g, b] = channels(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+const contrastOf = (first: string, second: string) => {
+  const [a, b] = [luminance(first), luminance(second)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+};
 
 vi.mock("react-native", () => ({
   Pressable: "Pressable",
