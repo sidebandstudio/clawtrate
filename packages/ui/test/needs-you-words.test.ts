@@ -1,7 +1,13 @@
 // What needs the person, in the rail's words, and the plan's limits kept apart from the runs
 // counted: each row leads with its decision and what answering changes; a limit with no figure to
 // show says why; the counts are sums of the engine's own record, never a share of a plan.
-import { initialState, type LimitWindow, type TaskAsking, type WorkCounts } from "@clawtrate/core";
+import {
+  initialState,
+  type ApprovalAction,
+  type LimitWindow,
+  type TaskAsking,
+  type WorkCounts,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -91,6 +97,36 @@ describe("#3783: a row of what needs you", () => {
       "Allowing lets Fern use this computer.",
     );
     expect(change()).toBe("Fern waits until you allow or decline it.");
+  });
+
+  it("#4657: a View only bot's request says it would see the Mac, and one for more that it would control it", () => {
+    const words = (action: Partial<ApprovalAction>, on?: string) =>
+      needsYouWords(
+        row(
+          asking("a", "approval", "Fern wants to see this Mac", {
+            action: { kind: "access", ...action },
+          }),
+        ),
+        false,
+        on,
+      );
+    const looks = { computer: "consent", macLevel: "view" } as const;
+    expect(words(looks)).toMatchObject({
+      decision: "Fern wants to see this Mac",
+      change: "Allowing lets Fern see this computer.",
+    });
+    expect(words(looks, "studio")).toMatchObject({
+      decision: "Fern wants to see studio",
+      change: "Allowing lets Fern see studio.",
+    });
+    expect(words({ macControl: "asked" })).toMatchObject({
+      decision: "Let Fern control this Mac?",
+      change: "Allowing lets Fern control this computer.",
+    });
+    expect(words({ macControl: "asked" }, "studio")).toMatchObject({
+      decision: "Let Fern control studio?",
+      change: "Allowing lets Fern control studio.",
+    });
   });
 
   it("#4299: an approval only the owner may allow says, on another device, where to allow it", () => {

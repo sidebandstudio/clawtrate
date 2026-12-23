@@ -206,6 +206,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
     }
+    case "mac-view-only": {
+      const { botId, changeId, undone } = line;
+      return { kind: line.kind, botId, changeId, undone };
+    }
     case "asking-turned-off": {
       const { botId, by, device } = line;
       return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };

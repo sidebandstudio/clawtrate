@@ -209,6 +209,13 @@ describe("the engine's lines on iPhone", () => {
     ]);
   });
 
+  it("#4657: draws a bot's own change to View only as a row of its own, with its bot, for its Undo", () => {
+    const line: Line = { kind: "mac-view-only", botId: "ada", changeId: "v1", undone: false };
+    expect(rowsFor([line])).toEqual([
+      { kind: "bot-line", id: "0", line, maker: "Ada", makerId: "ada" },
+    ]);
+  });
+
   it("#4142: puts a bot's change to its own job, instructions or Ask before changes in the chat as its own line, with its maker", () => {
     const change = { kind: "bot-setting-changed", botId: "ada", changeId: "c1", undone: false };
     const job = { ...change, setting: "job", job: "Waters the beds.", jobCut: false } as Line;

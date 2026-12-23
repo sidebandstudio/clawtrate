@@ -1055,6 +1055,12 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `mac-view-only`: the task's bot changed itself to View only (`MacLevel`). `computer.level.undo`
+   * naming `changeId` puts back what was there, while the level is as the change left it; `undone`
+   * once it has.
+   */
+  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
+  /**
    * `asking-turned-off`: the person turned the task's bot's Ask before changes off, on the card it
    * asked with (`AgentRequest.stopAsking`), from its next run. `by`: the owner, or a paired device
    * the owner hasn't marked as theirs, by its name `device` when it has one. Nothing to undo.
@@ -1742,11 +1748,21 @@ export interface ReferenceNow {
 }
 
 /**
+ * What a bot may do on the Mac its engine runs on: `control`, look at it, click and type, or `view`,
+ * only look (`bots/mac-level.ts`). It is apart from the yes it has to use that Mac.
+ */
+export type MacLevel = "control" | "view";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
 export interface RequestAction {
   computer?: "consent" | "accessibility" | "recording";
+  /** With `consent`: the bot may only look (`MacLevel`), and a yes covers looking alone. */
+  macLevel?: "view";
+  /** A bot that may only look asks for control: `given` once the level went up with a yes to it. */
+  macControl?: "asked" | "given";
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
   /** Only this consent card also asks to install the app on the engine's Mac. */
@@ -2288,6 +2304,8 @@ export interface ShellBot {
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
   missingFolder?: string;
   canUseMac?: boolean;
+  /** Beside `canUseMac`, from an engine that keeps it: what the bot may do on that Mac. */
+  macLevel?: MacLevel;
   /** Whether the person's profile goes into its turns; absent from an engine before it. */
   usesProfile?: boolean;
   id: string;

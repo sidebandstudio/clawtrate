@@ -1199,6 +1199,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     subscription: LINE_NAME,
     models: NUMBER,
   }),
+  "mac-view-only": object<Extract<EngineLine, { kind: "mac-view-only" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    undone: FLAG,
+  }),
   "asking-turned-off": object<Extract<EngineLine, { kind: "asking-turned-off" }>>()({
     kind: ENUM,
     botId: ID,
@@ -1649,6 +1655,7 @@ const bot = flagged<Bot>()({
   permissions: ENUM,
   closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
+  macLevel: ENUM,
   usesProfile: FLAG,
   commandsRev: NUMBER,
   instructionsRev: NUMBER,
@@ -1798,6 +1805,8 @@ const task = flagged<Task>()({
     action: object<TaskAskingAction>()({
       kind: ENUM,
       computer: ENUM,
+      macLevel: ENUM,
+      macControl: ENUM,
       command: text(MAX_ASKING_CALL_CHARS),
       paths: list(4, text(MAX_ASKING_CALL_CHARS)),
       tool: text(MAX_ASKING_CALL_CHARS),

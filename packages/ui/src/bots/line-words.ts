@@ -90,7 +90,14 @@ export function renameLineShows(
 type Undoable =
   | Extract<
       EngineLine,
-      { kind: "skill-learned" | "runs-on-changed" | "bot-setting-changed" | "run-setting-changed" }
+      {
+        kind:
+          | "skill-learned"
+          | "runs-on-changed"
+          | "bot-setting-changed"
+          | "run-setting-changed"
+          | "mac-view-only";
+      }
     >
   | LimitLowered;
 

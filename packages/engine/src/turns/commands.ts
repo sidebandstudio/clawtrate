@@ -13,6 +13,7 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
+import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { mailChanged } from "../connections/record.ts";
@@ -2088,6 +2089,10 @@ const RUNNER: Record<string, Decider> = {
     const { text: given, textCut, ownerOnly, byOwner, stopAsking, files } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
+      if (why !== undefined) return { refused: why };
+    }
+    if ((action as AgentRequest["action"])?.macControl === "asked" && status === "open") {
+      const why = macControlRefusal(state, turn);
       if (why !== undefined) return { refused: why };
     }
     const standing = standingAnswer(state, turn.taskId, command.payload);

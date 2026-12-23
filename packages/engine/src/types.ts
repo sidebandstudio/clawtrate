@@ -387,6 +387,10 @@ export interface StateView
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
   stopAskingRefused(taskId: string): boolean;
+  /** The bot's open card asking for control of this Mac, in any of its tasks (`macControl`). */
+  macControlCard(botId: string): AgentRequest | undefined;
+  /** Whether the person said no to such a card in the task and hasn't written there since. */
+  macControlRefused(taskId: string): boolean;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */

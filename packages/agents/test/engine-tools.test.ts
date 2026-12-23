@@ -403,6 +403,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },
+  set_mac_level: { level: "view_only" },
   list_routines: {},
   pause_routine: { routine_id: "routine-1" },
   remove_routine: { routine_id: "routine-1" },
