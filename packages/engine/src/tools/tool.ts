@@ -20,6 +20,7 @@ import type { OutgoingFile } from "./outgoing.ts";
 import type { FilesRefused } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { TurnReads } from "./turn-reads.ts";
+import type { T3CodeReach } from "./t3code.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
@@ -43,6 +44,8 @@ export interface ToolContext {
   readonly computers?: ComputerRequests;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
+  /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
+  readonly t3Code?: T3CodeReach;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
   /**
@@ -452,17 +455,25 @@ export class ToolRefusal extends Error {
   readonly title: string | undefined;
   /** For a message to another bot, when it was refused for its files: why. */
   readonly files: FilesRefused | undefined;
+  /** As `ToolResult.placed`: a refused call that keeps what it did by its work item. */
+  readonly placed: ((itemId: string) => void) | undefined;
   constructor(
     message?: string,
     {
       title,
       files,
+      placed,
       ...options
-    }: ErrorOptions & { title?: string | undefined; files?: FilesRefused } = {},
+    }: ErrorOptions & {
+      title?: string | undefined;
+      files?: FilesRefused;
+      placed?: (itemId: string) => void;
+    } = {},
   ) {
     super(message, options);
     this.title = title;
     this.files = files;
+    this.placed = placed;
   }
 }
 

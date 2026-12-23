@@ -27,6 +27,8 @@ export const KEPT_FILES_MIGRATION = 106;
 export const CHAT_SIGNS_MIGRATION = 107;
 /** The access log's lines for a device marked as the owner's, or no longer (`connections/log.ts`). */
 export const DEVICE_MARK_MIGRATION = 108;
+/** The migration that made the record of bots' calls to T3 Code and its switch (`t3code/record.ts`). */
+export const T3_CODE_MIGRATION = 109;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2140,6 +2142,35 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE connection_log_next RENAME TO connection_log;
       CREATE INDEX connection_log_by_time ON connection_log (occurred_at);
       CREATE INDEX connection_log_by_account ON connection_log (connection_id, id);
+    `,
+  },
+  {
+    version: T3_CODE_MIGRATION,
+    // Each message a bot sent to T3 Code, or thread it started there, written before T3 Code is
+    // asked and told how it ended after (`t3code/record.ts`), with its work item once known. And
+    // the owner's switch that lets the bots use T3 Code: null or 0 off, as it starts; 1 on.
+    sql: `
+      CREATE TABLE t3_calls (
+        id TEXT PRIMARY KEY,
+        turn_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        item_id TEXT,
+        tool TEXT NOT NULL CHECK (tool IN ('send', 'start')),
+        thread_id TEXT,
+        title TEXT,
+        project TEXT NOT NULL,
+        computer TEXT,
+        sent TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('unknown', 'sent', 'queued', 'answered',
+          'refused', 'failed')),
+        run_id TEXT,
+        reason TEXT,
+        at INTEGER NOT NULL
+      );
+      CREATE INDEX t3_calls_by_item ON t3_calls (turn_id, item_id);
+      CREATE INDEX t3_calls_by_task ON t3_calls (task_id);
+      ALTER TABLE settings ADD COLUMN t3_code INTEGER;
     `,
   },
 ];

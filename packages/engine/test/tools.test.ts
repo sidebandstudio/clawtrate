@@ -90,6 +90,7 @@ import {
   NOT_ITS_TURN,
   PROGRESS_MS,
 } from "../src/tools/server.ts";
+import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { RULED_OUT as COMPUTER_RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
@@ -2663,7 +2664,9 @@ if (process.argv[2] === "serve") {
   });
 
   it("asks first only for the tools that start work elsewhere, change what a routine does later or open a sign-in, each card in its own words", () => {
-    const names = TOOLS.map((tool) => tool.name);
+    // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
+    const offered = [...TOOLS, ...T3_CODE_TOOLS];
+    const names = offered.map((tool) => tool.name);
     for (const kept of OWN_TOOLS) expect(names).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
@@ -2677,13 +2680,15 @@ if (process.argv[2] === "serve") {
       "add_subscription",
       "sign_in_agent",
       "connect_computer_again",
+      "send_to_t3_thread",
+      "start_t3_thread",
     ]);
     // Each says before its card why its call would be refused (#4168).
-    for (const tool of TOOLS) {
+    for (const tool of offered) {
       const asks = asksFirst(tool, 2);
       expect(tool.refusal !== undefined, tool.name).toBe(asks);
     }
-    for (const tool of TOOLS) {
+    for (const tool of offered) {
       const title = tool.name.replace(
         /(^|_)(\w)/g,
         (_, gap: string, first: string) => `${gap === "" ? "" : " "}${first.toUpperCase()}`,

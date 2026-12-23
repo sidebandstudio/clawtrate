@@ -1003,6 +1003,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const declines = chosen === DECLINE || chosen === DECLINE_AND_STOP;
           if (request?.ownerOnly && !declines && !scopes.includes("owner"))
             return { t: "result", id, ok: false, reason: "not allowed" };
+          if (request?.byOwner && !declines && !isOwners(scopes, deviceId))
+            return { t: "result", id, ok: false, reason: "not allowed" };
           // Turning a bot's asking off is a change to its settings: whoever may send that may.
           const settings = commandScope("bot.update");
           if (request?.stopAsking && !declines && !(settings && scopes.includes(settings)))

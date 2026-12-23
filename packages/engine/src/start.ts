@@ -104,6 +104,8 @@ import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
+import { findT3 } from "./t3code/find.ts";
+import { T3_CODE_OFFERED, type T3CodeReach } from "./tools/t3code.ts";
 import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
@@ -181,6 +183,12 @@ export interface StartEngineOptions {
    * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
    */
   setUp?: AgentSetUp;
+  /**
+   * How the bots reach T3 Code on this computer (#49). Without it, an engine with `setUp`, started
+   * for the person at this computer, finds T3 Code's command in their home and on its PATH, once
+   * `T3_CODE_OFFERED` is on; any other engine offers no T3 Code tools.
+   */
+  t3Code?: T3CodeReach;
   /**
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
    * read the status and turn sharing off, as the owner. Only `serve` asks for it.
@@ -710,6 +718,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
+    const t3Code =
+      options.t3Code ??
+      (T3_CODE_OFFERED &&
+        setUp !== undefined && {
+          find: () => findT3({ env, home: setUp.home, platform: process.platform }),
+          env: { ...env, HOME: setUp.home },
+          cwd: setUp.home,
+        });
     tools = createToolEndpoint({
       record,
       programs,
@@ -725,6 +741,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      ...(t3Code && { t3Code }),
     });
     const held = record;
     /** The bytes of a file in a task. */
