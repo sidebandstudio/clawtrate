@@ -12,8 +12,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { turnOn } from "../src/connections/task-access.ts";
 import {
   choicesFor,
+  failedWords,
   jobsFor,
   missingFor,
+  rowAdded,
+  shortOf,
   TASK_WORDS,
   type Job,
 } from "../src/connections/task-words.ts";
@@ -92,8 +95,7 @@ describe("Set up a task: what is missing", () => {
 describe("Set up a task: what it offers", () => {
   it("#4249: a job is listed only where a connected account can be used for it", () => {
     const calendar = account("club", { offered: ["calendar-read"] });
-    expect(jobsFor([account("desk")], undefined)).toEqual(["draft", "calendar"]);
-    expect(jobsFor([calendar], undefined)).toEqual(["calendar"]);
+    expect(jobsFor([account("desk")], OFFER)).toEqual(["draft", "calendar"]);
     expect(jobsFor([calendar], OFFER)).toEqual(["draft", "calendar"]);
     expect(jobsFor([], OFFER)).toEqual([]);
     // What this build doesn't offer can't be turned on, whatever the account still holds.
@@ -111,23 +113,52 @@ describe("Set up a task: what it offers", () => {
       expect(jobsFor([account("desk", away)], OFFER)).toEqual([]);
   });
 
+  it("#4249: nothing is listed where the engine doesn't say it offers Google: it takes no Allow there", () => {
+    expect(jobsFor([account("desk")], undefined)).toEqual([]);
+    expect(choicesFor([account("desk")], "draft", undefined)).toEqual([]);
+  });
+
   it("#4249: an account that needs something is named with it, and one that can't do the job isn't listed", () => {
     const accounts = [
       account("desk", { state: "needs-reconnect" }),
       account("club", { offered: ["calendar-read"] }),
       account("shop"),
     ];
-    const listed = (job: Job) =>
-      choicesFor(accounts, job, undefined).map(({ account: { id }, needs }) => [id, needs]);
-    expect(listed("draft")).toEqual([
+    const listed = (job: Job, offer: GoogleOffer) =>
+      choicesFor(accounts, job, offer).map(({ account: { id }, needs }) => [id, needs]);
+    // Mail can't be added to an account that holds a group this build doesn't offer.
+    expect(listed("draft", { groups: ["mail"], disconnect: true })).toEqual([
       ["desk", "Needs to sign in again"],
       ["shop", null],
     ]);
-    expect(listed("calendar")).toEqual([
+    expect(listed("calendar", OFFER)).toEqual([
       ["desk", "Needs to sign in again"],
       ["club", null],
       ["shop", null],
     ]);
+  });
+});
+
+describe("Set up a task: what is said when it didn't all go through", () => {
+  it("#4249: what is on of what was asked is named as it is recorded now, before why it ended", () => {
+    const failed = { asked: ["read", "draft"] as GoogleAbility[], text: "It ended." };
+    const said = (of: GoogleAccount | undefined) => failedWords(failed, of, PIP);
+    expect(said(account("desk", holding(["read"])))).toBe("Read Gmail is on for Pip. It ended.");
+    expect(said(account("desk", holding(["read", "draft"])))).toBe(
+      "Read Gmail and Save drafts are on for Pip. It ended.",
+    );
+    // Access the job didn't ask for isn't its doing.
+    expect(said(account("desk", holding(["calendar-read"])))).toBe("It ended.");
+    expect(said(undefined)).toBe("It ended.");
+  });
+
+  it("#4249: a row that comes to the list is a new one, and a row that goes is not", () => {
+    const short = (allowed: GoogleAbility[]) =>
+      shortOf(missingFor(account("desk", holding(allowed)), PIP, "draft", OFFER));
+    expect(rowAdded(short(["read"]), short([]))).toBe(true);
+    expect(rowAdded(short(["read", "draft"]), short(["draft"]))).toBe(true);
+    expect(rowAdded(short([]), short(["read"]))).toBe(false);
+    expect(rowAdded(short(["read"]), short(["read", "draft"]))).toBe(false);
   });
 });
 
@@ -137,7 +168,7 @@ function bridgeOn(
   answer: (
     command: Extract<BridgeCommand, { type: "setGoogleAccess" }>,
     at: number,
-  ) => GoogleAccount,
+  ) => GoogleAccount | null,
 ) {
   let state: ClawtrateState = {
     ...initialState,
@@ -158,7 +189,10 @@ function bridgeOn(
       const next = answer(command, sent.length);
       // The list comes after the answer, as it can over the window's own channel.
       setTimeout(() => {
-        state = { ...state, connections: { reviewed: 7 + sent.length * 10, accounts: [next] } };
+        const { connections: _before, ...rest } = state;
+        state = next
+          ? { ...rest, connections: { reviewed: 7 + sent.length * 10, accounts: [next] } }
+          : rest;
         for (const listener of listeners) listener(state);
       });
     },
@@ -204,6 +238,12 @@ describe("Set up a task: turning it on", () => {
       account("desk", holding([], { renew: ["read"] })),
     );
     expect(await press()).toBe(TASK_WORDS.changed);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("#4249: a connection that drops between two commands ends it as not known", async () => {
+    const { sent, press } = bridgeOn(account("desk"), () => null);
+    expect(await press()).toBe(ACCESS_WORDS.unknown);
     expect(sent).toHaveLength(1);
   });
 

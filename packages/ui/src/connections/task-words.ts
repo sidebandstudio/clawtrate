@@ -50,14 +50,15 @@ export const TASK_WORDS = {
 } as const;
 
 /**
- * The job can be set up on the account: each access it needs is held by its sign-in or can be
- * added, and is one this build offers, where the engine says which it does.
+ * The job can be set up on the account: each access it needs is one the engine offers to turn on
+ * here, and is held by the account's sign-in or can be added. An engine that offers nothing here,
+ * as to an owner who isn't on its own computer, refuses every Allow.
  */
 export const fits = (account: GoogleAccount, job: Job, offer: GoogleOffer | undefined): boolean =>
   accountState(account, offer) === null &&
   JOBS[job].needs.every(
     (ability) =>
-      (offer === undefined || offer.groups.includes(GROUP_OF[ability])) &&
+      offer?.groups.includes(GROUP_OF[ability]) === true &&
       (account.offered.includes(ability) || groupToAdd(account, ability, offer) !== null),
   );
 
@@ -115,3 +116,32 @@ export function missingFor(
 /** The list in short: any difference is one the owner hasn't seen. */
 export const shortOf = (missing: readonly Missing[]) =>
   missing.map(({ ability, renew, add, line }) => `${ability} ${renew} ${add} ${line}`).join("\n");
+
+/** The list as it is now has a row the one before, `was`, didn't: both in short. */
+export const rowAdded = (was: string, now: string): boolean => {
+  const before = was.split("\n");
+  return now !== "" && now.split("\n").some((row) => !before.includes(row));
+};
+
+/** An Allow that didn't all go through: where, what it asked for, and why it ended. */
+export interface TaskFailed {
+  accountId: string;
+  botId: string;
+  asked: readonly GoogleAbility[];
+  text: string;
+}
+
+/** What is on of what it asked for, as recorded now, and then why it ended. */
+export function failedWords(
+  { asked, text }: Pick<TaskFailed, "asked" | "text">,
+  account: GoogleAccount | undefined,
+  bot: Pick<Bot, "id" | "name"> | undefined,
+): string {
+  const on =
+    account && bot ? allowedFor(account, bot.id).filter((each) => asked.includes(each)) : [];
+  if (!bot || on.length === 0) return text;
+  return `${TASK_WORDS.on(
+    on.map((ability) => ABILITY_WORDS[ability].name),
+    bot.name,
+  )} ${text}`;
+}

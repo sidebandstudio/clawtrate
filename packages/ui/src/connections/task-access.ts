@@ -64,9 +64,10 @@ export async function turnOn(
     if (left.length === 0) return null;
     const before = shortOf(missing.slice(at));
     const state = await until(bridge, (now) => listNow(now, job, accountId, bot) !== before);
-    if (!state) return ACCESS_WORDS.unknown;
+    // The connection dropped, or the change never showed.
+    if (!state?.connections) return ACCESS_WORDS.unknown;
     if (listNow(state, job, accountId, bot) !== shortOf(left)) return TASK_WORDS.changed;
-    reviewed = state.connections!.reviewed;
+    reviewed = state.connections.reviewed;
   }
   return null;
 }
