@@ -17,6 +17,7 @@ import {
   staysLine,
   waitTitle,
   whoSees,
+  writtenLine,
 } from "./service-card-words.ts";
 import type { ServiceWaits, ShownWait } from "./service-waits.ts";
 

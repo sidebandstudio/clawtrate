@@ -121,9 +121,14 @@ const held = (service: ChatStandIn) => {
 it("#4187: a question that needs the channel is answered after one read of it, as one run", async () => {
   const { asks, engine, given, linkId, service } = await reading();
   const sentAt = engine.clock.now() + 0.25;
-  await asks([ASKS.channel, "Violet."], { text: "Which lamp?", sentAt });
+  const running: number[] = [];
+  const violet = () => (running.push(service.running.size), "Violet.");
+  await asks([ASKS.channel, violet], { text: "Which lamp?", sentAt });
+  // It is one working line there, which stays until the card comes.
+  expect(running).toEqual([1]);
+  expect(service.sends.map(({ what }) => what.as)).toEqual(["card"]);
   expect(service.reads()).toMatchObject([
-    { linkId, of: "channel", threadId: null, before: (sentAt / 1000).toFixed(6) },
+    { linkId, of: "channel", threadId: null, before: (Math.floor(sentAt) / 1000).toFixed(6) },
   ]);
   expect(service.reads()[0]).not.toHaveProperty("after");
   expect(given).toHaveLength(2);
@@ -147,6 +152,17 @@ it("#4187: a question that needs the channel is answered after one read of it, a
   ]);
   expect(turns).toMatchObject([{ status: "finished" }]);
   expect(await engine.waiting()).toMatchObject([{ place: "#general", read: "channel" }]);
+});
+
+it("#4187: an answer that goes to its person alone, with no card, says what was read after its words", async () => {
+  const { engine, linkId, says, service } = await reading();
+  says.push(ASKS.channel, "Violet.");
+  const sentAt = engine.clock.now() + 0.25;
+  service.deliver(linkId, { kind: "ask", own: true, question: "", sentAt } as never);
+  await soon(() => expect(service.texts()).toEqual(["Violet.\n\nWritten after reading #general."]));
+  expect(service.cards()).toEqual([]);
+  const { messages } = await engine.snapshot(engine.tasks()[0]!.id);
+  expect(messages.at(-1)?.text).toBe("Violet.");
 });
 
 it("#4187: nothing someone writes in the channel ends the part that says whose words they are", async () => {
