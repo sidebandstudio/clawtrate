@@ -49,7 +49,8 @@ import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
-  BackIcon,
+  ArrowBackIcon,
+  AudioLinesIcon,
   BellIcon,
   BlocksIcon,
   ChevronIcon,
@@ -57,13 +58,12 @@ import {
   DevicesIcon,
   NodesIcon,
   PaletteIcon,
-  RefreshIcon,
-  ScreenIcon,
+  ScreenPointerIcon,
   SearchIcon,
   SettingsIcon,
   ShieldIcon,
   TrendIcon,
-  WaveIcon,
+  UpdatesIcon,
 } from "./icons.tsx";
 
 // The width below which a section replaces the list instead of sitting beside it (bots.css).
@@ -143,7 +143,7 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
     case "allowed":
       return <ShieldIcon />;
     case "computer-use":
-      return <ScreenIcon />;
+      return <ScreenPointerIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
@@ -151,9 +151,9 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
     case "notifications":
       return <BellIcon />;
     case "voice":
-      return <WaveIcon />;
+      return <AudioLinesIcon />;
     case "updates":
-      return <RefreshIcon />;
+      return <UpdatesIcon />;
     // Not the gear: that is the Settings button's own mark (#3888).
     case "advanced":
       return <CommandIcon />;
@@ -595,7 +595,7 @@ export function Settings({
         requestAnimationFrame(() => find('.b-nav-item[aria-current="page"]')?.focus());
       }}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   const backToChats = (
@@ -607,7 +607,7 @@ export function Settings({
       title={slots ? "Back to chats (Esc)" : "Back (Esc)"}
       onClick={onClose}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
 
@@ -686,7 +686,7 @@ export function Settings({
       aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
       onClick={closePage}
     >
-      <BackIcon />
+      <ArrowBackIcon />
     </button>
   );
   // On the engine this section is Machines: where the bots live, the other machines, and phones.

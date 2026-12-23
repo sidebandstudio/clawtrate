@@ -552,6 +552,23 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(at(false, [bot])).not.toContain("Computer use");
   });
 
+  it("#4654: every page in the list has an icon of its own, Computer use and Computers too", () => {
+    const html = draw("general", true, [CODEX], info, undefined, {
+      ...macWith(),
+      getState: () =>
+        ({
+          ...initialState,
+          connection: connectionOf(true),
+          connections: { accounts: [{ id: "g", email: "pip@example.com" }] },
+          accounts: ready,
+          bots: [{ id: "pip", name: "Pip", canUseMac: true }],
+        }) as unknown as ClawtrateState,
+    });
+    const icons = [...html.matchAll(/class="b-nav-item"[^>]*><svg[^>]*>(.*?)<\/svg>/g)];
+    expect(icons).toHaveLength(12);
+    expect(new Set(icons.map(([, drawn]) => drawn)).size).toBe(12);
+  });
+
   it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {
     // Notifications off: the quiet hours' switch is there, switched off.
     const html = draw("notifications", true, [CODEX], info, undefined, macWith(false));
