@@ -10,6 +10,7 @@ import { isBackgroundEngineCommand } from "../apps/desktop/src/main/background-e
 import { isGoogleCommand } from "../apps/desktop/src/main/google-commands.ts";
 import { isMachineCommand } from "../apps/desktop/src/main/machine-commands.ts";
 import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-commands.ts";
+import { isPhoneWifiCommand } from "../apps/desktop/src/main/phone-wifi-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
@@ -266,8 +267,8 @@ function members(file: string, name: string, within?: string): string[] {
 }
 
 // What Settings changes on the device itself sends no bridge command: the app's own updates, the
-// device's notifications, Dictate's switch and the appearance, each read from its host's or store's
-// own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
+// device's notifications, Dictate's switch, the language it and calls listen for, how replies are
+// read and the appearance, each read from its host's or store's own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
 // list's `device`, so a new one shows up here as a screen's new command does. `bridge`: the part
 // of the host on the bridge it is.
 const DEVICE = [
@@ -289,6 +290,17 @@ const DEVICE = [
     type: "SpeechSource",
     within: "choice",
     bridge: "speech",
+  },
+  {
+    name: "speechLanguage",
+    file: "packages/core/src/speech.ts",
+    type: "SpeechSource",
+    within: "languages",
+  },
+  {
+    name: "spokenReplies",
+    file: "packages/ui/src/voice-settings.ts",
+    type: "voiceSettings",
   },
   {
     name: "appearance",
@@ -409,8 +421,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "retryBotHome",
       "useBotHome",
     ]);
+    // A new key for this computer's engine: a person there says yes to it, never a bot.
+    const keys = parity.person.filter(is(isPhoneWifiCommand));
+    expect(keys).toEqual(["engineKeyRenew"]);
     for (const action of parity.person) {
-      if (computers.includes(action)) continue;
+      if (computers.includes(action) || keys.includes(action)) continue;
       expect(
         action in ANSWERED || is(isBackgroundEngineCommand)(action) || is(isGoogleCommand)(action),
         action,

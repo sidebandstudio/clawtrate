@@ -4,7 +4,9 @@
 // `no-network` or `failed`, Turn on refused that way; `joined`, a code, then the phone that joined
 // with it; `expiring`, a code that expires as it is shown; `remove-fails`, as `joined` with its
 // Remove refused; `sharing-off-fails`, on, with Turn off sharing refused; `not-listening`, on and
-// not listening because another program holds its port. Every address, code and pin here is made
+// not listening because another program holds its port; `no-key`, the same because the engine's key
+// is gone, with Make a new key; `key-by-hand`, one that can't be read and the engine can't move,
+// until the second press. Every address, code and pin here is made
 // up for pictures.
 
 import type { BridgeCommand, ClawtrateState, PhoneWifiCode } from "@clawtrate/core";
@@ -19,10 +21,15 @@ export const JOINED_PHONE = { deviceId: "device-iphone", name: "iPhone" };
 /** The state on this Mac's own engine, as its owner, with the Wi-Fi on or off. */
 export function onThisMac(state: ClawtrateState, wifi: string): ClawtrateState {
   const on = wifi === "on" || wifi === "sharing-off-fails";
+  const stopped = { on: true, listening: false, port: 4791 };
   const lan =
     wifi === "not-listening"
-      ? { on: true, listening: false, reason: "port-taken" as const, port: 4791 }
-      : { on, listening: on };
+      ? { ...stopped, reason: "port-taken" as const }
+      : wifi === "no-key"
+        ? { ...stopped, reason: "no-certificate" as const }
+        : wifi === "key-by-hand"
+          ? { ...stopped, reason: "key-unreadable" as const }
+          : { on, listening: on };
   return {
     ...state,
     connection: {
@@ -35,6 +42,9 @@ export function onThisMac(state: ClawtrateState, wifi: string): ClawtrateState {
     },
   };
 }
+
+/** The first press of Make a new key was answered with the command. */
+let movedByHand = false;
 
 /** The answer to a Wi-Fi command, or undefined for any other command. */
 export function phoneWifiAnswer(
@@ -95,6 +105,18 @@ export function phoneWifiAnswer(
         link: `clawtrate://pair?host=${host}&code=PICTURESONLYABCDEFGH`,
         expiresAtMs: Date.now() + 5 * 60_000,
         codeId: WIFI_CODE_ID,
+      });
+    }
+    case "engineKeyRenew": {
+      if (wifi === "key-by-hand" && !movedByHand) {
+        movedByHand = true;
+        const lan = "/Volumes/Bots/engine/lan";
+        const command = `sudo mv ${lan}/key.pem ${lan}/key-unreadable-1.pem`;
+        return answered({ kind: "by-hand", command });
+      }
+      return answered({ kind: "made" }, () => {
+        const now = state();
+        set({ ...now, connection: { ...now.connection, lan: { on: true, listening: true } } });
       });
     }
     case "phoneRemove":

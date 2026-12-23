@@ -1,0 +1,9 @@
+- status
+- region "Skills":
+  - button "Back to settings"
+  - heading "Skills" [level=3]
+  - button "New skill"
+  - button "proofread": proofread Reads a text once more before it goes out
+  - button "weekly-note": weekly-note The week in five lines
+  - status
+- status

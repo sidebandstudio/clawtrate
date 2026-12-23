@@ -89,7 +89,9 @@ export function SkillsSection({
   return (
     // A heading and its rows, as More and Manage are: not one of the six sections.
     <div className="b-skills" data-testid="bot-skills">
-      <h3 className="b-tabgroup">{SKILLS_GROUP}</h3>
+      <h3 className="b-tabgroup" tabIndex={-1} data-bs-skills="">
+        {SKILLS_GROUP}
+      </h3>
       {skills === null && !error && <p role="status">Loading skills…</p>}
       {skills !== null && own.length + theirs.length > 0 && (
         <dl className="facts">
@@ -347,7 +349,7 @@ export function SkillPage({
 }
 
 /** A new skill as typed so far, kept until it is added. */
-const SKILL_DRAFT: DraftKind<{ skill: string; description: string; text: string }> = {
+export const SKILL_DRAFT: DraftKind<{ skill: string; description: string; text: string }> = {
   page: "skill",
   blank: { skill: "", description: "", text: "" },
   typed: ({ skill, description, text }) => skill !== "" || description !== "" || text !== "",

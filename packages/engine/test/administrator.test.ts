@@ -31,6 +31,7 @@ import {
 } from "../src/control-client.ts";
 import { answerControl, askControl, type ControlEngine } from "../src/control.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN } from "../src/lan/key.ts";
 import { Refusal } from "../src/refusal.ts";
 import { runPair, SERVE_FILE, servedCommand } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
@@ -65,8 +66,7 @@ const dirOf = (folder: string, challenge: string) => join(folder, `clawtrate-pai
 const socketOf = (folder: string, challenge: string) => join(dirOf(folder, challenge), "s");
 
 /** An engine whose devices wait for a yes, taking `owner`'s socket in `folder`. */
-async function engine(folder: string, owner: number) {
-  const home = join(tempDir("adm-"), "h");
+async function engine(folder: string, owner: number, home = join(tempDir("adm-"), "h")) {
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
@@ -77,7 +77,7 @@ async function engine(folder: string, owner: number) {
     administratorCommand: TYPED,
   });
   onTestFinished(() => started.close());
-  return { home, port: started.port };
+  return { home, port: started.port, close: () => started.close() };
 }
 
 /** `pair --json`, `--here` unless told, as root (`euid` 0) or not, with its socket in `folder`. */
@@ -87,7 +87,7 @@ async function pair(home: string, folder: string, euid: number, flags = ["--here
   const argv = ["--home", home, ...flags, "--json"];
   const platform = process.platform;
   await runPair({ argv, personHome: home, platform, stdout, euid, terminalFolder: folder });
-  return JSON.parse(text) as { code: string; host?: string; engineId?: string };
+  return JSON.parse(text) as { code: string; host?: string; engineId?: string; key?: string };
 }
 
 /** Something else on an engine's control socket, answering each request with what `answer` gives. */
@@ -404,7 +404,10 @@ describe("#4124: pair by the administrator", () => {
       ]),
       ...[1.5, 9e15, "1"].map((expiresAt) => lineOf({ expiresAt })),
       ...[0, 65_536, "1"].map((port) => lineOf({ port })),
-      ...["", `${"A".repeat(43)}\u001b`, null].map((pin) => lineOf({ pin })),
+      ...["", `${"A".repeat(43)}\u001b`, null].flatMap((pin) => [
+        lineOf({ pin }),
+        lineOf({ key: pin }),
+      ]),
       lineOf({ host: "box.example.com" }),
     ];
     for (const text of wrong)
@@ -449,7 +452,9 @@ describe("#4124: pair by the administrator", () => {
       codeId: expect.any(String),
       host: "box.example.com",
       expiresAt: expect.any(String),
+      key: plain.key,
     });
+    expect(plain.key).toMatch(PIN_PATTERN);
     expect(answers.filter((each) => !each.includes("challenge"))).toEqual([
       '{"ok":true}',
       '{"ok":true}',
@@ -462,6 +467,7 @@ describe("#4124: pair by the administrator", () => {
     for (const answer of [
       { host: "other.example.com" },
       { pin: "B".repeat(43) },
+      { key: "A".repeat(43) },
       { engineId: "other" },
     ]) {
       const { home: changed } = await relay(home, undefined, { answer });
@@ -538,6 +544,47 @@ describe("#4124: pair by the administrator", () => {
     );
     expect(await said({ ok: false, reason: "starting" }, [])).toBe(
       "Error: The engine refused: starting.",
+    );
+  });
+
+  it("#4551: with the engine's key gone, root is told so and gets a code only with a new key", async () => {
+    const folder = shortDir();
+    const first = await engine(folder, me);
+    const { home } = first;
+    const before = (await pair(home, folder, 0)).key;
+    await first.close();
+    rmSync(join(home, LAN_FOLDER, LAN_KEY_FILE));
+    const { port } = await engine(folder, me, home);
+    const flags = ["--host", "box.example.com"];
+    for (const each of [flags, ["--lan"]])
+      await expect(pair(home, folder, 0, each)).rejects.toThrow(
+        new Refusal(
+          `The engine's key is gone. Make a new one with \`clawtrate-engine pair --home ${home} --new-key\`. Devices that check the old one must then pair again.`,
+          "key-gone",
+        ),
+      );
+    const made = await pair(home, folder, 0, [...flags, "--new-key"]);
+    expect(made.key).toMatch(PIN_PATTERN);
+    expect(made.key).not.toBe(before);
+    const here = await pair(home, folder, 0);
+    expect(here.key).toBe(made.key);
+    expect((await give(port, here.code)).frame).toMatchObject({ t: "welcome", key: made.key });
+  });
+
+  it("#4551: root prints nothing the control socket says about moving the old key, and asks for no code after it", async () => {
+    const folder = shortDir();
+    const text = "sudo mv /a /b";
+    const said = async (answer: object) => {
+      const { home, asked } = await standIn(() => answer);
+      const printed = await pair(home, folder, 0, ["--new-key"]).then(String, String);
+      expect(asked()).toEqual([{ request: "key-renew" }]);
+      return printed;
+    };
+    expect(await said({ ok: true, byHand: text })).toBe(
+      "Refusal: The engine can't move the old key. Run the same command without sudo to see how to move it by hand. No code was made.",
+    );
+    expect(await said({ ok: false, reason: text })).toBe(
+      "Error: The engine said no. No code was made.",
     );
   });
 

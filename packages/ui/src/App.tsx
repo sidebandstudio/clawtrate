@@ -87,7 +87,7 @@ function ShellContexts({
   children,
 }: {
   openClaw: () => void;
-  openSettings: (section?: SettingsSection) => void;
+  openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
   children: ReactNode;
 }) {
   return (

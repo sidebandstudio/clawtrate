@@ -14,7 +14,7 @@ Every document in the repository, by what you want to do.
 - [The iOS app](development/ios.md): what building the iOS app needs, the Simulator build and its checks.
 - [Packaging](development/packaging.md): building the desktop app for macOS and Windows, signing, and the logo and icons.
 - [Desktop releases](development/releases.md): cutting, publishing and withdrawing a Mac beta, release candidates for Stable and Beta, signing checks and the owner's signed trial.
-- [The channel service](development/chat-service.md): the service between Slack or Discord and an engine, its settings and its tests. Nothing connects to it yet.
+- [The channel service](development/chat-service.md): the service between Slack or Discord and an engine, the listener for Discord's mentions, their settings and their tests. Nothing connects to it yet.
 - [The push sender](development/push-sender.md): running the service that takes the engine's notifications to APNs against a stand-in, its settings and its tests.
 - [CONTRIBUTING.md](../CONTRIBUTING.md): how to pick up work and open a pull request.
 - [AGENTS.md](../AGENTS.md): the rules every change follows, written for coding agents and people alike.

@@ -38,7 +38,7 @@ const ENDED = "Call ended. The microphone is off.";
 const DROPPED = "Call ended: the connection dropped.";
 
 type Scripted = { listens: number; cancels: number; microphoneOn: boolean };
-type Voice = { spoken: string[]; stops: number; speaking: boolean };
+type Voice = { spoken: string[]; given: unknown[]; stops: number; speaking: boolean };
 type Host = {
   clawtrateFixture: Fixture & { badge?: number };
   clawtrateCallSpeech: Scripted & { say(text: string): boolean; offer(): void };
@@ -315,6 +315,26 @@ test.describe("a call", () => {
     await open(page, "", SCENE.replace("scene=main", "scene=run-thinking"));
     await run(page, 200);
     await expectThinkingJump(page);
+  });
+
+  test("#4658: a call is made and its replies are read in the voice and speed chosen in Settings", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("clawtrate.voice", "Samantha");
+      localStorage.setItem("clawtrate.voicePace", "1.15");
+    });
+    await open(page);
+    await callOn(page);
+    const chosen = { voice: "Samantha", pace: 1.15 };
+    expect(await sent(page)).toEqual([{ type: "startCall", key: TASK, ...chosen }]);
+    await say(page);
+    await run(page, SAY_MS + 50);
+    await run(page, WORK_MS + 100);
+    await expect(state(page)).toContainText("Speaking");
+    expect(await page.evaluate(() => (window as unknown as Host).clawtrateVoice.given)).toEqual([
+      chosen,
+    ]);
   });
 
   test("#3535: Speaking to Listening: what is said goes as the task's message, its reply is read, then the call listens", async ({

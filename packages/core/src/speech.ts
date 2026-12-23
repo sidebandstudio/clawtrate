@@ -17,8 +17,21 @@ export type SpeechEvent =
   | { kind: "level"; level: number }
   /** The system refused the microphone or speech recognition: nothing was heard. */
   | { kind: "refused"; what: SpeechAccess }
-  /** Listening stopped on its own; `message` says why, in a sentence. */
-  | { kind: "failed"; message: string };
+  /**
+   * Listening stopped on its own; `message` says why, in a sentence. `language`: the device doesn't
+   * recognize the language the person chose, so another choice is the way on.
+   */
+  | { kind: "failed"; message: string; language?: true | undefined };
+
+/** What Dictate and calls listen for, and what else they could. Languages are named by their tag. */
+export type SpeechLanguages = {
+  /** The person's choice, or null for the device's own language. */
+  chosen: string | null;
+  /** The one of `here` the device's own language is heard as, or null where it isn't recognized. */
+  own: string | null;
+  /** The languages recognized on the device now, or null when they couldn't be read. */
+  here: readonly string[] | null;
+};
 
 /**
  * One listening, from `listen` until one of its two ways out, called exactly once: `finish` when
@@ -57,6 +70,17 @@ export type SpeechSource = {
     set(on: boolean): void;
     /** Heard after each answer to a press, also when the switch couldn't change. */
     subscribe(listener: () => void): () => void;
+  };
+  /**
+   * Where present, the person can choose the language Dictate and calls listen for (Settings ›
+   * Voice). The host keeps the choice, and takes only one its device recognizes. Its functions may
+   * be called unbound.
+   */
+  languages?: {
+    /** Read anew each time. */
+    read(): Promise<SpeechLanguages>;
+    /** Choose one, or null for the device's own; answers with what is kept then. */
+    choose(language: string | null): Promise<SpeechLanguages>;
   };
 };
 

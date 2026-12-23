@@ -1,7 +1,8 @@
 import type { ChatStarted } from "@clawtrate/core";
 import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CALLS_A_MINUTE, CLOSED } from "../src/engine-room.ts";
+import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
+import { PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
 
@@ -61,6 +62,46 @@ describe("an engine's socket", () => {
     expect(answers.filter((one) => !one.ok && one.why === "full")).toHaveLength(5);
     world.pass(61_000);
     expect(await engine.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+  });
+});
+
+describe("one day of an engine", () => {
+  it("#4187: a flood of frames closes that one socket, and no other engine notices", async () => {
+    const own = engineKey();
+    const flood = await world.engine({}, own);
+    const other = await world.engine();
+    // One that nothing is linked to is closed long before.
+    await world.link(flood, { user: "U0BEN", linkId: "link-2" });
+    await world.link(other);
+    for (let i = 0; i <= FRAMES_A_MINUTE; i += 1)
+      flood.send({ t: "got", linkId: "none", eventId: `e${i}`, result: "duplicate" });
+    expect(await flood.closed).toBe(CLOSED.busy);
+    await world.post(world.event(world.direct("still there?")));
+    expect(await other.seen("event")).toMatchObject({ text: "still there?" });
+    expect(await other.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+    // The same engine is welcome again once the minute is over.
+    world.pass(61_000);
+    const again = await world.engine({}, own);
+    expect(await again.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+  });
+
+  it("#4187: an engine may begin only so many links, also after a restart", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const once = async (from: typeof engine) => {
+      const answer = await from.call({ kind: "start", service: "slack" });
+      if (!answer.ok) return answer.why;
+      const { request } = answer.value as ChatStarted;
+      expect(await from.call({ kind: "cancel", request })).toMatchObject({ ok: true });
+      return "started";
+    };
+    for (let i = 0; i < STARTS_A_DAY; i += 1) expect(await once(engine)).toBe("started");
+    expect(await once(engine)).toBe("full");
+    await world.restart();
+    const again = await world.engine({}, own);
+    expect(await once(again)).toBe("full");
+    world.pass(24 * 60 * 60_000);
+    expect(await once(again)).toBe("started");
   });
 });
 
@@ -174,6 +215,50 @@ describe("linking", () => {
     expect(world.host.everything()).not.toContain("request:");
   });
 
+  it("#4187: the device hears that an admin has to allow the app first, wherever Slack says so", async () => {
+    const engine = await world.engine();
+    const early = await started(engine);
+    const browser = await world.open(early.url);
+    const state = browser.there!.searchParams.get("state")!;
+    const query = new URLSearchParams({ error: "app_not_admin_approved", state });
+    const back = await world.get(`/slack/return?${query}`, { cookie: browser.cookie });
+    const page = await back.text();
+    expect(page).toContain(PAGES.admin.title);
+    const code = /code=([A-Za-z0-9_-]+)"/.exec(page)![1]!;
+    const why = { ok: false, why: "admin" };
+    const finish = { kind: "finish", request: early.request, code };
+    expect(await engine.call(finish)).toMatchObject(why);
+    expect(await engine.call(finish)).toMatchObject({ ok: false, why: "expired" });
+
+    const late = await started(engine);
+    const other = await world.open(late.url);
+    const there = other.there!.searchParams.get("state")!;
+    const returned = await world.comeBack(there, other.cookie, world.approve());
+    const refusal = { ok: false, error: "app_not_admin_approved" };
+    world.slack.next("oauth.v2.access", { answer: refusal });
+    const again = { kind: "finish", request: late.request, code: returned.code };
+    expect(await engine.call(again)).toMatchObject(why);
+    expect(world.host.everything()).not.toMatch(/request:|sign-in/);
+  });
+
+  it("#4187: an installation for a whole organization is refused, and its sign-in ended", async () => {
+    const engine = await world.engine();
+    const { request, url } = await started(engine);
+    const browser = await world.open(url);
+    const code = world.approve();
+    world.slack.codes.set(code, { ...world.slack.codes.get(code)!, organization: true });
+    const state = browser.there!.searchParams.get("state")!;
+    const back = await world.comeBack(state, browser.cookie, code);
+    expect(await engine.call({ kind: "finish", request, code: back.code })).toMatchObject({
+      ok: false,
+      why: "refused",
+    });
+    expect(world.slack.of("auth.revoke").map(({ token }) => token)).toEqual([
+      `Bearer xoxb-${TEAM}`,
+    ]);
+    expect(world.host.everything()).not.toContain("sign-in");
+  });
+
   it("#4187: a request given up after signing in revokes that sign-in and deletes it", async () => {
     const engine = await world.engine();
     const { request } = await world.signIn(engine);
@@ -233,13 +318,50 @@ describe("linking", () => {
     });
     await world.post(world.event(world.mention("hello", { channel: "C0LATER" })));
     await world.host.settled();
-    expect(engine.frames.filter((frame) => frame.t === "place")).toHaveLength(1);
     expect(engine.deliveries).toEqual([]);
     const link = { kind: "link", linkId: "link-1", request, face: FACE };
     expect(await engine.call({ ...link, placeId: "C0LATER" })).toMatchObject({ ok: false });
     expect(await engine.call({ ...link, placeId: "C0GENERAL" })).toMatchObject({ ok: true });
     await world.post(world.event(world.mention("now it starts")));
     expect(await engine.seen("event")).toMatchObject({ kind: "message", text: "now it starts" });
+  });
+
+  it("#4187: the engine hears once that a later mention was ignored, and nothing of where it was", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const { request } = await world.signIn(engine);
+    const link = { kind: "link", linkId: "link-1", request, face: FACE };
+    const places = () => engine.frames.filter((frame) => frame.t === "place");
+    const mention = async (channel: string, user = ANA) => {
+      const event = world.event(world.mention("hello", { channel }, user));
+      await world.post(event);
+      // Slack may send any of them again.
+      await world.post(event);
+      await world.host.settled();
+      // Refused, and its answer comes after every frame before it.
+      expect(await engine.call({ ...link, placeId: "C0LATER" })).toMatchObject({ ok: false });
+    };
+    await mention("C0GENERAL");
+    const [first] = places();
+    expect(first).toMatchObject({ request, place: { placeId: "C0GENERAL", senderId: ANA } });
+    expect(first).not.toHaveProperty("later");
+
+    await mention("C0GENERAL");
+    await mention("C0LATER", "U0OTHER");
+    expect(places()).toEqual([first]);
+
+    await mention("C0LATER");
+    await mention("C0LATER");
+    await mention("C0THIRD");
+    await mention("C0GENERAL");
+    const told = { ...first, later: true };
+    expect(places()).toEqual([first, told]);
+    expect(JSON.stringify(engine.frames)).not.toMatch(/C0LATER|C0THIRD/);
+
+    // An engine that was away hears it with the first place.
+    const again = await world.engine({}, own);
+    expect(await again.seen("place")).toEqual(told);
+    expect(await again.call({ ...link, placeId: "C0GENERAL" })).toMatchObject({ ok: true });
   });
 
   it("#4187: a place linked from another engine moves there, and the first engine hears why", async () => {

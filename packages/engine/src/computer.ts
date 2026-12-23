@@ -44,6 +44,8 @@ type ComputerStatus =
   /** Clawtrate is on this Mac more than once, or only outside Applications: none is used. */
   | { status: "copies" }
   | { status: "outside" }
+  /** Clawtrate isn't on this Mac, and its engine installs nothing (`mac/packaged.ts`). */
+  | { status: "absent" }
   /** Clawtrate on this Mac never answered: macOS may still be asking whether to open it. */
   | { status: "unopened" };
 
@@ -69,7 +71,9 @@ export interface ComputerHost extends ComputerSession {
   installation?: {
     inspect(
       signal: AbortSignal,
-    ): Promise<"ready" | "missing" | "copies" | "outside" | "locked" | "display" | "failed">;
+    ): Promise<
+      "ready" | "missing" | "absent" | "copies" | "outside" | "locked" | "display" | "failed"
+    >;
     install?(signal: AbortSignal): Promise<void>;
   };
   /** A windowless host can stop use at the Mac, even between pictures. */

@@ -856,6 +856,9 @@ describe("tools for agents", () => {
     ["outside", "before the card"],
     ["outside", "at the check before the card"],
     ["outside", "while the card is open"],
+    ["absent", "before the card"],
+    ["absent", "at the check before the card"],
+    ["absent", "while the card is open"],
   ] as const)(
     "#4270: the bot is told why no copy can be used (%s, found %s), with no path, and gets no access",
     async (status, when) => {

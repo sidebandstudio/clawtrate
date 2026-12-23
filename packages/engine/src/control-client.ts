@@ -68,7 +68,9 @@ export type ControlRequest =
   | { request: "tunnel-off" }
   /** `port`, a port to listen on and keep, in place of the kept one. */
   | { request: "lan-on"; port?: number }
-  | { request: "lan-off" };
+  | { request: "lan-off" }
+  /** A new key for the engine, where its last one is gone or can't be read. */
+  | { request: "key-renew" };
 
 export type ControlAnswer =
   | ({ ok: true } & Record<string, unknown>)

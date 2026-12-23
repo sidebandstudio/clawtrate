@@ -293,7 +293,7 @@ describe("Model and permissions", () => {
 
   it("F-042: Permissions holds Ask before changes and comes before Model, which holds the model menu", () => {
     const html = draw(true, "ready", bound());
-    const groups = html.split('<h3 class="b-tabgroup">');
+    const groups = html.split(/<h3 class="b-tabgroup"[^>]*>/);
     expect(groups.slice(1).map((group) => group.split("</h3>")[0])).toEqual([
       "Instructions",
       "Permissions",

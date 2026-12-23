@@ -22,11 +22,14 @@ function counted(max: number, exact?: number): TransformStream<Uint8Array, Uint8
   });
 }
 
-/** Cloudflare gives a stream its length this way alone; elsewhere the header does. */
-type Fixed = new (size: number) => TransformStream<Uint8Array, Uint8Array>;
-function sized(stream: ReadableStream<Uint8Array>, size: number): ReadableStream<Uint8Array> {
-  const { FixedLengthStream } = globalThis as { FixedLengthStream?: Fixed };
-  return FixedLengthStream ? stream.pipeThrough(new FixedLengthStream(size)) : stream;
+type Lane = TransformStream<Uint8Array, Uint8Array>;
+/**
+ * Lets exactly `size` bytes through. Cloudflare counts them itself, outside the time a request may
+ * compute, and gives the request its length this way alone; elsewhere the header does.
+ */
+function exactly(size: number): Lane {
+  const { FixedLengthStream } = globalThis as { FixedLengthStream?: new (size: number) => Lane };
+  return FixedLengthStream ? new FixedLengthStream(size) : counted(size, size);
 }
 const streamed = (
   body: ReadableStream<Uint8Array>,
@@ -36,7 +39,7 @@ const streamed = (
   ({
     method: "POST",
     headers: { ...headers, "content-length": String(size) },
-    body: sized(body, size),
+    body,
     duplex: "half",
     redirect: "manual",
     signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
@@ -44,17 +47,24 @@ const streamed = (
 
 export async function readFile(send: typeof fetch, source: FileSource): Promise<Response | null> {
   const response = await send(source.url, {
-    headers: source.token === undefined ? {} : { authorization: `Bearer ${source.token}` },
+    headers: {
+      "accept-encoding": "identity",
+      ...(source.token !== undefined && { authorization: `Bearer ${source.token}` }),
+    },
     // Its own host or nothing: a redirect would take the sign-in elsewhere.
     redirect: "manual",
     signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
   });
-  const length = Number(response.headers.get("content-length") ?? 0);
+  const { headers } = response;
+  // A length the host gave is held to by the connection itself, so nothing has to be counted here.
+  const given = headers.has("content-encoding") ? null : headers.get("content-length");
+  const length = Number(given ?? 0);
   if (response.status !== 200 || !response.body || length > source.max) {
     await response.body?.cancel();
     return null;
   }
-  return new Response(response.body.pipeThrough(counted(source.max)), {
+  const body = given === null ? response.body.pipeThrough(counted(source.max)) : response.body;
+  return new Response(body, {
     headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
   });
 }
@@ -67,7 +77,7 @@ export async function putFile(
 ): Promise<boolean> {
   const response = await send(
     url,
-    streamed(body.pipeThrough(counted(size, size)), size, {
+    streamed(body.pipeThrough(exactly(size)), size, {
       "content-type": "application/octet-stream",
     }),
   );
@@ -90,18 +100,25 @@ export async function postFile(
       `--${mark}\r\ncontent-disposition: form-data; name="files[0]"; filename="${name}"\r\ncontent-type: application/octet-stream\r\n\r\n`,
   );
   const tail = text.encode(`\r\n--${mark}--\r\n`);
-  const wrapped = body.pipeThrough(counted(size, size)).pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      start: (out) => out.enqueue(head),
-      flush: (out) => out.enqueue(tail),
-    }),
-  );
+  const all = head.length + size + tail.length;
+  const { readable, writable } = exactly(all);
+  const write = async (piece: Uint8Array, last = false) => {
+    const writer = writable.getWriter();
+    await writer.write(piece);
+    if (last) await writer.close();
+    writer.releaseLock();
+  };
+  // The file goes from one stream to the other by itself. Cut short or too long, the whole does not
+  // come to its length, so Discord never gets the end of it.
+  void write(head)
+    .then(() => body.pipeTo(writable, { preventClose: true }))
+    .then(() => write(tail, true))
+    .catch(() => {});
   try {
-    const all = head.length + size + tail.length;
     return await discordAnswer(
       await send(
         url,
-        streamed(wrapped, all, { "content-type": `multipart/form-data; boundary=${mark}` }),
+        streamed(readable, all, { "content-type": `multipart/form-data; boundary=${mark}` }),
       ),
     );
   } catch {

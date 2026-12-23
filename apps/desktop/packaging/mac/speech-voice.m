@@ -29,6 +29,24 @@ BOOL hasLocalVoice(void) {
     return installedVoice(nil) != nil;
 }
 
+NSArray<NSString *> *localVoices(void) {
+    NSString *(^spoken)(NSString *) = ^(NSString *language) {
+        return [language componentsSeparatedByString:@"-"].firstObject;
+    };
+    NSString *own = spoken(installedVoice(nil).language);
+    if (!own) return @[];
+    NSMutableArray<NSString *> *names = [NSMutableArray new];
+    for (AVSpeechSynthesisVoice *voice in AVSpeechSynthesisVoice.speechVoices) {
+        if (![spoken(voice.language) isEqualToString:own]) continue;
+        if (@available(macOS 14.0, *)) {
+            if (voice.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice) continue;
+        }
+        // By the same rule as a reading: a name that two voices share is refused there.
+        if (installedVoice(voice.name)) [names addObject:voice.name];
+    }
+    return [names sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+}
+
 @interface MacVoice : NSObject <ReplyVoice, AVSpeechSynthesizerDelegate>
 @end
 
