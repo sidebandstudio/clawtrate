@@ -44,6 +44,7 @@ import {
   type EngineClient,
   type HostClient,
 } from "@clawtrate/engine-client";
+import { CALLS } from "@clawtrate/engine/calls";
 import { botComputer } from "@clawtrate/engine/computer";
 import {
   acceptComputer,
@@ -1175,8 +1176,9 @@ async function startInterface(): Promise<void> {
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
   }
   // Nothing checks for calls before a window is up: its page asks once it shows a task.
-  const callHelper =
-    sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
+  const callHelper = CALLS
+    ? (sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper)
+    : undefined;
   if (callHelper) {
     calls = callCheck(callHelper, callChecks.signal);
     hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));

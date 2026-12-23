@@ -42,6 +42,7 @@ import {
   LINK_NOT_YOURS,
   settleIdOf,
 } from "./wire/frames.ts";
+import { CALLS, CALLS_OFF } from "./calls/on.ts";
 import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.ts";
 import { connectedAccounts, mailNotYours } from "./connections/record.ts";
 import { DECLINE, DECLINE_AND_STOP, MAIL_SEND } from "./turns/commands.ts";
@@ -144,6 +145,8 @@ export interface EngineServerOptions {
   /** An installed app can accept a bot grant without sharing a viewer. */
   macComputer?: true | "access";
   virtualScreen?: true;
+  /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
+  calls?: boolean;
   /** Said in the local owner's `welcome` alone, with or without an account. */
   google?: GoogleOffer;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
@@ -408,6 +411,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
   const { tools, programs, tunnel, lan, ownWork, sessionsChanged, push, machines } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
+  const { calls: callsOn = CALLS } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
   /** Each email and device whose refused Send is in the account's access log: one entry each. */
@@ -682,6 +686,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // The rest of a call's commands still work, so one from before calls went off can be ended.
+    if (kind === "call.start" && !callsOn) return { t: "result", id, ok: false, reason: CALLS_OFF };
     // A new grant is the local owner's alone. The owner's credential through another host or a
     // listener on every address can still take access away (Off, Remove), never give it.
     if (kind === "grant.set" && payload.mode !== "off" && !localOwner)
@@ -1368,8 +1374,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
     connection.deviceId = deviceId;
-    // Back in time: its calls stay on.
-    cancelDrop(deviceId ?? null);
+    // Back in time: its calls stay on. With calls off its app may no longer know of one to end it,
+    // so the time runs on.
+    if (callsOn) cancelDrop(deviceId ?? null);
     const { engineId } = record;
     const welcomed = { protocol: ENGINE_PROTOCOL, engineId, startId, version: ENGINE_VERSION };
     const { computer } = options;
@@ -1387,7 +1394,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
-      calls: true,
+      ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
@@ -1438,7 +1445,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (record.view((state) => state.liveCallBy(startedBy)) === undefined) return;
     const cancel = clock.after(CALL_DROP_MS, () => {
       drops.delete(startedBy);
-      if (closing !== undefined || partyConnected(startedBy)) return;
+      if (closing !== undefined || (callsOn && partyConnected(startedBy))) return;
       try {
         const live = record.view((state) => state.liveCalls());
         for (const call of live.filter((each) => each.startedBy === startedBy)) {

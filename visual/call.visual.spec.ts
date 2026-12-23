@@ -201,20 +201,18 @@ test.describe("Call in the composer", () => {
     expect([await attach.boundingBox(), await send.boundingBox()]).toEqual(before);
   });
 
-  test("#3535: on an engine from before calls, Call is disabled with the update it needs, and starts nothing", async ({
+  test("#4658: on an engine that takes no calls there is no Call and no Call again, and a past call stays", async ({
     page,
   }) => {
     await open(page, "&calls=history&callspeech=on");
+    const past = page.locator('[data-testid="call-row"][data-call="call-subject"]');
+    await past.locator(".call-row-toggle").click();
+    await expect(callButton(page)).toBeVisible();
+    await expect(page.getByTestId("call-again").first()).toBeVisible();
     await connect(page, { calls: false });
-    await expect(callButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(callButton(page)).toHaveAttribute(
-      "title",
-      "Update the engine on this Mac to call.",
-    );
-    // Disabled by `aria-disabled`, so it keeps its tooltip and focus: pressed anyway, nothing starts.
-    await callButton(page).click({ force: true });
-    await run(page, 300);
-    expect(await listener(page)).toMatchObject({ listens: 0 });
+    await expect(callButton(page)).toHaveCount(0);
+    await expect(page.getByTestId("call-again")).toHaveCount(0);
+    await expect(past).toBeVisible();
     expect(await sent(page)).toEqual([]);
   });
 
@@ -1124,7 +1122,7 @@ test("#3535: losing the connection while Calling cancels even before a record ex
   await open(page);
   await callButton(page).click();
   await expect(page.getByTestId("call-calling")).toBeVisible();
-  await connect(page, { status: "reconnecting", canOperate: false, calls: false });
+  await connect(page, { status: "reconnecting" });
   await run(page, 300);
   expect(await listener(page)).toMatchObject({ microphoneOn: false, cancels: 1 });
   expect(await sent(page)).toEqual([]);

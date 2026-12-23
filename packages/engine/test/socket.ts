@@ -14,11 +14,12 @@ export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
 
 export type Frame = Record<string, unknown>;
 
+/** Calls are on here, whatever `CALLS` says, so their tests run while no build has them. */
 export async function serve(
   record: EngineRecord,
   options: Partial<Omit<EngineServerOptions, "record">> = {},
 ) {
-  const server = await startEngineServer({ record, ownerSecret: SECRET, ...options });
+  const server = await startEngineServer({ record, ownerSecret: SECRET, calls: true, ...options });
   onTestFinished(() => server.close());
   return server;
 }

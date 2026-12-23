@@ -1,7 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
-import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ENGINE_PROTOCOL, startEngineServer, type EngineRecord } from "../src/index.ts";
+import { CALLS, CALLS_OFF } from "../src/calls/on.ts";
 import {
   CALL_FEEDBACK,
   CALL_NOT_YOURS,
@@ -775,6 +776,61 @@ describe("a call whose device drops", () => {
     clock.advance(CALL_DROP_MS);
     expect(record.view((state) => state.call(owners))?.ended).toBeNull();
     expect(record.view((state) => state.call(phones))?.ended).toBe("disconnected");
+  });
+});
+
+describe("with calls off", () => {
+  const welcomed = async (port: number) => {
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    const welcome = await peer.next();
+    expect(welcome).toMatchObject({ t: "welcome" });
+    return { peer, welcome };
+  };
+
+  it("#4658: the welcome doesn't name them and a start is refused, and a call from before can still be ended and rated", async () => {
+    const record = testRecord();
+    const [taskId, other] = ["create-1", "create-2"].map((id) =>
+      taskIdOf(createTask(record, id)),
+    ) as [string, string];
+    const callId = started(record, taskId);
+    const { port } = await serve(record, { calls: false });
+    const { peer, welcome } = await welcomed(port);
+    expect(welcome).not.toHaveProperty("calls");
+    expect(await command(peer, "call.start", { taskId: other, speech: "local" })).toMatchObject({
+      ok: false,
+      reason: CALLS_OFF,
+    });
+    expect(record.view((state) => state.liveCalls()).map((call) => call.id)).toEqual([callId]);
+    expect(
+      await command(peer, "call.heard", { callId, messageId: "no-reply", upTo: 1 }),
+    ).toMatchObject({ ok: false, reason: NOT_SPOKEN });
+    expect(await command(peer, "call.end", { callId })).toMatchObject({ ok: true });
+    expect(await command(peer, "call.feedback", { callId, feedback: "good" })).toMatchObject({
+      ok: true,
+    });
+    expect(record.snapshot(taskId).calls).toMatchObject([
+      { id: callId, ended: "hung-up", feedback: "good" },
+    ]);
+  });
+
+  it("#4658: a call from before ends by itself when its app comes back and doesn't end it", async () => {
+    const record = testRecord();
+    const callId = started(record, taskIdOf(createTask(record)));
+    const clock = testClock();
+    const { port } = await serve(record, { clock, calls: false });
+    await owner(port);
+    clock.advance(CALL_DROP_MS - 1);
+    expect(record.view((state) => state.call(callId))?.ended).toBeNull();
+    clock.advance(1);
+    expect(record.view((state) => state.call(callId))?.ended).toBe("disconnected");
+  });
+
+  it("#4658: a person's engine has calls only as the build says", async () => {
+    const server = await startEngineServer({ record: testRecord(), ownerSecret: SECRET });
+    onTestFinished(() => server.close());
+    const { welcome } = await welcomed(server.port);
+    expect("calls" in welcome).toBe(CALLS);
   });
 });
 
