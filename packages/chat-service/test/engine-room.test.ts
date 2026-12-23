@@ -1,7 +1,7 @@
 // An engine's room by itself, for what no real socket shows: an installation that can't be reached,
 // an answer that is lost, sockets nobody signs in on, and how often the store is read.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLOSED, SIGN_IN_MS } from "../src/engine-room.ts";
+import { CLOSED, FRAMES_A_DAY, SIGN_IN_MS } from "../src/engine-room.ts";
 import {
   EngineRoom,
   type InstallationPort,
@@ -9,7 +9,7 @@ import {
   type Parts,
   type RoomSocket,
 } from "../src/handler.ts";
-import { KEEP_MS, MINUTE, sweep } from "../src/room.ts";
+import { DAY, KEEP_MS, MINUTE, sweep } from "../src/room.ts";
 
 afterEach(() => void vi.useRealTimers());
 
@@ -147,6 +147,30 @@ describe("an engine's room", () => {
     vi.advanceTimersByTime(SIGN_IN_MS);
     expect(all.slice(2).every(({ closed }) => closed[0] === CLOSED.refused)).toBe(true);
     expect(values.size).toBe(0);
+  });
+});
+
+describe("a day's frames", () => {
+  it("#4187: an engine that never stops talking is closed for the day, however slowly it does", async () => {
+    vi.useFakeTimers();
+    const { room, values, signed } = createRoom([], {});
+    const first = signed();
+    const got = JSON.stringify({ t: "got", linkId: "none", eventId: "e", result: "duplicate" });
+    for (let i = 0; i < FRAMES_A_DAY; i += 1) {
+      await room.message(first.made, got);
+      vi.advanceTimersByTime(4_000);
+    }
+    expect(first.closed).toEqual([]);
+    await room.message(first.made, got);
+    expect(first.closed).toEqual([CLOSED.busy]);
+    const second = signed();
+    await room.message(second.made, got);
+    expect(second.closed).toEqual([CLOSED.busy]);
+    expect(values.size).toBe(0);
+    vi.advanceTimersByTime(DAY);
+    const third = signed();
+    await room.message(third.made, got);
+    expect(third.closed).toEqual([]);
   });
 });
 

@@ -1,6 +1,8 @@
 import type { ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
+import { DAY } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
 import { APP, FACE } from "../world.ts";
 import { ME } from "./gateway-stand-in.ts";
@@ -339,37 +341,100 @@ describe("A mention in a server", () => {
 
   it("#4187: a whole day of one person's takes less than a fifth of what the service has for one", async () => {
     const { engine } = await ready();
-    const { host } = server.world;
-    await host.settled();
-    const before = host.spent();
-    // One question with everything that can follow it, as far as its last id is forgotten.
-    const message = server.message();
-    server.gateway.happen("MESSAGE_CREATE", message);
-    const delivery = await engine.seen("event", (one) => one.eventId === message.id);
-    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
-    await server.send(engine, delivery, { as: "status", status: "waiting" });
-    await server.send(engine, delivery, { as: "status", status: "working" });
-    const card = { as: "card", card: "card-2", text: "canary-answer" };
-    await server.send(engine, delivery, card);
-    await server.press("see card-2", message.id);
-    const seen = await engine.seen("event", (one) => one.kind === "press" && one.press === "see");
-    await server.send(engine, seen, card, { reply: seen.reply!.token });
-    await server.press("post card-2", message.id);
-    await engine.seen("event", (one) => one.kind === "press" && one.press === "post");
-    const gone = { as: "card-gone", card: "card-2", posted: true };
-    await server.send(engine, delivery, gone);
-    await server.send(engine, seen, gone, { reply: seen.reply!.token });
-    await server.send(engine, delivery, { as: "post", text: "canary-answer" });
-    await server.send(engine, delivery, { as: "status", status: "done" });
-    for (const ms of [60_000, 16 * 60_000, 25 * 60 * 60_000]) {
-      server.world.pass(ms);
-      await host.tick();
+    const { host, pass } = server.world;
+    /** What `work` and everything it left to delete later costs, `times` a day. */
+    const dayOf = async (times: number, work: () => Promise<void>) => {
       await host.settled();
+      const before = { rows: host.rows().written, requests: host.requests() };
+      await work();
+      for (const ms of [60_000, 16 * 60_000, DAY, DAY]) {
+        pass(ms);
+        await host.tick();
+        await host.settled();
+      }
+      const [rows, requests] = [host.rows().written, host.requests()];
+      return {
+        rows: (rows - before.rows) * times,
+        requests: (requests - before.requests) * times,
+      };
+    };
+    const asked = async (card: string, attachments: object[] = []) => {
+      const message = server.message({ attachments });
+      server.gateway.happen("MESSAGE_CREATE", message);
+      const delivery = await engine.seen("event", (one) => one.eventId === message.id);
+      await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+      const what = { as: "card", card, text: "canary-answer" };
+      expect(await server.send(engine, delivery, what)).toMatchObject({
+        value: { outcome: "posted" },
+      });
+      return { delivery, thread: message.id, what };
+    };
+    // The most a mention alone can cost: with ten files, and an answer that nobody looks at.
+    const files = Array.from({ length: 10 }, (_, n) => ({
+      id: `71000000000000000${n}`,
+      filename: "a",
+      size: 1,
+      url: "https://cdn.discordapp.com/attachments/1/2/a",
+    }));
+    const mentions = await dayOf(HEARD_A_DAY, async () => void (await asked("card-2", files)));
+    // The rest of the day can go to commands, with as many files each.
+    const attachments = files;
+    const message = { author: { id: BEA }, content: "look", attachments };
+    const data = {
+      type: 3,
+      name: "Ask my bot",
+      target_id: "9",
+      resolved: { messages: { 9: message } },
+    };
+    const commands = await dayOf(EVENTS_A_DAY - HEARD_A_DAY, async () => {
+      await server.world.post(server.interaction({ type: 2, channel_id: CHANNEL, data }));
+      await engine.seen("event", (one) => one.kind === "ask");
+    });
+    // Two presses go with a mention to its answer, and all three count toward the person's day.
+    const answers = await dayOf(EVENTS_A_DAY / 3, async () => {
+      const { delivery, thread, what } = await asked("card-3");
+      await server.press("see card-3", thread);
+      const seen = await engine.seen("event", (one) => one.kind === "press" && one.press === "see");
+      const { token } = seen.reply!;
+      await server.send(engine, seen, what, { reply: token });
+      await server.press("post card-3", thread);
+      await engine.seen("event", (one) => one.kind === "press" && one.press === "post");
+      const gone = { as: "card-gone", card: "card-3", posted: true };
+      await server.send(engine, delivery, gone);
+      await server.send(engine, seen, gone, { reply: token });
+      await server.send(engine, delivery, { as: "post", text: "canary-answer" });
+      expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
+    });
+    const worst = {
+      rows: mentions.rows + commands.rows,
+      requests: mentions.requests + commands.requests,
+    };
+    for (const { rows, requests } of [worst, answers]) {
+      expect(rows).toBeGreaterThan(1_000);
+      expect(rows).toBeLessThan(100_000 / 5);
+      expect(requests).toBeLessThan(100_000 / 5);
     }
-    const { rows, requests } = host.spent();
-    expect(rows - before.rows).toBeGreaterThan(20);
-    expect((rows - before.rows) * HEARD_A_DAY).toBeLessThan(100_000 / 5);
-    expect((requests - before.requests) * HEARD_A_DAY).toBeLessThan(100_000 / 5);
+  });
+
+  it("#4187: once a person's day is used up a mention leaves one line, and Stop still goes through", async () => {
+    const { engine, message } = await mentioned();
+    const stop = () => server.press(`stop ${message.id}`, message.id);
+    // Presses count too.
+    for (let one = 1; one < EVENTS_A_DAY; one += 1) expect(await stop()).toEqual({ type: 6 });
+    await server.world.host.settled();
+    const before = engine.deliveries.length;
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.serverCouldnt()]));
+    const { written } = server.world.host.rows();
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    // A few times, so that pressing it all day costs nothing.
+    for (let one = 0; one < 3; one += 1) expect(await stop()).toEqual({ type: 6 });
+    await soon(() => expect(engine.deliveries).toHaveLength(before + 3));
+    expect(await stop()).toMatchObject({ type: 4, data: { content: LINES.today() } });
+    await server.world.host.settled();
+    expect(server.world.host.rows().written - written).toBeLessThan(20);
+    expect(server.gateway.texts(CHANNEL)).toHaveLength(1);
+    expect(server.gateway.asked.filter(({ call }) => call.endsWith("/threads"))).toHaveLength(1);
   });
 
   it("#4187: what won't run is said at once, with no reason for everyone to read", async () => {

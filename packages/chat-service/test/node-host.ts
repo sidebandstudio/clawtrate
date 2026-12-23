@@ -32,8 +32,10 @@ export interface NodeHost {
   tick(): Promise<void>;
   /** How many bytes of request bodies the service has taken so far. */
   taken(): number;
-  /** Rows written, and requests to the rooms, as Cloudflare counts both. */
-  spent(): { rows: number; requests: number };
+  /** Rows read and written so far, counted as Cloudflare counts those of a room's store. */
+  rows(): { read: number; written: number };
+  /** Requests to the rooms so far, counted the same way. */
+  requests(): number;
   /** Everything kept, as text, for a test to search. */
   everything(): string;
   close(): Promise<void>;
@@ -49,7 +51,7 @@ export async function startNodeHost(options: {
 }): Promise<NodeHost> {
   const { settings, now, log } = options;
   const db = new DatabaseSync(options.database);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON");
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON");
   db.exec(
     "CREATE TABLE IF NOT EXISTS kept (room TEXT, key TEXT, value TEXT NOT NULL, PRIMARY KEY (room, key))",
   );
@@ -60,7 +62,9 @@ export async function startNodeHost(options: {
     "SELECT key, value FROM kept WHERE room = ? AND substr(key, 1, ?) = ? ORDER BY key",
   );
   let closed = false;
-  const spent = { rows: 0, requests: 0 };
+  // A list costs each row it finds. A deleted row and an alarm count as written.
+  const rows = { read: 0, written: 0 };
+  let requests = 0;
   /** Twenty messages of a socket count as one request. */
   const FRAME = 1 / 20;
   const kept = (room: string): Kept => {
@@ -72,27 +76,28 @@ export async function startNodeHost(options: {
     return {
       get: <T>(key: string) =>
         open(() => {
+          rows.read += 1;
           const row = get.get(room, key) as { value: string } | undefined;
           return row && (JSON.parse(row.value) as T);
         }),
       put: (key, value) =>
         open(() => {
-          spent.rows += 1;
+          rows.written += 1;
           put.run(room, key, JSON.stringify(value));
         }),
       delete: (key) =>
         open(() => {
-          spent.rows += 1;
+          rows.written += 1;
           drop.run(room, key);
         }),
       list: <T>(prefix: string) =>
-        open(() =>
-          (list.all(room, prefix.length, prefix) as { key: string; value: string }[]).map(
-            ({ key, value }): [string, T] => [key, JSON.parse(value) as T],
-          ),
-        ),
-      wakeAt(time) {
-        spent.rows += 1;
+        open(() => {
+          const found = list.all(room, prefix.length, prefix) as { key: string; value: string }[];
+          rows.read += Math.max(1, found.length);
+          return found.map(({ key, value }): [string, T] => [key, JSON.parse(value) as T]);
+        }),
+      wakeAt: (time) => {
+        rows.written += 1;
         wakes.set(room, time);
       },
     };
@@ -136,7 +141,7 @@ export async function startNodeHost(options: {
         (_, name) =>
         async (...given: unknown[]) => {
           if (closed) throw new Error("The host has stopped.");
-          spent.requests += 1;
+          requests += 1;
           const target = room() as Record<string | symbol, (...args: unknown[]) => unknown>;
           return structuredClone(await target[name]!(...structuredClone(given)));
         },
@@ -151,11 +156,11 @@ export async function startNodeHost(options: {
     installation: (id) => far(() => installation(id)),
     listener: {
       call(call) {
-        spent.requests += 1;
+        requests += 1;
         return listener.room.call(structuredClone(call));
       },
       file(given, body) {
-        spent.requests += 1;
+        requests += 1;
         return listener.room.file(given, body);
       },
     },
@@ -199,7 +204,7 @@ export async function startNodeHost(options: {
         own.sockets.delete(one);
       });
       made.on("message", (data, binary) => {
-        spent.requests += FRAME;
+        requests += FRAME;
         const work = own.room
           .message(one, binary ? data : data.toString())
           .catch(() => {})
@@ -221,14 +226,15 @@ export async function startNodeHost(options: {
       for (const [room, time] of [...wakes]) {
         if (time > now()) continue;
         wakes.delete(room);
-        spent.requests += 1;
+        requests += 1;
         const [kind, id] = room.split(" ") as [string, string];
         if (kind === "listener") await listener.room.wake();
         else await (kind === "engine" ? engine(id).room : installation(id)).wake();
       }
     },
     taken: () => taken,
-    spent: () => ({ ...spent }),
+    rows: () => ({ ...rows }),
+    requests: () => requests,
     everything: () =>
       (db.prepare("SELECT * FROM kept").all() as object[])
         .map((row) => JSON.stringify(row))

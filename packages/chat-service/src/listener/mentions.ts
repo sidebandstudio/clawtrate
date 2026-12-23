@@ -69,7 +69,8 @@ export interface Room {
   host: RoomHost;
   link(placeId: string, senderId: string): Link | undefined;
   links(): Link[];
-  first(id: string): boolean;
+  taken(user: string, id: string): "new" | "before" | "over";
+  tellUsedUp(user: string): boolean;
   events(linkId: string): boolean;
   named(files: unknown[]): ChatServiceFile[];
   hand(link: Link, delivery: Omit<ChatDelivery, "service">): Promise<Delivered>;
@@ -82,6 +83,8 @@ export interface Pressed {
   link: Link;
   threadId: string;
   what: { kind: "press"; card: string; press: ChatPress } | { kind: "stop" };
+  /** To be called once it is passed on: one that is refused leaves the line as it is. */
+  heeded?(): void;
 }
 
 const lineKey = (linkId: string, thread: string) => `line:${linkId}:${thread}`;
@@ -124,16 +127,21 @@ export class Mentions {
     const link = room.link(server === null ? user : known ? known.placeId : channel, user);
     const theirs = link && (server === null || link.workspaceId === server);
     // Nothing is kept of someone without a link, not even that they were here.
-    if (theirs && !room.first(id)) return;
-    room.host.background(
-      theirs ? this.#take(link, message, Boolean(known)) : this.#stranger(message),
-    );
+    if (!theirs) return room.host.background(this.#stranger(message));
+    const came = room.taken(user, id);
+    if (came === "new") room.host.background(this.#take(link, message, Boolean(known)));
+    else if (came === "over" && room.tellUsedUp(user)) room.host.background(this.#usedUp(message));
   }
 
   /** One line an hour for someone with no link here. In a server everyone can read it. */
   async #stranger({ user, channel, server }: Heard): Promise<void> {
     const content = server === null ? LINES.notLinked() : LINES.serverNotLinked(named(user));
     await this.#call({ call: "post", channel, content, hourly: user });
+  }
+
+  async #usedUp({ channel, server }: Heard): Promise<void> {
+    const content = server === null ? LINES.today() : LINES.serverCouldnt();
+    await this.#call({ call: "post", channel, content });
   }
 
   async #take(link: Link, message: Heard, inThread: boolean): Promise<void> {
@@ -206,6 +214,7 @@ export class Mentions {
         "not-linked": LINES.gone,
         away: LINES.unreachable,
         silent: LINES.unreachable,
+        spent: LINES.today,
       }[result],
       result === "refused" || result === "full" || result === "gone"
         ? LINES.serverNot(named(user))
@@ -248,15 +257,17 @@ export class Mentions {
     // Its line already says that there was no answer. The answer itself is still in Clawtrate.
     if (!link || (card.over && press !== "dont")) return "over";
     const message = record(action.message)?.id;
-    const now = this.#now();
-    if (press === "see") {
-      // Discord may not have said which message it made of the line.
-      const line = card.message ?? (snowflake(message) ? message : null);
-      this.#kept.put(cardKey(id), { ...card, message: line, seen: now } satisfies Card);
-      this.#room.plan(now + COPY_MS);
-    } else if (press === "dont")
-      this.#kept.put(cardKey(id), { ...card, dont: true } satisfies Card);
-    return { link, threadId: card.thread, what: { kind: "press", card: id, press } };
+    const heeded = () => {
+      if (press === "see") {
+        const now = this.#now();
+        // Discord may not have said which message it made of the line.
+        const line = card.message ?? (snowflake(message) ? message : null);
+        this.#kept.put(cardKey(id), { ...card, message: line, seen: now } satisfies Card);
+        this.#room.plan(now + COPY_MS);
+      } else if (press === "dont")
+        this.#kept.put(cardKey(id), { ...card, dont: true } satisfies Card);
+    };
+    return { link, threadId: card.thread, what: { kind: "press", card: id, press }, heeded };
   }
 
   // --- Lines -------------------------------------------------------------------------------------

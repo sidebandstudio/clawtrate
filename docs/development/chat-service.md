@@ -26,7 +26,7 @@ Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actio
 
 Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 3,000 calls a day that write something, or 40 while nothing is linked to it. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. The limit on sockets is kept in memory, so it slows one address down and doesn't stop many. Before the service is deployed, set a rate limit at Cloudflare for `/engine/` and `/link/` too.
 
-The listener hears one person 40 times a minute and 200 times a day, so that nobody can take a fifth of a day's rows or requests by writing to the app. Someone past either limit reads once an hour that nothing runs. What everybody says together goes to the service at no more than 900 messages a minute. Of one engine or one person, one file goes to Discord through the listener at a time and one more waits.
+The listener hears one person 40 times a minute and 100 times a day. Commands and presses have a limit of 300 a day together with those, so nobody can take a fifth of a day's rows or requests. Someone past a limit of the listener's reads once an hour that nothing runs. What everybody says together goes to the service at no more than 900 messages a minute. Of one engine or one person, one file goes to Discord through the listener at a time and one more waits.
 
 ## The listener
 

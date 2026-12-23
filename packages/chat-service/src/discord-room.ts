@@ -34,7 +34,7 @@ import {
 } from "./installation-room.ts";
 import { Mentions } from "./listener/mentions.ts";
 import type { Heard } from "./listener/protocol.ts";
-import { KEEP_MS, MINUTE } from "./room.ts";
+import { DAY, KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId } from "./slack.ts";
 import { LINES } from "./words.ts";
@@ -42,6 +42,8 @@ import { LINES } from "./words.ts";
 /** Discord takes answers to a command this long. */
 const TOKEN_MS = 15 * MINUTE;
 const FILE_MS = 10 * MINUTE;
+/** Once a person's day is used up, how often one thread's Stop still goes through. */
+const LATE_STOPS = 3;
 /** Discord's own bound on one message. */
 const MESSAGE_MAX = 2_000;
 
@@ -57,6 +59,7 @@ export class DiscordRoom extends InstallationRoom {
   protected readonly service = "discord";
   protected override readonly keeps = {
     "seen:": KEEP_MS,
+    "day:": DAY,
     "first:": TOKEN_MS,
     "file:": FILE_MS,
   };
@@ -69,16 +72,19 @@ export class DiscordRoom extends InstallationRoom {
 
   /** Mentions in servers and direct messages, which come and go through the listener. */
   readonly #mentions: Mentions;
+  readonly #lateStops: (thread: string) => boolean;
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     super(id, parts, host);
     this.#discord = createDiscord(parts.fetch);
+    this.#lateStops = minuteLimit(LATE_STOPS, parts.now, DAY);
     this.#mentions = new Mentions({
       parts,
       host,
       link: (placeId, senderId) => this.at(placeId, senderId),
       links: () => host.kept.list<Link>("link:").map(([, link]) => link),
-      first: (one) => this.first(one),
+      taken: (user, one) => this.taken(user, one),
+      tellUsedUp: (user) => this.tellUsedUp(user),
       events: (linkId) => this.events(linkId),
       named: (files) => this.#named(files),
       hand: (link, delivery) =>
@@ -143,7 +149,8 @@ export class DiscordRoom extends InstallationRoom {
     if (action.type === 2 && data.name === "clawtrate") {
       const hold = this.holding(user);
       if (!hold || workspace === "@me") return say(LINES.notLinked());
-      if (!this.first(id)) return null;
+      const came = this.taken(user, id);
+      if (came !== "new") return came === "over" ? say(LINES.today()) : null;
       const chosen = await this.choose(hold, channel, workspace, now);
       return say(chosen ? LINES.chosen() : LINES.chosenElsewhere());
     }
@@ -154,7 +161,11 @@ export class DiscordRoom extends InstallationRoom {
     const link = pressed?.link ?? this.at(channel, user) ?? this.at(user, user);
     // Nothing is written for someone who has no link.
     if (!link) return say(LINES.notLinked());
-    if (!this.first(id)) return null;
+    const came = this.taken(user, id);
+    if (came === "before") return null;
+    // Then too a stop goes through.
+    if (came === "over" && !(pressed?.what.kind === "stop" && this.#lateStops(pressed.threadId)))
+      return say(LINES.today());
     const what = pressed?.what ?? this.#what(action, data);
     if (!what) return null;
     const bot = link.face.name;
@@ -162,6 +173,7 @@ export class DiscordRoom extends InstallationRoom {
     if (what.kind !== "stop" && !this.events(link.linkId)) return say(LINES.busy(bot));
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return say(LINES.refused(bot));
+    pressed?.heeded?.();
     const until = now + TOKEN_MS;
     // "See it" is answered with a new message to this person alone, as a command is.
     const press = what.kind === "stop" || (what.kind === "press" && what.press !== "see");
@@ -261,6 +273,7 @@ export class DiscordRoom extends InstallationRoom {
       away: LINES.unreachable,
       silent: LINES.unreachable,
       duplicate: LINES.settled,
+      spent: LINES.today,
     }[result];
     await this.#toThem(link, token, "line", line(link.face.name));
   }
@@ -326,8 +339,10 @@ export class DiscordRoom extends InstallationRoom {
         if (what.text.length > CHAT_PART_MAX.discord) return { outcome: "failed", why: "too-long" };
         if (link.audience === "private")
           return outcome(await this.#toThem(link, token, "post", what.text));
-        const first = await this.#clear(token, stands);
-        if (first) return first;
+        const kept = await this.#clear(token, stands);
+        if (kept) return kept;
+        // Taking "thinking" away may have waited for Discord, and the link may have ended since.
+        if (this.over(link)) return { outcome: "failed", why: "not-linked" };
         const answer = await this.once(link, () => this.#answer("follow", token, quiet(what.text)));
         if (answer.ok !== false) await this.#mentions.posted(link, send.threadId);
         return outcome(answer);
@@ -421,7 +436,8 @@ export class DiscordRoom extends InstallationRoom {
     const token = commandToken(send.reply);
     const stands = token && this.#first(token);
     if (!link || !stands || size > CHAT_FILE_MAX_BYTES.discord) return null;
-    if (link.audience === "shared" && (await this.#clear(token, stands))) return null;
+    if (link.audience === "shared" && ((await this.#clear(token, stands)) || this.over(link)))
+      return null;
     // Discord puts it where "thinking" stood, so the next post goes below it.
     this.#stands(token, { ...stands, shows: "post" });
     const { applicationId } = this.parts.settings.discord!;

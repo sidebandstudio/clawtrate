@@ -13,7 +13,7 @@ import { discordSigned, engineSigned, fromBase64url, slackSigned } from "./crypt
 import { DiscordRoom } from "./discord-room.ts";
 import { fileName, postFile, putFile, readFile } from "./files.ts";
 import { outcome, type InstallationRoom } from "./installation-room.ts";
-import { minuteLimit, type Parts, type RoomHost } from "./room.ts";
+import { DAY, minuteLimit, type Parts, type RoomHost } from "./room.ts";
 import { SlackRoom } from "./slack-room.ts";
 import { NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
@@ -35,7 +35,9 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 /** A signed request older than this is refused, as Slack asks. */
 export const SIGNED_MS = 5 * 60_000;
 const PAGES_A_MINUTE = 60;
+export const PAGES_A_DAY = 200;
 export const FILES_A_MINUTE = 60;
+export const FILES_A_DAY = 1_000;
 const COOKIE = "__Host-clawtrate-link";
 
 export type Handler = (request: Request, client: string) => Promise<Response>;
@@ -52,7 +54,7 @@ export const SOCKETS_A_DAY = 500;
 /** Asked before a socket reaches a room, so an invented engine costs nothing but this. */
 export function createSocketLimit(now: () => number): (client: string) => boolean {
   const minute = minuteLimit(SOCKETS_A_MINUTE, now);
-  const day = minuteLimit(SOCKETS_A_DAY, now, 24 * 60 * 60_000);
+  const day = minuteLimit(SOCKETS_A_DAY, now, DAY);
   return (client) => {
     // The last half of an IPv6 address is its network's to choose, so all of them count as one.
     const known = client.includes(":")
@@ -156,7 +158,9 @@ function cookieOf(request: Request): string | null {
 
 export function createHandler(parts: Parts): Handler {
   const pages = minuteLimit(PAGES_A_MINUTE, parts.now);
+  const pagesToday = minuteLimit(PAGES_A_DAY, parts.now, DAY);
   const files = minuteLimit(FILES_A_MINUTE, parts.now);
+  const filesToday = minuteLimit(FILES_A_DAY, parts.now, DAY);
   const { settings } = parts;
 
   const openLink = async (name: string, request: Request): Promise<Response> => {
@@ -296,7 +300,7 @@ export function createHandler(parts: Parts): Handler {
       !(await engineSigned(key, headers.get("x-clawtrate-signature") ?? "", signed))
     )
       return answer(401);
-    if (!files(engineId)) return answer(429);
+    if (!files(engineId) || !filesToday(engineId)) return answer(429);
     const engine = parts.engine(engineId);
     const id = await engine.fileOf(linkId, fileId);
     if (id === null) return answer(404);
@@ -367,7 +371,7 @@ export function createHandler(parts: Parts): Handler {
       const returning = pathname === "/slack/return" || pathname === "/discord/return";
       if (name === undefined && !returning) return answer(404);
       if (method !== "GET") return answer(405);
-      if (!pages(client)) return answer(429);
+      if (!pages(client) || !pagesToday(client)) return answer(429);
       return name !== undefined ? await openLink(name, request) : await back(url, request);
     } catch {
       parts.log("A request failed.");

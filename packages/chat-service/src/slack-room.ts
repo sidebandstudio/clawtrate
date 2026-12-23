@@ -23,7 +23,7 @@ import {
   type Hold,
   type Link,
 } from "./installation-room.ts";
-import { KEEP_MS, MINUTE } from "./room.ts";
+import { DAY, KEEP_MS, MINUTE } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import {
   createSlack,
@@ -80,6 +80,7 @@ export class SlackRoom extends InstallationRoom {
   protected readonly service = "slack";
   protected override readonly keeps = {
     "seen:": KEEP_MS,
+    "day:": DAY,
     "thread:": KEEP_MS,
     "waiting:": KEEP_MS,
     "offer:": KEEP_MS,
@@ -179,7 +180,7 @@ export class SlackRoom extends InstallationRoom {
     const event = record(raw);
     const eventId = stableId(event_id);
     const signIn = this.host.kept.get<SignIn>("sign-in");
-    if (!event || !eventId || !signIn || !this.first(eventId)) return;
+    if (!event || !eventId || !signIn) return;
     const at = typeof event_time === "number" ? event_time * 1000 : 0;
     // An older installation's end says nothing about this one. Slack counts in seconds.
     const current = at + 1000 > signIn.at;
@@ -197,7 +198,8 @@ export class SlackRoom extends InstallationRoom {
     if (event.type === "agent_session_stopped") {
       const thread = stableId(event.thread_ts);
       const link = this.at(channel.startsWith("D") ? user : channel, user);
-      if (!thread || !link) return;
+      // It gets through also when the day is used up.
+      if (!thread || !link || this.taken(user, eventId) === "before") return;
       return this.host.background(
         this.#deliver(link, { channel, user, thread, audience: link.audience }, outside, {
           eventId,
@@ -219,10 +221,8 @@ export class SlackRoom extends InstallationRoom {
     )
       return;
     const ts = stableId(event.ts);
-    // Slack may send one message both as a mention and as a direct message.
-    if (!ts || !this.first(`${channel}-${ts}`)) return;
+    if (!ts) return;
     const thread = stableId(event.thread_ts) ?? ts;
-    if (thread !== ts) this.#answered(channel, thread);
     const spot: Spot = {
       channel,
       user,
@@ -230,6 +230,13 @@ export class SlackRoom extends InstallationRoom {
       ...((direct || thread !== ts) && { thread }),
     };
     const link = this.at(direct ? user : channel, user);
+    // Little is written for someone who has no link and is making none.
+    if (!link && !this.holding(user)) return this.host.background(this.#stranger(spot, ts));
+    // Slack may send one message both as a mention and as a direct message.
+    const came = this.taken(user, `${channel}-${ts}`);
+    if (came === "before") return;
+    if (came === "over") return this.host.background(this.#usedUp(spot, link));
+    if (thread !== ts) this.#answered(channel, thread);
     if (!link) return this.host.background(this.#stranger(spot, ts));
     // Only a message to the app itself says which conversation is theirs. A press says nothing of
     // someone from outside, so the link remembers that too.
@@ -269,6 +276,12 @@ export class SlackRoom extends InstallationRoom {
     await this.#say(spot, LINES.notLinked());
   }
 
+  /** Once a day, and always to a press or an "Ask": whoever made one is looking for an answer. */
+  async #usedUp(spot: Spot, link?: Link): Promise<void> {
+    if (this.tellUsedUp(spot.user) || spot.response !== undefined)
+      await this.#say(spot, LINES.today(), link);
+  }
+
   override async slackAction(payload: unknown): Promise<void> {
     const action = record(payload);
     const user = stableId(record(action?.user)?.id);
@@ -283,11 +296,13 @@ export class SlackRoom extends InstallationRoom {
       const trigger = action.trigger_id;
       if (!message || !ts || typeof trigger !== "string") return;
       const eventId = `ask-${digest(trigger)}`;
-      if (!this.first(eventId)) return;
       const spot: Spot = { channel, user, audience: "private", response };
       // The link of that place, or else the person's private one: the answer is theirs alone.
       const link = this.at(channel, user) ?? this.at(user, user);
       if (!link) return this.host.background(this.#stranger(spot, ts));
+      const came = this.taken(user, eventId);
+      if (came === "before") return;
+      if (came === "over") return this.host.background(this.#usedUp(spot, link));
       this.#given(link, response);
       return this.host.background(
         this.#deliver(link, spot, sharedOutside(action, action.channel), {
@@ -315,11 +330,8 @@ export class SlackRoom extends InstallationRoom {
     if (!link || !press || !cardId(card)) return;
     if (link.audience === "shared" && link.placeId !== channel) return;
     const pressId = `press-${digest(`${card} ${String(pressed?.action_ts)} ${press}`)}`;
-    if (!this.first(pressId)) return;
     const container = record(action.container);
     const thread = stableId(container?.thread_ts);
-    this.#given(link, response);
-    this.#cards.set(card, { response, until: now + RESPONSE_MS });
     const spot: Spot = {
       channel,
       user,
@@ -327,6 +339,11 @@ export class SlackRoom extends InstallationRoom {
       response,
       ...(thread && { thread }),
     };
+    const came = this.taken(user, pressId);
+    if (came === "before") return;
+    if (came === "over") return this.host.background(this.#usedUp(spot, link));
+    this.#given(link, response);
+    this.#cards.set(card, { response, until: now + RESPONSE_MS });
     this.host.background(
       this.#deliver(link, spot, sharedOutside(action, action.channel), {
         eventId: pressId,
@@ -385,6 +402,7 @@ export class SlackRoom extends InstallationRoom {
     if (sign && (await sign) === "status") await this.#status(link, spot.channel, thread, "active");
     // A repeat had its sign the first time.
     if (result === "duplicate" && works) return;
+    if (result === "spent") return this.#usedUp(spot, link);
     if (what.kind === "stop") {
       if (result !== "away" && result !== "silent") return;
       // Nobody is there to end the working line.

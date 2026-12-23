@@ -1,6 +1,6 @@
 // The listener whole: Discord's gateway on one side, the service on the other.
 import { Gateway, type Session } from "./gateway.ts";
-import { minuteLimit } from "../room.ts";
+import { DAY, minuteLimit } from "../room.ts";
 import { LINES } from "../words.ts";
 import { heardIn } from "./heard.ts";
 import { ServiceLink } from "./link.ts";
@@ -9,11 +9,10 @@ import { createPosts } from "./posts.ts";
 /** Of one person: more than a link takes, and few enough that nobody holds up the others. */
 const HEARD_A_MINUTE = 40;
 /**
- * Also of one person. Cloudflare's free plan has 100,000 requests and 100,000 written rows a day for
- * everybody together, and one mention can take some fifty rows from its question to its answer.
+ * Also of one person. The service has a limit of its own, which commands and presses count toward
+ * too (`EVENTS_A_DAY`). This one is lower, and also bounds what someone without a link costs.
  */
-export const HEARD_A_DAY = 200;
-const DAY = 24 * 60 * 60_000;
+export const HEARD_A_DAY = 100;
 const LOGIN_REFUSED = 4004;
 
 export interface ListenerParts {
@@ -79,9 +78,10 @@ export function startListener(parts: ListenerParts): Listener {
     message(raw, session) {
       const message = heardIn(raw, session.me);
       if (!message) return;
-      const { channel, user } = message;
-      if (!thisMinute(user) || !today(user)) {
-        const content = LINES.serverCouldnt();
+      const { channel, server, user } = message;
+      const soon = thisMinute(user);
+      if (!soon || !today(user)) {
+        const content = soon && server === null ? LINES.today() : LINES.serverCouldnt();
         return void posts.call({ call: "post", channel, content, hourly: user });
       }
       heard += 1;

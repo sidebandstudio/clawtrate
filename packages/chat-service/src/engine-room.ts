@@ -25,7 +25,7 @@ import {
 } from "@clawtrate/core";
 import { digest, engineSigned, randomToken } from "./crypto.ts";
 import { createDiscord } from "./discord.ts";
-import { ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
+import { DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
 import type { ChatRemoved, Delivered, EnginePort, LinkRequest, Parts, RoomHost } from "./room.ts";
 import { createSlack, record, SLACK_SCOPES, stableId } from "./slack.ts";
 
@@ -51,11 +51,13 @@ const MAX_UNSIGNED = 4;
 const MAX_REQUESTS = 5;
 export const MAX_OPEN_DELIVERIES = 20;
 export const CALLS_A_MINUTE = 120;
-/** What one engine may ask for in a day, and one that nobody has linked anything to yet. */
-export const CALLS_A_DAY = 3_000;
-export const CALLS_A_DAY_UNLINKED = 40;
+/** Everything an engine says. Above it the socket is closed: anyone can make an engine's key. */
+export const FRAMES_A_MINUTE = 600;
+export const FRAMES_A_DAY = 20_000;
+/** What one engine may ask for in a day that costs written rows, and the links it may begin. */
+export const CALLS_A_DAY = 2_000;
+export const STARTS_A_DAY = 40;
 const MAX_TAKEN = 1_000;
-const DAY = 24 * 60 * MINUTE;
 const KEEPS = { "send:": KEEP_MS, "ended:": KEEP_MS, "unrevoked:": KEEP_MS };
 
 /** Close codes the engine can tell apart. */
@@ -82,6 +84,11 @@ interface Unrevoked {
   at: number;
   service: ChatServiceName;
   workspaceId: string;
+}
+interface Today {
+  since: number;
+  calls: number;
+  starts: number;
 }
 interface Sent {
   at: number;
@@ -124,12 +131,17 @@ export class EngineRoom implements EnginePort {
   readonly #taken = new Set<string>();
   readonly #sending = new Map<string, Promise<ChatSendOutcome>>();
   readonly #calls: () => boolean;
+  /** In memory: an engine that floods never lets its room rest. */
+  readonly #frames: () => boolean;
+  readonly #framesToday: () => boolean;
 
   constructor(id: string, parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#id = id;
     this.#parts = parts;
     this.#host = host;
     this.#calls = minuteLimit(CALLS_A_MINUTE, parts.now);
+    this.#frames = minuteLimit(FRAMES_A_MINUTE, parts.now);
+    this.#framesToday = minuteLimit(FRAMES_A_DAY, parts.now, DAY);
   }
 
   // --- The socket ----------------------------------------------------------------------------
@@ -158,6 +170,12 @@ export class EngineRoom implements EnginePort {
   }
 
   async message(socket: RoomSocket, data: unknown): Promise<void> {
+    const { state } = socket;
+    if (state?.signed && !(this.#frames() && this.#framesToday())) {
+      // What still comes on it is no engine's any more.
+      socket.state = { ...state, signed: false };
+      return socket.close(CLOSED.busy, "busy");
+    }
     if (typeof data !== "string" || utf8Length(data) > CHAT_FRAME_MAX_BYTES)
       return socket.close(CLOSED.frame, "frame");
     let frame: Record<string, unknown> | null = null;
@@ -229,16 +247,17 @@ export class EngineRoom implements EnginePort {
    * Counts one call that writes. In the store, since a room that rests forgets. Ending something is
    * never counted, so it is never refused.
    */
-  #today(): boolean {
-    const { kept } = this.#host;
-    const now = this.#parts.now();
-    const before = kept.get<{ since: number; calls: number }>("today");
-    const today = before && now - before.since < DAY ? before : { since: now, calls: 0 };
-    const most = kept.list("link:").length > 0 ? CALLS_A_DAY : CALLS_A_DAY_UNLINKED;
-    if (today.calls >= most) return false;
-    kept.put("today", { ...today, calls: today.calls + 1 });
+  #count(what: "calls" | "starts"): boolean {
+    const today = this.#today();
+    if (today[what] >= (what === "calls" ? CALLS_A_DAY : STARTS_A_DAY)) return false;
+    this.#host.kept.put("today", { ...today, [what]: today[what] + 1 } satisfies Today);
     this.#wake(today.since + DAY);
     return true;
+  }
+  #today(): Today {
+    const now = this.#parts.now();
+    const before = this.#host.kept.get<Today>("today");
+    return before && now - before.since < DAY ? before : { since: now, calls: 0, starts: 0 };
   }
 
   #frame(socket: RoomSocket, frame: ChatFromService): boolean {
@@ -261,6 +280,8 @@ export class EngineRoom implements EnginePort {
     const socket = this.#socket();
     if (!socket) return "away";
     if (this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
+    // Its answer couldn't be posted. A stop and a press still go through.
+    if ("text" in delivery && this.#today().calls >= CALLS_A_DAY) return "spent";
     const name = `${linkId} ${eventId}`;
     if ("files" in delivery)
       for (const { id } of delivery.files) {
@@ -283,7 +304,11 @@ export class EngineRoom implements EnginePort {
   #got(socket: RoomSocket, frame: Record<string, unknown>): void {
     const { linkId, eventId, result } = frame;
     if (typeof linkId !== "string" || typeof eventId !== "string") return;
-    if (eventId.startsWith(ENDED)) return this.#host.kept.delete(`ended:${linkId}`);
+    if (eventId.startsWith(ENDED)) {
+      const { kept } = this.#host;
+      if (kept.get(`ended:${linkId}`)) kept.delete(`ended:${linkId}`);
+      return;
+    }
     const name = `${linkId} ${eventId}`;
     const results = ["running", "waiting", "refused", "duplicate", "full", "gone"] as const;
     const known = results.find((one) => one === result);
@@ -339,6 +364,7 @@ export class EngineRoom implements EnginePort {
         );
         if (request.stage !== "finished" || !place) throw new Refused("refused");
         if (kept.get(`link:${linkId}`)) throw new Refused("used");
+        if (!this.#count("calls")) throw new Refused("full");
         // Here first: from the moment the installation has it, a message can come.
         kept.put(`link:${linkId}`, { installationId: place.installationId } satisfies Link);
         const linked: boolean | null = await this.#parts
@@ -367,7 +393,7 @@ export class EngineRoom implements EnginePort {
         const shown = face(frame.face);
         const link = kept.get<Link>(`link:${String(frame.linkId)}`);
         if (!link || !shown) throw new Refused("refused");
-        if (!this.#today()) throw new Refused("full");
+        if (!this.#count("calls")) throw new Refused("full");
         await this.#parts
           .installation(link.installationId)
           .face(this.#id, frame.linkId as string, shown);
@@ -411,7 +437,7 @@ export class EngineRoom implements EnginePort {
     const { settings, now } = this.#parts;
     if ((service !== "slack" && service !== "discord") || !settings[service])
       throw new Refused("refused");
-    if (this.#host.kept.list("request:").length >= MAX_REQUESTS || !this.#today())
+    if (this.#host.kept.list("request:").length >= MAX_REQUESTS || !this.#count("starts"))
       throw new Refused("full");
     const secret = randomToken(24);
     const until = now() + REQUEST_MS;
@@ -714,7 +740,7 @@ export class EngineRoom implements EnginePort {
       return { outcome: "failed", why: "too-late" };
     const link = kept.get<Link>(`link:${linkId}`);
     if (!link) return { outcome: "failed", why: "not-linked" };
-    if (!this.#today()) return { outcome: "failed", why: "slow-down" };
+    if (!this.#count("calls")) return { outcome: "failed", why: "slow-down" };
     kept.put(`send:${sendId}`, { at: now } satisfies Sent);
     this.#wake(now + KEEP_MS);
     return link;

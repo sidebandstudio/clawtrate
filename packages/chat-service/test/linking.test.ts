@@ -1,7 +1,7 @@
 import type { ChatStarted } from "@clawtrate/core";
 import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CALLS_A_DAY_UNLINKED, CALLS_A_MINUTE, CLOSED } from "../src/engine-room.ts";
+import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
 import { PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
@@ -66,7 +66,24 @@ describe("an engine's socket", () => {
 });
 
 describe("one day of an engine", () => {
-  it("#4187: an engine nobody linked anything to may ask only so much, also after a restart", async () => {
+  it("#4187: a flood of frames closes that one socket, and no other engine notices", async () => {
+    const own = engineKey();
+    const flood = await world.engine({}, own);
+    const other = await world.engine();
+    await world.link(other);
+    for (let i = 0; i <= FRAMES_A_MINUTE; i += 1)
+      flood.send({ t: "got", linkId: "none", eventId: `e${i}`, result: "duplicate" });
+    expect(await flood.closed).toBe(CLOSED.busy);
+    await world.post(world.event(world.direct("still there?")));
+    expect(await other.seen("event")).toMatchObject({ text: "still there?" });
+    expect(await other.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+    // The same engine is welcome again once the minute is over.
+    world.pass(61_000);
+    const again = await world.engine({}, own);
+    expect(await again.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+  });
+
+  it("#4187: an engine may begin only so many links, also after a restart", async () => {
     const own = engineKey();
     const engine = await world.engine({}, own);
     const once = async (from: typeof engine) => {
@@ -76,7 +93,7 @@ describe("one day of an engine", () => {
       expect(await from.call({ kind: "cancel", request })).toMatchObject({ ok: true });
       return "started";
     };
-    for (let i = 0; i < CALLS_A_DAY_UNLINKED; i += 1) expect(await once(engine)).toBe("started");
+    for (let i = 0; i < STARTS_A_DAY; i += 1) expect(await once(engine)).toBe("started");
     expect(await once(engine)).toBe("full");
     await world.restart();
     const again = await world.engine({}, own);

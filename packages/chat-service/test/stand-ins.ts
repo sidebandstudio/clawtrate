@@ -49,6 +49,7 @@ export function createDiscordStandIn() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const calls: { call: string; body: Record<string, unknown>; at: number }[] = [];
   const next: Response[] = [];
+  const held = new Map<string, Promise<void>>();
   const people = new Map<string, { id: string; global_name: string }>();
   const bearers = new Map<string, string>();
   const files: { name: string; size: number }[] = [];
@@ -72,6 +73,7 @@ export function createDiscordStandIn() {
       files.push({ name: file.name, size: file.size });
     }
     calls.push({ call, body, at: performance.now() });
+    await held.get(call);
     const turn = next.shift();
     if (turn) return turn;
     if (call === "POST /oauth2/token") {
@@ -94,6 +96,15 @@ export function createDiscordStandIn() {
     publicKey: Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("hex"),
     calls,
     next,
+    /** Takes these calls and answers none of them until the function it returns is called. */
+    hold(call: string): () => void {
+      let release = () => {};
+      held.set(call, new Promise((resolve) => (release = resolve)));
+      return () => {
+        held.delete(call);
+        release();
+      };
+    },
     people,
     files,
     fetch,

@@ -109,13 +109,13 @@ describe("The listener and the service", () => {
     // Only what the listener itself does counts here.
     await server.world.host.close();
     await soon(() => expect(listener.health()).toContain("service=0"));
-    for (let heard = 40; heard <= HEARD_A_DAY; heard += 40) {
-      for (let one = 0; one < 40; one += 1) say("again");
+    for (let heard = 20; heard <= HEARD_A_DAY; heard += 20) {
+      for (let one = 0; one < 20; one += 1) say("again");
       await soon(() => expect(listener.health()).toContain(`heard=${heard} `));
       server.world.pass(61_000);
     }
     say("one more");
-    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.serverCouldnt()]));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.today()]));
     server.world.pass(61_000);
     say("and one more");
     server.gateway.happen(
