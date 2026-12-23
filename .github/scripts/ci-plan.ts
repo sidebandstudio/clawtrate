@@ -212,6 +212,11 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
+  // The upgrade trial's first-window probe and the trial files it loads.
+  "apps/desktop/test/windows-trial-native.test.ts",
+  "e2e-packaged/windows-beta/app.ts",
+  "e2e-packaged/windows-beta/first-window.ts",
+  "e2e-packaged/real-update/verdict.ts",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",

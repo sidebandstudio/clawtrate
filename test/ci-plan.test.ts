@@ -262,6 +262,29 @@ describe("the plan", () => {
     });
   });
 
+  it("#4005: runs the Windows job for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
+    const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
+    expect(pr(["apps/desktop/test/windows-trial-native.test.ts"])).toEqual(unitAndWindows);
+    for (const file of [
+      "e2e-packaged/windows-beta/first-window.ts",
+      "e2e-packaged/windows-beta/app.ts",
+      "e2e-packaged/real-update/verdict.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true });
+    // The probe imports neither the trial nor its unit test, which the unit job runs.
+    for (const file of [
+      "e2e-packaged/windows-beta/trial.ts",
+      "e2e-packaged/windows-beta/installed.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...UNIT_ONLY, code: true, "windows-package": true });
+    expect(pr(["apps/desktop/test/windows-trial.test.ts"])).toEqual({ ...UNIT_ONLY, code: true });
+    // A draft still runs only the quick jobs.
+    expect(pr(["e2e-packaged/windows-beta/first-window.ts"], { quick: true })).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+  });
+
   it("#2761: only a single existing browser spec can narrow its suite on a pull request", () => {
     const file = "visual/credits.visual.spec.ts";
     const engine = "e2e-engine/tasks.spec.ts";

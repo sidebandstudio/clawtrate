@@ -11,8 +11,15 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
   load(text: string): unknown;
 };
 
-type Step = { name?: string; uses?: string; run?: string; with?: Record<string, string> };
-type Job = { if?: string; steps: Step[] };
+type Step = {
+  name?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, string>;
+  env?: Record<string, string>;
+  "timeout-minutes"?: number;
+};
+type Job = { if?: string; "runs-on"?: string; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
@@ -69,6 +76,10 @@ const STEPS: { step: string; uses: string[] }[] = [
   {
     step: "pnpm test:desktop-updates",
     uses: ["playwright.updates.config.ts", "e2e-updates", ...APP],
+  },
+  {
+    step: "vitest run ./apps/desktop/test/windows-trial-native.test.ts",
+    uses: ["vitest.config.ts"],
   },
   {
     step: "pnpm package:win",
@@ -159,5 +170,44 @@ describe("the windows job's gate", () => {
   it("lists no path that matches nothing", () => {
     for (const path of new Set(jobs.flatMap(([, paths]) => paths)))
       expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+  });
+
+  it("#4005: runs the first window's probe once, after Electron is fetched, and fails unless every case passes", () => {
+    const probeFile = "apps/desktop/test/windows-trial-native.test.ts";
+    const variable = "CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS";
+    const { steps, "runs-on": runner } = workflow.jobs.windows!;
+    // A GitHub-hosted image. On any other runner the probe fails its first case.
+    expect(runner).toMatch(/^windows-\d{4}$/);
+    const at = steps.findIndex((step) => step.run?.includes(probeFile));
+    expect(at).toBeGreaterThan(
+      steps.findIndex((step) => step.run?.includes("require('electron')")),
+    );
+    // One run in all the workflows, and no other step, job or workflow sets the variable.
+    for (const file of tracked(".github/workflows/*.yml")) {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      const times = file === ".github/workflows/ci.yml" ? 1 : 0;
+      expect(text.split(probeFile).length - 1, file).toBe(times);
+      expect(text.split(variable).length - 1, file).toBe(times);
+    }
+    const probe = steps[at]!;
+    expect(probe.env).toEqual({ [variable]: "1" });
+    expect(probe["timeout-minutes"]).toBe(10);
+    expect(probe).not.toHaveProperty("if");
+    expect(probe).not.toHaveProperty("continue-on-error");
+    // The whole file, with no name filter, retry or pass on no tests, then the count its report gives.
+    const [command, report, count] = probe.run!.split("\n");
+    expect(command).toBe(
+      `pnpm exec vitest run ./${probeFile} --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\first-window.json"`,
+    );
+    expect(report).toBe(
+      `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\first-window.json" | ConvertFrom-Json`,
+    );
+    // Each case the file declares, so one that is skipped or missing fails the step.
+    const cases = readFileSync(join(ROOT, probeFile), "utf8").match(
+      /\bit(?:\.\w+\([^()]*\))?\(\s*"/g,
+    );
+    expect(count).toBe(
+      `if ($ran.numTotalTests -ne ${cases?.length} -or $ran.numPassedTests -ne ${cases?.length}) {`,
+    );
   });
 });

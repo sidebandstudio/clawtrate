@@ -505,6 +505,21 @@ jobs:
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
+      # Skipped elsewhere: the upgrade trial's first-window probe in Windows PowerShell 5.1, against
+      # Electron windows of the test's own, each on a data folder in a temporary folder. The variable
+      # makes another machine or a missing binary fail the check instead of skipping it. A run that
+      # skips a case passes, so the count is checked: each of the 8 must run and pass. A stuck window
+      # should cost ten minutes at most, not the job's whole limit.
+      - name: Check the upgrade trial's first-window probe against Electron windows on Windows
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/windows-trial-native.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\first-window.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\first-window.json" | ConvertFrom-Json
+          if ($ran.numTotalTests -ne 8 -or $ran.numPassedTests -ne 8) {
+            throw "Expected the 8 cases of the first window's probe to pass; $($ran.numPassedTests) of $($ran.numTotalTests) passed."
+          }
+        env:
+          CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS: "1"
+        timeout-minutes: 10
 
   # Build the unsigned installer, install it, check the shortcut and launch, then uninstall.
   windows-package:
