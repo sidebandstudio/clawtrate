@@ -105,8 +105,15 @@ it("#4187: the place is the one the person used the app in, and stays that one",
   service.frame({ t: "place", request, place: CHANNEL, name: "#boats", at: Date.now() });
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(engine.links()?.linking).toMatchObject({ laterIgnored: false });
-  const other = { ...CHANNEL, placeId: "C2" };
-  service.frame({ t: "place", request, place: other, name: "#other", at: Date.now() });
+  // It says that there was a later one, and never which place that is.
+  service.frame({
+    t: "place",
+    request,
+    place: CHANNEL,
+    name: "#boats",
+    at: Date.now(),
+    later: true,
+  });
   await soon(() =>
     expect(engine.links()?.linking).toMatchObject({
       step: "confirm",
@@ -122,6 +129,17 @@ it("#4187: the place is the one the person used the app in, and stays that one",
     expect(engine.links()?.links).toMatchObject([
       { placeId: "C1", place: "#boats", audience: "shared", use: null },
     ]),
+  );
+});
+
+it("#4187: a later mention made while the engine was away is said too", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  service.frame({ t: "place", request, place: CHANNEL, name: "#boats", at: 1, later: true });
+  await soon(() =>
+    expect(engine.links()?.linking).toMatchObject({ place: "#boats", laterIgnored: true }),
   );
 });
 

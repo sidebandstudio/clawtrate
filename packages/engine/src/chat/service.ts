@@ -854,14 +854,16 @@ export class ChatServices {
   };
 
   /** The first place the person used the app in. It stays that one while they decide. */
-  #seen({ at, name, place, request }: ChatPlaceSeen): void {
+  #seen({ at, later, name, place, request }: ChatPlaceSeen): void {
     for (const [personId, attempt] of this.#attempts) {
       if (attempt.request !== request || !isPlace(place, attempt.service)) continue;
       const first = attempt.places.find((each) => each.at !== null);
       if (first === undefined) {
         const when = Number.isSafeInteger(at) ? at : this.#options.clock.now();
         attempt.places.unshift({ place, name: text(name), at: when });
-      } else if (attempt.later || same({ ...first.place, threadId: null }, place)) return;
+        // One seen only after the engine was away can say it already.
+        attempt.later = later === true;
+      } else if (attempt.later || later !== true) return;
       else attempt.later = true;
       if (attempt.step.step !== "browser" && attempt.step.step !== "linking")
         this.#choose(personId, attempt);
