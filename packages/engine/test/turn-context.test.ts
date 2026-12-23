@@ -370,8 +370,10 @@ describe("previewing a task's next turn", () => {
       let on = await engineOn(home, true, turns);
       const { botId, taskId } = await botAndTask(on.peer, "Ada", agent);
       await turn(on.peer, taskId, "Hello");
+      const folder = join(home, "bots", botId);
       return {
-        write: (file: string, text: string) => writeFileSync(join(home, "bots", botId, file), text),
+        folder,
+        write: (file: string, text: string) => writeFileSync(join(folder, file), text),
         update: (payload: Frame) => command(on.peer, "bot.update", { botId, ...payload }),
         restart: async () => {
           await on.engine.close();
@@ -405,6 +407,51 @@ describe("previewing a task's next turn", () => {
         expect(await bot.next()).not.toMatch(TOLD);
       },
     );
+
+    it.each([
+      ["job", "SOUL.md", "Answers in French.\n", "Your job was removed."],
+      ["memory", "MEMORY.md", "- Likes tea.\n", "Your memory is now empty."],
+    ])(
+      "#4728: a conversation on Codex is told once that its %s was emptied",
+      async (_kind, file, text, removed) => {
+        const bot = await begun();
+        bot.write(file, text);
+        expect(await bot.next()).toMatch(TOLD);
+        bot.write(file, "");
+        expect(await bot.next()).toContain(`\n${removed}\n`);
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+
+    it.each([
+      ["job", "SOUL.md", "Answers in French.\n", JOB],
+      ["instructions its program loads", "AGENTS.md", "Sign every reply as Pip.\n", INSTRUCTIONS],
+    ])(
+      "#4728: a conversation on Codex is told nothing of its %s while the file can't be read, and keeps what it had",
+      async (_kind, file, text, told) => {
+        const bot = await begun();
+        bot.write(file, text);
+        expect(await bot.next()).toContain(`\n${told}\n`);
+        // A link is no plain file, so it isn't read.
+        bot.write("elsewhere.md", text);
+        rmSync(join(bot.folder, file));
+        symlinkSync("elsewhere.md", join(bot.folder, file));
+        expect(await bot.next()).not.toMatch(TOLD);
+        rmSync(join(bot.folder, file));
+        bot.write(file, text);
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+
+    it("#4728: a conversation on Codex is told nothing of the AGENTS.md its program loads from a folder not known to be the bot's", async () => {
+      const bot = await begun();
+      // A damaged bot.json can't say whose folder this is.
+      bot.write("bot.json", "{");
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      const note = await bot.next();
+      expect(note).not.toContain("Pip");
+      expect(note).not.toMatch(TOLD);
+    });
 
     it("#4728: a conversation on Codex is told each of several changes once, the newest of each, after a restart too", async () => {
       const bot = await begun();

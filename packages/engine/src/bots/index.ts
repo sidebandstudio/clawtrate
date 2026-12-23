@@ -1453,6 +1453,8 @@ export function turnParts(
      * was ever given one; none named without them.
      */
     references?: { files: readonly ReferenceFile[]; ever: boolean };
+    /** Told the name of each file that is there but could not be read, which is left out. */
+    unread?: (name: string) => void;
   } = {},
 ): ContextPart[] {
   return guard(label(id), () => {
@@ -1462,6 +1464,7 @@ export function turnParts(
       try {
         return readOwn(folder, name, max, cut);
       } catch {
+        options.unread?.(name);
         return undefined;
       }
     };
@@ -1495,7 +1498,10 @@ export function turnParts(
               read: (max: number) => {
                 try {
                   return readFile(walk(profile, [], false)!, PROFILE_FILE, max, true);
-                } catch {
+                } catch (error) {
+                  // No profile folder is no profile.
+                  if (!(error instanceof BotError && error.code === "not-found"))
+                    options.unread?.(PROFILE_FILE);
                   return undefined;
                 }
               },

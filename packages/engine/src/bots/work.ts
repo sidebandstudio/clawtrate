@@ -8,6 +8,7 @@ import { ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
+import type { GivenKind } from "../situation.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
 import { chatMayUseProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
@@ -434,6 +435,8 @@ export function createBotResolver(options: {
     const rules = elsewhere ? (options.elsewhereRules ?? options.rules) : options.rules;
     let parts: ContextPart[];
     let loaded: string | undefined;
+    // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
+    const unread = new Set<GivenKind>();
     try {
       // What changed in its memory since the engine last looked is not this turn's.
       if (look) {
@@ -443,18 +446,20 @@ export function createBotResolver(options: {
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
       const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
-      const reads = agentsMd || settings.agent === "codex";
+      const tracks = !agentsMd && settings.agent === "codex";
+      // Its program loads the file itself: read only from a folder that is the bot's own.
+      if (tracks && identity !== "own") unread.add("instructions");
       const read = turnParts(botsRoot, botId, {
-        agentsMd: reads,
+        agentsMd: agentsMd || (tracks && identity === "own"),
         references: { files, ever: record.everGivenReferences(botId) },
+        unread: (name) =>
+          unread.add(name === "AGENTS.md" ? "instructions" : name === "SOUL.md" ? "job" : "memory"),
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
       });
       // It comes first, so the rest are as they would be without it.
       parts = agentsMd ? read : read.filter((part) => part.kind !== "instructions");
-      if (!agentsMd && reads) {
-        loaded = read.find((part) => part.kind === "instructions")?.text.trim() ?? "";
-      }
+      if (tracks) loaded = read.find((part) => part.kind === "instructions")?.text.trim() ?? "";
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
         folderChanged(record, botId, "missing");
@@ -466,6 +471,7 @@ export function createBotResolver(options: {
       instructions: joinParts(parts),
       parts,
       ...(loaded !== undefined && { loadedInstructions: loaded }),
+      ...(unread.size > 0 && { unread: [...unread] }),
       ...(rules === "" ? {} : { rules }),
     };
   };

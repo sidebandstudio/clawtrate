@@ -23,12 +23,21 @@ const hashOf = (text: string): string =>
 
 /** The bot's own text as a conversation on Codex has it, each kind "" for none (`givenText`). */
 export interface GivenText {
-  readonly texts: Readonly<Record<GivenKind, string>>;
+  /** Undefined for one not known now, which a file that could not be read left out. */
+  readonly texts: Readonly<Record<GivenKind, string | undefined>>;
   /** The engine gives the bot's `AGENTS.md` in the start text, rather than its program loading it. */
   readonly gives: boolean;
-  /** Their hashes, as the task's row keeps them. */
+  /** Their hashes as a new conversation has them, from a start text without those not known. */
   readonly hash: string;
 }
+
+const kept = (gives: boolean, hashes: readonly string[]): string =>
+  (gives ? hashes : [LOADS, ...hashes]).join(".");
+
+/** The hash of each kind a conversation has by `given`, in `KINDS`' order; "" for one not known. */
+const hashesOf = (given: string | undefined): string[] =>
+  // Kept before a job and memory were (#4728), it is the hash of the instructions alone.
+  (given?.split(".") ?? []).filter((hash) => hash !== LOADS);
 
 /**
  * The bot's instructions, job and memory as a conversation on Codex has them; undefined for every
@@ -41,42 +50,60 @@ export interface GivenText {
 export function givenText(bot: BotSetup, machine: string | undefined): GivenText | undefined {
   if (bot.agent !== "codex") return undefined;
   const own = bot.parts ?? [{ kind: "instructions", text: bot.instructions }];
-  const of = (...kinds: readonly string[]) =>
+  const joined = (...kinds: readonly string[]) =>
     own
       .filter((part) => kinds.includes(part.kind))
       .map((part) => part.text)
       .join("")
       .trim();
+  const known = (kind: GivenKind, text: () => string) =>
+    bot.unread?.includes(kind) === true ? undefined : text();
   const texts = {
-    instructions: bot.loadedInstructions ?? of("instructions"),
-    job: of("job"),
-    memory: of("memory", "left-out"),
+    instructions: known("instructions", () => bot.loadedInstructions ?? joined("instructions")),
+    job: known("job", () => joined("job")),
+    memory: known("memory", () => joined("memory", "left-out")),
   };
   const gives = machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules);
-  const hashes = KINDS.map((kind) => hashOf(texts[kind]));
-  return { texts, gives, hash: (gives ? hashes : [LOADS, ...hashes]).join(".") };
+  return {
+    texts,
+    gives,
+    hash: kept(
+      gives,
+      KINDS.map((kind) => hashOf(texts[kind] ?? "")),
+    ),
+  };
 }
 
 /** Whether the conversation kept with `given` was given the bot's `AGENTS.md` by the engine. */
 export const engineGave = (given: string | null): boolean =>
   given !== null && !given.startsWith(`${LOADS}.`);
 
+/** The hashes a conversation that had `given` has once told what changed (`changedText`). */
+export function givenAfter(given: string | undefined, now: GivenText): string {
+  const had = hashesOf(given);
+  const hashes = KINDS.map((kind, at) => {
+    const text = now.texts[kind];
+    return text === undefined ? (had[at] ?? "") : hashOf(text);
+  });
+  return kept(now.gives, hashes);
+}
+
 /**
  * What changed of the bot's own text since its conversation was given what `given` hashes: each
- * kind as it is now. A kind it has no hash of counts as changed unless it is "" now. Undefined
- * when the conversation has it all.
+ * kind as it is now. A kind it has no hash of counts as changed unless it is "" now; one not known
+ * now is told nothing, and its hash is kept. Undefined when there is nothing to tell or keep.
  */
 export function changedText(
   given: string | undefined,
   now: GivenText | undefined,
 ): ChangedText | undefined {
-  if (now === undefined || given === now.hash) return undefined;
-  // Kept before a job and memory were (#4728), it is the hash of the instructions alone.
-  const had = (given?.split(".") ?? []).filter((hash) => hash !== LOADS);
+  if (now === undefined || given === givenAfter(given, now)) return undefined;
+  const had = hashesOf(given);
   return Object.fromEntries(
     KINDS.flatMap((kind, at) => {
       const text = now.texts[kind];
-      const changed = had[at] === undefined ? text !== "" : had[at] !== hashOf(text);
+      if (text === undefined) return [];
+      const changed = had[at] ? had[at] !== hashOf(text) : text !== "";
       return changed ? [[kind, text]] : [];
     }),
   );

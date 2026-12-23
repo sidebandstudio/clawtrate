@@ -40,6 +40,7 @@ import {
   ROUTINE_REPLY_NOTE,
   SPOKEN_NOTE,
   usableTimeZone,
+  type GivenKind,
   type Situation,
   type Told,
 } from "../situation.ts";
@@ -60,7 +61,14 @@ import {
 } from "../worker.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
-import { changedText, engineGave, givenText, madeOn, type GivenText } from "./made-on.ts";
+import {
+  changedText,
+  engineGave,
+  givenAfter,
+  givenText,
+  madeOn,
+  type GivenText,
+} from "./made-on.ts";
 import { ruledOutAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
@@ -266,6 +274,8 @@ export interface BotSetup {
    * so only as a conversation begins, so the engine reads it too, to tell one of a change.
    */
   readonly loadedInstructions?: string;
+  /** Those of its instructions, job and memory not known now: a file there could not be read. */
+  readonly unread?: readonly GivenKind[];
   /** The engine's rules, which follow it. */
   readonly rules?: string;
   /** Values no event may show. */
@@ -1397,7 +1407,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /** The conversation has the bot's own text as it is now: kept, so no later turn tells it. */
   const keepGiven = (turn: Running, held: Held): void => {
-    held.given = held.text?.hash;
+    held.given = held.text && givenAfter(held.given, held.text);
     commitAs(turn.taskId, `${turn.prefix}:instructions`, "turn.session", {
       taskId: turn.taskId,
       agentSessionId: held.sessionId,
@@ -2870,7 +2880,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // One who may not see the person's profile is shown the memory without it, as the parts are.
       if (!profile && changed?.memory !== undefined) {
         const parts = bot.parts?.filter((part) => part.scope !== "personal");
-        changed.memory = givenText({ ...bot, ...(parts && { parts }) }, machine)!.texts.memory;
+        changed.memory =
+          givenText({ ...bot, ...(parts && { parts }) }, machine)!.texts.memory ?? "";
       }
       const note = situation!.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
