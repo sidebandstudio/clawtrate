@@ -354,7 +354,7 @@ it("#4249: one bot refused the same thing again and again is one entry with its 
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
     VALUES ('bot-2', 'Other', 'null', 'codex', 'ask', 0, 'ready')`);
   const minute = 60_000;
-  // Looked up once: reading the shell for it at each try took most of the time.
+  // Looked up once: reading the shell for it at each try took about half the time.
   const access = accessFor(record);
   const attempt = (at: number, fields: Payload = {}, target: Payload = {}) => {
     now.mockReturnValue(at);
