@@ -305,6 +305,25 @@ for (const [kind, text, again] of ENDED)
     await expect(title(page)).toHaveText("Connections");
   });
 
+test("#4249: a press made while the engine's connection is replaced goes on by itself, and Cancel ends it", async ({
+  page,
+}) => {
+  await connections(page, "on", "dark", "&moves=2");
+  await connect(page);
+  await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+  await google(page).click();
+  await expect(page.getByTestId("access-said")).toHaveText("Connected. All bot access is off.");
+
+  await connections(page, "on", "dark", "&moves=1000");
+  await connect(page);
+  await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+  await google(page).click();
+  await expect(card(page)).toContainText("Finish signing in with Google in your browser.");
+  await card(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(google(page)).toBeFocused();
+  await expect(card(page).getByRole("alert")).toHaveCount(0);
+});
+
 test("#4249: Cancel and Escape end a sign-in that waits, back at the choice with nothing said", async ({
   page,
 }) => {

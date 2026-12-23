@@ -2267,11 +2267,14 @@ export type GoogleSignInAsk =
  * How a Google sign-in ended, as the desktop host says it (`apps/desktop/src/host/google.ts`):
  * never an address, a Google identity or Google's words. `failed` also answers a press refused
  * before it started: another sign-in under way, a page or a computer other than the one asked on.
+ * `moved`: nothing was started, since the engine's connection was replaced under the press; the
+ * same press on the one drawn next can be taken.
  * With an account, `reviewed` is the engine's list that has it as the sign-in left it: a window whose
  * `ConnectionsState.reviewed` is lower still draws the account from before.
  */
 export type GoogleSignIn =
   | { kind: "connected" | "already-connected"; connectionId: string; reviewed: number }
+  | { kind: "moved" }
   | {
       kind:
         | "cancelled"
