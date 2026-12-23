@@ -11,6 +11,9 @@
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
     - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Set up a task": Set up a task Choose a job and review the access it needs.
     - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
   - dialog "Connect Google":
     - heading "Connect Google" [level=2]
