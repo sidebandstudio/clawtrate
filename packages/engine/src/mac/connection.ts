@@ -7,7 +7,17 @@ import { teamRequirement } from "../update.ts";
 import { TEAM_ID_PATTERN } from "../version.ts";
 
 const env = { PATH: "/usr/bin:/bin" };
-type Status = "ready" | "locked" | "display" | "missing" | "copies" | "outside" | "failed";
+/** "missing": no app, and one could be installed. "absent": none either, and this account can't. */
+type Status =
+  | "ready"
+  | "locked"
+  | "display"
+  | "missing"
+  | "absent"
+  | "old"
+  | "copies"
+  | "outside"
+  | "failed";
 type Check = (file: string, requirement: string, signal: AbortSignal) => Promise<void>;
 
 const verify: Check = async (file, requirement, signal) => {
@@ -176,6 +186,8 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
       if (result === "locked\n") return "locked";
       if (result === "copies\n") return "copies";
       if (result === "outside\n") return "outside";
+      if (result === "absent\n") return "absent";
+      if (result === "old\n") return "old";
       return "failed";
     },
 

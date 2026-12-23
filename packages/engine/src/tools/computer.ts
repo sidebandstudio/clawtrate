@@ -43,9 +43,9 @@ export const COMPUTER_RULES =
   "If computer says the engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it. " +
-  "If computer says that Clawtrate isn't installed, where it has to be, or that there is more than " +
-  "one copy of it, tell the person that in its own words. Never install, delete, move or open a " +
-  "copy yourself.";
+  "If computer says that Clawtrate isn't installed or is too old, where it has to be, or that " +
+  "there is more than one copy of it, tell the person that in its own words. Never install, " +
+  "update, delete, move or open a copy yourself.";
 
 /** Said first when typing stopped part-way, so the bot types nothing twice. */
 function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
@@ -83,6 +83,7 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "copies":
     case "outside":
     case "absent":
+    case "old":
     case "accessibility":
     case "recording":
       return refuse(words[result.status]);
@@ -414,6 +415,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             state?.status === "copies" ||
             state?.status === "outside" ||
             state?.status === "absent" ||
+            state?.status === "old" ||
             state?.status === "failed"
           ) {
             run.stop.abort();
