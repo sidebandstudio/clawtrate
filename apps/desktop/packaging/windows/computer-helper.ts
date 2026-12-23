@@ -49,11 +49,15 @@ export const LINK = [
   "shcore.lib",
 ];
 
-/** The only libraries the helper may load, all from Windows itself. None reaches the network. */
+/**
+ * The only libraries the helper may load, all from Windows itself. None reaches the network. The
+ * Windows SDK links GetDpiForMonitor to SHCORE.dll by its API set name, which Windows resolves
+ * from its own table.
+ */
 export const HELPER_LIBRARIES = [
   "ADVAPI32.dll",
+  "api-ms-win-shcore-scaling-l1-1-1.dll",
   "KERNEL32.dll",
-  "SHCORE.dll",
   "USER32.dll",
   "WTSAPI32.dll",
 ];
