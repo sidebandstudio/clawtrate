@@ -24,9 +24,9 @@ const atMenu = (me: Peer, key: string, query: string) =>
   me.apply({ type: "readComposerMenu", key, trigger: "@", query });
 
 /**
- * A bot named Rosemary whose first turn changes two files in its folder and one outside it, and
- * whose folder holds more files, one in a folder "@" doesn't open and one whose name has a control
- * character; its task once that turn ended.
+ * A bot named Rosemary, beside one named Roseanne, whose first turn changes two files in its folder
+ * and one outside it, and whose folder holds more files, one in a folder "@" doesn't open and one
+ * whose name has a control character; its task once that turn ended.
  */
 async function rosemary(turns: ScriptStep[][] = []) {
   const started = await engine([
@@ -42,6 +42,7 @@ async function rosemary(turns: ScriptStep[][] = []) {
   ]);
   const me = await peer(started.address);
   const botId = await bot(me, "Rosemary");
+  const otherId = await bot(me, "Roseanne");
   const folder = join(started.home, "bots", botId);
   for (const path of [
     "notes/2026/rose-plan.md",
@@ -57,7 +58,7 @@ async function rosemary(turns: ScriptStep[][] = []) {
   }
   const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Plan." });
   await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
-  return { ...started, me, botId, folder, key };
+  return { ...started, me, botId, otherId, folder, key };
 }
 
 const file = (insert: string) => {
@@ -71,11 +72,12 @@ const file = (insert: string) => {
 };
 
 describe('files in the composer\'s "@" menu, on the engine', () => {
-  it("lists the bots, then the task's changed files newest first, then the folder's", async () => {
-    const { me, key } = await rosemary();
+  it("lists the other bots, then the task's changed files newest first, then the folder's", async () => {
+    const { me, otherId, key } = await rosemary();
 
     expect(await atMenu(me, key, "rose")).toEqual([
-      { kind: "bot", name: "Rosemary", description: null, insert: "@Rosemary" },
+      // Not Rosemary: this is her own task.
+      { kind: "bot", name: "Roseanne", description: null, insert: "@Roseanne", botId: otherId },
       // Changed in the task, newest first; the one outside the bot's folder isn't offered.
       file("rose-garden.txt"),
       file("notes/2026/rose-plan.md"),
@@ -166,15 +168,15 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
   });
 
   it.each([new NotAvailable(), new OutcomeUnknownError()])(
-    "lists the bots and no files when a file read fails: %s",
+    "lists the other bots and no files when a file read fails: %s",
     async (failure) => {
-      const { me, key } = await rosemary();
+      const { me, otherId, key } = await rosemary();
       const read = me.client.read.bind(me.client);
       me.client.read = (kind, payload) =>
         kind === "task.files" ? Promise.reject(failure) : read(kind, payload);
 
       expect(await atMenu(me, key, "rose")).toEqual([
-        { kind: "bot", name: "Rosemary", description: null, insert: "@Rosemary" },
+        { kind: "bot", name: "Roseanne", description: null, insert: "@Roseanne", botId: otherId },
       ]);
     },
   );

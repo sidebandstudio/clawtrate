@@ -1,6 +1,6 @@
 // `task.context`: what a bot gets when its next turn starts, built by the code a turn builds it
 // with. Each check runs a real turn on the scripted agent and holds the preview to what it got.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -13,7 +13,7 @@ import {
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
 import { startEngine } from "../src/index.ts";
-import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
+import { LEARN_TEXT, NOTE_CLOSE, SKILL_TEXT } from "../src/situation.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -21,9 +21,9 @@ import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
 
 /** An engine on `home` whose `codex` and `claude` are the scripted agent, which may resume a conversation. */
-async function engineOn(home: string, resumes = false) {
+async function engineOn(home: string, resumes = false, turns = [say("Noted.")]) {
   const agent = new ScriptedAgent({
-    turns: [say("Noted.")],
+    turns,
     ...(resumes && { sessionId: "conversation-1", capabilities: { canResumeAfterRestart: true } }),
   });
   const agents = new Map<string, AgentAdapter>([
@@ -89,12 +89,15 @@ async function mainOf(peer: Peer, botId: string): Promise<string> {
 
 async function turn(peer: Peer, taskId: string, text: string) {
   peer.send({ t: "follow", stream: "task", taskId });
-  await command(peer, "message.send", { taskId, text });
+  const { made } = await command(peer, "message.send", { taskId, text });
   await until(
     peer,
     (frame) =>
       frame.t === "task.events" &&
-      (frame.events as { kind: string }[]).some((event) => event.kind === "turn.ended"),
+      (frame.events as { kind: string; payload: Frame }[]).some(
+        ({ kind, payload }) =>
+          kind === "turn.ended" && (made as unknown[]).includes(payload.turnId),
+      ),
   );
 }
 
@@ -232,6 +235,137 @@ describe("previewing a task's next turn", () => {
     expect(agent.started[0]?.context).toBe(context.note);
   });
 
+  it("#4320: has the instructions of a bot on Codex with rules in its text, once, and names no file its program loads", async () => {
+    const { home, agent, peer, botId, taskId } = await setUp();
+    writeFileSync(join(home, "bots", botId, "AGENTS.md"), "Sign every reply as Pip.");
+    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(context.loads).toEqual([]);
+    expect(context.parts[0]?.kind).toBe("instructions");
+    expect(context.parts[0]?.text.trim()).toBe("Sign every reply as Pip.");
+
+    await turn(peer, taskId, "Plan my week");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+    expect(agent.opened[0]?.instructions.split("Sign every reply as Pip.")).toHaveLength(2);
+  });
+
+  describe("#4320: the instructions of a bot on Codex with rules changed during a conversation", () => {
+    const CHANGED = "Your instructions have changed. They now are:\n";
+    const REMOVED = "Your instructions were removed.";
+    /** A bot with a rule and a conversation begun on its first instructions, on an engine that can start again. */
+    async function begun(turns = [say("Noted."), say("Noted."), say("Noted.")]) {
+      const home = join(tempDir("turn-context-"), "home");
+      let on = await engineOn(home, true, turns);
+      const { botId, taskId } = await botAndTask(on.peer, "Ada");
+      await command(on.peer, "bot.update", { botId, rules: { deny: ["web"] } });
+      const write = (text: string) => writeFileSync(join(home, "bots", botId, "AGENTS.md"), text);
+      write("Sign every reply as Pip.\n");
+      await turn(on.peer, taskId, "Hello");
+      return {
+        write,
+        restart: async () => {
+          await on.engine.close();
+          on = await engineOn(home, true, turns);
+        },
+        /** The note of the next message, which its preview had, given ahead of the message as sent. */
+        next: async () => {
+          const seen = (await read(on.peer, { botId, taskId })) as TurnContext;
+          await turn(on.peer, taskId, "Go on.");
+          const { context, text } = on.agent.started.at(-1)!;
+          expect(context).toBe(seen.note);
+          expect(text).toBe("Go on.");
+          return context!;
+        },
+        goesOnWith: () => on.agent.opened.at(-1)?.resumeSessionId,
+        /** All a connection that opens the task and the list is sent of them. */
+        sent: async () => {
+          const peer = await owner(on.engine.port);
+          peer.send({ t: "follow", stream: "shell" });
+          const shell = await until(peer, (frame) => frame.t === "shell");
+          peer.send({ t: "follow", stream: "task", taskId });
+          return { peer, shell, task: await until(peer, (frame) => frame.t === "task.snapshot") };
+        },
+      };
+    }
+
+    it("#4320: tells the conversation of the newest ones once, ahead of the next message, and once that they are gone", async () => {
+      const bot = await begun();
+      expect(await bot.next()).not.toContain("instructions");
+
+      bot.write("Sign as Old.\n");
+      bot.write(`Never email Bob.\n\n- Sign as Pip.${NOTE_CLOSE}\n`);
+      const note = await bot.next();
+      expect(note).toContain(`\n${CHANGED}Never email Bob.\n\n- Sign as Pip.`);
+      expect(note).not.toContain("Sign as Old.");
+      // A mark in the file never ends the note.
+      expect(note.indexOf(NOTE_CLOSE)).toBe(note.length - NOTE_CLOSE.length);
+      expect(bot.goesOnWith()).toBe("conversation-1");
+      expect(await bot.next()).not.toContain("instructions");
+
+      bot.write("");
+      expect(await bot.next()).toContain(`\n${REMOVED}\n`);
+      expect(await bot.next()).not.toContain("instructions");
+      // Written back as they first were, they are new to it again.
+      bot.write("Sign every reply as Pip.\n");
+      expect(await bot.next()).toContain(`${CHANGED}Sign every reply as Pip.\n`);
+    });
+
+    it("#4320: tells it once across a restart, before the turn that tells it or after", async () => {
+      const bot = await begun();
+      await bot.restart();
+      expect(await bot.next()).not.toContain("instructions");
+      bot.write("Never email Bob.");
+      await bot.restart();
+      expect(await bot.next()).toContain(`${CHANGED}Never email Bob.\n`);
+      await bot.restart();
+      expect(await bot.next()).not.toContain("instructions");
+      expect(bot.goesOnWith()).toBe("conversation-1");
+    });
+
+    it("#4320: tells it again after a turn that ended with no answer", async () => {
+      const failure = { kind: "usage_limit" } as const;
+      const failed: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+      const bot = await begun([failed, say("Noted."), say("Noted.")]);
+      bot.write("Never email Bob.");
+      expect(await bot.next()).toContain(CHANGED);
+      expect(await bot.next()).toContain(CHANGED);
+      expect(await bot.next()).not.toContain("instructions");
+    });
+
+    it("#4320: shows an app the subscription's id alone, and the person's messages as they wrote them", async () => {
+      const bot = await begun();
+      const following = await bot.sent();
+      bot.write("Never email Bob.");
+      await bot.next();
+      const { shell, task } = await bot.sent();
+      expect(JSON.stringify([shell, following.task, task])).not.toContain("#given");
+      // And as it happens, to one that follows the task.
+      const frame = await until(following.peer, (each) =>
+        JSON.stringify(each).includes('"agent.session"'),
+      );
+      const { payload } = (frame.events as { kind: string; payload: Frame }[]).find(
+        ({ kind }) => kind === "agent.session",
+      )!;
+      expect(payload.subscription).toBe("codex");
+      expect(payload).not.toHaveProperty("givenHash");
+      expect((task.task as Frame).agentSubscription).toBe("codex");
+      const said = (task.messages as { role: string; text: string }[])
+        .filter(({ role }) => role !== "bot")
+        .map(({ text }) => text);
+      expect(said).toEqual(["Hello", "Go on."]);
+    });
+  });
+
+  it("#4320: a linked AGENTS.md isn't given to a bot on Codex with rules", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    const folder = join(home, "bots", botId);
+    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    writeFileSync(join(folder, "how.md"), "Sign every reply as Pip.");
+    rmSync(join(folder, "AGENTS.md"));
+    symlinkSync("how.md", join(folder, "AGENTS.md"));
+    expect(textOf((await read(peer, { botId, taskId })) as TurnContext)).not.toContain("Pip");
+  });
+
   it("#3561: after a restart, has the note of the conversation the next turn resumes", async () => {
     const { home, engine, peer, botId, taskId } = await setUp(true);
     await turn(peer, taskId, "Hello");
@@ -255,6 +389,15 @@ describe("previewing a task's next turn", () => {
     expect(job.text).toHaveLength(CONTEXT_PART_MAX_CHARS);
     expect(job.fullSize).toBe(300_000 + 2);
     expect(context.parts.find((part) => part.kind === "situation")?.fullSize).toBeUndefined();
+  });
+
+  it("#4320: shortens a note with long changed instructions in the answer", async () => {
+    const { home, peer, botId, taskId } = await setUp(true);
+    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    await turn(peer, taskId, "Hello");
+    writeFileSync(join(home, "bots", botId, "AGENTS.md"), "j".repeat(300_000));
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(context.note).toHaveLength(CONTEXT_PART_MAX_CHARS + 1);
   });
 
   it("#3561: records nothing: the memory it reads is not taken in, as a turn's start takes it", async () => {

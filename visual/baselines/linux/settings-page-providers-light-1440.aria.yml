@@ -1,0 +1,53 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Providers":
+  - heading "Providers" [level=3]
+  - button "Add account"
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Claude Code, Claude Max · 3 bots · New bots start here, Signed in. Open.": Claude Code Default Claude Max Signed in
+      - listitem:
+        - button "Claude Code · Work, Claude Team · 1 bot, Signed in. Open.": Claude Code · Work Claude Team Signed in
+      - listitem:
+        - button "Codex, ChatGPT Plus · 1 bot, Signed in. Open.": Codex ChatGPT Plus Signed in
+      - listitem:
+        - button "Codex · Side project, No bots yet, Signed in. Open.": Codex · Side project Signed in
+    - paragraph: The default applies to new bots. Each bot uses its own selected account.
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "Juniper Claude Code": Juniper Helps me find things out and keeps the other bots on track. Claude Code
+    - button "Marlow Claude Code · Work": Marlow Edits what I write and keeps my drafts in one place. Claude Code · Work
+    - button "Otto Claude Code": Otto Looks after the home server and tells me when something needs me. Claude Code
+    - button "Pip Codex": Pip Plans my week and reminds me of what's coming up. Codex
+    - button "Quartermaster of the Family Calendar and Errands Claude Code": Quartermaster of the Family Calendar and Errands Keeps the family calendar and the errands list. Claude Code
+  - button "View all usage"
+  - status
+- status

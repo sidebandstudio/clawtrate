@@ -181,9 +181,10 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme);
         const here = settings.locator('[data-machine="here"]');
         await expect(here).toContainText("This MacYour bots");
-        await expect(here).toContainText("Your bots live here");
-        await expect(settings.getByText("To run your bots, or over SSH")).toBeVisible();
-        await expect(settings.getByText("Connect a phone to this Mac")).toBeVisible();
+        await expect(here).toContainText("This device");
+        await expect(settings.getByRole("button", { name: "Add computer" })).toBeVisible();
+        // The fixture's engine has an iPhone paired: the row names it.
+        await expect(settings.getByTestId("settings-your-phone")).toContainText("iPhonePaired");
         await picture(page, name("here"));
       });
 
@@ -207,16 +208,21 @@ for (const theme of ["dark", "light"] as const) {
         await expect(button).toHaveAttribute("aria-expanded", "false");
       });
 
-      test("an SSH machine where the bots live, and This Mac with Switch", async ({ page }) => {
+      test("an SSH machine where the bots live, and This Mac with Switch on its page", async ({
+        page,
+      }) => {
         const settings = await open(page, theme, onBox());
         const box = settings.locator('[data-machine="ssh"]');
         await expect(box).toContainText("homelabYour bots");
-        await expect(box).toContainText("Over SSH");
+        await expect(box).toContainText("SSH · ");
         await expect(box).toContainText("Connected");
-        await expect(
-          settings.locator('[data-machine="here"]').getByRole("button", { name: "Switch" }),
-        ).toBeVisible();
+        const here = settings.locator('[data-machine="here"]');
+        await expect(here.getByRole("button", { name: "Switch" })).toHaveCount(0);
         await picture(page, name("ssh"));
+        await machinePage(page, settings, "here");
+        await expect(settings.getByTestId("machine-page").getByRole("button")).toHaveText([
+          "Switch",
+        ]);
       });
 
       test("the SSH machine's page, connected", async ({ page }) => {
@@ -522,7 +528,7 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     }, status);
   const addHomelab = async (page: Page) => {
     const settings = await open(page, "dark");
-    await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
     await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const sheet = page.getByTestId("add-machine");
     await sheet.getByRole("textbox").fill("homelab");

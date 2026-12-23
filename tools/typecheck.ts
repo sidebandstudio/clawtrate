@@ -15,6 +15,7 @@ const CACHE = join(ROOT, "node_modules/.cache/tsgo");
 // file from `tsconfig.json`. Checking both runs the same program twice with no extra boundary.
 const SUPERSET_REDUNDANT = new Set([
   "packages/agents/tsconfig.json",
+  "packages/chat-service/tsconfig.json",
   "packages/engine/tsconfig.json",
   "packages/import/tsconfig.json",
   "packages/push-sender/tsconfig.json",

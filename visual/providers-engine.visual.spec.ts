@@ -25,7 +25,7 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 
 /**
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
- * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot. New
+ * left), Pip on Codex's own (Plus, 12% left), every other bot on Claude Code's own; an added Codex "Side project" with no bot. New
  * bots start on Claude Code's own.
  * `signedOut`: Codex's own is signed out, and the engine's agent rows say so. `none`: no subscription at all. `changed`: Work's folder
  * has moved or changed, on the owner's own app. An added one carries the engine's longest name, as
@@ -144,6 +144,10 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
             bound("otto", "claude:claude"),
             bound("marlow", "claude:work"),
             bound("pip", "codex:codex"),
+            // Every bot the engine has runs on one.
+            ...state.bots
+              .filter((bot) => !["otto", "marlow", "pip"].includes(bot.id))
+              .map((bot) => bound(bot.id, "claude:claude")),
           ],
         },
         usage: {
@@ -262,8 +266,34 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
   await expect(line).toHaveText(sentence);
   await expect(line).toHaveClass("b-hint");
 }
+/** The commands kept, but the bots' job reads, which `jobReads` counts. */
 const commands = (page: Page) =>
-  page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
+  page.evaluate(() =>
+    (window as unknown as { commands: Record<string, unknown>[] }).commands.filter(
+      (each) => each.type !== "readBotJob",
+    ),
+  );
+/** How many times each bot's job was read since the commands were kept, by bot id. */
+const jobReads = (page: Page) =>
+  page.evaluate(() => {
+    const reads: Record<string, number> = {};
+    for (const each of (window as unknown as { commands: { type: string; botId?: string }[] })
+      .commands)
+      if (each.type === "readBotJob") reads[each.botId!] = (reads[each.botId!] ?? 0) + 1;
+    return reads;
+  });
+/** Each bot on Providers' list, `times` times: what `jobReads` says once each was read so often. */
+const eachBot = async (page: Page, times: number) =>
+  Object.fromEntries(
+    (
+      await settingsPage(page)
+        .getByTestId("providers-bots")
+        .locator('[data-testid^="providers-bot-"]')
+        .evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute("data-testid")!.slice("providers-bot-".length)),
+        )
+    ).map((id) => [id, times]),
+  );
 
 /**
  * Otto's chat, its last turn stopped by Claude Code's own usage limit, which resets at 7:20 PM
@@ -570,7 +600,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-runs-on-sheet-dark-${size.name}.png`);
 
       await keepCommands(page);
-      await sheet.getByRole("radio", { name: /^Your Claude plan\s·\sWork/ }).click();
+      await sheet.getByRole("radio", { name: /^Claude Code\s·\sWork/ }).click();
       await expect(sheet).toHaveCount(0);
       // One press, one write: the subscription chosen, with the bot's model kept.
       expect(await commands(page)).toEqual([
@@ -589,12 +619,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = await openProviders(page);
       const rows = settings.getByTestId("providers").locator(".b-choice");
       await expect(rows).toHaveText([
-        "Your Claude plan · MaxClaude Code · 1 bot · New bots start hereSigned in",
-        "Your Claude plan · WorkClaude Code · Team · 1 bot",
-        "Your ChatGPT plan · PlusCodex · 1 botSigned in",
-        "Your ChatGPT plan · Side projectCodex · No bots yet",
+        "Claude CodeDefaultClaude MaxSigned in+1",
+        "Claude Code · WorkClaude Team",
+        "CodexChatGPT PlusSigned in",
+        "Codex · Side projectNo bots",
       ]);
-      await expect(settings.getByText("New bots start here")).toHaveCount(1);
+      await expect(
+        settings.getByTestId("providers").getByText("Default", { exact: true }),
+      ).toHaveCount(1);
       for (const gone of ["See usage", "Add a subscription", "Sign in"])
         await expect(settings.getByText(gone)).toHaveCount(0);
       await picture(page, `providers-list-dark-${size.name}.png`);
@@ -606,7 +638,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // The engine's agent rows say both can be signed in on this Mac.
       const settings = await openProviders(page, true);
       const open = settings.locator('[data-page="add-subscription"]');
-      await expect(open).toHaveText("Add a subscription");
+      await expect(open).toHaveText("Add account");
       await open.click();
       await expect(settings.locator("#b-section-title")).toHaveText("Add a subscription");
       const add = settings.getByTestId("add-subscription");
@@ -748,7 +780,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByTestId("bot-settings").locator('[data-bs="subscription"]').click();
       const sheet = page.getByRole("dialog", { name: "Otto runs on" });
       const name = sheet.locator('[data-account="codex:side"] .b-choice-name');
-      await expect(name).toHaveText(`Your ChatGPT plan · ${long}`);
+      await expect(name).toHaveText(`Codex · ${long}`);
       // Whole: nothing of it is cut off at its end.
       expect(await name.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
       await picture(page, `providers-runs-on-long-name-dark-${size.name}.png`);
@@ -759,7 +791,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const settings = await openProviders(page, true);
       const row = settings.locator('[data-account="codex:codex"]');
-      await expect(row).toHaveText("Your ChatGPT plan · PlusSigned out. Its bot waits.");
+      await expect(row).toHaveText("CodexSigned out. Its bot waits.");
       await expect(row.getByText("Signed out. Its bot waits.")).toHaveAttribute(
         "data-tone",
         "warn",
@@ -850,7 +882,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = await openProviders(page);
       await notFound(page, "claude:work");
       const row = settings.locator('[data-account="claude:work"]');
-      await expect(row).toHaveText("Your Claude plan · WorkNot on this Mac");
+      await expect(row).toHaveText("Claude Code · WorkNot on this Mac");
       await expect(row.getByText("Not on this Mac")).toHaveAttribute("data-tone", "warn");
       await expect(settings.getByText("Needs sign-in")).toHaveCount(0);
       await picture(page, `providers-not-found-dark-${size.name}.png`);
@@ -914,7 +946,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(firstRun).toHaveCount(0);
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await expect(settings.locator('[data-account="codex:codex"]')).toHaveText(
-        "Your ChatGPT plan · PlusCodex · 1 botSigned in",
+        "CodexChatGPT PlusSigned in",
       );
       await expect(settings.locator('[data-bs="sign-in"]')).toHaveCount(0);
     });
@@ -1568,8 +1600,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      await expect.poll(kinds).not.toEqual([]);
-      const settingsOwn = await kinds();
+      // One pane shows the list first, so Usage isn't opened and asks nothing.
+      if (!size.phone) await expect.poll(kinds).toContain("readUsageLimits");
+      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
+      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
+      await expect.poll(own).not.toEqual([]);
+      const settingsOwn = await own();
       await escapeSettings(page);
       await frames(page);
 
@@ -1616,8 +1652,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      await expect.poll(kinds).not.toEqual([]);
-      const settingsOwn = await kinds();
+      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
+      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
+      await expect.poll(own).not.toEqual([]);
+      const settingsOwn = await own();
       await escapeSettings(page);
       await frames(page);
 
@@ -2165,10 +2203,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const rows = settings.getByTestId("providers").locator(".b-choice");
       await expect(rows).toHaveText([
-        "Your Claude planClaude Code · Max · 1 botSigned in",
-        "Your ChatGPT planCodex · Plus · 1 botSigned in",
+        "Claude CodeClaude MaxSigned in+1",
+        "CodexChatGPT PlusSigned in",
       ]);
-      await expect(settings.getByText("New bots start here")).toHaveCount(0);
+      await expect(settings.getByText("Default", { exact: true })).toHaveCount(0);
       await picture(page, `providers-one-each-dark-${size.name}.png`);
       await settings.locator('[data-account="claude:claude"]').click();
       await expect(settings.getByTestId("subscription")).toBeVisible();
@@ -2223,6 +2261,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await ask.getByRole("button", { name: "Cancel" }).click();
       await expect(ask).toHaveCount(0);
       expect(await commands(page)).toEqual([]);
+      // Its page reads no bot's job.
+      expect(await jobReads(page)).toEqual({});
 
       // A refusal, only in a race: the engine's sentence, grey.
       await refuseCommands(
@@ -2249,6 +2289,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           moveBotsTo: "claude:claude",
         }),
       ]);
+      // The list, open again, reads each bot's job once.
+      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
     });
 
     test("a moved folder: amber in its row, with one Confirm, off while it's sent", async ({
@@ -2256,7 +2298,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const settings = await openProviders(page, false, false, true);
       const row = settings.locator('[data-account="claude:work"]');
-      await expect(row).toHaveText("Your Claude plan · WorkIts folder has moved or changed.");
+      await expect(row).toHaveText("Claude Code · WorkIts folder has moved or changed.");
       await expect(row.getByText("Its folder has moved or changed.")).toHaveAttribute(
         "data-tone",
         "warn",

@@ -7,6 +7,7 @@ import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
   type Bot,
+  type BotBinding,
   type ClawtrateState,
   type GatewayAccount,
 } from "../packages/core/src/index.ts";
@@ -119,6 +120,42 @@ async function onEngine(page: Page, bound = false, listed = false) {
       },
     }));
   }, shown);
+}
+
+/** Every bot runs on Codex's own, as each bot the engine has runs on one. */
+async function allOnCodex(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        bindings: state.bots.map((bot) => ({
+          botId: bot.id,
+          primary: "codex/default@codex:codex",
+          provider: "codex",
+          model: "default",
+          account: "codex:codex",
+          mode: "account" as const,
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: {
+            status: "none",
+            error: null,
+            checkedAt: null,
+            lastMatchAt: null,
+            lostAt: null,
+          } as BotBinding["evidence"],
+          fallbacksUnwritten: false,
+        })),
+      },
+    }));
+  });
 }
 
 /** Otto's record says `permissions`; a write the fixture takes is the record's from then on. */
@@ -243,6 +280,7 @@ const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark",
 async function inSettings(page: Page, theme: Theme, path: string[], more = "") {
   await openFixture(page, `${ADMIN}${more}`, theme);
   await onEngine(page);
+  if (path.includes("Providers")) await allOnCodex(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
@@ -685,7 +723,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const settings = await inSettings(page, "light", ["Providers"]);
-      await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
+      await expect(settings.locator('.b-choice [data-logo="codex"] img')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
     });

@@ -468,6 +468,11 @@ export type BridgeCommand =
        * what it links reads them here, never from the text; a gateway ignores them.
        */
       linkKeys?: string[];
+      /**
+       * On an engine that offers it (`ConnectionState.handTo`), the id of another bot this message
+       * goes straight to, from this task, instead of to the task's own bot. Only words and links.
+       */
+      handTo?: string;
     }
   /**
    * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message,
@@ -4749,6 +4754,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
         ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
         ...linkKeysOf(command.linkKeys),
+        ...(command.handTo !== undefined && { handTo: id(command.handTo, "bot id") }),
       };
     }
     case "answerLateQuestion": {
