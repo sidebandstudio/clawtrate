@@ -44,6 +44,7 @@ import {
   type EngineClient,
   type HostClient,
 } from "@clawtrate/engine-client";
+import { CALLS } from "@clawtrate/engine/calls";
 import { botComputer } from "@clawtrate/engine/computer";
 import {
   acceptComputer,
@@ -527,7 +528,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     menuItem.windowChanged();
     google.check();
   });
-  // The Dock icon comes back with a window (`menu-bar.ts`).
+  // After a start at login the Dock icon comes with the first window, and stays (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", async () => {
     if (hostReady) await hostReady;
@@ -1102,8 +1103,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
-      // With no window open, the new version comes back to the menu bar alone (#4317).
-      if (!window) closedForUpdate(closedForUpdatePath());
+      // With no window open, the new version opens none, and has its Dock icon if this one had it.
+      if (!window) closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
       quitting = true;
       computer?.close();
       menuItem.quit();
@@ -1189,8 +1190,9 @@ async function startInterface(): Promise<void> {
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
   }
   // Nothing checks for calls before a window is up: its page asks once it shows a task.
-  const callHelper =
-    sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
+  const callHelper = CALLS
+    ? (sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper)
+    : undefined;
   if (callHelper) {
     calls = callCheck(callHelper, callChecks.signal, () => speech?.language.chosen() ?? null);
     hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
@@ -1233,13 +1235,13 @@ async function startInterface(): Promise<void> {
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
-  // as after the last window closed, with no window and no Dock icon, until the person opens it.
+  // with no window until the person opens it, and at login with no Dock icon until then either.
+  const cameBack = realMac ? cameBackClosed(closedForUpdatePath()) : null;
   const atLogin = !opensWindow(
     realMac,
-    realMac &&
-      (cameBackClosed(closedForUpdatePath()) || app.getLoginItemSettings().wasOpenedAtLogin),
+    realMac && (cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin),
   );
-  if (atLogin) app.dock?.hide();
+  if (atLogin && cameBack !== "dock") app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
   if (!(await starting)) {
     if (atLogin) app.quit();
@@ -1824,10 +1826,10 @@ function promote() {
   return true;
 }
 
+// An app that stays keeps its Dock icon: without it, a closed window looks like a quit.
 app.on("window-all-closed", () => {
   const stays = staysOnLastClose(process.platform, menuState(), menuItem.active);
-  if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
-  else app.quit();
+  if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */

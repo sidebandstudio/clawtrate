@@ -21,7 +21,9 @@ import {
 import { createCopies, type LibraryCopies } from "./copies.ts";
 import {
   LIBRARY_SKILL_FILES_MAX,
+  givesWay,
   LibraryRefusal,
+  versionHash,
   type LibraryFile,
   type LibraryRows,
 } from "./rows.ts";
@@ -53,7 +55,7 @@ type Answer = { value: unknown } | { refused: string; kind?: "own-skill"; botIds
 type LibraryCall = (payload: Payload, signal?: AbortSignal, caller?: Caller) => Answer;
 type LibraryLook = (payload: Payload) => Promise<Answer>;
 
-/** Refused for bots with a skill of their own by the name: a bot has one of each. */
+/** Refused until a person says the bots' own skills of that name go to their archives. */
 class OwnSkillRefusal extends LibraryRefusal {
   readonly botIds: string[];
   constructor(sentence: string, botIds: string[]) {
@@ -199,12 +201,22 @@ export function createLibrary(options: {
       .filter((bot) => bot.status === "ready" && bot.worksOn === null)
       .map((bot) => bot.id)
       .filter((id) => botId === undefined || id === botId);
-  /** Refuses a skill for the bots that have one of their own by its name, and names them. */
-  const refuseOwn = (botIds: readonly string[], name: string) => {
-    const having = botIds.filter((botId) => copies.hasOwn(botId, name));
-    if (having.length === 0) return;
-    const names = having.map((botId) => record.view((state) => state.bot(botId))!.name);
-    throw new OwnSkillRefusal(libraryOwnSkill(names, name), having);
+  /**
+   * The bots whose own skill of the name gives way, or a refusal naming those a person hasn't said it
+   * for. One that is the shared one in every file asks nothing.
+   */
+  const givingWay = (
+    botIds: readonly string[],
+    skill: { id?: string; name: string; hash: string },
+    archiveOwn: boolean,
+  ): string[] => {
+    const own = botIds.map((botId) => ({ botId, has: copies.ownAt(botId, skill, archiveOwn) }));
+    const asks = own.filter(({ has }) => has === "another").map(({ botId }) => botId);
+    if (asks.length > 0 && !archiveOwn) {
+      const names = asks.map((botId) => record.view((state) => state.bot(botId))!.name);
+      throw new OwnSkillRefusal(libraryOwnSkill(names, skill.name), asks);
+    }
+    return own.filter(({ has }) => has !== undefined).map(({ botId }) => botId);
   };
   /** The bytes kept, then `commit` with their rows; the bytes a refused commit held go at once. */
   const keep = <T>(given: readonly GivenFile[], commit: (files: LibraryFile[]) => T): T => {
@@ -313,8 +325,13 @@ export function createLibrary(options: {
             const copy = rows.copy(skill.id, botId);
             const none = copy.has === null && copy.placing === null;
             if (!copy.on && none) continue;
-            const changed = none ? false : copies.isChanged(botId, copy, room);
-            const current = copy.has?.id === copy.now.id;
+            const own = rows.owns(botId)[skill.id];
+            // A changed copy a person said gives way, or takes back, is so at the bot's next run.
+            const { itsCopy, keepsName } = copies.returning(botId, copy);
+            const itsChanged = itsCopy !== undefined;
+            const moves = givesWay(own, copy) || keepsName || (itsChanged && own!.had === false);
+            const changed = itsChanged || (!moves && !none && copies.isChanged(botId, copy, room));
+            const current = !moves && copy.has?.id === copy.now.id;
             standing.push({ botId, on: copy.on, current, changed });
             yield;
           }
@@ -359,7 +376,7 @@ export function createLibrary(options: {
       /**
        * Shares a skill and switches it on for `botIds`: one written here (`description`, `text`), or
        * the bot `botId`'s own `skills/<name>/`, every file, which stays on for it too. Refused when one
-       * of the others has its own skill of that name.
+       * of `botIds` has another skill of that name, unless `archiveOwn` says it goes to its archive.
        */
       "library.share": answer((payload, caller) => {
         const name = skillName(payload);
@@ -380,16 +397,18 @@ export function createLibrary(options: {
           const body = text(payload, "text");
           given = [writtenFile(joinSkill("", name, { description, body }))];
         }
-        refuseOwn(
-          on.filter((botId) => botId !== fromBotId),
-          name,
-        );
+        const others = on.filter((botId) => botId !== fromBotId);
         return keep(given, (files) =>
           rows.share({
             name,
             files,
             ...(fromBotId !== undefined && { fromBotId }),
             botIds: on,
+            gives: givingWay(
+              others,
+              { name, hash: versionHash(files) },
+              payload.archiveOwn === true,
+            ),
             ...(caller?.from && { from: caller.from }),
             at: now(),
           }),
@@ -437,8 +456,21 @@ export function createLibrary(options: {
         if (typeof payload.on !== "boolean") throw new LibraryRefusal(BAD_REQUEST);
         // Off is for any bot the record has; on only for one that runs here.
         const botId = payload.on ? hereBot(payload.botId) : text(payload, "botId");
-        if (payload.on) refuseOwn([botId], rows.current(skillId).name);
-        rows.switchBot(skillId, botId, payload.on, caller?.from, now());
+        let gives = false;
+        if (payload.on) {
+          const { name, files } = rows.current(skillId);
+          const skill = { id: skillId, name, hash: versionHash(files) };
+          gives = givingWay([botId], skill, payload.archiveOwn === true).length > 0;
+        }
+        rows.switchBot(skillId, botId, payload.on, caller?.from, now(), gives);
+        return {};
+      }),
+      // A switch with `archiveOwn` as if it never was, or, without `botId`, a whole share of a bot's
+      // own skill: each bot has its own again, one in the archive from its next run.
+      "library.undo": answer((payload, caller) => {
+        const skillId = text(payload, "skillId");
+        if (payload.botId === undefined) rows.undoShare(skillId, caller?.from, now());
+        else rows.undoSwitch(skillId, text(payload, "botId"), caller?.from, now());
         return {};
       }),
       // Off every bot at once, kept with its switches until `library.restore` or its text goes.

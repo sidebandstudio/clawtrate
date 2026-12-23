@@ -1,8 +1,8 @@
 // A person's message sent from Otto's task straight to Marlow (#4324) on the engine, dark, at 1440
 // and at phone width: Marlow chosen with "@" at the start, with the line above the field; Send
 // off with a file attached; and the one Messaged card, with Marlow working, answered, asking a
-// question answered in the card, failed, and finished with no reply. Otto's transcript, and
-// Marlow's with its question, are the engine client's fold of their events
+// question or for an approval answered in the card, failed, and finished with no reply. Otto's
+// transcript, and Marlow's with what it asks, are the engine client's fold of their events
 // (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, MenuRow, Transcript } from "../packages/core/src/index.ts";
@@ -20,12 +20,13 @@ const ASK = "How much room is left on the build server's data disk? Check before
 const ANSWER =
   "The data disk has 18 GB left of 300 GB. Tonight's backup needs about 25 GB, so it won't fit unless something is cleared first.";
 const QUESTION = "Should I count the archive disk too, or only the data disk?";
+const COMMAND = "du -sh /data/* | sort -h";
 const BOTS = [
   { id: "otto", name: "Otto" },
   { id: "marlow", name: "Marlow" },
 ];
 
-type Scene = "working" | "answered" | "question" | "failed" | "no-reply";
+type Scene = "working" | "answered" | "question" | "approval" | "failed" | "no-reply";
 
 const taskOf = (id: string, botId: string, title: string): Task => ({
   id,
@@ -84,6 +85,7 @@ function otto(scene: Scene, later: string | null = null): Transcript {
   const ended: Record<Scene, [number, string, Record<string, unknown>][]> = {
     working: [],
     question: [],
+    approval: [],
     answered: [[9, "message.sent", { messageId: "a1", role: "person", text: ANSWER, ordinal: 4 }]],
     failed: [
       [8, "handoff.target", { taskId: MARLOW_TASK, targetState: "open", targetEnd: "failed" }],
@@ -155,8 +157,33 @@ function otto(scene: Scene, later: string | null = null): Transcript {
   ]);
 }
 
-/** Marlow's task, its run waiting on the person's answer to its question. */
-const marlow = (): Transcript =>
+/** What Marlow waits on the person for. */
+const REQUESTS = {
+  question: {
+    requestId: "q1",
+    kind: "question",
+    prompt: QUESTION,
+    options: [
+      { id: "data", label: "Only the data disk" },
+      { id: "both", label: "Both disks" },
+    ],
+  },
+  approval: {
+    requestId: "w1",
+    kind: "approval",
+    prompt: COMMAND,
+    options: [
+      { id: "accept", label: "Allow" },
+      { id: "decline", label: "Decline" },
+    ],
+    action: { kind: "command", command: COMMAND, exact: true },
+  },
+};
+const waitsFor = (scene: Scene | null) =>
+  scene === "question" || scene === "approval" ? scene : null;
+
+/** Marlow's task, its run waiting on the person's answer. */
+const marlow = (waiting: keyof typeof REQUESTS): Transcript =>
   fold(taskOf(MARLOW_TASK, "marlow", "Data disk room"), [
     [
       3,
@@ -164,21 +191,7 @@ const marlow = (): Transcript =>
       { messageId: "j1", role: "person", text: ASK, ordinal: 1, startsTurn: "v1" },
     ],
     [3, "turn.began", { turnId: "v1", canSteer: false }],
-    [
-      4,
-      "request.changed",
-      {
-        turnId: "v1",
-        requestId: "q1",
-        kind: "question",
-        prompt: QUESTION,
-        options: [
-          { id: "data", label: "Only the data disk" },
-          { id: "both", label: "Both disks" },
-        ],
-        status: "open",
-      },
-    ],
+    [4, "request.changed", { turnId: "v1", ...REQUESTS[waiting], status: "open" }],
   ]);
 
 type Host = {
@@ -188,6 +201,7 @@ type Host = {
 
 /** Otto's conversation on an engine that offers the hand-off; "@" lists Marlow by its id. */
 async function onOtto(page: Page, scene: Scene | null, handTo = true) {
+  const waiting = waitsFor(scene);
   await openFixture(page, OPEN);
   await onEngine(page);
   const rows: MenuRow[] = [
@@ -203,7 +217,8 @@ async function onOtto(page: Page, scene: Scene | null, handTo = true) {
         host.invoked.push(command);
         if (command.type === "readComposerMenu" && command.trigger === "@") return rows;
         if (command.type === "sendMessage") return { messageId: "h2" };
-        if (command.type === "answerQuestion") return undefined;
+        if (command.type === "answerQuestion" || command.type === "resolveApproval")
+          return undefined;
         return original(command);
       };
       clawtrateFixture.setState((state: ClawtrateState) => {
@@ -231,11 +246,11 @@ async function onOtto(page: Page, scene: Scene | null, handTo = true) {
     {
       task: TASK,
       transcript: scene === null ? null : otto(scene),
-      theirs: scene === "question" ? marlow() : null,
+      theirs: waiting && marlow(waiting),
       rows,
       handTo,
       marlowTask: MARLOW_TASK,
-      waiting: scene === "question" ? ("question" as const) : null,
+      waiting,
     },
   );
 }
@@ -254,7 +269,7 @@ const marlowAsks = (page: Page, asks: boolean) =>
         },
         transcripts: { ...state.transcripts, ...(theirs && { [key]: theirs }) },
       })),
-    { key: MARLOW_TASK, theirs: asks ? marlow() : null },
+    { key: MARLOW_TASK, theirs: asks ? marlow("question") : null },
   );
 
 const field = (page: Page) => page.getByTestId("composer-input");
@@ -365,6 +380,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await marlowAsks(page, false);
       await expect(card(page)).not.toHaveAttribute("open");
       const line = card(page).locator(":scope > summary");
+      await expect(line).toContainText("Working");
+      await expect(line).toBeFocused();
+    });
+
+    test("#4324: a command Marlow asks to run is approved in the card, in Marlow's task", async ({
+      page,
+    }) => {
+      await onOtto(page, "approval");
+      await expect(card(page)).toHaveAttribute("open", "");
+      const line = card(page).locator(":scope > summary");
+      await expect(line).toContainText("Waiting for you");
+      const asked = card(page).getByTestId("approval-card");
+      await expect(asked.getByRole("heading")).toHaveText("Marlow wants to run a command");
+      await asked.locator("summary").click();
+      await expect(asked).toContainText(COMMAND);
+      await expect(asked.getByRole("button", { name: "Always allow" })).toBeVisible();
+      await expect(asked.getByRole("button", { name: "Don't allow" })).toBeVisible();
+      await shot(page, `hand-to-approval-dark-${size.name}.png`);
+      const allow = asked.locator('[data-decision="allow-once"]');
+      await allow.focus();
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (window as unknown as Host).invoked.find((each) => each.type === "resolveApproval"),
+          ),
+        )
+        .toMatchObject({ key: MARLOW_TASK, decision: "allow-once" });
+      // Marlow goes on: the card folds to its line, which has the focus the approval had.
+      await marlowAsks(page, false);
+      await expect(card(page)).not.toHaveAttribute("open");
+      await expect(asked).toHaveCount(0);
       await expect(line).toContainText("Working");
       await expect(line).toBeFocused();
     });

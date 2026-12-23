@@ -18,6 +18,7 @@ import {
   type HandoffStop,
   type Message,
   type Payload,
+  type PersonShown,
   type RequestAction,
   type StoredEvent,
   type TaskChange,
@@ -924,6 +925,12 @@ export const PROJECT: Record<string, Projector> = {
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.you === undefined
+          ? {}
+          : { you: payload.you as NonNullable<AgentRequest["you"]> }),
+        ...(Array.isArray(payload.canAnswer)
+          ? { canAnswer: payload.canAnswer as PersonShown[] }
+          : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

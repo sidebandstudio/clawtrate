@@ -217,6 +217,8 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     ...(request.action === undefined ? {} : { action: request.action }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
     ...(request.stopAsking !== undefined && { stopAsking: request.stopAsking }),
+    ...(request.you !== undefined && { you: request.you }),
+    ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
     systemAgent: null,
     scope: null,
     decisionDigest: "",
