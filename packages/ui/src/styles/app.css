@@ -1152,7 +1152,22 @@ textarea {
   + .history-section
   > .turn[data-role="user"]:first-child,
 .history-section:has(> .turn[data-role="user"]:last-child) + .turn[data-role="user"] {
-  margin-top: var(--chat-continuation-gap, 4px);
+  margin-top: var(--own-gap);
+}
+
+/* Each thing a bot says is a message of its own: further from the one before than a paragraph is
+   from the next (#4730). An action it took next stays with the words before it. */
+.turn {
+  --own-gap: var(--chat-continuation-gap, 4px);
+}
+
+.turn[data-role="assistant"]:not(:has(> .action:first-child)) {
+  --own-gap: calc(var(--chat-continuation-gap, 4px) + 8px);
+}
+
+/* The person's message, after what the bot did before it (`followsCall`). */
+:is(.action, .thought, .run-line, .card, .messaged, .peer-line) + .turn[data-role="user"] {
+  margin-top: var(--chat-gap, var(--space-4));
 }
 
 .history-section:has(> .card:last-child)

@@ -645,6 +645,30 @@ describe("a machine reached over SSH", () => {
     expect(done.map((row) => row?.unread)).toEqual([false, true]);
   });
 
+  it("#4730: tells the machine's engine it reads the mark on a bot's notes, as it pairs and once it is kept", async () => {
+    /** What each socket to the machine said, in the order dialled: how it was let in, and of the mark. */
+    const said: { pairs?: boolean; progress?: unknown }[] = [];
+    const { fake, runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
+      const socket = throughSocket(socketPath, url);
+      const send = socket.send.bind(socket);
+      const mine: (typeof said)[number] = {};
+      said.push(mine);
+      socket.send = (data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.t === "hello") mine.pairs = frame.pair !== undefined;
+        if (frame.kind === "connection.understands" && "progress" in frame.payload)
+          mine.progress = frame.payload.progress;
+        send(data);
+      };
+      return socket;
+    });
+    expect(said).toEqual([{ pairs: true, progress: true }]);
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    await onMachine(runtime);
+    expect(said.at(-1)).toEqual({ pairs: false, progress: true });
+  });
+
   it("reconnects at once on Try now, not waiting for its next try", async () => {
     const { fake, runtime } = await inUse({}, 60_000);
     const session = runtime.session({});

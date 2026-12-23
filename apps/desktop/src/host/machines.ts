@@ -1239,6 +1239,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      readsProgress: true,
     });
 
   /**
@@ -1418,6 +1419,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
+        readsProgress: true,
       });
       const outcome = await joined(pairing, url, engineId, signal);
       if (outcome === "in" && paired !== null) {

@@ -151,6 +151,12 @@ export type EngineClientOptions = {
    */
   showsFiles?: boolean;
   /**
+   * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
+   * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
+   * the engine marks none.
+   */
+  readsProgress?: boolean;
+  /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
@@ -362,6 +368,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     fileLimits = null,
     shownComputer,
     showsFiles = false,
+    readsProgress = false,
     liveness = false,
     here,
     waits,
@@ -652,6 +659,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads a message's quotes: an app that doesn't is sent them as text.
         // And that it shows an email a bot asks to send: an app that doesn't is never offered Send.
         // And whether it lists the files a yes would send: an app that doesn't is sent them as text.
+        // And whether it reads the mark on words on the way to an answer: no other app is sent it.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -663,6 +671,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             quotes: true,
             mail: true,
             files: showsFiles,
+            progress: readsProgress,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);

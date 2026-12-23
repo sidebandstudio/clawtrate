@@ -1,8 +1,7 @@
 // A person's routine runs with the engine's note to lead with what needs them (#3733), and the
-// chat shows that run's reply as the answer, its progress notes leaving with its actions
-// (#3704, #3888). The agent is this file's own engine's (script-engine.ts), which keeps each turn as the
-// agent was given it; a routine whose words ask it to narrate says two notes on the way to its last
-// line.
+// chat shows everything that run said, each a message of its own (#4730), with no run line (#3888).
+// The agent is this file's own engine's (script-engine.ts), which keeps each turn as the agent was
+// given it; a routine whose words ask it to narrate says two notes on the way to its last line.
 import { expect, test, type Page } from "@playwright/test";
 import { ROUTINE_REPLY_NOTE } from "../packages/engine/src/situation.ts";
 import { schedule, seedBot, seedCommand, seedRoutine } from "./seed.ts";
@@ -21,7 +20,7 @@ test.afterAll(async () => {
 const transcript = (page: Page) => page.getByTestId("transcript");
 const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
 
-test("#3733: a person's routine runs with the note to lead with what needs them, and its reply shows the answer alone, with no run line", async ({
+test("#3733: a person's routine runs with the note to lead with what needs them, and every message it said shows in order, with no run line", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Plover");
@@ -51,14 +50,13 @@ test("#3733: a person's routine runs with the note to lead with what needs them,
   expect(turn.context ?? "").toContain(ROUTINE_REPLY_NOTE);
   own.release();
 
-  // Its run's task, a task of its own, unread once the whole reply has come: the reply is the last
-  // line alone; the notes on the way leave with its actions, and no run line follows it (#3888).
+  // Its run's task, a task of its own, unread once the whole reply has come: what the bot said on
+  // the way and its last line, and no run line follows them (#3888).
   const ran = tasksOf(page, "Plover").locator('[data-testid="task"][data-unread="true"]');
   await expect(ran).toHaveCount(1);
   await ran.click();
   const bubbles = transcript(page).locator('.msg[data-role="assistant"] .bubble');
-  await expect(bubbles).toHaveText([SAID.narrationLast]);
+  await expect(bubbles).toHaveText([SAID.narrationFirst, SAID.narrationMiddle, SAID.narrationLast]);
   await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
-  await expect(transcript(page).getByText(SAID.narrationMiddle, { exact: true })).toHaveCount(0);
   await expect(transcript(page).getByText(ROUTINE_REPLY_NOTE.split("\n")[1]!)).toHaveCount(0);
 });

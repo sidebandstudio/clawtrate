@@ -192,8 +192,10 @@ export interface Message {
   heardUpTo?: number;
   /**
    * On a bot's whole message in a turn: words on the way to its answer, the program's commentary
-   * or words a later action of the turn followed (`TaskAnswer`). Absent on the answer, on every
-   * other message, and on every message from before the engine marked them (schema 67).
+   * or words a later action of the turn followed (`TaskAnswer`). A call leaves them out of what it
+   * reads aloud; a chat draws them like any other message. Absent on the answer, on every other
+   * message, on every message from before the engine marked them (schema 67), and for an app that
+   * doesn't ask for it (`connection.understands` with `progress`).
    */
   progress?: true;
   /**

@@ -552,76 +552,20 @@ test.describe("Using rich replies", () => {
     );
   });
 
-  test("F-088: only earlier updates fold, and Find reveals a match in place", async ({ page }) => {
-    await reply(page, missing);
-    const updates = page.getByTestId("reply-updates");
-    await expect(updates.locator("summary")).toHaveText("3 updates");
-    await expect(updates.getByText(/Both footbridges/)).not.toBeVisible();
-    await expect(page.getByRole("heading", { name: "Take the ridge trail" })).toBeVisible();
-    await updates.locator("summary").press("Enter");
-    await expect(updates.getByText(/Both footbridges/)).toBeVisible();
-    await updates.locator("summary").press("Enter");
-    await page.keyboard.press("ControlOrMeta+f");
-    await page.getByRole("textbox", { name: "Find in conversation" }).fill("footbridges");
-    await expect(updates.getByText(/Both footbridges/)).toBeVisible();
-  });
-
-  test("F-088: a reaction, a question or an incomplete turn keeps the updates in view", async ({
+  test("#4730: what a bot said before its answer never folds into updates when the run ends, and Find reaches it", async ({
     page,
   }) => {
     await reply(page, missing);
-    const updates = page.getByTestId("reply-updates");
-    await expect(updates).toHaveCount(1);
-    for (const reason of ["reaction", "question", "incomplete"] as const) {
-      await page.evaluate(
-        ({ task, reason }) => {
-          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-          clawtrateFixture.setState((state) => {
-            const transcript = state.transcripts[task]!;
-            return {
-              ...state,
-              transcripts: {
-                ...state.transcripts,
-                [task]: {
-                  ...transcript,
-                  reactions:
-                    reason === "reaction"
-                      ? { weather: [{ emoji: "👍", count: 1, mine: true }] }
-                      : {},
-                  items: transcript.items.map((item) =>
-                    item.id !== "weather"
-                      ? item
-                      : {
-                          ...item,
-                          blocks: [
-                            {
-                              kind: "text" as const,
-                              messageId: item.id,
-                              text:
-                                reason === "question"
-                                  ? "Should we leave before sunrise?"
-                                  : "Rain is likely.",
-                            },
-                          ],
-                        },
-                  ),
-                  runs: transcript.runs.map((run) => ({
-                    ...run,
-                    textComplete: reason !== "incomplete",
-                  })),
-                },
-              },
-            };
-          });
-        },
-        { task: TASK, reason },
-      );
-      await expect(updates).toHaveCount(0);
-      await expect(page.locator('[data-item="weather"]')).toContainText(
-        reason === "question" ? "Should we leave" : "Rain is likely",
-      );
-      await expect(page.locator('[data-item="weather"]')).toBeVisible();
-    }
+    await expect(page.getByText(/^\d+ updates$/)).toHaveCount(0);
+    const earlier = page.getByTestId("transcript").getByText(/Both footbridges/);
+    await expect(earlier).toBeVisible();
+    await expect(page.locator('[data-item="weather"]')).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Take the ridge trail" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+f");
+    const find = page.getByTestId("find-bar");
+    await page.getByRole("textbox", { name: "Find in conversation" }).fill("footbridges");
+    await expect(find.getByRole("status")).toHaveText(/^1 of /);
+    await expect(earlier).toBeInViewport({ ratio: 1 });
   });
 
   test("F-115: a file link opens only the handoff recorded for this task and machine", async ({

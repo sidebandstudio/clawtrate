@@ -1,14 +1,15 @@
-// A bot's progress notes on the engine (#3704), dark, at 1440 and at phone width. A finished turn
-// shows its answer under the person's message; with commands hidden, as by default, its notes leave
-// with its actions and no run line follows it (#3888); a running turn says its latest note on its live line and draws no note as a
-// reply. The transcript is the engine client's fold of a made-up record
-// (packages/engine-client/src/fold/transcript.ts), the notes marked as the engine marks them.
+// What a bot says on the way to its answer, on the engine (#4730), dark at 1440 and light at phone width.
+// Each is a message of its own, in order with the person's, while the turn goes on and after it, and
+// none folds away; the live line stands last and names the work. With commands hidden, as by default,
+// no run line follows a finished turn (#3888). The transcript is the engine client's fold of a
+// made-up record (packages/engine-client/src/fold/transcript.ts), the notes marked as the engine
+// marks them, as it also marked those of runs recorded before this.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, picture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const AT = NOW.getTime();
@@ -19,6 +20,9 @@ const NOTES = [
 const ANSWER =
   "It was a good buy for how you use it. A smaller machine would save money, but not enough " +
   "to cover the two services it runs all day.";
+
+const ADDED = "Only the small ones, please.";
+const NEXT = "And the media box?";
 
 const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text">): Message => ({
   taskId: TASK,
@@ -37,9 +41,15 @@ const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text"
   ...fields,
 });
 
-const command = (id: string, title: string, ordinal: number, done: boolean): WorkItem => ({
+const command = (
+  id: string,
+  title: string,
+  ordinal: number,
+  done: boolean,
+  turnId = "turn-1",
+): WorkItem => ({
   id,
-  turnId: "turn-1",
+  turnId,
   taskId: TASK,
   kind: "command",
   status: done ? "completed" : "running",
@@ -102,6 +112,67 @@ function record(ended: boolean): TaskRecord {
   };
 }
 
+/** A finished turn the person wrote in the middle of, two of the bot's messages on either side. */
+function between(): TaskRecord {
+  const held = record(true);
+  const [asked, first, second, answer] = held.messages;
+  const bot = (id: string, text: string, ordinal: number) =>
+    message({ id, role: "bot", text, ordinal, callsBefore: 2, progress: true });
+  return {
+    ...held,
+    messages: [
+      asked!,
+      first!,
+      second!,
+      // The engine counts the calls before it as it takes it, as it does for the bot's messages.
+      message({
+        id: "added",
+        role: "person",
+        text: ADDED,
+        status: "steered",
+        ordinal: 4,
+        callsBefore: 2,
+      }),
+      bot("note-3", "Then I'll leave the big ones out.", 5),
+      { ...answer!, text: `${ANSWER}\n\nI'd keep it.`, ordinal: 6 },
+    ],
+  };
+}
+
+/** A turn that ended on an action, then the person's next message and the first action it started. */
+function after(): TaskRecord {
+  const held = record(true);
+  const ended = held.turns[0]!;
+  return {
+    ...held,
+    messages: [
+      ...held.messages.filter(({ id }) => id !== "answer"),
+      message({
+        id: "next",
+        role: "person",
+        text: NEXT,
+        turnId: null,
+        createdAt: AT - 10_000,
+        ordinal: 5,
+      }),
+    ],
+    turns: [
+      ended,
+      {
+        ...ended,
+        id: "turn-2",
+        messageId: "next",
+        status: "running",
+        canSteer: true,
+        createdAt: AT - 10_000,
+        startedAt: AT - 9_000,
+        endedAt: null,
+      },
+    ],
+    items: [...held.items, command("disks", "df -h", 1, true, "turn-2")],
+  };
+}
+
 /** Otto's disk task as the engine folds the record. */
 async function turnIs(page: Page, held: TaskRecord) {
   const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
@@ -129,30 +200,98 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 const bubbles = (page: Page) => transcript(page).locator('.msg[data-role="assistant"] .bubble');
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  const theme = size.phone ? "light" : "dark";
   test.describe(`Progress notes on the engine at ${size.name}`, () => {
-    test.use(contextFor(size));
+    test.use(contextFor(size, theme));
 
-    test("#3704 #3888 a finished turn shows its answer alone, with no run line and none of its notes", async ({
+    test("#4730 #3888 a finished turn keeps every message in its place, none folded into updates, with no run line", async ({
       page,
     }) => {
-      await openFixture(page, OPEN);
+      await openFixture(page, OPEN, theme);
       await onEngine(page);
       await turnIs(page, record(true));
-      await expect(bubbles(page)).toHaveText([ANSWER]);
+      await expect(bubbles(page)).toHaveText([NOTES[0]!, NOTES[1]!, ANSWER]);
+      for (let n = 0; n < 3; n++) await expect(bubbles(page).nth(n)).toBeVisible();
       await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
-      await expect(transcript(page).locator(".run-note")).toHaveCount(0);
-      for (const note of NOTES)
-        await expect(transcript(page).getByText(note, { exact: true })).toHaveCount(0);
-      await picture(transcript(page), `progress-notes-ended-dark-${size.name}.png`);
+      await expect(transcript(page).getByText(/^\d+ updates$/)).toHaveCount(0);
+      await picture(transcript(page), `progress-notes-ended-${theme}-${size.name}.png`);
     });
 
-    test("#3704 a running turn says its latest note on its live line", async ({ page }) => {
-      await openFixture(page, OPEN);
+    test("#4730 a running turn shows its notes as messages and its live line, last, names the work", async ({
+      page,
+    }) => {
+      await openFixture(page, OPEN, theme);
       await onEngine(page);
       await turnIs(page, record(false));
-      await expect(page.getByTestId("status-line")).toContainText(NOTES[1]!);
-      await expect(bubbles(page)).toHaveCount(0);
-      await picture(transcript(page), `progress-notes-running-dark-${size.name}.png`);
+      await expect(bubbles(page)).toHaveText([NOTES[0]!, NOTES[1]!]);
+      const status = page.getByTestId("status-line");
+      await expect(status.getByTestId("status-phrase")).toHaveText("Using the computer");
+      expect((await status.boundingBox())!.y).toBeGreaterThan(
+        (await bubbles(page).last().boundingBox())!.y,
+      );
+      await picture(transcript(page), `progress-notes-running-${theme}-${size.name}.png`);
+    });
+
+    test("#4730 messages in a row stand further apart than paragraphs, each pair the same, and the person's message keeps its gap under an action", async ({
+      page,
+    }) => {
+      await openFixture(page, OPEN, theme);
+      await onEngine(page);
+      await turnIs(page, between());
+      await expect(transcript(page).locator(".msg .bubble")).toContainText([
+        "Was this machine a good buy?",
+        NOTES[0]!,
+        NOTES[1]!,
+        ADDED,
+        "Then I'll leave the big ones out.",
+        ANSWER,
+      ]);
+      // The space between two lines of words, from the end of one to the start of the next.
+      const words = await bubbles(page)
+        .locator(".md > p")
+        .evaluateAll((all) =>
+          all.map((each) => {
+            const { top, bottom } = each.getBoundingClientRect();
+            return { top, bottom };
+          }),
+        );
+      expect(words).toHaveLength(5);
+      const space = (above: number) => words[above + 1]!.top - words[above]!.bottom;
+      const paragraphs = space(3);
+      expect(space(0)).toBeGreaterThanOrEqual(paragraphs + 8);
+      expect(Math.abs(space(2) - space(0))).toBeLessThanOrEqual(1);
+
+      // Under the last action of the run it was written in, and of a run that ended before it.
+      for (const [held, words] of [
+        [between(), ADDED],
+        [after(), NEXT],
+      ] as const) {
+        await openFixture(page, `${OPEN}&commands=show`, theme);
+        await onEngine(page);
+        await turnIs(page, held);
+        const second = transcript(page)
+          .locator("details.card.action:not(.run-line details)")
+          .nth(1);
+        await expect(second).toBeVisible();
+        await settle(page);
+        const person = (await transcript(page)
+          .locator('.msg[data-role="user"] .bubble')
+          .filter({ hasText: words })
+          .boundingBox())!;
+        expect((await second.boundingBox())!.y).toBeLessThan(person.y);
+        // From the end of the lowest thing that stands above it: the action, or its run's line.
+        const ends = await transcript(page)
+          .locator("details.card.action, .run-line")
+          .evaluateAll(
+            (all, below) =>
+              all
+                .map((each) => each.getBoundingClientRect())
+                .filter(({ top, height }) => height > 0 && top < below)
+                .map(({ bottom }) => bottom),
+            person.y,
+          );
+        expect(person.y - Math.max(...ends)).toBeGreaterThanOrEqual(12);
+      }
     });
   });
 }
