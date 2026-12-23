@@ -246,7 +246,7 @@
                 <li><a href="#make-a-bot">Make your first bot</a></li>
                 <li><a href="#import-bot-file">Import a bot file</a></li>
                 <li><a href="#import-bots">Import from OpenClaw or Hermes</a></li>
-                <li><a href="#agent-tools">Agent tools and T3 Code</a></li>
+                <li><a href="#agent-tools">Agent tools</a></li>
                 <li><a href="#daily-work">Tasks, files and routines</a></li>
                 <li><a href="#other-machines">Use another machine</a></li>
                 <li><a href="#iphone-beta">Connect an iPhone</a></li>
@@ -1002,7 +1002,7 @@
                 <li><a href="#send-steer-queue-and-stop">Send during a reply, and stop</a></li>
                 <li><a href="#action-cards-and-activity">Action cards and activity</a></li>
                 <li><a href="#approvals-and-questions">Approvals and questions</a></li>
-                <li><a href="#bot-to-bot-and-t3-code-cards">Bot-to-bot and T3 Code cards</a></li>
+                <li><a href="#bot-to-bot-cards">Bot-to-bot cards</a></li>
               </ol>
             </div>
           </li>
@@ -2225,6 +2225,12 @@
               and messages on the computer running it. The agent still sends requests to its
               provider. <a href="../privacy/">See where your work goes</a>.
             </p>
+            <p>
+              Closing the window doesn't quit Clawtrate. Its icon stays in the Dock, and a click on
+              it brings the window back. To quit, press
+              <span class="keys"><kbd>⌘</kbd><kbd>Q</kbd></span
+              >.
+            </p>
           </section>
           <section class="sec" id="make-a-bot" aria-labelledby="make-a-bot-title">
             <h3 id="make-a-bot-title">
@@ -2329,23 +2335,12 @@
           </section>
           <section class="sec" id="agent-tools" aria-labelledby="agent-tools-title">
             <h3 id="agent-tools-title">
-              Agent tools and T3 Code<a
-                class="mark"
-                href="#agent-tools"
-                aria-label="Link to Agent tools and T3 Code"
-                >#</a
-              >
+              Agent tools<a class="mark" href="#agent-tools" aria-label="Link to Agent tools">#</a>
             </h3>
             <p>
-              Your bot can use the tools you’ve connected to its agent program. To hand work to T3
-              Code, configure its MCP server in the agent program and make sure the agent can see
-              the thread tools. Start a new task and ask the bot to report which T3 Code tools are
-              available.
-            </p>
-            <p>
-              Ask the bot to start a thread for a specific project. With the corresponding tools
-              available it can send a follow-up, read the result and report back.
-              <a href="../use-cases/#coding">Try a coding handoff</a>.
+              Your bot can use the tools you’ve connected to its agent program. To add a tool, set
+              up its MCP server in the agent program on the computer where the bot lives. Start a
+              new task and ask the bot which tools it can use.
             </p>
           </section>
           <section class="sec" id="daily-work" aria-labelledby="daily-work-title">
@@ -2361,6 +2356,16 @@
               Start a new task under the bot for each piece of work. Attach files to the message or
               drag them into the chat. Open the Work pane to read files beside the conversation. To
               refer to another task, drag it into the message or pick it with <b>@</b>.
+            </p>
+            <p>
+              Everything a bot says while it works stays in the chat, in the order it said it, with
+              your messages in between. Nothing it said goes away when the run ends.
+            </p>
+            <p>
+              To message another bot from a task, start your message with <b>@</b> and pick the bot.
+              A <b>You messaged</b> card shows its reply in this chat. When that bot needs your
+              approval, choose <b>Allow once</b>, <b>Always allow</b> or <b>Don't allow</b> in the
+              card.
             </p>
             <p>
               While a bot replies, the mode word in the message box says what
@@ -5001,58 +5006,20 @@
               </li>
             </ul>
           </section>
-          <section
-            class="sec"
-            id="bot-to-bot-and-t3-code-cards"
-            aria-labelledby="bot-to-bot-and-t3-code-cards-title"
-          >
-            <h3 id="bot-to-bot-and-t3-code-cards-title">
-              Bot-to-bot and T3 Code cards<a
+          <section class="sec" id="bot-to-bot-cards" aria-labelledby="bot-to-bot-cards-title">
+            <h3 id="bot-to-bot-cards-title">
+              Bot-to-bot cards<a
                 class="mark"
-                href="#bot-to-bot-and-t3-code-cards"
-                aria-label="Link to Bot-to-bot and T3 Code cards"
+                href="#bot-to-bot-cards"
+                aria-label="Link to Bot-to-bot cards"
                 >#</a
               >
             </h3>
             <p>
-              When a bot messages another bot or calls T3 Code through your gateway, a card stays in
-              chat with the exchange.
+              When a bot messages another bot, a card stays in chat with the exchange. The card
+              shows the request, reply and status. Use its footer links to open the other bot's task
+              or choose <b>Show full exchange</b>.
             </p>
-            <h4 id="bot-to-bot-and-t3-code-cards-bot-to-bot-cards">Bot-to-bot cards</h4>
-            <p>
-              A bot-to-bot card shows the request, reply and status. Use its footer links to open
-              the other bot's task or choose <b>Show full exchange</b>.
-            </p>
-
-            <h4 id="bot-to-bot-and-t3-code-cards-t3-code-cards-and-settings">
-              T3 Code cards and settings
-            </h4>
-            <p>
-              When a gateway using T3 Code reports a call, a <b>Messaged T3 Code</b> card shows the
-              request, reply and reported files. It shows <b>Call made</b> while active and
-              <b>Open thread</b> when a thread link is present.
-            </p>
-            <p>
-              With admin access on a supported gateway, you can save a T3 Code server address on
-              your gateway:
-            </p>
-            <ol>
-              <li>Copy the address from T3 Code's Settings → Sharing &amp; access.</li>
-              <li>Open <b>Settings</b> → <b>Gateway</b> in Clawtrate.</li>
-              <li>Open <b>T3 Code</b> and paste the address into <b>MCP URL</b>.</li>
-              <li>Choose <b>Connect</b>.</li>
-            </ol>
-            <p>
-              Clawtrate never connects to T3 Code itself. Choose <b>Disconnect T3 Code</b> to remove
-              an entry Clawtrate saved without affecting entries added outside Clawtrate.
-            </p>
-            <div class="note note-note">
-              <p>
-                The saved entry starts switched off with "Saved on the gateway and switched off. No
-                bot can use T3 Code yet." Turning it on, signing the gateway in and granting tools
-                to bots are not in Clawtrate yet.
-              </p>
-            </div>
           </section>
         </article>
         <article
@@ -6865,57 +6832,68 @@
               >
             </h3>
             <p>
-              Open <b>Settings</b> from the sidebar gear, the gateway menu, or
-              <span class="keys"><kbd>⌘</kbd><kbd>,</kbd></span
-              >. Settings lists six sections in fixed order. A row that holds more opens its own
-              page, with a way back.
+              Open <b>Settings</b> from the sidebar gear, the machine menu at the bottom of the
+              sidebar, or <span class="keys"><kbd>⌘</kbd><kbd>,</kbd></span
+              >. Its list has four groups. <b>Search settings</b>, or
+              <span class="keys"><kbd>⌘</kbd><kbd>K</kbd></span
+              >, finds a page or a row by its words, also by the names it had before. A row that
+              holds more opens its own page, with a way back. A page is listed only where it has
+              something in it.
             </p>
             <div class="table">
               <table>
                 <thead>
                   <tr>
-                    <th scope="col">Section</th>
-                    <th scope="col">What it controls</th>
+                    <th scope="col">Group</th>
+                    <th scope="col">Pages</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td><b>Accounts</b></td>
-                    <td>The <b>Default model</b>, provider sign-ins, API keys and labels</td>
-                  </tr>
-                  <tr>
-                    <td><b>General</b></td>
+                    <td><b>Preferences</b></td>
                     <td>
-                      Display switches, turn time limit, bot voice, <b>Check-ins</b> and quiet hours
+                      <b>General</b> (how long a reply may run), <b>Appearance</b>,
+                      <b>Notifications</b> (this device's notifications and quiet hours) and
+                      <b>Voice</b> (Dictate, the language it listens for, and
+                      <b>Where speech goes</b>)
                     </td>
                   </tr>
                   <tr>
-                    <td><b>Computer</b></td>
-                    <td>Command machines, <b>Paired devices</b> and <b>Approvals files</b></td>
-                  </tr>
-                  <tr>
-                    <td><b>Usage</b></td>
-                    <td>Usage totals by bot and warning budgets</td>
-                  </tr>
-                  <tr>
-                    <td><b>Gateway</b></td>
+                    <td><b>Bots</b></td>
                     <td>
-                      The connection, phone setup codes, <b>T3 Code</b>,
-                      <b>OpenClaw settings</b> and <b>Details</b> (address, <b>Granted scopes</b>,
-                      pairing)
+                      <b>Providers</b> (the subscriptions your bots run on), <b>Usage</b> (each
+                      plan's limits) and <b>Skills</b> (the skills your bots share)
                     </td>
                   </tr>
                   <tr>
-                    <td><b>Updates</b></td>
-                    <td>Clawtrate updates and supported OpenClaw updates</td>
+                    <td><b>Access</b></td>
+                    <td>
+                      <b>Computer use</b> (which bots may use this Mac) and
+                      <b>Allowed without asking</b>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>System</b></td>
+                    <td>
+                      <b>Computers</b> (where your bots live, with <b>Your iPhone</b> first),
+                      <b>Updates</b>, with the app's version beside it, and <b>Advanced</b>
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <p>
-              Change <b>Appearance</b> in <b>Settings</b> → <b>General</b> or from the sidebar
-              gateway menu.
+              Open <b>Settings</b> → <b>Skills</b> to see which skills your bots share and which
+              each bot keeps as its own. Choose <b>New skill</b>, fill in its <b>Name</b>,
+              <b>When to use it</b> and <b>Instructions</b>, and choose <b>Add skill</b>. Under
+              <b>On these bots</b>, turn it on for a bot. The bot follows it from its next run.
             </p>
+            <p>
+              Dictate listens for this Mac's language. To speak another one, open <b>Settings</b> →
+              <b>Voice</b> and pick it under <b>Language</b>. The row shows when this Mac has
+              another language to offer.
+            </p>
+            <p>Change <b>Appearance</b> in <b>Settings</b> → <b>Appearance</b>.</p>
             <ul>
               <li>
                 Open <b>Theme</b> to change the window palette. <b>Dark</b> is the default. You can
@@ -7018,10 +6996,7 @@
               <b>Quiet hours</b> apply on top.
             </p>
             <div class="note note-soon">
-              <p>
-                Dictation, spoken replies and voice chat are not in this beta. Audio recordings sent
-                by a bot play in <b>Files</b>.
-              </p>
+              <p>Audio recordings sent by a bot play in <b>Files</b>.</p>
             </div>
           </section>
           <section
