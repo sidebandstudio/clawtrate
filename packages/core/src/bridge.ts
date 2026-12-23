@@ -1358,15 +1358,19 @@ export type BridgeCommand =
   | { type: "listSharedSkills" }
   /** One shared skill's text, as its current version has it. */
   | { type: "readSharedSkill"; skillId: string }
+  /** Every file of a skill, to show what differs (`connection.libraryOwn`). */
+  | { type: "readSkillFiles"; of: SkillPlace }
   /**
    * Shares a skill and turns it on for `botIds`: one written here, or the bot `from`'s own, which
-   * stays on for it. Refused (`own-skill`) when one of them has its own skill of that name.
+   * stays on for it. Refused (`own-skill`) when one of them has its own skill of that name, unless
+   * `archiveOwn` says that goes to its bot's archive (`connection.libraryOwn`).
    */
   | {
       type: "shareSkill";
       name: string;
       from: { botId: string } | { description: string; text: string };
       botIds: string[];
+      archiveOwn?: true;
       stamp: GatewayStamp;
     }
   /** A shared skill's description and instructions; refused once it changed since `versionId`. */
@@ -1378,12 +1382,38 @@ export type BridgeCommand =
       text: string;
       stamp: GatewayStamp;
     }
-  /** Turns a shared skill on or off for one bot, refused as `shareSkill` is. */
+  /**
+   * Turns a shared skill on or off for one bot, refused as `shareSkill` is. On with `archiveOwn`
+   * for a bot that changed its copy, it follows the shared one again.
+   */
   | {
       type: "switchSharedSkill";
       skillId: string;
       botId: string;
       on: boolean;
+      archiveOwn?: true;
+      stamp: GatewayStamp;
+    }
+  /**
+   * Makes the copy a bot changed for itself the shared skill, every file of it: refused once that
+   * copy is no longer the one with `hash`, or the skill changed since `versionId`.
+   */
+  | {
+      type: "shareBotsChange";
+      skillId: string;
+      versionId: string;
+      botId: string;
+      hash: string;
+      stamp: GatewayStamp;
+    }
+  /**
+   * Undoes a switch on with `archiveOwn` (`botId`), a `shareBotsChange` by the version it made
+   * (`versionId`), or with neither a whole share of a bot's own skill.
+   */
+  | {
+      type: "undoSharedSkill";
+      skillId: string;
+      what: { botId: string } | { versionId: string } | "share";
       stamp: GatewayStamp;
     }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
@@ -2125,9 +2155,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
   readSharedSkill: SharedSkillRead;
+  readSkillFiles: SkillFiles;
   shareSkill: { skillId: string; versionId: string };
   saveSharedSkill: { versionId: string };
   switchSharedSkill: void;
+  shareBotsChange: { versionId: string };
+  undoSharedSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -2890,6 +2923,29 @@ const sharedFrom = (value: unknown): { botId: string } | { description: string; 
     : { botId: botId(from.botId) };
 };
 
+const skillPlace = (value: unknown): SkillPlace => {
+  const of = record(value, "skill");
+  if (of.skillId === undefined) return { botId: botId(of.botId), name: skillName(of.name) };
+  const skillId = id(of.skillId, "skill");
+  return of.botId === undefined
+    ? { skillId, versionId: id(of.versionId, "version") }
+    : { skillId, botId: botId(of.botId) };
+};
+
+const undoneChange = (value: unknown): { botId: string } | { versionId: string } | "share" => {
+  if (value === "share") return value;
+  const what = record(value, "undo");
+  return what.botId === undefined
+    ? { versionId: id(what.versionId, "version") }
+    : { botId: botId(what.botId) };
+};
+
+const archiveOwn = (value: unknown): { archiveOwn?: true } => {
+  if (value === undefined) return {};
+  if (value !== true) throw new Error("invalid archiveOwn");
+  return { archiveOwn: value };
+};
+
 const skillDescription = (value: unknown): string => {
   const text = shortText(value, MAX_SKILL_DESCRIPTION_CHARS, "description");
   if (/[\r\n]/.test(text)) throw new Error("invalid description");
@@ -2986,6 +3042,30 @@ export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[] };
 
 /** A shared skill's description and instructions apart, and the version a save names. */
 export type SharedSkillRead = { versionId: string; description: string; text: string };
+
+/** A skill's files: a shared one's version, a bot's copy of it, or a bot's own by its name. */
+export type SkillPlace =
+  | { skillId: string; versionId: string }
+  | { skillId: string; botId: string }
+  | { botId: string; name: string };
+
+/** A skill whole, `SKILL.md` in the parts a person reads. `hash` is alike for skills alike in all. */
+export type SkillFiles = {
+  hash: string | null;
+  /**
+   * Null for a `SKILL.md` that can't be shown. `rest` is its front matter's lines beside the
+   * description, `head` all that stands before the instructions, as it is written.
+   */
+  main: {
+    description: string;
+    text: string;
+    rest: string;
+    head: string;
+    executable: boolean;
+  } | null;
+  /** The other files; `text` is null for one that can't be shown. */
+  files: { path: string; hash: string; executable: boolean; text: string | null }[];
+};
 
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
 
@@ -4398,6 +4478,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type };
     case "readSharedSkill":
       return { type: command.type, skillId: id(command.skillId, "skill") };
+    case "readSkillFiles":
+      return { type: command.type, of: skillPlace(command.of) };
     case "shareSkill":
       if (!Array.isArray(command.botIds) || command.botIds.length > MAX_BOTS_SHARED_WITH)
         throw new Error("invalid bots");
@@ -4406,6 +4488,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         name: skillName(command.name),
         from: sharedFrom(command.from),
         botIds: command.botIds.map(botId),
+        ...archiveOwn(command.archiveOwn),
         stamp: gatewayStampOf(command.stamp),
       };
     case "saveSharedSkill":
@@ -4423,6 +4506,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         skillId: id(command.skillId, "skill"),
         botId: botId(command.botId),
         on: flag(command.on),
+        ...archiveOwn(command.archiveOwn),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "shareBotsChange":
+      if (typeof command.hash !== "string" || !/^[a-f0-9]{64}$/i.test(command.hash))
+        throw new Error("invalid skill revision");
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        versionId: id(command.versionId, "version"),
+        botId: botId(command.botId),
+        hash: command.hash,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        what: undoneChange(command.what),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":

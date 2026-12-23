@@ -26,13 +26,8 @@ import {
   visibleText,
   type Row,
 } from "../src/work/compare.ts";
-import {
-  CHUNK_ROWS,
-  chunksOf,
-  COMPARE_WORDS,
-  CompareLines,
-  LINES_A_FRAME,
-} from "../src/work/ReaderCompare.tsx";
+import { CHUNK_ROWS, chunksOf, CompareLines, LINES_A_FRAME } from "../src/work/CompareLines.tsx";
+import { COMPARE_WORDS } from "../src/work/ReaderCompare.tsx";
 import { wrapFromStored, wrapsFirst, wrapToStore } from "../src/work/reader-find.ts";
 
 const lines = (count: number, word = "line") =>

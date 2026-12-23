@@ -1,0 +1,77 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Skills"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "trip-costs":
+  - button "Back to Skills": Skills
+  - heading "trip-costs" [level=3]
+  - group "What just changed":
+    - text: Juniper follows Marlow's from its next run.
+    - button "Undo"
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper From its next run
+    - switch "Juniper" [checked]
+    - text: Marlow
+    - switch "Marlow" [checked]
+    - text: Otto
+    - switch "Otto"
+    - text: Pip Has its own trip-costs.
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands"
+    - paragraph: They follow one text. A change here reaches all of them.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - button "Edit trip-costs": Edit
+    - paragraph: Adds up what a trip cost, from receipts
+    - heading "Trip costs" [level=1]
+    - list:
+      - listitem: Read every receipt in the trip's folder.
+      - listitem: Ask about a receipt you can't read. Never guess.
+      - listitem: Put each cost in the table below, in the currency it was paid in.
+      - listitem:
+        - text: Run
+        - code: scripts/convert.py
+        - text: for the totals.
+    - table:
+      - rowgroup:
+        - row "Kind Goes under":
+          - columnheader "Kind"
+          - columnheader "Goes under"
+      - rowgroup:
+        - row "Train, bus, ferry Getting there":
+          - cell "Train, bus, ferry"
+          - cell "Getting there"
+        - row "Room Staying":
+          - cell "Room"
+          - cell "Staying"
+    - paragraph: Say what you left out, and why, in one line each.
+    - paragraph: scripts/convert.py, a script it can run
+  - status: Juniper follows Marlow's from its next run.
+- status

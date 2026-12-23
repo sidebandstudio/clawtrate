@@ -1029,7 +1029,11 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
-  if (options.skills) state = { ...state, connection: { ...state.connection, library: true } };
+  if (options.skills)
+    state = {
+      ...state,
+      connection: { ...state.connection, library: true, libraryOwn: true },
+    };
   const gatewaySettings = fixtureGatewaySettings(
     options.settings ?? null,
     now,
