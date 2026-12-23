@@ -28,7 +28,6 @@ const COPY_MS = 15 * MINUTE;
 export const REST_MS = 2_000;
 /** The posts of an answer follow the word that it is posted, its files among them. */
 const POSTS_MS = 30_000;
-const TOLD_MS = 60 * MINUTE;
 const MAX_THREADS = 500;
 
 /** The app's line in a thread that says something runs. One that says why nothing does stays. */
@@ -120,10 +119,11 @@ export class Mentions {
   heard(message: Heard): void {
     const { id, user, channel, server } = message;
     const room = this.#room;
-    if (!room.first(id)) return;
     const known = server !== null && this.#kept.get<{ placeId: string }>(threadKey(channel));
     const link = room.link(server === null ? user : known ? known.placeId : channel, user);
     const theirs = link && (server === null || link.workspaceId === server);
+    // Nothing is kept of someone without a link, not even that they were here.
+    if (theirs && !room.first(id)) return;
     room.host.background(
       theirs ? this.#take(link, message, Boolean(known)) : this.#stranger(message),
     );
@@ -131,13 +131,8 @@ export class Mentions {
 
   /** One line an hour for someone with no link here. In a server everyone can read it. */
   async #stranger({ user, channel, server }: Heard): Promise<void> {
-    const now = this.#now();
-    const before = this.#kept.get<{ at: number }>("told:");
-    if (before && before.at + TOLD_MS > now) return;
-    this.#kept.put("told:", { at: now });
-    this.#room.plan(now + TOLD_MS);
     const content = server === null ? LINES.notLinked() : LINES.serverNotLinked(named(user));
-    await this.#call({ call: "post", channel, content });
+    await this.#call({ call: "post", channel, content, hourly: user });
   }
 
   async #take(link: Link, message: Heard, inThread: boolean): Promise<void> {

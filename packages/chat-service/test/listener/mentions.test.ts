@@ -207,6 +207,8 @@ describe("A mention in a server", () => {
     server.gateway.happen("MESSAGE_CREATE", last);
     await soon(() => expect(engine.deliveries).toHaveLength(1));
     expect(engine.deliveries[0]).toMatchObject({ eventId: last.id });
+    // Nothing is kept of someone without a link, not even that they were there.
+    expect(server.world.host.everything()).not.toContain(EVE);
     // Told once an hour, however often they ask.
     expect(server.gateway.texts(CHANNEL)).toEqual([line]);
     expect(server.gateway.texts("620000000000000001")).toEqual([]);

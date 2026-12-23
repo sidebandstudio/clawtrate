@@ -53,7 +53,8 @@ export type Button = {
 /** Everything the service may ask of Discord through the bot login. */
 export type ListenerCall =
   | { call: "thread"; channel: string; message: string; name: string }
-  | { call: "post"; channel: string; content: string; button?: Button }
+  /** `hourly`: a line for this person, who gets one an hour. Only the listener remembers it. */
+  | { call: "post"; channel: string; content: string; button?: Button; hourly?: string }
   | { call: "edit"; channel: string; message: string; content: string; button?: Button }
   | { call: "remove"; channel: string; message: string }
   /** The file follows in binary frames, `FILE_PIECE` bytes at most in each. */
@@ -118,14 +119,19 @@ export function heardOf(value: unknown): Heard | null {
 
 /** A call on the list, with nothing else in it, or null. */
 export function callOf(value: unknown): ListenerCall | null {
-  const { call, channel, message, name, content, button, size } = record(value) ?? {};
+  const { call, channel, message, name, content, button, size, hourly } = record(value) ?? {};
   if (!snowflake(channel)) return null;
   if (call === "post" || call === "edit") {
     if (!text(content, CONTENT_MAX) || content.trim() === "") return null;
     const shown = button === undefined ? undefined : buttonOf(button);
     if (shown === null) return null;
     const what = { channel, content, ...(shown && { button: shown }) };
-    if (call === "post") return { call, ...what };
+    if (call === "post")
+      return hourly === undefined
+        ? { call, ...what }
+        : snowflake(hourly)
+          ? { call, ...what, hourly }
+          : null;
     return snowflake(message) ? { call, message, ...what } : null;
   }
   if (call === "file")

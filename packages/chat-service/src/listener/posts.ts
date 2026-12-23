@@ -15,6 +15,9 @@ const THREAD_MINUTES = 1_440;
 /** Discord's own word for "this message has a thread": one asked for before may have been made. */
 const HAS_THREAD = 160_004;
 
+const HOUR = 3_600_000;
+const MAX_TOLD = 10_000;
+
 const FAILURES: Record<number, ChatSendFailure> = {
   400: "refused",
   401: "refused",
@@ -78,6 +81,8 @@ export function createPosts(given: {
   const { login, now } = given;
   /** Until when Discord wants no more calls of one kind in one channel, or at all. */
   const rests = new Map<string, number>();
+  /** Who was told that nothing is linked, and until when that is enough. */
+  const told = new Map<string, number>();
   // Discord blocks a machine that goes on asking with a login it refused.
   let refused = false;
 
@@ -125,9 +130,15 @@ export function createPosts(given: {
     async call(call, file) {
       if (refused) return { ok: false, why: "refused" };
       const kind = `${call.call} ${call.channel}`;
+      const hourly = call.call === "post" ? call.hourly : undefined;
       for (const [one, until] of rests) if (until <= now()) rests.delete(one);
       const rest = Math.max(rests.get("all") ?? 0, rests.get(kind) ?? 0) - now();
       if (rest > 0) return { ok: false, why: "slow-down", retryAfterMs: rest };
+      if (hourly !== undefined) {
+        for (const [one, until] of told) if (until <= now()) told.delete(one);
+        if (told.has(hourly) || told.size >= MAX_TOLD) return { ok: false, why: "refused" };
+        told.set(hourly, now() + HOUR);
+      }
       if (call.call === "file") {
         if (!file) return { ok: false, why: "refused" };
         const url = `${DISCORD_API}/channels/${call.channel}/messages`;
@@ -154,6 +165,7 @@ export function createPosts(given: {
         rests.set(kind, now() + (Number(headers.get("x-ratelimit-reset-after")) || 0) * 1_000);
       if (status === 429) {
         await response.body?.cancel();
+        if (hourly !== undefined) told.delete(hourly);
         const ms = Math.ceil((Number(headers.get("retry-after")) || 1) * 1_000);
         rests.set(headers.get("x-ratelimit-global") === "true" ? "all" : kind, now() + ms);
         return { ok: false, why: "slow-down", retryAfterMs: ms };
