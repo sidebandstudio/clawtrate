@@ -391,8 +391,9 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     a.page.other = true;
     expect(await a.signIn()).toEqual({ kind: "failed" });
     a.page.other = false;
+    // The same engine on another connection: said apart, as a press on the next one is taken.
     expect(await a.signIn(BOTH, { ...a.stamp(), hello: a.stamp().hello - 1 })).toEqual({
-      kind: "failed",
+      kind: "moved",
     });
     expect(await a.signIn(BOTH, { ...a.stamp(), gatewayId: "another-engine" })).toEqual({
       kind: "failed",
@@ -666,6 +667,14 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
   const page = () => true;
 
   it("#4249: reaches Google's operations only while every condition holds, each on its own", async () => {
+    /** Those a press on the connection drawn next can still be taken after. */
+    const moved = [
+      "not connected",
+      "another target",
+      "another welcome",
+      "another target shown",
+      "another welcome shown",
+    ];
     const refused: [string, { own?: ClawtrateState | null; shown?: ClawtrateState | null }][] = [
       ["no engine of its own", { own: null }],
       ["no state shown", { shown: null }],
@@ -681,7 +690,9 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     for (const [why, change] of refused) {
       const a = held();
       Object.assign(a.side, change);
-      expect(await a.commands.answer(SIGN_IN, page), why).toEqual({ kind: "failed" });
+      expect(await a.commands.answer(SIGN_IN, page), why).toEqual({
+        kind: moved.includes(why) ? "moved" : "failed",
+      });
       expect(await a.commands.answer(ASK, page), why).toEqual({ kind: "failed" });
       expect(a.reached, why).toEqual([]);
     }

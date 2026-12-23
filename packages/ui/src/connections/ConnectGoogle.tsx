@@ -43,6 +43,7 @@ import {
   removalQuestion,
   signInEnded,
   waitingLine,
+  type SignInEnd,
 } from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
@@ -53,6 +54,12 @@ import { ACCESS_WORDS } from "./words.ts";
 
 /** How long a finished sign-in waits for its account to be listed as the engine now has it. */
 const LISTED_MS = 5000;
+/**
+ * How long a press is made again, and how often, while the engine's connection was replaced under
+ * it: right after a restart the card is a moment behind.
+ */
+const MOVED_MS = 5000;
+const MOVED_AGAIN_MS = 200;
 
 /** What a sign-in card is for: a new account, one account again, or one permission added to it. */
 export type SignInFor =
@@ -184,7 +191,7 @@ type Step =
   | {
       step: "ended";
       ask: GoogleSignInAsk;
-      kind: Exclude<GoogleSignIn["kind"], "connected" | "already-connected">;
+      kind: SignInEnd;
     };
 
 export function SignInDialog({
@@ -238,21 +245,41 @@ export function SignInDialog({
   useEffect(() => {
     endLast.current = end;
   });
+  /** Cancel was pressed, or the card went: the press isn't made again. */
+  const stopped = useRef(false);
   useEffect(
     () => () => {
+      stopped.current = true;
       if (under.current) endLast.current(under.current);
     },
     [],
   );
+  /** The connection drawn now. */
+  const drawn = useRef(stamp);
+  useEffect(() => {
+    drawn.current = stamp;
+  });
 
+  /** Asks for the sign-in, again on the connection drawn next while the one before was replaced. */
+  const asked = async (ask: GoogleSignInAsk): Promise<Exclude<GoogleSignIn, { kind: "moved" }>> => {
+    const until = Date.now() + MOVED_MS;
+    for (;;) {
+      under.current = drawn.current;
+      const result = await bridge
+        .invoke({ type: "googleSignIn", stamp: under.current, ask })
+        .catch((): GoogleSignIn => ({ kind: "failed" }));
+      if (result.kind !== "moved") return result;
+      await new Promise((done) => setTimeout(done, MOVED_AGAIN_MS));
+      if (stopped.current) return { kind: "cancelled" };
+      if (Date.now() > until) return { kind: "failed" };
+    }
+  };
   const begin = async (ask: GoogleSignInAsk) => {
     if (under.current) return;
-    under.current = stamp;
+    stopped.current = false;
     const pressed = { step: "waiting" as const, ask, was: account };
     setStep({ ...pressed, ending: false });
-    const result = await bridge
-      .invoke({ type: "googleSignIn", stamp, ask })
-      .catch((): GoogleSignIn => ({ kind: "failed" }));
+    const result = await asked(ask);
     under.current = null;
     setStep((now) => {
       if ("connectionId" in result) return { ...pressed, ending: true, made: result };
@@ -264,6 +291,7 @@ export function SignInDialog({
   };
   const cancel = () => {
     if (step.step !== "waiting" || step.ending || !under.current) return;
+    stopped.current = true;
     setStep({ ...step, ending: true });
     end(under.current);
   };
