@@ -2,7 +2,7 @@
 import { type ReplyQuote, unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { OutcomeUnknownError, Withdrawn } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import { wordsOf } from "../fold/transcript.ts";
@@ -56,6 +56,7 @@ function send(
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
     ...(queue && { queue: true as const }),
+    ...(linkKeys?.length && { links: linkKeys }),
   };
   const go = async (outgoing: Outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
@@ -65,7 +66,7 @@ function send(
       ...links,
       ...reply,
       ...(quotes?.length && { quotes }),
-      ...(queue && { queue: true as const }),
+      ...(queue && !outgoing.now && { queue: true as const }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -211,17 +212,24 @@ export const TASK_COMMANDS = {
     mine(command.key);
     await client.command("turn.stop", { turnId: command.runId });
   },
+  // One still waiting here behind the ones before it (`Shown.queue`) never reaches the engine.
   async cancelQueued(command, { client, mine }) {
-    mine(command.key);
+    if (client.endWait(mine(command.key), command.messageId, new Withdrawn())) return;
     await client.command("queued.cancel", { messageId: command.messageId });
   },
   async sendQueuedNow(command, { client, mine }) {
-    mine(command.key);
+    if (client.endWait(mine(command.key), command.messageId, "now")) return;
     await client.command("queued.send-now", { messageId: command.messageId });
   },
   // Read before anything is sent: the engine gives nothing back but the files, under their ids.
   async takeBackMessage(command, { client, mine, taken }) {
     const key = mine(command.key);
+    const going = client.going(key, command.messageId);
+    if (going?.files.length === 0 && client.endWait(key, command.messageId, new Withdrawn())) {
+      const links = [...(going.links ?? [])];
+      const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
+      return { text, attachments: [], links };
+    }
     const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
     await client.command("queued.take-back", {

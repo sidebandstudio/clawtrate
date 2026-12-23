@@ -2726,6 +2726,10 @@ export function Chat({
               if (replied) actions.clearReply(replied);
               if (chosen) actions.sent(messageId, chosen);
             }}
+            // Back with its words, the reply is the one chosen again, unless another was meanwhile.
+            onReply={(replied, back) =>
+              back ? !actions.replying && actions.env?.reply(back) : actions.clearReply(replied)
+            }
           />
         )}
       </KeyboardStickyView>

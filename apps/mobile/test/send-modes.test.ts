@@ -16,6 +16,7 @@ import { create, type ReactTestInstance, type ReactTestRenderer } from "react-te
 import { stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
+import { addQuote, quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import {
   chatScreen,
@@ -299,6 +300,18 @@ async function attachNotes(drawn: Drawn) {
   await settle(() => all(drawn, "attached-file").length === 1);
 }
 const CHANGED = `${COMPOSER_WORDS.notSent}${COMPOSER_WORDS.changed}`;
+/** What the composer says of a message the engine refused for naming a task it doesn't hold. */
+const REFUSED = `${COMPOSER_WORDS.notSent}That task does not exist.`;
+/** The engine refuses the message of these words: it names a task the engine doesn't hold. */
+const refuse = (task: Opened, text: string) => {
+  task.chat.held.rewrite = (frame) => {
+    const payload = frame.payload as { taskId: string; text: string };
+    if (frame.kind === "message.send" && payload.text === text) payload.taskId = "gone";
+  };
+};
+/** The words of each message this client sent the engine, in order. */
+const engineSent = (task: Opened) =>
+  task.chat.sent("message.send").map((payload) => (payload as { text: string }).text);
 
 /** The turn the task runs now, if any. */
 const running = (opened: Opened) =>
@@ -896,7 +909,7 @@ describe("#4635: touch and hold on Send sends this message now or when it's done
     await press(one(drawn, "send"));
     expect(field(drawn).props.value).toBe("");
     await act(() => sleep(50));
-    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Here are the notes" }]);
+    expect(engineSent(task)).toEqual(["Plan Saturday"]);
 
     await act(() => task.chat.held.release());
     await settle(() => running(task) !== undefined && queued(task).length === 1);
@@ -940,31 +953,201 @@ describe("#4635: touch and hold on Send sends this message now or when it's done
   it("#4635: when the message ahead fails to send, the ones behind it don't go: all come back to the field in their order, with the files, and the first one's why", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
-    const gate = deferred<void>();
-    task.answers.sendMessage = async (command) => {
-      if ((command as { text: string }).text !== "Here are the notes")
-        return task.chat.session.apply(command);
-      await gate.promise;
-      throw new Error("The engine is out of room for files.");
-    };
+    refuse(task, "Here are the notes");
     await type(drawn, "Here are the notes");
     await attachNotes(drawn);
+    task.chat.held.hold();
     await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
     await type(drawn, "Read them first");
     await press(one(drawn, "send"));
     await type(drawn, "Then the summary");
     await press(one(drawn, "send"));
     expect(field(drawn).props.value).toBe("");
 
-    await act(async () => gate.resolve());
+    await act(() => task.chat.held.release());
     await settle(() => field(drawn).props.value !== "");
     await act(() => sleep(50));
     expect(field(drawn).props.value).toBe("Here are the notes\nRead them first\nThen the summary");
     expect(all(drawn, "attached-file")).toHaveLength(1);
-    expect(texts(drawn, "composer-notice")).toEqual([
-      `${COMPOSER_WORDS.notSent}The engine is out of room for files.`,
+    expect(texts(drawn, "composer-notice")).toEqual([REFUSED]);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+    expect(task.transcript().outbox).toEqual([]);
+  });
+});
+
+describe("#4719: a message pressed while the last one is still sending", () => {
+  /** "Here are the notes" with a file, sent while the engine's answers wait, so it stays Sending. */
+  async function stillSending(task: Opened, drawn: Drawn) {
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    task.chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
+  }
+  /** Quote `text` from Otto's answer, "Saturday looks dry.", where the composer keeps quotes. */
+  const quote = (task: Opened, text: string) =>
+    act(async () => {
+      const answer = task.transcript().items.find((item) => item.role === "assistant")!;
+      const at = "Saturday looks dry.".indexOf(text);
+      const added = addQuote(quotePlace(task), {
+        title: "Otto",
+        where: null,
+        text,
+        cut: false,
+        reply: { messageId: answer.messageId!, at, comment: "" },
+      });
+      expect(added).toBe("added");
+    });
+  const quotePlace = (task: Opened) => ({
+    gatewayId: task.chat.me.client.state.connection.gatewayId,
+    taskKey: task.chat.key,
+  });
+
+  it("#4719: shows at once as waiting, Sends when it's done, with Edit, Tell it now and Cancel; Edit brings its words back, Cancel takes it away, and neither reaches the engine", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sends when it's done"));
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending", "Sends when it's done"]);
+    expect(texts(drawn, "outgoing-takeBackMessage")).toEqual(["Edit"]);
+    expect(texts(drawn, "outgoing-sendQueuedNow")).toEqual(["Tell it now"]);
+    expect(texts(drawn, "outgoing-cancelQueued")).toEqual(["Cancel"]);
+
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Read them first");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending"]);
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-cancelQueued").length === 1);
+    await press(one(drawn, "outgoing-cancelQueued"));
+
+    await settle(() => texts(drawn, "outgoing-caption").length === 1);
+
+    await act(() => task.chat.held.release());
+    await settle(() => running(task) !== undefined);
+    await act(() => sleep(50));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+  });
+
+  it("#4719: Tell it now on it sends it at once, without waiting for the one ahead", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-sendQueuedNow").length === 1);
+    await press(one(drawn, "outgoing-sendQueuedNow"));
+    await settle(() => engineSent(task).includes("Read them first"));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Read them first"]);
+    expect(task.chat.sent("message.send").at(-1)).not.toHaveProperty("queue");
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+  });
+
+  it("#4719: a reply goes only with the message it was chosen for: its bar goes as that message leaves the field, and the one pressed next replies to none", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const parent = task.transcript().items.find((item) => item.role === "user")!.messageId!;
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+    await stillSending(task, drawn);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(0);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    const [notes, next] = task.chat.sent("message.send").slice(-2);
+    expect(notes).toMatchObject({ text: "Here are the notes", replyTo: parent });
+    expect(next).toMatchObject({ text: "Read them first", queue: true });
+    expect(next).not.toHaveProperty("replyTo");
+  });
+
+  it("#4719: it goes with its own reply, quotes and linked task, though the one ahead has quotes too", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const { session, botId, key } = task.chat;
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    const parent = task.transcript().items.find((item) => item.role === "user")!.messageId!;
+    await quote(task, "Saturday");
+    await stillSending(task, drawn);
+
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await quote(task, "looks dry");
+    await act(async () => drawn.drafts.set(draft, "Read them first", null, [other.key]));
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "reply-bar-text")).toHaveLength(0);
+    expect(quotesAt(quotePlace(task))).toEqual([]);
+    expect(drawn.drafts.taskKeys(draft)).toEqual([]);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    expect(task.chat.sent("message.send").slice(-2)).toMatchObject([
+      { text: "Here are the notes", quotes: [{ text: "Saturday" }] },
+      {
+        text: expect.stringMatching(/^Read them first\n\n\[/),
+        queue: true,
+        replyTo: parent,
+        quotes: [{ text: "looks dry" }],
+        links: [other.key],
+      },
     ]);
-    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Here are the notes" }]);
+  });
+
+  it("#4719: the one ahead refused, its reply, quotes and linked task come back with its words, after the one ahead's", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const { session, botId, key } = task.chat;
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    refuse(task, "Here are the notes");
+    await quote(task, "Saturday");
+    await stillSending(task, drawn);
+
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await quote(task, "looks dry");
+    await act(async () => drawn.drafts.set(draft, "Read them first", null, [other.key]));
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+
+    await act(() => task.chat.held.release());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first");
+    expect(texts(drawn, "composer-notice")).toEqual([REFUSED]);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+    expect(quotesAt(quotePlace(task)).map((each) => each.text)).toEqual(["Saturday", "looks dry"]);
+    expect(drawn.drafts.taskKeys(draft)).toEqual([other.key]);
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+  });
+
+  it("#4719: a lost connection while the one ahead sends its file brings both back to the field, in their order, with its why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-cancelQueued").length === 1);
+
+    task.chat.held.drop();
+    await act(async () => task.chat.me.sockets.at(-1)!.socket.terminate());
+    await act(() => task.chat.held.release());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first");
+    expect(texts(drawn, "composer-notice")).toHaveLength(1);
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(engineSent(task)).toEqual(["Plan Saturday"]);
     expect(task.transcript().outbox).toEqual([]);
   });
 });

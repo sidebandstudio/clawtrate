@@ -775,7 +775,10 @@ const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
  * A message's words without the links its chips added after them: only a last run of links, each
  * to a task the message links, so a link the person pasted into the words stays in them.
  */
-export function wordsOf(message: Message): string {
+export function wordsOf(message: {
+  text: string;
+  links: readonly Pick<Message["links"][number], "taskId">[];
+}): string {
   const tail = LINKS_AFTER.exec(message.text);
   if (tail === null) return message.text;
   const keys = new Set(message.links.map((link) => link.taskId));

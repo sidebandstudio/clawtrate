@@ -194,7 +194,7 @@ export async function sendWithFiles(
         ...links,
         ...reply,
         ...(quotes?.length && { quotes }),
-        ...(queue && { queue: true as const }),
+        ...(queue && !outgoing.now && { queue: true as const }),
       };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;

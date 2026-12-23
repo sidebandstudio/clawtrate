@@ -26,7 +26,7 @@ export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";
 export { createEngineSession, ANSWERED, type Kind } from "./session.ts";
 export { createStartRecovery, type StartRecovery } from "./start-recovery.ts";
 export { START_ELSEWHERE } from "./commands/imports.ts";
-export { NOT_AVAILABLE, NotAvailable, OutcomeUnknownError } from "./errors.ts";
+export { CameBack, NOT_AVAILABLE, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
 export { ACCOUNT_GONE, CHANGED_SINCE_READ } from "./commands/bots.ts";
 export { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "./fold/accounts.ts";
 export { ENGINE_ATTACHMENTS, fileTooLarge, NO_FILES } from "./commands/files.ts";
