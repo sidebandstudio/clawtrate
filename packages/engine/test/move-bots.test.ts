@@ -49,6 +49,7 @@ import {
 } from "../src/move.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
+import { rulesNotHeldLine } from "../src/turns/runner.ts";
 import { processStartedAt } from "../src/update.ts";
 import type { Payload } from "../src/types.ts";
 import {
@@ -596,6 +597,58 @@ describe("moving this computer's bots to the engine it joined", () => {
     await at.allowed();
     await link.running.move([at.wren]);
     expect(await wrenAtHome(at)).toMatchObject([{ askFirst }]);
+  });
+
+  it("#4320: a bot whose agent can't be held to a tool it asks about lands with its list, and says why it doesn't run", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const askFirst = ["mcp__clawtrate__message_bot", "mcp__mail__send"];
+    // As it is once a bot with a connected tool on its list was changed to another agent.
+    await at.restartMac((db) =>
+      db
+        .prepare("UPDATE bots SET ask_first_json = ? WHERE id = ?")
+        .run(JSON.stringify(askFirst), at.wren),
+    );
+    const { botId } = await movedHome(at);
+    expect(await wrenAtHome(at)).toMatchObject([{ id: botId, askFirst }]);
+    const main = await mainOf(at, botId);
+    const turns = at.atWork.length;
+    await command(at.home.me, "message.send", { taskId: main.id, text: "Go." });
+    await settle(async () =>
+      expect((await snapshot(at.home.me, main.id)).turns.at(-1)).toMatchObject({
+        status: "failed",
+        failureMessage: rulesNotHeldLine("codex", ["asking before using mail's send"]),
+      }),
+    );
+    expect(at.atWork).toHaveLength(turns);
+  });
+
+  it("#4320: a move stopped before the bot's settings leaves it at home with its list, and moving again brings the list as it is by then", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const askFirst = ["mcp__clawtrate__message_bot"];
+    await command(at.mac.me, "bot.update", { botId: at.wren, askFirst });
+    const own = at.mac.running.own!;
+    // Settings the home refuses, after it has made the bot.
+    const refusing: OwnBots = {
+      ...own,
+      read(botId) {
+        const leaving = own.read(botId);
+        if (typeof leaving === "string") return leaving;
+        return { ...leaving, bot: { ...leaving.bot, rules: { deny: ["no such rule"] } } };
+      },
+    };
+    const first = at.startLink(refusing);
+    await at.allowed();
+    await expect(first.running.move([at.wren])).rejects.toThrow();
+    expect(await wrenAtHome(at)).toMatchObject([{ askFirst }]);
+    first.stop();
+    await first.running.done;
+    await at.unlinked();
+    const now = ["mcp__clawtrate__send_file"];
+    await command(at.mac.me, "bot.update", { botId: at.wren, askFirst: now });
+    const again = at.startLink();
+    await at.allowed();
+    await again.running.move([at.wren]);
+    expect(await wrenAtHome(at)).toMatchObject([{ askFirst: now }]);
   });
 
   it("F-713 #4357: a bot moved in from a machine needs a subscription chosen here once that machine goes, though Codex is signed in here", async () => {

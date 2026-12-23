@@ -16,6 +16,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { checkAskFirst } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, PLAIN_NAME } from "./bots/files.ts";
 import {
@@ -817,7 +819,9 @@ export function moveLander(options: {
           if (body.dropped === true) return { removed: true };
           if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
         }
-        const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
+        const { askFirst } = bot;
+        const made = { source, name, label, picture, agent, askFirst };
+        const [botId] = taken("move.bot", made).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
         // Arrived, and moved on here by its owner since: a dropped try is only told it arrived, so
@@ -829,7 +833,6 @@ export function moveLander(options: {
         // The machine drops the bot only once its settings, chats and routines are all here.
         if (body.dropped === true) return { botId: row.id };
         const { model, effort, fast, permissions, usesProfile, rules, closedTo, runsADay } = bot;
-        const { askFirst } = bot;
         const weekLimit = landedWeekLimit(bot.weekLimit, row.agent, now());
         taken("bot.update", {
           botId: row.id,
@@ -839,7 +842,6 @@ export function moveLander(options: {
           permissions,
           usesProfile,
           rules,
-          ...(askFirst !== undefined && { askFirst }),
           ...(closedTo === "all" && { closedTo }),
           ...(runsADay !== undefined && { runsADay }),
           ...(weekLimit !== undefined && { weekLimit }),
@@ -981,13 +983,27 @@ export function moveLander(options: {
 
 /** The move's own commits, which no client may send. */
 export const MOVE_DECIDERS: Record<string, Decider> = {
-  /** The import's bot, made with no subscription chosen: it starts nothing until it arrives. */
+  /**
+   * The import's bot, made with no subscription chosen: it starts nothing until it arrives. The
+   * tools it asks about before each use come with it, on any agent: one its agent can't be held to
+   * keeps the bot from running, and the bot says so. A try after a stopped one brings them as they
+   * are by then.
+   */
   "move.bot"(state, command, newId) {
+    const askFirst = checkAskFirst(command.payload.askFirst ?? null);
+    if ("refused" in askFirst) return askFirst;
     const decided = IMPORT_WORK_DECIDERS["import.bot"]!(state, command, newId);
-    if ("refused" in decided || decided.events.length === 0) return decided;
+    if ("refused" in decided) return decided;
     const botId = decided.made![0]!;
+    const asks = { kind: "bot.asks-first", payload: { botId, askFirst } };
+    if (decided.events.length === 0) {
+      const row = state.bot(botId);
+      const same = row === undefined || isDeepStrictEqual(row.askFirst, askFirst);
+      return same || !isLanding(row) ? decided : { ...decided, events: [asks] };
+    }
     const unchosen = { kind: "bot.set", payload: { botId, set: {}, chosen: false } };
-    return { ...decided, events: [...decided.events, unchosen] };
+    const events = [...decided.events, unchosen, ...(askFirst.length > 0 ? [asks] : [])];
+    return { ...decided, events };
   },
 
   /** The bot works on the machine it came from, on that machine's own sign-in of its agent. */
