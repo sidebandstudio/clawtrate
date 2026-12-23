@@ -1605,7 +1605,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (!event.streaming && event.text === said) {
         dropUnwritten(turn, messageId);
         turn.whole.add(messageId);
-        markProgress(turn, turn.answer.repeated(event.phase), false);
+        markProgress(turn, turn.answer.repeated(event), false);
         return;
       }
       // Held: written if anything else comes first, left out if the run ends first. A program
@@ -2826,9 +2826,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         requestId: string;
         answer: RequestAnswer;
       };
+      const turn = runningFor(effect.payload);
+      // Words the bot says after it are no repeat of its words before.
+      turn?.answer.heard();
       // A tool call that asked takes the answer itself.
       if (tools?.answer(turnId, requestId, answer) === true) return undefined;
-      const turn = runningFor(effect.payload);
       const held = turn?.asking.has(requestId) ? turn.session : undefined;
       if (held !== undefined) {
         // Answered now, so the place the worker gave it back is never given away meanwhile.

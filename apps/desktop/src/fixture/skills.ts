@@ -154,6 +154,8 @@ export function skillCommands(
   });
   const shared = new Map<string, Shared>();
   const deleted = new Map<string, Shared>();
+  /** The skills shared here so far: each gets an id of its own, also under a deleted one's name. */
+  let made = 0;
   const written = (name: string, description: string, text: string) =>
     kept(joinSkill("", name, { description, body: text }));
   if (param === "shared" || param === "own")
@@ -299,14 +301,15 @@ export function skillCommands(
         const skill: Shared = {
           ...{ name, now: text, files: {}, bots: new Map(), copies: new Map() },
         };
-        undoable(name, "share");
-        for (const botId of botIds) turnOn(name, skill, botId, archiveOwn);
+        const skillId = `${name}-${(made += 1)}`;
+        undoable(skillId, "share");
+        for (const botId of botIds) turnOn(skillId, skill, botId, archiveOwn);
         if ("botId" in from) {
           of(from.botId).own.delete(name);
           skill.bots.set(...standing(from.botId));
         }
-        shared.set(name, skill);
-        return { skillId: name, versionId: text.hash };
+        shared.set(skillId, skill);
+        return { skillId, versionId: text.hash };
       }
       case "saveSharedSkill": {
         const skill = sharedOf(command.skillId);
