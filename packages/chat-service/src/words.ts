@@ -20,6 +20,7 @@ export const LINES = {
   see: () => "See it",
   stop: () => "Stop",
   notYours: () => "This is for the person who asked.",
+  threadName: () => "Clawtrate",
   // In a Discord server everyone reads these, so they say nothing of the bot, its work or the
   // reason. `person` stands for their Discord name.
   serverWorking: () => "Working on it",
@@ -27,6 +28,7 @@ export const LINES = {
   noAnswer: () => "No answer was posted.",
   serverWaiting: (person: string) => `This waits for ${person} in Clawtrate.`,
   serverNot: (person: string) => `This won't run. ${person} can see why in Clawtrate.`,
+  serverCouldnt: () => "Clawtrate couldn't answer this.",
   serverNotLinked: (person: string) =>
     `No bot of yours is linked here, ${person}. You can link one in Clawtrate, in Settings.`,
   serverNewChat: () => "New chat. Ask again here.",

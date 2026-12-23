@@ -1,5 +1,6 @@
 import type { ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HEARD_A_DAY } from "../../src/listener/listener.ts";
 import { LINES } from "../../src/words.ts";
 import { APP, FACE } from "../world.ts";
 import { ME } from "./gateway-stand-in.ts";
@@ -73,8 +74,10 @@ describe("A mention in a server", () => {
     expect(delivery).not.toHaveProperty("reply");
     expect(server.gateway.asked[0]).toEqual({
       call: `POST /channels/${CHANNEL}/messages/${thread}/threads`,
-      body: { name: FACE.name, auto_archive_duration: 1_440 },
+      body: { name: "Clawtrate", auto_archive_duration: 1_440 },
     });
+    // Nothing that everyone there reads names the bot.
+    expect(JSON.stringify(server.gateway.asked)).not.toContain(FACE.name);
     expect(server.gateway.texts(thread)).toEqual([LINES.ready(PERSON)]);
     expect(JSON.stringify([...server.gateway.shown.values()])).toContain('"see card-1"');
 
@@ -127,21 +130,29 @@ describe("A mention in a server", () => {
     server.world.pass(16 * 60_000);
     await server.world.host.tick();
     await soon(() => expect(server.gateway.texts(at.thread)).toEqual([LINES.noAnswer()]));
+    // The copy may still stand open at its person.
+    for (const button of ["post card-1", "see card-1"])
+      expect(await server.press(button, at.thread)).toMatchObject({
+        type: 4,
+        data: { content: LINES.settled() },
+      });
   });
 
   it("#4187: someone else's press shows nothing and reaches no engine", async () => {
     const { engine, thread } = await ready();
+    // With a bot of their own, which hears nothing of this either.
+    const theirs = await server.engine();
+    await server.link(theirs, "direct", "link-2", EVE);
     const before = engine.deliveries.length;
     const line = [...server.gateway.shown.values()].at(-1)!.id;
-    for (const button of ["see card-1", `stop ${thread}`])
+    for (const button of ["see card-1", `stop ${thread}`, "post card-1", "dont card-1"])
       expect(await server.press(button, thread, EVE, line)).toMatchObject({
         type: 4,
         data: { content: LINES.notYours(), flags: 64 + 4 },
       });
-    const post = await server.press("post card-1", thread, EVE, line);
-    expect(post.data?.flags).toBe(64 + 4);
     await server.world.host.settled();
     expect(engine.deliveries).toHaveLength(before);
+    expect(theirs.deliveries).toEqual([]);
     expect(server.theirs()).toEqual([]);
     expect(server.gateway.texts(thread)).toEqual([LINES.ready(PERSON)]);
   });
@@ -299,7 +310,66 @@ describe("A mention in a server", () => {
     server.gateway.next.push(new Response("{}", { status: 403 }));
     server.gateway.happen("MESSAGE_CREATE", server.message());
     await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.noThread()]));
+    // Only then is it for someone who runs the server.
+    server.gateway.next.push(new Response("{}", { status: 400 }));
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() =>
+      expect(server.gateway.texts(CHANNEL)).toEqual([LINES.noThread(), LINES.serverCouldnt()]),
+    );
     expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#4187: more than a link takes in a minute opens no thread and leaves one line", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    const listener = server.listen();
+    await server.ready(listener);
+    const messages = Array.from({ length: 33 }, () => server.message());
+    for (const one of messages) server.gateway.happen("MESSAGE_CREATE", one);
+    await soon(() => expect(engine.deliveries).toHaveLength(30));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    await server.world.host.settled();
+    expect(server.gateway.texts(CHANNEL)).toEqual([LINES.serverCouldnt()]);
+    const threads = server.gateway.asked.filter(({ call }) => call.endsWith("/threads"));
+    expect(threads).toHaveLength(30);
+    const kept = server.world.host.everything();
+    expect(kept).toContain(`thread:${messages[0]!.id}`);
+    expect(kept).not.toContain(`thread:${messages.at(-1)!.id}`);
+  });
+
+  it("#4187: a whole day of one person's takes less than a fifth of what the service has for one", async () => {
+    const { engine } = await ready();
+    const { host } = server.world;
+    await host.settled();
+    const before = host.spent();
+    // One question with everything that can follow it, as far as its last id is forgotten.
+    const message = server.message();
+    server.gateway.happen("MESSAGE_CREATE", message);
+    const delivery = await engine.seen("event", (one) => one.eventId === message.id);
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+    await server.send(engine, delivery, { as: "status", status: "waiting" });
+    await server.send(engine, delivery, { as: "status", status: "working" });
+    const card = { as: "card", card: "card-2", text: "canary-answer" };
+    await server.send(engine, delivery, card);
+    await server.press("see card-2", message.id);
+    const seen = await engine.seen("event", (one) => one.kind === "press" && one.press === "see");
+    await server.send(engine, seen, card, { reply: seen.reply!.token });
+    await server.press("post card-2", message.id);
+    await engine.seen("event", (one) => one.kind === "press" && one.press === "post");
+    const gone = { as: "card-gone", card: "card-2", posted: true };
+    await server.send(engine, delivery, gone);
+    await server.send(engine, seen, gone, { reply: seen.reply!.token });
+    await server.send(engine, delivery, { as: "post", text: "canary-answer" });
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    for (const ms of [60_000, 16 * 60_000, 25 * 60 * 60_000]) {
+      server.world.pass(ms);
+      await host.tick();
+      await host.settled();
+    }
+    const { rows, requests } = host.spent();
+    expect(rows - before.rows).toBeGreaterThan(20);
+    expect((rows - before.rows) * HEARD_A_DAY).toBeLessThan(100_000 / 5);
+    expect((requests - before.requests) * HEARD_A_DAY).toBeLessThan(100_000 / 5);
   });
 
   it("#4187: what won't run is said at once, with no reason for everyone to read", async () => {
@@ -320,7 +390,8 @@ describe("A mention in a server", () => {
     await line(LINES.serverWaiting(PERSON));
     engine.socket.terminate();
     await engine.closed;
-    await line(LINES.serverNot(PERSON));
+    // The engine never had it, so there is nothing to see in Clawtrate.
+    await line(LINES.serverCouldnt());
   });
 
   it("#4187: an engine can post nowhere but where its person was heard", async () => {

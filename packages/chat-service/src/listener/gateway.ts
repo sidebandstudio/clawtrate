@@ -18,6 +18,8 @@ const HELLO_MS = 20_000;
 /** Discord gives an app 1,000 new sessions a day, and takes its login away after that. */
 const SPARE_SESSIONS = 50;
 const LONGEST_WAIT_MS = 60_000;
+/** Connections in a row that Discord never greeted: its address for the session may be gone. */
+const MAX_SILENT = 5;
 /** A connection that lasted this long was a good one. */
 const GOOD_MS = 60_000;
 
@@ -56,6 +58,9 @@ export class Gateway {
   #session: Session | null;
   #socket: WebSocket | null = null;
   #stopped = false;
+  #silent = 0;
+  /** The session's address had its one more try, with Discord there to answer. */
+  #lastTry = false;
   /** Discord has answered on this connection. */
   up = false;
 
@@ -74,6 +79,7 @@ export class Gateway {
     while (!this.#stopped) {
       const url = await this.#address();
       if (typeof url === "number") return url;
+      if (this.#stopped) return null;
       const began = now();
       const code = url === null ? null : await this.#connection(url);
       if (typeof code === "number" && FINAL.has(code)) return code;
@@ -94,15 +100,22 @@ export class Gateway {
 
   /** Where to connect. Null when it can't be known now, and a number when it is of no use. */
   async #address(): Promise<string | null | number> {
-    if (this.#session) return gatewayUrl(this.#session.url) ?? this.#forget();
+    const again = this.#session && (gatewayUrl(this.#session.url) ?? this.#forget());
+    if (again && this.#silent < MAX_SILENT) return again;
     const found = await this.#parts.address();
     if (found === "refused") return 4004;
     if (found === null) return null;
+    // Until now this machine itself may have been cut off, and the session still holds what was said.
+    if (again && !this.#lastTry) {
+      this.#lastTry = true;
+      return again;
+    }
     if (found.remaining <= SPARE_SESSIONS) {
       this.#parts.log("Discord allows no new session for now.");
       await this.#parts.pause(Math.max(found.resetAfterMs, LONGEST_WAIT_MS));
       return null;
     }
+    if (again) this.#forget();
     return gatewayUrl(found.url);
   }
   #forget(): null {
@@ -116,6 +129,7 @@ export class Gateway {
     const { promise, resolve } = Promise.withResolvers<number | null>();
     const socket = open(url);
     this.#socket = socket;
+    this.#silent += 1;
     let beat: ReturnType<typeof setTimeout> | undefined;
     let answered = true;
     let over = false;
@@ -163,6 +177,8 @@ export class Gateway {
         const every = Number(record(d)?.heartbeat_interval);
         if (!(every > 0)) return finish("resume");
         clearTimeout(late);
+        this.#silent = 0;
+        this.#lastTry = false;
         beats(every, every * random());
         const session = this.#session;
         if (session) return send(6, { token: login, session_id: session.id, seq: session.seq });

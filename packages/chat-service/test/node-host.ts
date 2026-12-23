@@ -32,6 +32,8 @@ export interface NodeHost {
   tick(): Promise<void>;
   /** How many bytes of request bodies the service has taken so far. */
   taken(): number;
+  /** Rows written, and requests to the rooms, as Cloudflare counts both. */
+  spent(): { rows: number; requests: number };
   /** Everything kept, as text, for a test to search. */
   everything(): string;
   close(): Promise<void>;
@@ -58,6 +60,9 @@ export async function startNodeHost(options: {
     "SELECT key, value FROM kept WHERE room = ? AND substr(key, 1, ?) = ? ORDER BY key",
   );
   let closed = false;
+  const spent = { rows: 0, requests: 0 };
+  /** Twenty messages of a socket count as one request. */
+  const FRAME = 1 / 20;
   const kept = (room: string): Kept => {
     // A host that has stopped changes nothing any more.
     const open = <T>(work: () => T): T => {
@@ -70,15 +75,26 @@ export async function startNodeHost(options: {
           const row = get.get(room, key) as { value: string } | undefined;
           return row && (JSON.parse(row.value) as T);
         }),
-      put: (key, value) => open(() => void put.run(room, key, JSON.stringify(value))),
-      delete: (key) => open(() => void drop.run(room, key)),
+      put: (key, value) =>
+        open(() => {
+          spent.rows += 1;
+          put.run(room, key, JSON.stringify(value));
+        }),
+      delete: (key) =>
+        open(() => {
+          spent.rows += 1;
+          drop.run(room, key);
+        }),
       list: <T>(prefix: string) =>
         open(() =>
           (list.all(room, prefix.length, prefix) as { key: string; value: string }[]).map(
             ({ key, value }): [string, T] => [key, JSON.parse(value) as T],
           ),
         ),
-      wakeAt: (time) => void wakes.set(room, time),
+      wakeAt(time) {
+        spent.rows += 1;
+        wakes.set(room, time);
+      },
     };
   };
   const wakes = new Map<string, number>();
@@ -120,6 +136,7 @@ export async function startNodeHost(options: {
         (_, name) =>
         async (...given: unknown[]) => {
           if (closed) throw new Error("The host has stopped.");
+          spent.requests += 1;
           const target = room() as Record<string | symbol, (...args: unknown[]) => unknown>;
           return structuredClone(await target[name]!(...structuredClone(given)));
         },
@@ -133,8 +150,14 @@ export async function startNodeHost(options: {
     engine: (id) => far(() => engine(id).room),
     installation: (id) => far(() => installation(id)),
     listener: {
-      call: (call) => listener.room.call(structuredClone(call)),
-      file: (given, body) => listener.room.file(given, body),
+      call(call) {
+        spent.requests += 1;
+        return listener.room.call(structuredClone(call));
+      },
+      file(given, body) {
+        spent.requests += 1;
+        return listener.room.file(given, body);
+      },
     },
   };
   const listening = new Set<RoomSocket>();
@@ -176,6 +199,7 @@ export async function startNodeHost(options: {
         own.sockets.delete(one);
       });
       made.on("message", (data, binary) => {
+        spent.requests += FRAME;
         const work = own.room
           .message(one, binary ? data : data.toString())
           .catch(() => {})
@@ -197,12 +221,14 @@ export async function startNodeHost(options: {
       for (const [room, time] of [...wakes]) {
         if (time > now()) continue;
         wakes.delete(room);
+        spent.requests += 1;
         const [kind, id] = room.split(" ") as [string, string];
         if (kind === "listener") await listener.room.wake();
         else await (kind === "engine" ? engine(id).room : installation(id)).wake();
       }
     },
     taken: () => taken,
+    spent: () => ({ ...spent }),
     everything: () =>
       (db.prepare("SELECT * FROM kept").all() as object[])
         .map((row) => JSON.stringify(row))

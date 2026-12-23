@@ -8,10 +8,13 @@ import {
   callOf,
   FILE_PIECE,
   FILE_WINDOW,
+  HEARD_A_MINUTE,
   LISTENER_FRAME_MAX_BYTES,
   LISTENER_PATH,
   listenerSignInText,
+  MAX_FILES,
   PING,
+  readPiece,
   type FromListener,
   type Heard,
   type ListenerCall,
@@ -23,6 +26,11 @@ const SILENT_MS = 45_000;
 /** The service takes a message within moments, or it isn't really there. */
 const TAKEN_MS = 10_000;
 const MAX_TRIES = 5;
+/**
+ * Between two messages. The service closes the connection when more than it takes come in a minute,
+ * so they go at three quarters of that: some may have waited on the way and come together.
+ */
+const GAP_MS = 60_000 / (HEARD_A_MINUTE * 0.75);
 const LONGEST_WAIT_MS = 60_000;
 /** Another listener has taken this one's place. */
 const REPLACED = 4_409;
@@ -36,15 +44,12 @@ interface Incoming {
   /** False for more than was agreed. */
   piece(bytes: Uint8Array): boolean;
   cut(): void;
-  /** Discord has answered: what is still on its way belongs to nobody. */
-  over(): void;
 }
 /** A file on its way through: a few pieces wait here, and each one that left asks for another. */
 function incoming(size: number, more: () => void): Incoming {
   const pieces: Uint8Array[] = [];
   let came = 0;
   let cut = false;
-  let over = false;
   let wake = () => {};
   async function* read() {
     for (let left = size; left > 0;) {
@@ -63,7 +68,6 @@ function incoming(size: number, more: () => void): Incoming {
   return {
     body: ReadableStream.from(read()) as ReadableStream<Uint8Array>,
     piece(bytes) {
-      if (over) return true;
       came += bytes.length;
       if (came > size || pieces.length >= FILE_WINDOW || bytes.length > FILE_PIECE) return false;
       pieces.push(bytes);
@@ -73,10 +77,6 @@ function incoming(size: number, more: () => void): Incoming {
     cut() {
       cut = true;
       wake();
-    },
-    over() {
-      over = true;
-      pieces.length = 0;
     },
   };
 }
@@ -97,6 +97,9 @@ export interface LinkParts {
 export class ServiceLink {
   readonly #parts: LinkParts;
   readonly #waiting = new Map<string, { frame: string; tries: number }>();
+  /** Whose turn is next on this connection. */
+  readonly #turns: string[] = [];
+  #pausing = false;
   #size = 0;
   #calls = 0;
   #socket: WebSocket | null = null;
@@ -132,6 +135,19 @@ export class ServiceLink {
     this.#parts.done(id);
   }
   #hand(id: string): void {
+    if (!this.up) return;
+    this.#turns.push(id);
+    if (!this.#pausing) this.#next();
+  }
+  #next(): void {
+    let id = this.#turns.shift();
+    while (id !== undefined && !this.#waiting.has(id)) id = this.#turns.shift();
+    this.#pausing = id !== undefined;
+    if (id === undefined) return;
+    this.#send(id);
+    setTimeout(() => this.#next(), GAP_MS);
+  }
+  #send(id: string): void {
     const one = this.#waiting.get(id);
     const socket = this.#socket;
     if (!one || !this.up || !socket) return;
@@ -165,7 +181,7 @@ export class ServiceLink {
     const { promise, resolve } = Promise.withResolvers<{ code: number | null; wasUp: boolean }>();
     const socket = open(`${origin.replace(/^http/, "ws")}${LISTENER_PATH}`);
     socket.binaryType = "arraybuffer";
-    let file: Incoming | null = null;
+    const files = new Map<string, Incoming>();
     this.#socket = socket;
     let last = now();
     const pings = setInterval(() => {
@@ -178,7 +194,8 @@ export class ServiceLink {
       clearInterval(pings);
       this.#socket = null;
       this.up = false;
-      file?.cut();
+      this.#turns.length = 0;
+      for (const file of files.values()) file.cut();
       if (socket.readyState < WebSocket.CLOSING) socket.close(4_000);
       resolve({ code, wasUp });
     };
@@ -191,7 +208,9 @@ export class ServiceLink {
       if (this.#socket !== socket) return;
       last = now();
       if (data instanceof ArrayBuffer) {
-        if (!file?.piece(new Uint8Array(data))) finish(null);
+        const { id, bytes } = readPiece(new Uint8Array(data));
+        // Of one that is over, the last pieces may still be on their way.
+        if (files.get(id)?.piece(bytes) === false) finish(null);
         return;
       }
       let frame: Record<string, unknown> | null = null;
@@ -221,23 +240,23 @@ export class ServiceLink {
       if (!this.up) return;
       if (frame.t === "taken" && typeof frame.id === "string" && this.#waiting.has(frame.id))
         return this.#forget(frame.id);
-      if (frame.t === "cut") return file?.cut();
+      if (frame.t === "cut") return files.get(String(frame.id))?.cut();
       if (frame.t !== "call" || typeof frame.id !== "string") return;
       const { id } = frame;
       const asked = callOf(frame.call);
       if (!asked) return send({ t: "answer", id, answer: { ok: false, why: "refused" } });
-      if (this.#calls >= MAX_CALLS)
+      if (this.#calls >= MAX_CALLS || (asked.call === "file" && files.size >= MAX_FILES))
         return send({ t: "answer", id, answer: { ok: false, why: "slow-down" } });
       this.#calls += 1;
       this.asked += 1;
       const own =
         asked.call === "file" ? incoming(asked.size, () => send({ t: "more", id })) : null;
-      file = own ?? file;
+      if (own) files.set(id, own);
       void call(asked, own?.body)
         .catch((): CallAnswer => ({ ok: null }))
         .then((answer) => {
           this.#calls -= 1;
-          own?.over();
+          files.delete(id);
           send({ t: "answer", id, answer });
         });
     });

@@ -57,7 +57,7 @@ export type ListenerCall =
   | { call: "post"; channel: string; content: string; button?: Button; hourly?: string }
   | { call: "edit"; channel: string; message: string; content: string; button?: Button }
   | { call: "remove"; channel: string; message: string }
-  /** The file follows in binary frames, `FILE_PIECE` bytes at most in each. */
+  /** The file follows in binary frames, each a `pieceOf` this call. */
   | { call: "file"; channel: string; name: string; size: number };
 
 export type FromListener =
@@ -76,8 +76,25 @@ export type ToListener =
   | { t: "cut"; id: string };
 
 export const FILE_PIECE = 64 * 1024;
-/** How many pieces may be on their way at once. One file goes at a time. */
+/** How many pieces of one file may be on their way at once. */
 export const FILE_WINDOW = 8;
+export const MAX_FILES = 32;
+/** The length of a file call's id: `randomToken(12)`. */
+const FILE_ID = 16;
+/** A piece as it travels: the id of its call, then its bytes. */
+export function pieceOf(id: string, bytes: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(FILE_ID + bytes.length);
+  frame.set(new TextEncoder().encode(id));
+  frame.set(bytes, FILE_ID);
+  return frame;
+}
+export const readPiece = (frame: Uint8Array): { id: string; bytes: Uint8Array } => ({
+  id: new TextDecoder().decode(frame.subarray(0, FILE_ID)),
+  bytes: frame.subarray(FILE_ID),
+});
+
+/** Of everybody together, as the service takes it. The listener stays below. */
+export const HEARD_A_MINUTE = 1_200;
 
 /** One of Discord's ids: a number of its own, never anything a person wrote. */
 export const snowflake = (value: unknown): value is string =>

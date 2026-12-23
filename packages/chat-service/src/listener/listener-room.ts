@@ -10,7 +10,10 @@ import {
   callOf,
   heardOf,
   LISTENER_FRAME_MAX_BYTES,
+  HEARD_A_MINUTE,
   listenerSignInText,
+  MAX_FILES,
+  pieceOf,
   PING,
   PONG,
   FILE_PIECE,
@@ -21,22 +24,20 @@ import {
 
 /** Longer than the listener itself waits for Discord. */
 export const CALL_MS = 12_000;
-/** Longer than a file may take, and how long one piece of it may. */
+/** Longer than a file may take, and how long one piece of it may, from the engine or to Discord. */
 const FILE_MS = 6 * MINUTE;
 const PIECE_MS = 30_000;
 const MAX_UNSIGNED = 4;
 const MAX_CALLS = 500;
-const HEARD_A_MINUTE = 1_200;
 
 export class ListenerRoom implements ListenerPort {
   readonly #parts: Parts;
   readonly #host: RoomHost & { sockets(): RoomSocket[] };
   readonly #calls = new Map<string, (answer: CallAnswer) => void>();
   readonly #heard: () => boolean;
-  /** Set while a file is on its way: tells it that another piece may go. */
-  #more: ((id: string) => void) | null = null;
-  /** One file at a time, since a piece doesn't say whose it is. */
-  #files: Promise<unknown> = Promise.resolve();
+  /** Each file on its way, by its call: tells it that another piece may go. */
+  readonly #more = new Map<string, () => void>();
+  readonly #files = new Set<{ installationId: string; engineId: string; done: Promise<void> }>();
 
   constructor(parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#parts = parts;
@@ -79,7 +80,8 @@ export class ListenerRoom implements ListenerPort {
       const answer = answerOf(frame.answer);
       return void (typeof frame.id === "string" && this.#calls.get(frame.id)?.(answer));
     }
-    if (frame.t === "more") return void (typeof frame.id === "string" && this.#more?.(frame.id));
+    if (frame.t === "more")
+      return void (typeof frame.id === "string" && this.#more.get(frame.id)?.());
     const heard = frame.t === "heard" ? heardOf(frame.message) : null;
     if (!heard) return socket.close(CLOSED.frame, "frame");
     // Not taken: the listener sends it again when it comes back.
@@ -163,15 +165,29 @@ export class ListenerRoom implements ListenerPort {
     return { answer, id, at };
   }
 
-  file(given: HeardFileSend, body: ReadableStream<Uint8Array>): Promise<CallAnswer> {
-    const work = this.#files.then(() => this.#carry(given, body));
-    this.#files = work.catch(() => {});
-    return work;
+  /** Side by side, but of one engine or one person only one goes and one more waits for it. */
+  async file(given: HeardFileSend, body: ReadableStream<Uint8Array>): Promise<CallAnswer> {
+    const { installationId, engineId } = given;
+    const before = [...this.#files].filter(
+      (one) => one.engineId === engineId || one.installationId === installationId,
+    );
+    if (before.length > 1 || this.#files.size >= MAX_FILES) return { ok: false, why: "slow-down" };
+    const { promise: done, resolve } = Promise.withResolvers<void>();
+    const own = { installationId, engineId, done };
+    this.#files.add(own);
+    try {
+      await Promise.all(before.map((one) => one.done));
+      return await this.#carry(given, body);
+    } finally {
+      this.#files.delete(own);
+      resolve();
+    }
   }
   /** Piece by piece, no faster than the listener hands them on. */
   async #carry(given: HeardFileSend, body: ReadableStream<Uint8Array>): Promise<CallAnswer> {
     const reader = body.getReader();
     const { installationId, engineId, linkId, threadId, name, size } = given;
+    let file: string | null = null;
     try {
       const channel = await this.#parts
         .installation(installationId)
@@ -185,20 +201,22 @@ export class ListenerRoom implements ListenerPort {
       let room = FILE_WINDOW;
       let left = size;
       let go = () => {};
-      this.#more = (one) => {
-        if (one !== id) return;
+      file = id;
+      this.#more.set(id, () => {
         room += 1;
         go();
-      };
+      });
       void answer.then(() => {
         over = true;
         go();
-        // Nobody waits for the rest of it, so it doesn't hold up the next one.
+        // Nobody waits for the rest of it.
         void reader.cancel().catch(() => {});
       });
       try {
         while (!over) {
-          const { done, value } = await reader.read();
+          // An engine that sends no more: what came is too short then, so it is cut.
+          const late = setTimeout(() => void reader.cancel().catch(() => {}), PIECE_MS);
+          const { done, value } = await reader.read().finally(() => clearTimeout(late));
           if (done && left === 0) break;
           // Shorter or longer than it was said to be: never a part of a file.
           if (done || (left -= value.length) < 0) throw new Error("The file isn't as long.");
@@ -212,7 +230,7 @@ export class ListenerRoom implements ListenerPort {
               if (room === 0) throw new Error("The listener takes no more.");
             }
             room -= 1;
-            at.send(value.slice(from, from + FILE_PIECE));
+            at.send(pieceOf(id, value.subarray(from, from + FILE_PIECE)));
           }
         }
       } catch {
@@ -220,7 +238,7 @@ export class ListenerRoom implements ListenerPort {
       }
       return await answer;
     } finally {
-      this.#more = null;
+      if (file !== null) this.#more.delete(file);
       await reader.cancel().catch(() => {});
     }
   }

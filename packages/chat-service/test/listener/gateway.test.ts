@@ -73,6 +73,47 @@ describe("Discord's gateway", () => {
     await soon(() => expect(texts()).toEqual(["in the new one"]));
   });
 
+  it("#4187: a session whose address no longer works is given up for a new one, also after a restart", async () => {
+    const first = server.listen();
+    await server.ready(first);
+    server.gateway.control.gone = true;
+    server.gateway.cut();
+    await soon(() => expect(ops(2)).toHaveLength(2));
+    await soon(() => expect(first.session()?.id).toBe("session-2"));
+    say("in the new one");
+    await soon(() => expect(texts()).toEqual(["in the new one"]));
+    const session = first.session();
+    first.stop();
+    await first.done;
+    const second = server.listen({ session });
+    await soon(() => expect(second.session()?.id).toBe("session-3"));
+    expect(ops(6)).toEqual([]);
+  });
+
+  it("#4187: a session is kept while Discord can't be reached at all, and nothing said meanwhile is lost", async () => {
+    await server.ready(server.listen());
+    server.gateway.control.gone = true;
+    server.gateway.control.status = 503;
+    server.gateway.cut();
+    say("while nothing could be reached");
+    // Many more than it takes to give up an address that doesn't answer.
+    const before = server.pauses.length;
+    await soon(() => expect(server.pauses.length).toBeGreaterThan(before + 12));
+    server.gateway.control.gone = false;
+    server.gateway.control.status = 200;
+    await soon(() => expect(texts()).toEqual(["while nothing could be reached"]));
+    expect(ops(2)).toHaveLength(1);
+  });
+
+  it("#4187: a login refused at a post ends the listener, and it says why", async () => {
+    const listener = server.listen();
+    await server.ready(listener);
+    server.gateway.next.push(new Response("{}", { status: 401 }));
+    say("hello");
+    expect(await listener.done).toBe(4004);
+    expect(listener.health()).toContain("discord=0 service=0");
+  });
+
   it("#4187: the codes that mean 'never' end it, with no second try", async () => {
     for (const code of [4004, 4010, 4011, 4012, 4013, 4014]) {
       const before = ops(2).length;

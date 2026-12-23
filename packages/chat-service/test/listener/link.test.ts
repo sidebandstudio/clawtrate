@@ -4,15 +4,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { CHAT_PROTOCOL, chatFilePath } from "@clawtrate/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
+import type { RoomSocket } from "../../src/handler.ts";
+import { ServiceLink } from "../../src/listener/link.ts";
+import { HEARD_A_DAY } from "../../src/listener/listener.ts";
+import { ListenerRoom } from "../../src/listener/listener-room.ts";
 import { readSettings, sessionFile } from "../../src/listener/main.ts";
 import { createPosts } from "../../src/listener/posts.ts";
-import { callOf, heardOf } from "../../src/listener/protocol.ts";
+import {
+  callOf,
+  HEARD_A_MINUTE,
+  heardOf,
+  PING,
+  readPiece,
+  type Heard,
+} from "../../src/listener/protocol.ts";
 import { LINES } from "../../src/words.ts";
 import { engineKey } from "../stand-ins.ts";
 import { LOGIN } from "./gateway-stand-in.ts";
-import { BEA, CHANNEL, createServer, DIRECT, soon, type Server } from "./server.ts";
+import { BEA, CHANNEL, createServer, DIRECT, EVE, soon, type Server } from "./server.ts";
 
 let server: Server;
 beforeEach(async () => {
@@ -90,6 +101,87 @@ describe("The listener and the service", () => {
     for (let one = 0; one < 60; one += 1) say("mine");
     await soon(() => expect(listener.health()).toMatch(/heard=300/));
     await server.world.restart();
+  });
+
+  it("#4187: one person is heard so many times a day, and then reads once an hour that nothing runs", async () => {
+    const listener = server.listen();
+    await server.ready(listener);
+    // Only what the listener itself does counts here.
+    await server.world.host.close();
+    await soon(() => expect(listener.health()).toContain("service=0"));
+    for (let heard = 40; heard <= HEARD_A_DAY; heard += 40) {
+      for (let one = 0; one < 40; one += 1) say("again");
+      await soon(() => expect(listener.health()).toContain(`heard=${heard} `));
+      server.world.pass(61_000);
+    }
+    say("one more");
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.serverCouldnt()]));
+    server.world.pass(61_000);
+    say("and one more");
+    server.gateway.happen(
+      "MESSAGE_CREATE",
+      server.direct("someone else", { author: { id: EVE }, channel_id: "610000000000000002" }),
+    );
+    await soon(() => expect(listener.health()).toContain(`heard=${HEARD_A_DAY + 1} `));
+    expect(server.gateway.texts(DIRECT)).toHaveLength(1);
+    server.world.pass(24 * 60 * 60_000);
+    say("the next day");
+    await soon(() => expect(listener.health()).toContain(`heard=${HEARD_A_DAY + 2} `));
+    await server.world.restart();
+  });
+
+  it("#4187: however much everybody says at once, it goes to the service no faster than that takes it", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: number[] = [];
+      class Socket extends EventTarget {
+        readyState = WebSocket.OPEN;
+        say(frame: object) {
+          this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+        }
+        send(data: string) {
+          if (data === PING) return;
+          sent.push(Date.now());
+          const { message } = JSON.parse(data) as { message: Heard };
+          this.say({ t: "taken", id: message.id });
+        }
+        close() {}
+      }
+      const socket = new Socket();
+      const link = new ServiceLink({
+        origin: "https://chat.example.com",
+        sign: () => "",
+        open: () => socket as unknown as WebSocket,
+        pause: async () => {},
+        random: () => 0,
+        now: Date.now,
+        log: () => {},
+        call: async () => ({ ok: null }),
+        done: () => {},
+      });
+      void link.run();
+      socket.say({ t: "ready" });
+      let id = 0;
+      for (let burst = 0; burst < 13; burst += 1) {
+        for (let one = 0; one < 190; one += 1)
+          link.hear({
+            id: String((id += 1)),
+            user: BEA,
+            channel: DIRECT,
+            server: null,
+            text: "",
+            files: [],
+          });
+        await vi.advanceTimersByTimeAsync(10_000);
+      }
+      const most = Math.max(
+        ...sent.map((from) => sent.filter((at) => at >= from && at <= from + 60_000).length),
+      );
+      expect(most).toBeGreaterThan(HEARD_A_MINUTE / 2);
+      expect(most).toBeLessThan(HEARD_A_MINUTE);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#4187: neither side takes a call or a message that isn't on the list", async () => {
@@ -240,6 +332,102 @@ describe("The listener and the service", () => {
     // Another one goes through after the one that was cut.
     expect(await post("send-4")).toEqual({ status: 200, value: { outcome: "posted" } });
     expect(server.gateway.files).toHaveLength(2);
+  });
+
+  it("#4187: files go side by side, and a slow one holds up nobody but its own engine", async () => {
+    const theirs = "610000000000000002";
+    const [mine, other] = [await server.engine(), await server.engine()];
+    await server.link(mine, "direct");
+    await server.link(other, "direct", "link-2", EVE);
+    await server.ready(server.listen());
+    say("send it");
+    const eve = { author: { id: EVE }, channel_id: theirs };
+    server.gateway.happen("MESSAGE_CREATE", server.direct("send it", eve));
+    await Promise.all([mine.seen("event"), other.seen("event")]);
+    const service = server.world.host.listener;
+    const given = { name: "plan.pdf", size: 18 };
+    const bea = {
+      ...given,
+      installationId: `discord:${BEA}`,
+      engineId: mine.id,
+      linkId: "link-1",
+      threadId: DIRECT,
+    };
+    const eves = {
+      ...given,
+      installationId: `discord:${EVE}`,
+      engineId: other.id,
+      linkId: "link-2",
+      threadId: theirs,
+    };
+    const whole = (byte: number) => new Blob([new Uint8Array(18).fill(byte)]).stream();
+    let more!: ReadableStreamDefaultController<Uint8Array>;
+    const slow = new ReadableStream<Uint8Array>({ start: (out) => void (more = out) });
+    more.enqueue(new Uint8Array(9).fill(1));
+    const first = service.file(bea, slow);
+    const second = service.file(bea, whole(2));
+    // One goes and one waits. A third would only pile up.
+    expect(await service.file(bea, whole(3))).toEqual({ ok: false, why: "slow-down" });
+    expect(await service.file(eves, whole(5))).toMatchObject({ ok: true });
+    expect(server.gateway.files).toMatchObject([{ channel: theirs, size: 18, sum: 90 }]);
+    more.enqueue(new Uint8Array(9).fill(1));
+    more.close();
+    expect(await first).toMatchObject({ ok: true });
+    expect(await second).toMatchObject({ ok: true });
+    // Not a byte of one is in another.
+    expect(server.gateway.files.slice(1)).toMatchObject([
+      { channel: DIRECT, size: 18, sum: 18 },
+      { channel: DIRECT, size: 18, sum: 36 },
+    ]);
+  });
+
+  it("#4187: a file whose engine sends no more is cut, and one that only drips has an end", async () => {
+    vi.useFakeTimers();
+    try {
+      const frames: { t: string; id: string }[] = [];
+      const socket: RoomSocket = {
+        state: { id: "socket", nonce: "", signed: true, at: 0 },
+        send(data) {
+          if (typeof data === "string") frames.push(JSON.parse(data));
+          // Discord takes each piece at once.
+          else void room.message(socket, JSON.stringify({ t: "more", id: readPiece(data).id }));
+        },
+        close: () => {},
+      };
+      const room = new ListenerRoom(
+        { now: Date.now, installation: () => ({ heardFile: async () => DIRECT }) } as never,
+        { sockets: () => [socket] } as never,
+      );
+      const given = {
+        installationId: `discord:${BEA}`,
+        engineId: "engine",
+        linkId: "link-1",
+        threadId: DIRECT,
+        name: "plan.pdf",
+        size: 1_000,
+      };
+      const silent = room.file(given, new ReadableStream());
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(frames).toMatchObject([{ t: "call" }]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      const { id } = frames[0]!;
+      expect(frames.slice(1)).toEqual([{ t: "cut", id }]);
+      await room.message(socket, JSON.stringify({ t: "answer", id, answer: { ok: null } }));
+      expect(await silent).toEqual({ ok: null });
+
+      let drip: ReturnType<typeof setInterval> | undefined;
+      const dripping = room.file(
+        given,
+        new ReadableStream<Uint8Array>({
+          start: (out) => void (drip = setInterval(() => out.enqueue(new Uint8Array(1)), 1_000)),
+          cancel: () => clearInterval(drip),
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      expect(await dripping).toEqual({ ok: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#4187: a file that waits its turn isn't posted once its link is over", async () => {

@@ -13,6 +13,7 @@ import {
   type ChatSendOutcome,
   type ChatServiceFile,
 } from "@clawtrate/core";
+import { PRIVATE } from "../discord.ts";
 import { cardId, outcome, pressOf, wait, type Link } from "../installation-room.ts";
 import { KEEP_MS, MINUTE } from "../room.ts";
 import type { Delivered, Parts, RoomHost } from "../room.ts";
@@ -140,20 +141,29 @@ export class Mentions {
     const { linkId } = link;
     // A thread Discord opens under a message has that message's id.
     const thread = server === null || inThread ? channel : id;
+    const bot = link.face.name;
+    // Nothing is opened or written for it, and more of them get no other line for an hour.
+    if (!this.#room.events(linkId)) {
+      const content = server === null ? LINES.busy(bot) : LINES.serverCouldnt();
+      return void (await this.#call({ call: "post", channel, content, hourly: user }));
+    }
     if (server !== null && !inThread) {
-      const name = link.face.name;
+      // Everyone reads its name too, so it says nothing of the bot.
+      const name = LINES.threadName();
       const made = await this.#call({ call: "thread", channel, message: id, name });
       // Without a thread there is nowhere to answer, so nothing runs.
-      if (made.ok === false)
-        return void (await this.#call({ call: "post", channel, content: LINES.noThread() }));
+      if (made.ok === false) {
+        const content =
+          made.why === "permission-missing" ? LINES.noThread() : LINES.serverCouldnt();
+        return void (await this.#call({ call: "post", channel, content }));
+      }
     }
     this.#keepThread(thread, link.placeId);
     const says = (content: string) =>
       this.#room.turn(lane(linkId, thread), () => this.#say(linkId, thread, content));
-    const bot = link.face.name;
-    const no = (line: (bot: string) => string) =>
-      says(server === null ? line(bot) : LINES.serverNot(named(user)));
-    if (!this.#room.events(linkId)) return no(LINES.busy);
+    /** Only what the engine itself answered can be seen in Clawtrate. */
+    const no = (line: (bot: string) => string, shared = LINES.serverCouldnt()) =>
+      says(server === null ? line(bot) : shared);
     if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES) return no(LINES.refused);
 
     const files = this.#room.named(message.files);
@@ -197,6 +207,9 @@ export class Mentions {
         away: LINES.unreachable,
         silent: LINES.unreachable,
       }[result],
+      result === "refused" || result === "full" || result === "gone"
+        ? LINES.serverNot(named(user))
+        : undefined,
     );
   }
 
@@ -210,7 +223,7 @@ export class Mentions {
 
   /**
    * What a press is about when it is on one of these lines or copies. `not-yours` is for everyone
-   * but the person who asked, and `over` for a card or thread whose link has ended.
+   * but the person who asked, and `over` for a card or thread that ended or whose link did.
    */
   pressed(action: Record<string, unknown>): Pressed | "not-yours" | "over" | undefined {
     const custom = record(action.data)?.custom_id;
@@ -225,9 +238,15 @@ export class Mentions {
     }
     const press = pressOf(name);
     const card = this.#kept.get<Card>(cardKey(id));
-    if (!press || !card) return press === "see" ? "not-yours" : undefined;
+    const shown = record(action.message)?.flags;
+    if (!press || !card) {
+      // Post stands on a copy that only its person sees. On what a server sees it is nobody's.
+      const open = action.guild_id !== undefined && typeof shown === "number" && !(shown & PRIVATE);
+      return press === "see" || (press && open) ? "not-yours" : undefined;
+    }
     const link = linkOf((one) => one.linkId === card.linkId);
-    if (!link) return "over";
+    // Its line already says that there was no answer. The answer itself is still in Clawtrate.
+    if (!link || (card.over && press !== "dont")) return "over";
     const message = record(action.message)?.id;
     const now = this.#now();
     if (press === "see") {

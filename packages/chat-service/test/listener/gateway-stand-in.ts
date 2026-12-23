@@ -38,6 +38,8 @@ export async function createGatewayStandIn() {
     heartbeatMs: 45_000,
     acks: true,
     resumes: true,
+    /** Nobody answers any more where a session is to be resumed. */
+    gone: false,
     /** Closes the next connection with this, at once after it said who it is. */
     closeNext: [] as number[],
     /** Sent in place of an answer to the next sign-in. */

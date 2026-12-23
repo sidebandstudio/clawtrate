@@ -77,30 +77,39 @@ export function createPosts(given: {
   login: string;
   fetch: typeof fetch;
   now: () => number;
+  /** Discord doesn't take the login any more. */
+  refused?: () => void;
 }): Posts {
   const { login, now } = given;
   /** Until when Discord wants no more calls of one kind in one channel, or at all. */
   const rests = new Map<string, number>();
-  /** Who was told that nothing is linked, and until when that is enough. */
+  /** Who was told that nothing runs, and until when that is enough. */
   const told = new Map<string, number>();
   // Discord blocks a machine that goes on asking with a login it refused.
   let refused = false;
+  const taken = (response: Response): Response => {
+    if (response.status === 401) {
+      refused = true;
+      given.refused?.();
+    }
+    return response;
+  };
 
   const ask = async (method: string, path: string, body?: object): Promise<Response | null> => {
     try {
-      const response = await given.fetch(`${DISCORD_API}${path}`, {
-        method,
-        headers: {
-          authorization: `Bot ${login}`,
-          "user-agent": AGENT,
-          ...(body && { "content-type": "application/json" }),
-        },
-        ...(body && { body: JSON.stringify(body) }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(DISCORD_TIMEOUT_MS),
-      });
-      if (response.status === 401) refused = true;
-      return response;
+      return taken(
+        await given.fetch(`${DISCORD_API}${path}`, {
+          method,
+          headers: {
+            authorization: `Bot ${login}`,
+            "user-agent": AGENT,
+            ...(body && { "content-type": "application/json" }),
+          },
+          ...(body && { body: JSON.stringify(body) }),
+          redirect: "manual",
+          signal: AbortSignal.timeout(DISCORD_TIMEOUT_MS),
+        }),
+      );
     } catch {
       return null;
     }
@@ -143,15 +152,17 @@ export function createPosts(given: {
         if (!file) return { ok: false, why: "refused" };
         const url = `${DISCORD_API}/channels/${call.channel}/messages`;
         const payload = { ...quiet(""), attachments: [{ id: 0, filename: call.name }] };
-        const send: typeof fetch = (to, init) =>
-          given.fetch(to, {
-            ...init,
-            headers: {
-              ...(init?.headers as Record<string, string>),
-              authorization: `Bot ${login}`,
-              "user-agent": AGENT,
-            },
-          });
+        const send: typeof fetch = async (to, init) =>
+          taken(
+            await given.fetch(to, {
+              ...init,
+              headers: {
+                ...(init?.headers as Record<string, string>),
+                authorization: `Bot ${login}`,
+                "user-agent": AGENT,
+              },
+            }),
+          );
         const target = { url, payload: JSON.stringify(payload) };
         const came = await postFile(send, target, call.name, file, call.size);
         // There is no address here that could be over, so what is gone is the place.

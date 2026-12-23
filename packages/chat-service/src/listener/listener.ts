@@ -1,12 +1,20 @@
 // The listener whole: Discord's gateway on one side, the service on the other.
 import { Gateway, type Session } from "./gateway.ts";
 import { minuteLimit } from "../room.ts";
+import { LINES } from "../words.ts";
 import { heardIn } from "./heard.ts";
 import { ServiceLink } from "./link.ts";
 import { createPosts } from "./posts.ts";
 
 /** Of one person: more than a link takes, and few enough that nobody holds up the others. */
 const HEARD_A_MINUTE = 40;
+/**
+ * Also of one person. Cloudflare's free plan has 100,000 requests and 100,000 written rows a day for
+ * everybody together, and one mention can take some fifty rows from its question to its answer.
+ */
+export const HEARD_A_DAY = 200;
+const DAY = 24 * 60 * 60_000;
+const LOGIN_REFUSED = 4004;
 
 export interface ListenerParts {
   origin: string;
@@ -33,11 +41,21 @@ export interface Listener {
 
 export function startListener(parts: ListenerParts): Listener {
   const { login, log, now, open, pause, random } = parts;
-  const posts = createPosts({ login, fetch: parts.fetch, now });
+  let refused = false;
+  const posts = createPosts({
+    login,
+    fetch: parts.fetch,
+    now,
+    refused() {
+      refused = true;
+      gateway.stop();
+    },
+  });
   /** Discord's own numbers of the messages the service hasn't taken yet. */
   const untaken = new Map<string, { seq: number; session: string }>();
   let heard = 0;
-  const mayAsk = minuteLimit(HEARD_A_MINUTE, now);
+  const thisMinute = minuteLimit(HEARD_A_MINUTE, now);
+  const today = minuteLimit(HEARD_A_DAY, now, DAY);
   const link = new ServiceLink({
     origin: parts.origin,
     sign: parts.sign,
@@ -60,7 +78,12 @@ export function startListener(parts: ListenerParts): Listener {
     session: parts.session,
     message(raw, session) {
       const message = heardIn(raw, session.me);
-      if (!message || !mayAsk(message.user)) return;
+      if (!message) return;
+      const { channel, user } = message;
+      if (!thisMinute(user) || !today(user)) {
+        const content = LINES.serverCouldnt();
+        return void posts.call({ call: "post", channel, content, hourly: user });
+      }
       heard += 1;
       untaken.set(message.id, { seq: session.seq, session: session.id });
       link.hear(message);
@@ -70,7 +93,7 @@ export function startListener(parts: ListenerParts): Listener {
   const done = gateway.run().then(async (why) => {
     link.stop();
     await linked;
-    return why;
+    return refused ? LOGIN_REFUSED : why;
   });
   return {
     done,

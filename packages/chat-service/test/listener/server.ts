@@ -7,7 +7,7 @@ import type { Session } from "../../src/listener/gateway.ts";
 import { startListener, type Listener } from "../../src/listener/listener.ts";
 import { engineKey, type StandInEngine } from "../stand-ins.ts";
 import { APP, createWorld, FACE } from "../world.ts";
-import { createGatewayStandIn, LOGIN, ME } from "./gateway-stand-in.ts";
+import { AGAIN, createGatewayStandIn, LOGIN, ME } from "./gateway-stand-in.ts";
 
 export const BEA = "800000000000000001";
 export const EVE = "800000000000000002";
@@ -55,9 +55,9 @@ export async function createServer() {
         open(url) {
           const { hostname, pathname, search } = new URL(url);
           const discord = hostname.endsWith(".discord.gg");
-          const socket = new WebSocket(
-            `ws://127.0.0.1:${discord ? gateway.port : (given.port ?? world.host.port)}${pathname}${search}`,
-          );
+          const gone = gateway.control.gone && hostname === new URL(AGAIN).hostname;
+          const port = discord ? (gone ? 1 : gateway.port) : (given.port ?? world.host.port);
+          const socket = new WebSocket(`ws://127.0.0.1:${port}${pathname}${search}`);
           if (!discord) opened.push(socket);
           return socket;
         },
@@ -121,7 +121,10 @@ export async function createServer() {
         },
         world.now(),
       ),
-    /** A press on a button that stands in a thread, and what the person sees at once. */
+    /**
+     * A press on a button that stands in a thread, and what the person sees at once. `message` is
+     * for one on a message that everyone there sees.
+     */
     async press(custom_id: string, thread: string, user = BEA, message?: string) {
       const answer = await world.post(
         server.interaction(
@@ -129,7 +132,7 @@ export async function createServer() {
             type: 3,
             channel_id: thread,
             channel: { id: thread, parent_id: CHANNEL },
-            ...(message && { message: { id: message } }),
+            ...(message && { message: { id: message, flags: 4 } }),
             data: { component_type: 2, custom_id },
           },
           user,
