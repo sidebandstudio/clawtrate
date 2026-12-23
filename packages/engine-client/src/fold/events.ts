@@ -1079,6 +1079,8 @@ export const PROJECT: Record<string, Projector> = {
         ...(Array.isArray(payload.canAnswer)
           ? { canAnswer: payload.canAnswer as PersonShown[] }
           : {}),
+        ...(payload.ownerOnly === true ? { ownerOnly: true as const } : {}),
+        ...(payload.ruleAsked === true ? { ruleAsked: true as const } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {
