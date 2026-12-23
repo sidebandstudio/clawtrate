@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ObjectNamespace, ObjectState, WorkerSocket } from "../src/cloudflare.ts";
 import type startedWorker from "../src/worker.ts";
-import { EngineObject, InstallationObject, type Env } from "../src/worker.ts";
+import { DayObject, EngineObject, InstallationObject, type Env } from "../src/worker.ts";
 import { LINES } from "../src/words.ts";
 import { SOCKETS_A_MINUTE } from "../src/handler.ts";
 import {
@@ -39,9 +39,10 @@ class Socket implements WorkerSocket {
   }
 }
 
-type RoomObject = EngineObject | InstallationObject;
 /** One class of objects: each has its own store and sockets, which outlive the object. */
-function namespace(make: (state: ObjectState) => RoomObject) {
+function namespace<Made extends { fetch(request: Request): Promise<Response> }>(
+  make: (state: ObjectState) => Made,
+) {
   const objects = new Map<
     string,
     {
@@ -51,9 +52,9 @@ function namespace(make: (state: ObjectState) => RoomObject) {
       values: Map<string, unknown>;
     }
   >();
-  const awake = new Map<string, RoomObject>();
+  const awake = new Map<string, Made>();
   const working: Promise<unknown>[] = [];
-  const one = (name: string): RoomObject => {
+  const one = (name: string): Made => {
     let kept = objects.get(name);
     if (!kept) {
       const values = new Map<string, unknown>();
@@ -108,8 +109,9 @@ function namespace(make: (state: ObjectState) => RoomObject) {
 let slack: ReturnType<typeof createSlackStandIn>;
 let env: Env;
 let worker: typeof startedWorker;
-let engines: ReturnType<typeof namespace>;
-let installations: ReturnType<typeof namespace>;
+let engines: ReturnType<typeof namespace<EngineObject>>;
+let installations: ReturnType<typeof namespace<InstallationObject>>;
+let days: ReturnType<typeof namespace<DayObject>>;
 beforeEach(async () => {
   // It keeps the settings and the rooms of its first request, so each test starts one of its own.
   vi.resetModules();
@@ -117,6 +119,7 @@ beforeEach(async () => {
   slack = createSlackStandIn(discord.fetch);
   engines = namespace((state) => new EngineObject(state, env));
   installations = namespace((state) => new InstallationObject(state, env));
+  days = namespace((state) => new DayObject(state, env));
   env = {
     CHAT_ORIGIN: ORIGIN,
     CHAT_SEAL_KEY: Buffer.alloc(32, 7).toString("base64url"),
@@ -126,6 +129,7 @@ beforeEach(async () => {
     DISCORD_APPLICATION_ID: APP,
     DISCORD_PUBLIC_KEY: discord.publicKey,
     DISCORD_CLIENT_SECRET: "stand-in-discord-secret",
+    DAYS: days.stub,
     ENGINES: engines.stub,
     INSTALLATIONS: installations.stub,
   };
@@ -150,8 +154,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const waited: Promise<unknown>[] = [];
+const context = { waitUntil: (work: Promise<unknown>) => void waited.push(work) };
 const ask = (path: string, init: RequestInit = {}) =>
-  worker.fetch(new Request(`${ORIGIN}${path}`, init), env);
+  worker.fetch(new Request(`${ORIGIN}${path}`, init), env, context);
 
 describe("the service on Cloudflare", () => {
   it("#4187: links, rests, wakes for a message and brings the answer back", async () => {
@@ -160,7 +166,7 @@ describe("the service on Cloudflare", () => {
     await ask(chatEnginePath(own.id), { headers: { upgrade: "websocket" } });
     const [socket] = engines.objects.get(own.id)!.sockets;
     const say = (frame: object) =>
-      (engines.one(own.id) as EngineObject).webSocketMessage(socket!, JSON.stringify(frame));
+      engines.one(own.id).webSocketMessage(socket!, JSON.stringify(frame));
     const call = async (body: object) => {
       const id = `c${socket!.frames.length}`;
       await say({ t: "call", id, ...body });
@@ -289,10 +295,25 @@ describe("the service on Cloudflare", () => {
     expect(installations.objects.get("discord:800000000000000001")!.values.size).toBe(0);
   });
 
+  it("#4187: what everybody uses comes together in one room, against the host's own allowance", async () => {
+    env.CHAT_DAY_REQUESTS = "60";
+    const use = async (times: number) => {
+      for (let i = 0; i < times; i += 1) await ask("/nowhere");
+      await Promise.all(waited);
+      const init = { method: "POST", body: JSON.stringify({ name: "full", given: [] }) };
+      const answer = await days.one("day").fetch(new Request("https://room/call", init));
+      return ((await answer.json()) as { value: boolean }).value;
+    };
+    expect(await use(30)).toBe(false);
+    const { worker: asked } = days.objects.get("day")!.values.get("today") as { worker: number };
+    expect(Math.abs(asked - 30)).toBeLessThan(1);
+    expect(await use(30)).toBe(true);
+  });
+
   it("#4187: a service without all its settings isn't offered", async () => {
     const { SLACK_SIGNING_SECRET: _, ...rest } = env;
     const { path, init } = slackRequest("/slack/events", { type: "url_verification" }, Date.now());
-    const answer = await worker.fetch(new Request(`${ORIGIN}${path}`, init), rest);
+    const answer = await worker.fetch(new Request(`${ORIGIN}${path}`, init), rest, context);
     expect(answer.status).toBe(401);
   });
 

@@ -39,6 +39,8 @@ export interface Parts {
   log(line: string): void;
   engine(id: string): EnginePort;
   installation(id: string): InstallationPort;
+  /** What everybody together has used of the host's day. */
+  day: { full(): Promise<boolean> };
 }
 
 export interface RoomHost {
@@ -115,13 +117,14 @@ export interface InstallationPort {
   end(engineId: string, linkId: string): Promise<void>;
   release(engineId: string, request: string): Promise<void>;
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
-  /** Taken once it returns; the work goes on after. */
-  slackEvent(envelope: unknown): Promise<void>;
-  slackAction(payload: unknown): Promise<void>;
+  /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
+  slackEvent(envelope: unknown, full: boolean): Promise<void>;
+  slackAction(payload: unknown, full: boolean): Promise<void>;
   /** What Discord is answered at once. `signed` is what it sent, byte for byte. */
   discordInteraction(
     interaction: unknown,
     signed: { body: string; signature: string; timestamp: string },
+    full: boolean,
   ): Promise<object | null>;
   /** The person took the app away at the service, at this time. */
   removed(at: number): Promise<void>;

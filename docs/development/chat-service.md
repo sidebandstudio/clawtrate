@@ -18,12 +18,15 @@ The host holds these by name. No value is in the repository. A service missing o
 | `DISCORD_APPLICATION_ID` | The Discord app's id.                                                    |
 | `DISCORD_PUBLIC_KEY`     | The key Discord signs each command with, in hex.                         |
 | `DISCORD_CLIENT_SECRET`  | The Discord app's client secret.                                         |
+| `CHAT_DAY_REQUESTS`      | What the host allows in a day. Without it, the free plan's 100,000.      |
 
 Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`.
 
 ## Limits
 
-Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 3,000 calls a day that write something, or 40 while nothing is linked to it. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. The limit on sockets is kept in memory, so it slows one address down and doesn't stop many. Before the service is deployed, set a rate limit at Cloudflare for `/engine/` and `/link/` too.
+Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 2,000 calls a day that write something and begin 40 links. A person may send 300 things a day in one Slack workspace, and 300 at Discord. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. The limit on sockets is kept in memory, so it slows one address down and doesn't stop many. Before the service is deployed, set a rate limit at Cloudflare for `/engine/` and `/link/` too.
+
+Once Cloudflare's day is used up it turns every request away, and nobody can be told why. So each instance counts what it costs and tells one room, the day's, after each thousandth of the day. That count is a rough one. From 90% of the requests, the rows written or the rows read on, nothing new is started: each person reads once that Clawtrate has reached its limit for today. What already runs still gets its answer, and Stop and unlinking still work. Cloudflare's day begins at midnight UTC.
 
 ## Tests
 

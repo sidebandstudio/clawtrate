@@ -2,7 +2,8 @@
   // The channel service on Cloudflare. Its settings are secrets of the host, set by name and never
   // here: CHAT_ORIGIN, CHAT_SEAL_KEY (32 random bytes, base64url), SLACK_CLIENT_ID,
   // SLACK_CLIENT_SECRET, SLACK_SIGNING_SECRET, DISCORD_APPLICATION_ID, DISCORD_PUBLIC_KEY and
-  // DISCORD_CLIENT_SECRET. A service without all of its own settings is not offered.
+  // DISCORD_CLIENT_SECRET. A service without all of its own settings is not offered. On a larger plan
+  // CHAT_DAY_REQUESTS says how many requests a day may take.
   "name": "clawtrate-chat-service",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
@@ -10,11 +11,14 @@
   "preview_urls": false,
   "durable_objects": {
     "bindings": [
+      { "name": "DAYS", "class_name": "DayObject" },
       { "name": "ENGINES", "class_name": "EngineObject" },
       { "name": "INSTALLATIONS", "class_name": "InstallationObject" },
     ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EngineObject", "InstallationObject"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["DayObject", "EngineObject", "InstallationObject"] },
+  ],
   // An invocation log would hold addresses with one-use codes in them.
   "observability": { "enabled": false },
 }

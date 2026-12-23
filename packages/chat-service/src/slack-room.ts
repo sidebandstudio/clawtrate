@@ -175,7 +175,7 @@ export class SlackRoom extends InstallationRoom {
 
   // --- In ------------------------------------------------------------------------------------
 
-  override async slackEvent(envelope: unknown): Promise<void> {
+  override async slackEvent(envelope: unknown, full: boolean): Promise<void> {
     const { event_id, event_time, event: raw } = record(envelope) ?? {};
     const event = record(raw);
     const eventId = stableId(event_id);
@@ -199,7 +199,7 @@ export class SlackRoom extends InstallationRoom {
       const thread = stableId(event.thread_ts);
       const link = this.at(channel.startsWith("D") ? user : channel, user);
       // It gets through also when the day is used up.
-      if (!thread || !link || this.taken(user, eventId) === "before") return;
+      if (!thread || !link || this.taken(user, eventId, full) === "before") return;
       return this.host.background(
         this.#deliver(link, { channel, user, thread, audience: link.audience }, outside, {
           eventId,
@@ -233,9 +233,9 @@ export class SlackRoom extends InstallationRoom {
     // Little is written for someone who has no link and is making none.
     if (!link && !this.holding(user)) return this.host.background(this.#stranger(spot, ts));
     // Slack may send one message both as a mention and as a direct message.
-    const came = this.taken(user, `${channel}-${ts}`);
+    const came = this.taken(user, `${channel}-${ts}`, full);
     if (came === "before") return;
-    if (came === "over") return this.host.background(this.#usedUp(spot, link));
+    if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
     if (thread !== ts) this.#answered(channel, thread);
     if (!link) return this.host.background(this.#stranger(spot, ts));
     // Only a message to the app itself says which conversation is theirs. A press says nothing of
@@ -277,12 +277,13 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** Once a day, and always to a press or an "Ask": whoever made one is looking for an answer. */
-  async #usedUp(spot: Spot, link?: Link): Promise<void> {
-    if (this.tellUsedUp(spot.user) || spot.response !== undefined)
-      await this.#say(spot, LINES.today(), link);
+  async #usedUp(whose: "over" | "full", spot: Spot, link?: Link): Promise<void> {
+    const first = whose === "full" ? this.tellFull(spot.user) : this.tellUsedUp(spot.user);
+    const line = whose === "full" ? LINES.full("Slack") : LINES.today();
+    if (first || spot.response !== undefined) await this.#say(spot, line, link);
   }
 
-  override async slackAction(payload: unknown): Promise<void> {
+  override async slackAction(payload: unknown, full: boolean): Promise<void> {
     const action = record(payload);
     const user = stableId(record(action?.user)?.id);
     const channel = stableId(record(action?.channel)?.id);
@@ -300,9 +301,9 @@ export class SlackRoom extends InstallationRoom {
       // The link of that place, or else the person's private one: the answer is theirs alone.
       const link = this.at(channel, user) ?? this.at(user, user);
       if (!link) return this.host.background(this.#stranger(spot, ts));
-      const came = this.taken(user, eventId);
+      const came = this.taken(user, eventId, full);
       if (came === "before") return;
-      if (came === "over") return this.host.background(this.#usedUp(spot, link));
+      if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
       this.#given(link, response);
       return this.host.background(
         this.#deliver(link, spot, sharedOutside(action, action.channel), {
@@ -339,9 +340,10 @@ export class SlackRoom extends InstallationRoom {
       response,
       ...(thread && { thread }),
     };
-    const came = this.taken(user, pressId);
+    // Post and Don't post are about an answer that is there already.
+    const came = this.taken(user, pressId, full && press === "new-chat");
     if (came === "before") return;
-    if (came === "over") return this.host.background(this.#usedUp(spot, link));
+    if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
     this.#given(link, response);
     this.#cards.set(card, { response, until: now + RESPONSE_MS });
     this.host.background(
@@ -402,7 +404,7 @@ export class SlackRoom extends InstallationRoom {
     if (sign && (await sign) === "status") await this.#status(link, spot.channel, thread, "active");
     // A repeat had its sign the first time.
     if (result === "duplicate" && works) return;
-    if (result === "spent") return this.#usedUp(spot, link);
+    if (result === "spent") return this.#usedUp("over", spot, link);
     if (what.kind === "stop") {
       if (result !== "away" && result !== "silent") return;
       // Nobody is there to end the working line.

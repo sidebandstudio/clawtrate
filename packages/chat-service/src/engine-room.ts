@@ -387,6 +387,9 @@ export class EngineRoom implements EnginePort {
           throw new Refused("refused");
         }
         kept.delete(`request:${this.#secret(frame.request)}`);
+        // That was of the sign-in before this one.
+        const old = `unrevoked:${place.workspaceId}`;
+        if (kept.get(old)) kept.delete(old);
         return null;
       }
       case "face": {

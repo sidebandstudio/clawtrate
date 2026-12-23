@@ -139,6 +139,44 @@ export async function createWorld() {
       expect(answer).toMatchObject({ ok: true });
       return linkId;
     },
+    /** A person at Discord and their bot, in their own messages or, with `channel`, in a server. */
+    async linkDiscord(engine: StandInEngine, person: string, channel?: string) {
+      const started = await engine.call({ kind: "start", service: "discord" });
+      const { request, url } = (started as { value: ChatStarted }).value;
+      const { there, cookie } = await world.open(url);
+      discord.people.set("code-1", { id: person, global_name: "Bea" });
+      const state = there!.searchParams.get("state")!;
+      const back = await world.get(
+        `/discord/return?${new URLSearchParams({ code: "code-1", state })}`,
+        { cookie },
+      );
+      const code = /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
+      expect(await engine.call({ kind: "finish", request, code })).toMatchObject({ ok: true });
+      if (channel !== undefined) {
+        const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+        await world.discordCommand(person, data, { channel_id: channel, guild_id: "5000000001" });
+        await engine.seen("place");
+      }
+      const link = { kind: "link", linkId: "link-1", request, face: FACE };
+      expect(await engine.call({ ...link, placeId: channel ?? person })).toMatchObject({
+        ok: true,
+      });
+    },
+    /** What Discord sends for a command or a press, and what it is answered. */
+    async discordCommand(person: string, data: object, more: object = {}) {
+      const given = {
+        id: `7${String((events += 1)).padStart(17, "0")}`,
+        application_id: APP,
+        type: 2,
+        token: `token-${events}`,
+        channel_id: "600000000000000001",
+        user: { id: person, username: "canary-name" },
+        data,
+        ...more,
+      };
+      const answer = await world.post(discord.request("/discord/interactions", given, now()));
+      return (await answer.json()) as { type: number; data?: { content?: string } };
+    },
     event: (event: object, more: object = {}) =>
       slackRequest(
         "/slack/events",

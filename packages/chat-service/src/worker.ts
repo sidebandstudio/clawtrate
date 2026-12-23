@@ -7,8 +7,12 @@ import {
   createHandler,
   createInstallationRoom,
   createSocketLimit,
+  DAY_REQUESTS,
+  DayMeter,
+  DayRoom,
   EngineRoom,
   engineIdOf,
+  type DayPort,
   type EnginePort,
   type Handler,
   type InstallationPort,
@@ -29,11 +33,15 @@ export interface Env {
   DISCORD_APPLICATION_ID?: string;
   DISCORD_PUBLIC_KEY?: string;
   DISCORD_CLIENT_SECRET?: string;
+  /** What the host allows in a day, when that isn't the free plan's. */
+  CHAT_DAY_REQUESTS?: string;
+  DAYS: ObjectNamespace;
   ENGINES: ObjectNamespace;
   INSTALLATIONS: ObjectNamespace;
 }
 
 const ROOM = "x-clawtrate-room";
+const DAY_CALLS = ["full", "report"] as const satisfies (keyof DayPort)[];
 const ENGINE_CALLS = [
   "beginFileSend",
   "deliver",
@@ -62,11 +70,28 @@ const INSTALLATION_CALLS = [
   "slackEvent",
 ] as const satisfies (keyof InstallationPort)[];
 
+const requestsOf = (env: Env): number => Number(env.CHAT_DAY_REQUESTS) || DAY_REQUESTS;
+let counting: DayMeter | undefined;
+/** This instance's own count. Made at its first request: before one it may make nothing random. */
+const meterOf = (env: Env): DayMeter =>
+  (counting ??= new DayMeter(
+    requestsOf(env),
+    Date.now,
+    // It counts itself what telling costs.
+    far<DayPort>(env.DAYS, "day", DAY_CALLS, () => {}),
+  ));
+
 /** A room of another object. Its calls go as JSON: only the Worker and the objects can make one. */
-function far<T extends object>(rooms: ObjectNamespace, id: string, calls: readonly string[]): T {
+function far<T extends object>(
+  rooms: ObjectNamespace,
+  id: string,
+  calls: readonly string[],
+  count: () => void,
+): T {
   const call =
     (name: string) =>
     async (...given: unknown[]) => {
+      count();
       const answer = await rooms.get(rooms.idFromName(id)).fetch("https://room/call", {
         method: "POST",
         headers: { [ROOM]: id },
@@ -93,7 +118,10 @@ function partsOf(env: Env): Parts {
     DISCORD_PUBLIC_KEY: publicKey,
     DISCORD_CLIENT_SECRET: discordSecret,
   } = env;
+  const day = meterOf(env);
+  const count = () => day.count("rooms");
   return {
+    day,
     settings: {
       origin: new URL(env.CHAT_ORIGIN).origin,
       ...(clientId && clientSecret && signingSecret
@@ -108,8 +136,8 @@ function partsOf(env: Env): Parts {
     fetch: (input, init) => fetch(input, init),
     now: Date.now,
     log: (line) => console.log(line),
-    engine: (id) => far<EnginePort>(env.ENGINES, id, ENGINE_CALLS),
-    installation: (id) => far<InstallationPort>(env.INSTALLATIONS, id, INSTALLATION_CALLS),
+    engine: (id) => far<EnginePort>(env.ENGINES, id, ENGINE_CALLS, count),
+    installation: (id) => far<InstallationPort>(env.INSTALLATIONS, id, INSTALLATION_CALLS, count),
   };
 }
 
@@ -143,15 +171,29 @@ abstract class RoomObject<Room extends { wake(): Promise<void> }> {
     const { storage } = this.state;
     const id = given ?? (storage.kv.get("room") as string | undefined);
     if (!id) return undefined;
-    const kept = keptIn(storage, id);
+    const kept = meterOf(this.#env).counted(keptIn(storage, id));
     const background = (work: Promise<unknown>) =>
-      this.state.waitUntil(work.catch(() => console.log("Work failed.")));
+      this.state.waitUntil(
+        work.catch(() => console.log("Work failed.")).finally(() => this.tally(0)),
+      );
     this.#room = this.make(id, partsOf(this.#env), { kept, background });
     return this.#room;
   }
 
+  /**
+   * After each thing it did: adds the requests nobody else counted, and tells the day's room once
+   * there is enough.
+   */
+  protected tally(requests: number): void {
+    const meter = meterOf(this.#env);
+    meter.count("rooms", requests);
+    const report = meter.report();
+    if (report) this.state.waitUntil(report);
+  }
+
   async alarm(): Promise<void> {
     await this.room()?.wake();
+    this.tally(1);
     const { storage } = this.state;
     for (const [key] of storage.kv.list({ prefix: "" })) if (key !== "room") return;
     await storage.deleteAll();
@@ -191,7 +233,11 @@ export class EngineObject extends RoomObject<EngineRoom> {
   async fetch(request: Request): Promise<Response> {
     const id = request.headers.get(ROOM)!;
     const room = this.room(id)!;
-    if (new URL(request.url).pathname !== "/socket") return answerCall(room, ENGINE_CALLS, request);
+    if (new URL(request.url).pathname !== "/socket") {
+      const answer = await answerCall(room, ENGINE_CALLS, request);
+      this.tally(0);
+      return answer;
+    }
     const { WebSocketPair } = globalThis as unknown as {
       WebSocketPair: new () => Record<0 | 1, WorkerSocket>;
     };
@@ -202,6 +248,8 @@ export class EngineObject extends RoomObject<EngineRoom> {
   }
   async webSocketMessage(socket: WorkerSocket, data: unknown): Promise<void> {
     await this.room(attached(socket)?.room)?.message(this.#wrap(socket), data);
+    // Twenty of them count as one request.
+    this.tally(1 / 20);
   }
   async webSocketClose(socket: WorkerSocket): Promise<void> {
     socket.close();
@@ -213,7 +261,21 @@ export class InstallationObject extends RoomObject<ReturnType<typeof createInsta
     return createInstallationRoom(id, parts, host);
   }
   async fetch(request: Request): Promise<Response> {
-    return answerCall(this.room(request.headers.get(ROOM))!, INSTALLATION_CALLS, request);
+    const room = this.room(request.headers.get(ROOM))!;
+    const answer = await answerCall(room, INSTALLATION_CALLS, request);
+    this.tally(0);
+    return answer;
+  }
+}
+
+/** The one that holds everybody's count of the day. */
+export class DayObject {
+  readonly #room: DayRoom;
+  constructor(state: ObjectState, env: Env) {
+    this.#room = new DayRoom(requestsOf(env), Date.now, keptIn(state.storage, "day"));
+  }
+  async fetch(request: Request): Promise<Response> {
+    return answerCall(this.#room, DAY_CALLS, request);
   }
 }
 
@@ -221,18 +283,34 @@ let handler: Handler | undefined;
 const sockets = createSocketLimit(Date.now);
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const id = engineIdOf(new URL(request.url).pathname);
-    if (id !== null) {
-      if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
-        return new Response(null, { status: 426 });
-      if (!sockets(request.headers.get("cf-connecting-ip") ?? ""))
-        return new Response(null, { status: 429 });
-      return env.ENGINES.get(env.ENGINES.idFromName(id)).fetch("https://room/socket", {
-        headers: { upgrade: "websocket", [ROOM]: id },
-      });
+  async fetch(
+    request: Request,
+    env: Env,
+    context: { waitUntil(work: Promise<unknown>): void },
+  ): Promise<Response> {
+    const meter = meterOf(env);
+    meter.count("worker");
+    try {
+      return await answered(request, env);
+    } finally {
+      const report = meter.report();
+      if (report) context.waitUntil(report);
     }
-    handler ??= createHandler(partsOf(env));
-    return handler(request, request.headers.get("cf-connecting-ip") ?? "");
   },
 };
+
+async function answered(request: Request, env: Env): Promise<Response> {
+  const id = engineIdOf(new URL(request.url).pathname);
+  if (id !== null) {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+      return new Response(null, { status: 426 });
+    if (!sockets(request.headers.get("cf-connecting-ip") ?? ""))
+      return new Response(null, { status: 429 });
+    meterOf(env).count("rooms");
+    return env.ENGINES.get(env.ENGINES.idFromName(id)).fetch("https://room/socket", {
+      headers: { upgrade: "websocket", [ROOM]: id },
+    });
+  }
+  handler ??= createHandler(partsOf(env));
+  return handler(request, request.headers.get("cf-connecting-ip") ?? "");
+}
