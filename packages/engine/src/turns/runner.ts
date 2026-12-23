@@ -61,6 +61,7 @@ import {
 } from "../worker.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
+import { givenInstructions, madeOn } from "./made-on.ts";
 import { ruledOutAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
@@ -318,13 +319,6 @@ export interface TurnRunnerOptions {
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
 }
-
-/**
- * Where a task's conversation was made, as the record keeps it with its id: the subscription, and
- * for one on a machine bots work on, that machine. A conversation goes on only where it was made.
- */
-const madeOn = (subscription: string, machine: string | undefined): string =>
-  machine === undefined ? subscription : `${subscription}@${machine}`;
 
 /** Why a turn bound to a machine doesn't run: it was queued with no subscription to run on there. */
 export const NO_SUBSCRIPTION_THERE =
@@ -666,6 +660,10 @@ interface Held {
    * own: its limits are kept nowhere here, and its usage marks none here.
    */
   readonly machine: string | undefined;
+  /** The bot's instructions where the engine gives them for its program (`givenInstructions`). */
+  readonly instructions: ReturnType<typeof givenInstructions>;
+  /** The hash of those its conversation has: older ones until a turn that told of new ones answers. */
+  given?: string | undefined;
   /**
    * Steers and answers given to its machine and not yet confirmed: while any is, the session goes
    * on with no other turn, and a close ends its turn as not confirmed.
@@ -751,6 +749,8 @@ interface Running {
   answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
   told?: Told;
+  /** Its note has the bot's changed instructions: its conversation has them once it answers. */
+  tellsInstructions?: boolean;
   whenStarted: Promise<void>;
   markStarted: () => void;
   stopRequested: boolean;
@@ -1315,6 +1315,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // As before its session opened: a Stop, a steer or its machine's going finds it so.
     delete turn.session;
     delete turn.told;
+    delete turn.tellsInstructions;
     turn.started = false;
     turn.sending = false;
     const { markStarted, markEnded } = turn;
@@ -1388,11 +1389,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
   };
 
+  /** The conversation has the bot's instructions as they are now: kept, so no later turn tells them. */
+  const keepGiven = (turn: Running, held: Held): void => {
+    held.given = held.instructions?.hash;
+    commitAs(turn.taskId, `${turn.prefix}:instructions`, "turn.session", {
+      taskId: turn.taskId,
+      agentSessionId: held.sessionId,
+      subscriptionId: madeOn(held.subscription, held.machine),
+      given: held.given,
+      home: held.home,
+    });
+  };
+
   /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
   const markAnswered = (turn: Running): void => {
     if (turn.answered || turn.session === undefined) return;
     turn.answered = true;
     sayCarried(turn.taskId, turn.session);
+    if (turn.tellsInstructions) keepGiven(turn, turn.session);
     if (turn.session.machine !== undefined) return;
     const subscriptionId = turn.session.subscription;
     // Read first, so a turn on a subscription in use writes nothing more.
@@ -1660,6 +1674,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const again = id === held.sessionId;
     if (again && event.model === undefined) return;
     held.sessionId = id;
+    // Another conversation than the one it asked for began with the start text of now.
+    if (!again) held.given = held.instructions?.hash;
     const isNew = !again && (held.gone || held.moved || (held.fresh && held.carries));
     // Kept before the conversation is the task's: a restart never goes on with it unaware.
     if (isNew && held.carries && !held.tookHistory) {
@@ -1676,6 +1692,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       taskId,
       agentSessionId: id,
       subscriptionId: madeOn(held.subscription, held.machine),
+      ...(held.given !== undefined && { given: held.given }),
       // The folder this session was opened in, kept with the id only while it is still the one
       // confirmed (the decider's check). It goes no further than this engine's own command.
       home: held.home,
@@ -2037,15 +2054,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       id: state.task(task.id)?.agentSessionId ?? null,
       subscription: state.task(task.id)?.agentSubscription ?? null,
       made: state.agentHome(task.id),
+      given: state.agentGiven(task.id),
     }));
     const subscription = bot.subscription ?? bot.agent;
     const earlier = adapter.capabilities().canResumeAfterRestart ? saved.id : null;
-    // A conversation made under one home cannot be carried on under another, nor in another folder.
+    const instructions = givenInstructions(bot, machine);
+    // A conversation made under one home cannot be carried on under another, nor in another folder,
+    // nor one given its instructions by the engine as one whose program loads them.
     const moved =
       earlier !== null &&
       (saved.subscription !== madeOn(subscription, machine) ||
+        (saved.given === null) !== (instructions === undefined) ||
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
-    return { saved, subscription, moved, resume: moved ? null : earlier };
+    const resume = moved ? null : earlier;
+    const given = resume === null ? instructions?.hash : (saved.given ?? undefined);
+    return { saved, subscription, moved, resume, instructions, given };
   };
 
   /** The models the bot's subscription's program last listed, or null. */
@@ -2085,7 +2108,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // What was read before the wait may be of a folder replaced and confirmed meanwhile.
     checkHome(turn, bot);
     const openedIn = confirmedHome(bot);
-    const { saved, subscription, moved, resume } = carriedOn(task, bot, adapter, openedIn, machine);
+    const { saved, subscription, moved, resume, instructions, given } = carriedOn(
+      task,
+      bot,
+      adapter,
+      openedIn,
+      machine,
+    );
     if (machine === undefined) linkFor(turn, task.botId);
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const elsewhere = worksElsewhere(machine);
@@ -2183,6 +2212,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           subscription,
           account,
           machine,
+          instructions,
+          given,
           unconfirmed: 0,
           moved,
           fresh: resume === null,
@@ -2463,8 +2494,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // a check-in's run are never the person's command.
       const command = record.view((state) => isCommand(state, message, task.botId));
       const elsewhere = worksElsewhere(held.machine);
-      const note = command ? undefined : situation?.note(task, held.told, held.machine);
-      if (note !== undefined) turn.told = note.told;
+      const changed = held.given === held.instructions?.hash ? undefined : held.instructions?.text;
+      const note = command
+        ? undefined
+        : situation?.note(task, held.told, held.machine, undefined, changed);
+      if (note !== undefined) {
+        turn.told = note.told;
+        turn.tellsInstructions = changed !== undefined;
+      }
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
       const from =
@@ -2819,13 +2856,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const kept = sessions.get(task.id);
       const { choice } = choiceFor(task, bot, modelsOf(bot));
       const skillsNow = kept && marksOf(machine, readSkills(task.botId));
-      const told =
+      const goesOn =
         kept !== undefined && keeps(kept, bot, adapter, choice, machine, skillsNow)
-          ? kept.told
-          : carriedOn(task, bot, adapter, confirmedHome(bot), machine).resume === null
-            ? start.told
-            : undefined;
-      const note = situation!.note(task, told, machine, title);
+          ? kept
+          : carriedOn(task, bot, adapter, confirmedHome(bot), machine);
+      const told =
+        "resume" in goesOn ? (goesOn.resume === null ? start.told : undefined) : goesOn.told;
+      const { given, instructions } = goesOn;
+      const changed = given === instructions?.hash ? undefined : instructions?.text;
+      const note = situation!.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
     },
     async close() {

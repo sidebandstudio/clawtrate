@@ -20,6 +20,7 @@ import {
   type ShellOpenRequest,
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
+import { readMadeOn } from "../turns/made-on.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 import { drawnWords } from "./words.ts";
@@ -56,7 +57,8 @@ export const toTask = (row: Row): Task => ({
   status: String(row.status),
   waitingFor: row.waiting_for === null ? null : String(row.waiting_for),
   agentSessionId: row.agent_session_id === null ? null : String(row.agent_session_id),
-  agentSubscription: row.agent_subscription == null ? null : String(row.agent_subscription),
+  agentSubscription:
+    row.agent_subscription == null ? null : readMadeOn(String(row.agent_subscription)).subscription,
   titleSource: row.title_source === null ? null : String(row.title_source),
   pinned: row.pinned === 1,
   unread: row.unread === 1,
