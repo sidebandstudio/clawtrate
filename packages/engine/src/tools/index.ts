@@ -73,7 +73,9 @@ export const SETTINGS_RULES = settingsRules(
     "the same turn; " +
     "sign_in_agent opens a subscription's sign-in page on the bot's computer when the person asks " +
     "for it, and they sign in there, never in the chat; " +
-    "set_new_bots_start chooses the subscription an agent's new bots start on. " +
+    "set_new_bots_start chooses the subscription an agent's new bots start on; " +
+    "rename_subscription gives a named one another name; set_run_time_limit sets how many minutes " +
+    "any bot's reply may take before it is stopped. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
     "connect_computer_again connects one of them again: that app does it, only when the owner asks.",
 );

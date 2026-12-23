@@ -2008,6 +2008,8 @@ describe("#3617: what each role may ask for", () => {
       owner: [
         "add_subscription",
         "set_new_bots_start",
+        "rename_subscription",
+        "set_run_time_limit",
         "set_mac_level",
         "connect_computer_again",
         "list_computers",

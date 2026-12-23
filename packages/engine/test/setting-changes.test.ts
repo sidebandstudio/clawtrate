@@ -1,4 +1,4 @@
-// A bot's change of one of Clawtrate's settings from its chat (#3873), on `set_new_bots_start`: the
+// A bot's change of one of Clawtrate's settings from its chat (#3873), mostly on `set_new_bots_start`: the
 // change and its line in one commit, one Undo for every setting, `replacedBy` once a newer write of
 // the same setting stands, and the card a run no person's own words began gets. Each command is
 // committed as the tool endpoint and the runner commit it, against the engine's record alone.
@@ -24,14 +24,18 @@ import {
 import {
   cardSetting,
   SETTING_CHANGE_CHANGED_SINCE,
-  SETTING_CHANGE_NOT_THE_OWNER,
   SETTING_CHANGE_NOTHING_TO_UNDO,
   settingCommand,
+  settingNotTheOwner,
 } from "../src/setting-changes.ts";
-import { subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
-import { setNewBotsStart } from "../src/tools/change-setting.ts";
-import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
+import {
+  renameSubscription,
+  setNewBotsStart,
+  setRunTimeLimit,
+} from "../src/tools/change-setting.ts";
+import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { commandScope } from "../src/wire/scopes.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
@@ -152,15 +156,17 @@ function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}
       },
     }) as unknown as ToolContext;
   /** The tool's answer as the agent reads it: its text, or its refusal as `refused`. */
-  const run = async (subscription: string, agent = "codex") => {
+  const call = async (tool: Tool, input: Record<string, unknown>) => {
     try {
-      const result = await setNewBotsStart.run({ agent, subscription } as never, context());
+      const result = await tool.run(input as never, context());
       return typeof result === "string" ? result : result.text;
     } catch (error) {
       if (error instanceof ToolRefusal) return { refused: error.message };
       throw error;
     }
   };
+  const run = (subscription: string, agent = "codex") =>
+    call(setNewBotsStart, { agent, subscription });
   const startsOn = () => record.view((state) => state.newBotSubscription("codex") ?? "codex");
   /** The setting changes' lines in Ada's main chat, as the record keeps them. */
   const lines = () =>
@@ -171,7 +177,7 @@ function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}
   return {
     ...{ record, ok, commit, work, home, asked, routine, ended },
     taskId: () => taskId,
-    ...{ cards, answers, meanwhile, run, startsOn, lines, changeOf, undo, requests },
+    ...{ cards, answers, meanwhile, call, run, startsOn, lines, changeOf, undo, requests },
   };
 }
 
@@ -445,6 +451,146 @@ describe("#3873: a bot changes a setting from its chat", () => {
   });
 });
 
+describe("#3873: a bot renames a subscription", () => {
+  const named = (s: ReturnType<typeof setting>, id: string) =>
+    s.record.view((state) => state.subscription(id)?.name);
+  const rename = (s: ReturnType<typeof setting>, name: string, id = s.work) =>
+    s.call(renameSubscription, { subscription: id, name });
+  const RENAMED = `Ada renamed ${NAME("Work")} to ${NAME("Client")}.`;
+
+  it("#3873: rename_subscription renames it at once, with a line that names the bot and both names, and Undo gives the old name back", async () => {
+    const s = setting();
+    s.asked();
+    // Kept as the person's own rename keeps it: with no spaces around it.
+    expect(await rename(s, " Client ")).toBe(`${RENAMED}${TOLD}`);
+    expect(named(s, s.work)).toBe("Client");
+    expect(s.cards).toEqual([]);
+    expect(s.lines()).toMatchObject([
+      {
+        text: RENAMED,
+        change: { setting: `subscription-name:${s.work}`, from: "Work", to: "Client" },
+      },
+    ]);
+    expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+    expect(named(s, s.work)).toBe("Work");
+    expect(s.lines()[0]!.change).toMatchObject({
+      undone: true,
+      undoneText: `${NAME("Client")} is called ${NAME("Work")} again.`,
+    });
+  });
+
+  it("#3873: Undo of a rename is refused once it is renamed again or removed, and saving the name it has leaves it", async () => {
+    const s = setting();
+    s.asked();
+    await rename(s, "Client");
+    s.ok("subscription.rename", { subscriptionId: s.work, name: "Client" });
+    // Another subscription's name is another setting.
+    s.ok("subscription.rename", { subscriptionId: s.home, name: "Family" });
+    expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+    const again = s.ok("subscription.rename", { subscriptionId: s.work, name: "Studio" });
+    expect(s.lines()[0]!.change!.replacedBy).toBe(again.receipt.commandId);
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+    expect(named(s, s.work)).toBe("Studio");
+    await rename(s, "Private", s.home);
+    const removed = s.ok("subscription.remove", { subscriptionId: s.home });
+    expect(s.lines()[1]!.change!.replacedBy).toBe(removed.receipt.commandId);
+    expect(s.undo(s.changeOf(1)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+  });
+
+  it("#3873: a rename the person's own rename refuses changes nothing, and neither does Undo to a name taken since", async () => {
+    const s = setting();
+    s.asked();
+    expect(await rename(s, "home")).toEqual({ refused: NAME_IN_USE });
+    expect(await rename(s, "Client", "codex")).toEqual({
+      refused: "The default subscription cannot be changed.",
+    });
+    expect(await rename(s, "Client", "no-such-subscription")).toEqual({
+      refused: "That subscription isn't listed. Call list_subscriptions for the ids.",
+    });
+    expect(await rename(s, "Work")).toBe(
+      "That subscription has that name already. Nothing was changed.",
+    );
+    expect(s.lines()).toEqual([]);
+    await rename(s, "Client");
+    s.ok("subscription.rename", { subscriptionId: s.home, name: "Work" });
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ status: "refused", error: NAME_IN_USE });
+    expect(named(s, s.work)).toBe("Client");
+    expect(s.lines()[0]!.change!.undone).toBe(false);
+  });
+
+  it("#3873: in a routine's run a rename asks with one card that says both names", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(ALLOW);
+    expect(await rename(s, "Client")).toBe(`${RENAMED}${TOLD}`);
+    expect(s.cards.map((card) => card.prompt)).toEqual([
+      `Rename ${NAME("Work")} to ${NAME("Client")}?`,
+    ]);
+    expect(cardSetting(s.cards[0]!.requestId)).toBe(`subscription-name:${s.work}`);
+    expect(commandScope(settingCommand(`subscription-name:${s.work}`)!)).toBe("manage");
+  });
+});
+
+describe("#3873: a bot sets how long a reply may take", () => {
+  const limit = (s: ReturnType<typeof setting>) =>
+    s.record.view((state) => state.settings().turnLimitMinutes);
+  const set = (s: ReturnType<typeof setting>, minutes: number) =>
+    s.call(setRunTimeLimit, { minutes });
+
+  it("#3873: set_run_time_limit sets the time limit at once, says what it was, and Undo puts that back", async () => {
+    const s = setting();
+    s.ok("settings.set", { turnLimitMinutes: 20 });
+    s.asked();
+    const said = "Replies stop after 30 minutes now, for every bot. It was 20.";
+    expect(await set(s, 30)).toBe(`${said}${TOLD}`);
+    expect(limit(s)).toBe(30);
+    expect(s.cards).toEqual([]);
+    expect(s.lines()).toMatchObject([
+      { text: said, change: { setting: "turn-limit:every-bot", from: 20, to: 30 } },
+    ]);
+    // The bot's daily number of runs is another limit, and stays as it was.
+    expect(s.record.view((state) => state.bot("ada")!.runsADay)).toBeNull();
+    expect(await set(s, 30)).toBe("Replies stop after that long already. Nothing was changed.");
+    expect(await set(s, 1)).toBe(
+      `Replies stop after 1 minute now, for every bot. It was 30.${TOLD}`,
+    );
+    expect(s.undo(s.changeOf(1)).receipt.status).toBe("accepted");
+    expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+    expect(limit(s)).toBe(20);
+    expect(s.lines().map((line) => line.change!.undoneText)).toEqual([
+      "Replies stop after 20 minutes again, for every bot.",
+      "Replies stop after 30 minutes again, for every bot.",
+    ]);
+  });
+
+  it("#3873: a person's own change of the time limit takes the line's Undo away, and another setting's leaves it", async () => {
+    const s = setting();
+    s.asked();
+    await set(s, 30);
+    s.ok("settings.set", { turnLimitMinutes: 30 });
+    s.ok("settings.set", { t3Code: true });
+    expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+    const person = s.ok("settings.set", { turnLimitMinutes: 45 });
+    expect(s.lines()[0]!.change!.replacedBy).toBe(person.receipt.commandId);
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+    expect(limit(s)).toBe(45);
+  });
+
+  it("#3873: in a routine's run the time limit asks with one card that says what it is now", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(DECLINE);
+    expect(await set(s, 30)).toEqual({ refused: DECLINED });
+    expect(s.cards.map((card) => card.prompt)).toEqual([
+      "Stop every bot's replies after 30 minutes? They stop after 50 now.",
+    ]);
+    expect(cardSetting(s.cards[0]!.requestId)).toBe("turn-limit:every-bot");
+    expect(commandScope(settingCommand("turn-limit:every-bot")!)).toBe("manage");
+    expect(limit(s)).toBe(50);
+    expect(s.lines()).toEqual([]);
+  });
+});
+
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
   for (;;) {
     const frame = await peer.next();
@@ -676,7 +822,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     const [kit, noor, own] = await Promise.all(
       [tokens.kit!, tokens.noor!, tokens.own!].map((token) => e.device(token)),
     );
-    return { ...e, kit: kit!, noor: noor!, own: own! };
+    return { ...e, plays, kit: kit!, noor: noor!, own: own! };
   }
 
   for (const [who, whose] of [
@@ -694,9 +840,27 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
       );
       expect(shown.requests).toEqual([]);
       expect(changes(shown)).toEqual([]);
-      expect(JSON.stringify(shown)).toContain(SETTING_CHANGE_NOT_THE_OWNER);
+      expect(JSON.stringify(shown)).toContain(settingNotTheOwner("Settings › Providers"));
     });
   }
+
+  it("#3617: a Manager's words rename no subscription and set no time limit, and each refusal names where Settings has it", async () => {
+    const rename = (work: string) => ({ subscription: work, name: "Client" });
+    for (const [tool, input, place] of [
+      ["rename_subscription", rename, "Settings › Providers"],
+      ["set_run_time_limit", () => ({ minutes: 30 }), "Settings › General"],
+    ] as const) {
+      const e = await shared("full");
+      e.plays.set("Change it.", [
+        { type: "tool", id: "change", tool, input: input(e.work), tell: true },
+      ]);
+      expect(await e.write(e.kit, "Change it.")).toMatchObject({ ok: true });
+      const shown = await e.ended(1);
+      expect(shown.requests, tool).toEqual([]);
+      expect(changes(shown), tool).toEqual([]);
+      expect(JSON.stringify(shown), tool).toContain(settingNotTheOwner(place));
+    }
+  });
 
   it("#3617: the owner asks from any device of theirs, only the owner allows the card, and only their devices undo the line", async () => {
     const e = await shared("ask");

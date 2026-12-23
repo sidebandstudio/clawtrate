@@ -47,6 +47,7 @@ export const ENGINE_INSIDE = [
   "remember",
   "remove_routine",
   "rename_bot",
+  "rename_subscription",
   "render_page",
   "replace_memory",
   "resume_routine",
@@ -63,6 +64,7 @@ export const ENGINE_INSIDE = [
   "set_mac_level",
   "set_new_bots_start",
   "set_run_limit",
+  "set_run_time_limit",
   "set_week_limit",
   "sign_in_agent",
 ];
