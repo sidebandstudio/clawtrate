@@ -18,10 +18,12 @@ import {
   type ChatEnded,
   type ChatFileSend,
   type ChatGot,
+  type ChatRevoked,
   type ChatSend,
   type ChatSendOutcome,
   type ChatServiceName,
   type ChatServicePlace,
+  type ChatUnrevoked,
 } from "@clawtrate/core/chat-service";
 import {
   ScriptedAgent,
@@ -155,8 +157,9 @@ export async function chatService() {
     faces: new Map<string, string>(),
     /** Each end the engine hasn't said it has, told at every sign-in until then. */
     ended: new Map<string, ChatEnded>(),
-    /** Each workspace whose sign-in Slack never confirmed as ended, told at every sign-in too. */
-    revoking: [] as string[],
+    /** Whether Slack leaves the end of a sign-in open, and what became of it, told at each sign-in. */
+    revoking: false,
+    revoked: [] as (ChatRevoked | ChatUnrevoked)[],
     /** Gives up on each delivery at once, so that every word of one comes too late. */
     slow: false,
     calls: [] as ChatCall[],
@@ -193,9 +196,12 @@ export async function chatService() {
       const removed = { kind: "removed", why, linkId, eventId, sentAt: at, threadId: "" };
       s.frame({ t: "event", ...place, ...removed });
     },
-    unrevoked(workspaceId: string): void {
-      s.revoking.push(workspaceId);
-      s.frame({ t: "unrevoked", service: "slack", workspaceId });
+    /** Only the newest word of a workspace is kept. */
+    ends(t: "revoked" | "unrevoked", workspaceId = DIRECT.workspaceId): void {
+      s.revoking = false;
+      s.revoked = s.revoked.filter((one) => one.workspaceId !== workspaceId);
+      s.revoked.push({ t, service: "slack", workspaceId });
+      s.frame(s.revoked.at(-1));
     },
     /** Hands the engine one thing that happened in the link's place, and gives its event's id. */
     deliver(linkId: string, over: Fields<ChatDelivery> = {}): string {
@@ -363,7 +369,7 @@ export async function chatService() {
         return void say(null);
       case "end":
         s.links.delete(call.linkId);
-        return void say(null);
+        return void say(s.revoking && s.links.size === 0 ? { revoking: true } : null);
       case "cancel":
         asked.delete(call.request);
         return void say(null);
@@ -429,8 +435,7 @@ export async function chatService() {
         const links = [...s.links.keys()];
         socket.send(JSON.stringify({ t: "ready", engineId, links, ended, ...s.ready }));
         for (const [request, { shared }] of asked) if (shared) seen(request, shared);
-        for (const workspaceId of s.revoking)
-          s.frame({ t: "unrevoked", service: "slack", workspaceId });
+        for (const word of s.revoked) s.frame(word);
       });
     });
   });

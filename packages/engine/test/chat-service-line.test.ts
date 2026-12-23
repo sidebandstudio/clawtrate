@@ -1,11 +1,20 @@
 // The engine's one connection to the channel service (#4187): when it is there at all, whom it
 // speaks to, and what a cut, a sleep or a lie does to it. Stand-ins only, on loopback.
 import { chmodSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core/chat-service";
-import { expect, it } from "vitest";
+import { CHAT_FRAME_MAX_BYTES, CHAT_PROTOCOL } from "@clawtrate/core/chat-service";
+import { expect, it, onTestFinished } from "vitest";
+import { WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { CHAT_KEY_FILE, chatKey } from "../src/chat/service-key.ts";
+import {
+  CHAT_DIAL_MS,
+  CHAT_LOOK_MS,
+  CHAT_REFUSED_MAX_MS,
+  ChatSocket,
+} from "../src/chat/service-socket.ts";
 import {
   CHANNEL,
   chatEngine,
@@ -34,7 +43,7 @@ it("#4187: Discord is offered only by a build that has its key", async () => {
   expect(service.tried).toBe(0);
 });
 
-it("#4187: the engine connects for a link alone, and leaves a day after the last is gone", async () => {
+it("#4187: the engine connects for a link alone, and leaves once the last is gone", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
   await pause(50);
@@ -42,12 +51,8 @@ it("#4187: the engine connects for a link alone, and leaves a day after the last
   const linkId = await engine.link();
   expect(service.signedIn).toHaveLength(1);
   await engine.call("unlink", { linkId });
-  await soon(() => expect(service.links.size).toBe(0));
-  // It hears for a day whether the app's sign-in there ended too.
-  await soon(() => expect(engine.links()).toMatchObject({ links: [], reachable: true }));
-  engine.clock.advance(24 * 60 * 60_000);
   await soon(() => expect(service.socket?.readyState).toBe(3));
-  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  await soon(() => expect(engine.links()).toMatchObject({ links: [], reachable: false }));
   const { tried } = service;
   engine.clock.advance(120_000);
   await pause(50);
@@ -66,46 +71,146 @@ it("#4187: with its last Discord link gone the engine leaves at once", async () 
   expect(service.tried).toBe(1);
 });
 
+it("#4187: an unlinked row stays while Slack hasn't confirmed the end of the app's sign-in there", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  service.revoking = true;
+  const channel = await engine.link(CHANNEL.placeId);
+  const direct = await engine.link();
+  // The workspace still has a link, so nothing there ends yet.
+  await engine.call("unlink", { linkId: channel });
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ id: direct, trouble: null }]));
+  await engine.call("unlink", { linkId: direct });
+  await soon(() => expect(service.links.size).toBe(0));
+  const cleanup = [{ id: direct, trouble: "cleanup" }];
+  await soon(() => expect(engine.links()?.links).toMatchObject(cleanup));
+  // Nothing takes it off before that, and the word on another workspace is not on this one.
+  await engine.call("unlink", { linkId: direct });
+  service.ends("revoked", "W-other");
+  expect(await service.got(service.deliver("none"))).toBe("gone");
+  expect(engine.links()?.links).toMatchObject(cleanup);
+
+  // Told while the engine was off.
+  await engine.close();
+  service.ends("revoked");
+  const again = await chatEngine(service, { home: engine.home });
+  await soon(() => expect(again.links()?.links).toEqual([]));
+  await soon(() => expect(service.socket?.readyState).toBe(3));
+});
+
 it("#4187: a sign-in Slack never confirmed as ended is said until its person takes it off", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
-  const unrevoked = { t: "unrevoked", service: "slack", workspaceId: DIRECT.workspaceId };
-  const channel = await engine.link(CHANNEL.placeId);
-  const direct = await engine.link();
-  await engine.call("unlink", { linkId: channel });
-  await soon(() => expect(service.links.size).toBe(1));
-  // Not while the workspace has a link, nor of another one.
-  service.frame(unrevoked);
-  await engine.call("unlink", { linkId: direct });
-  await soon(() => expect(service.links.size).toBe(0));
+  const unlinked = async () => {
+    service.revoking = true;
+    const linkId = await engine.link();
+    await engine.call("unlink", { linkId });
+    await soon(() => expect(service.links.size).toBe(0));
+    expect(await service.got(service.deliver("none"))).toBe("gone");
+    expect(engine.links()?.links).toMatchObject([{ trouble: "cleanup" }]);
+    return linkId;
+  };
+  const said = async (linkId: string) => {
+    await soon(() =>
+      expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: "unrevoked" }]),
+    );
+    // Nothing more can come of it, so the engine leaves.
+    await soon(() => expect(service.socket?.readyState).toBe(3));
+  };
+  const first = await unlinked();
+  service.ends("unrevoked");
+  await said(first);
+  await engine.call("unlink", { linkId: first });
   await soon(() => expect(engine.links()?.links).toEqual([]));
-  service.frame({ ...unrevoked, workspaceId: "W-other" });
-  expect(await service.got(service.deliver("none"))).toBe("gone");
-  expect(engine.links()?.links).toEqual([]);
+  // A day without a word is no confirmation.
+  service.revoked = [];
+  const second = await unlinked();
+  engine.clock.advance(24 * 60 * 60_000);
+  await said(second);
+});
 
-  // Told while the engine was off, and again at each connection.
-  await engine.close();
-  service.revoking.push(DIRECT.workspaceId, DIRECT.workspaceId);
-  const again = await chatEngine(service, { home: engine.home });
-  await soon(() =>
-    expect(again.links()?.links).toMatchObject([{ id: direct, trouble: "unrevoked" }]),
-  );
-  // Nothing more can come of it, so the engine leaves.
-  await soon(() => expect(service.socket?.readyState).toBe(3));
-  await again.call("unlink", { linkId: direct });
-  await soon(() => expect(again.links()?.links).toEqual([]));
+it("#4187: an unlinking whose answer was lost asks again, and still hears that Slack isn't done", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  service.revoking = true;
+  const linkId = await engine.link();
+  // The service ends the link, and the line goes before it can say so.
+  service.calling = (call) => {
+    if (call.kind !== "end") return undefined;
+    service.calling = () => undefined;
+    service.links.delete(linkId);
+    service.cut();
+    return new Promise(() => {});
+  };
+  await engine.call("unlink", { linkId });
+  await soon(() => expect(service.signedIn).toHaveLength(2));
+  await soon(() => expect(service.calls.filter(({ kind }) => kind === "end")).toHaveLength(2));
+  expect(await service.got(service.deliver("none"))).toBe("gone");
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: "cleanup" }]);
+  service.ends("revoked");
+  await soon(() => expect(engine.links()?.links).toEqual([]));
 });
 
 it("#4187: a new link in the workspace takes the place of a sign-in that never ended", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
+  service.revoking = true;
   await engine.call("unlink", { linkId: await engine.link() });
-  await soon(() => expect(service.links.size).toBe(0));
-  await soon(() => expect(engine.links()?.links).toEqual([]));
-  service.unrevoked(DIRECT.workspaceId);
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ trouble: "cleanup" }]));
+  service.ends("unrevoked");
   await soon(() => expect(engine.links()?.links).toMatchObject([{ trouble: "unrevoked" }]));
   const linkId = await engine.link(CHANNEL.placeId);
   expect(engine.links()?.links).toMatchObject([{ id: linkId, trouble: null }]);
+});
+
+it("#4187: where the service doesn't take the sign-in the waits grow to ten minutes, and begin again after", async () => {
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await once(wss, "listening");
+  onTestFinished(() => void wss.close());
+  const origin = `http://127.0.0.1:${(wss.address() as AddressInfo).port}`;
+  const key = chatKey(tempDir("chat-key-"));
+  let taken = false;
+  wss.on("connection", (socket) => {
+    const nonce = "n".repeat(22);
+    socket.send(JSON.stringify({ t: "hello", protocol: CHAT_PROTOCOL, origin, nonce }));
+    socket.on("message", () => {
+      if (!taken) return socket.close(4401);
+      const { engineId } = key;
+      socket.send(JSON.stringify({ t: "ready", engineId, links: [], ended: [] }));
+      socket.close();
+    });
+  });
+  /** Every wait before another try. None of them is waited out. */
+  const waits: number[] = [];
+  const socket = new ChatSocket({
+    origin,
+    key: () => key,
+    clock: {
+      now: Date.now,
+      after(ms, fn) {
+        if (ms === CHAT_LOOK_MS || ms === CHAT_DIAL_MS) return () => {};
+        waits.push(ms);
+        const soonest = setTimeout(fn, 1);
+        return () => clearTimeout(soonest);
+      },
+    },
+    wanted: () => true,
+    ready: () => {},
+    heard: () => {},
+    changed: () => {},
+  });
+  onTestFinished(() => socket.close());
+  socket.update();
+  await soon(() => expect(waits.length).toBeGreaterThan(12));
+  expect(waits[0]).toBeLessThanOrEqual(1_000);
+  expect(waits[12]).toBeGreaterThan(7 * 60_000);
+  expect(Math.max(...waits)).toBeLessThanOrEqual(CHAT_REFUSED_MAX_MS);
+  taken = true;
+  const before = waits.length;
+  await soon(() => expect(waits.length).toBeGreaterThan(before + 12));
+  // One more try may have been under way. A connection that is cut comes back as fast as ever.
+  expect(Math.min(...waits.slice(before, before + 3))).toBeLessThanOrEqual(1_000);
+  expect(Math.max(...waits.slice(before + 2))).toBeLessThanOrEqual(60_000);
 });
 
 it("#4187: the key is made once, for its user alone, and one that others can read is never used", async () => {

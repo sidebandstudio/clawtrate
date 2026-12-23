@@ -11,6 +11,8 @@ import type {
   ChatServiceFile,
   ChatServicePlace,
   ChatStarted,
+  ChatRevoked,
+  ChatRevoking,
   ChatUnrevoked,
 } from "@clawtrate/core/chat-service";
 import { CHAT_PART_MAX, CHAT_TEXT_MAX_BYTES } from "@clawtrate/core/chat-service";
@@ -58,7 +60,7 @@ import { ChatSocket, type ChatCallResult, type ChatHeard } from "./service-socke
 /** Longer than any answer's posts can take, waiting for the service included. */
 const POSTING_MS = 6 * CHAT_HOLD_MS;
 const NAME_MAX = 80;
-/** How long the engine listens after its last link in a Slack workspace went, for `ChatUnrevoked`. */
+/** How long the engine waits to hear that a sign-in at Slack has ended, and then says it never did. */
 const REVOKED_MS = 24 * 60 * 60_000;
 
 const NOT_YOURS = "Only an Owner can link a bot, on their own device.";
@@ -297,8 +299,10 @@ export class ChatServices {
     for (const { linkId } of over)
       this.#socket.got({ t: "got", linkId, eventId: `${CHAT_ENDED}${linkId}`, result: "gone" });
     for (const { linkId, why } of over) this.#over(linkId, why);
+    // One unlinked here, whose answer was lost, is asked for again: the service may still be at it.
     const there = new Set(links);
-    for (const id of this.#held()) if (!there.has(id)) this.#over(id, "ended");
+    for (const { id } of this.chat.links())
+      if (!there.has(id) && known.has(id)) this.#over(id, "ended");
     this.#settle();
   }
 
@@ -329,35 +333,36 @@ export class ChatServices {
       this.#ending.delete(linkId);
       if (typeof result === "string") return;
       if (!result.ok) return this.#socket.update();
-      this.#gone(linkId);
+      this.#gone(linkId, valueOf<ChatRevoking>(result)?.revoking === true);
       this.#socket.update();
       this.#options.changed();
     });
   }
 
   /**
-   * The link is gone at the service too. The last one in a Slack workspace stays a day, unseen:
-   * the service then ends its sign-in there, and says so when Slack never confirms it.
+   * The link is gone at the service too. While that is still ending the app's sign-in in the
+   * workspace, which only the last link's end begins, it stays on the list.
    */
-  #gone(linkId: string): void {
-    this.#db
-      .prepare(
-        `UPDATE chat_service_links AS l SET held = 0, trouble = NULL, gone_at = ?
-         WHERE id = ? AND held = 1 AND service = 'slack' AND NOT EXISTS (
-           SELECT 1 FROM chat_service_links o
-           WHERE o.id <> l.id AND o.held = 1 AND o.service = l.service
-             AND o.workspace_id = l.workspace_id)`,
-      )
-      .run(this.#options.clock.now(), linkId);
-    this.#db.prepare("DELETE FROM chat_service_links WHERE id = ? AND held = 1").run(linkId);
+  #gone(linkId: string, revoking: boolean): void {
+    const change = revoking
+      ? this.#db.prepare(
+          `UPDATE chat_service_links SET held = 0, trouble = NULL, gone_at = ?2
+           WHERE id = ?1 AND held = 1`,
+        )
+      : this.#db.prepare("DELETE FROM chat_service_links WHERE id = ?1 AND held = 1");
+    change.run(linkId, ...(revoking ? [this.#options.clock.now()] : []));
     this.#listen();
   }
 
-  /** Forgets what was kept for that long enough, and leaves then. */
+  /** One nobody told the end of for a day says that, and there is nothing more to wait for. */
   #listen(): void {
     const { clock } = this.#options;
     const before = clock.now() - REVOKED_MS;
-    this.#db.prepare("DELETE FROM chat_service_links WHERE gone_at <= ?").run(before);
+    this.#db
+      .prepare(
+        "UPDATE chat_service_links SET trouble = 'unrevoked', gone_at = NULL WHERE gone_at <= ?",
+      )
+      .run(before);
     const next = this.#db.prepare("SELECT min(gone_at) AS at FROM chat_service_links").get()!.at;
     this.#listened();
     this.#listened =
@@ -366,16 +371,19 @@ export class ChatServices {
         : clock.after(Number(next) - before, () => {
             this.#listen();
             this.#socket.update();
+            this.#options.changed();
           });
   }
 
-  /** Slack never confirmed it: said on the list, until its person takes it off. */
-  #unrevoked({ service, workspaceId }: ChatUnrevoked): void {
+  /** The sign-in there has ended, or never will by itself: said until its person takes it off. */
+  #revoked({ service, t, workspaceId }: ChatRevoked | ChatUnrevoked): void {
     const { changes } = this.#db
       .prepare(
-        `UPDATE chat_service_links SET trouble = 'unrevoked', gone_at = NULL WHERE id = (
-           SELECT id FROM chat_service_links WHERE service = ? AND workspace_id = ?
-             AND gone_at IS NOT NULL ORDER BY gone_at DESC LIMIT 1)`,
+        `${
+          t === "revoked"
+            ? "DELETE FROM chat_service_links"
+            : "UPDATE chat_service_links SET trouble = 'unrevoked', gone_at = NULL"
+        } WHERE service = ? AND workspace_id = ? AND gone_at IS NOT NULL`,
       )
       .run(text(service), text(workspaceId));
     if (changes === 0) return;
@@ -425,7 +433,7 @@ export class ChatServices {
 
   #heard(frame: ChatHeard): void {
     if (frame.t === "place") return this.#seen(frame);
-    if (frame.t === "unrevoked") return this.#unrevoked(frame);
+    if (frame.t === "revoked" || frame.t === "unrevoked") return this.#revoked(frame);
     const { eventId, linkId } = frame;
     if (!stable(linkId) || !stable(eventId)) return;
     if (frame.t === "late") return this.chat.late(linkId, eventId);
@@ -1056,7 +1064,10 @@ export class ChatServices {
     if (from === undefined || row === undefined) return { refused: CHANGED };
     this.chat.unlink(from, text(linkId));
     this.#db.prepare("UPDATE chat_service_links SET trouble = NULL WHERE id = ?").run(text(linkId));
-    this.#db.prepare("DELETE FROM chat_service_links WHERE id = ? AND held = 0").run(text(linkId));
+    // One whose sign-in is still being ended stays until that is over.
+    this.#db
+      .prepare("DELETE FROM chat_service_links WHERE id = ? AND held = 0 AND gone_at IS NULL")
+      .run(text(linkId));
     this.#settle();
     this.#options.changed();
     return { value: null };
@@ -1131,7 +1142,7 @@ export class ChatServices {
     if (personId === undefined) return undefined;
     const live = new Map(this.chat.links().map((link) => [link.id, link]));
     const links = this.#db
-      .prepare("SELECT * FROM chat_service_links WHERE gone_at IS NULL ORDER BY linked_at, id")
+      .prepare("SELECT * FROM chat_service_links ORDER BY linked_at, id")
       .all()
       .flatMap((row): ServiceLink[] => {
         const id = String(row.id);
