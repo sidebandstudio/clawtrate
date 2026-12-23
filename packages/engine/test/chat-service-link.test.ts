@@ -173,7 +173,8 @@ it("#4187: a link in the same place is replaced only when the person saw it ther
     expect(engine.links()?.links).toMatchObject([{ id: second, botId: "cedar", trouble: null }]),
   );
   expect([...service.links.keys()]).toEqual([second]);
-  expect(service.ended.size).toBe(0);
+  // The engine's word that it has that end comes to the service on a line of its own.
+  await soon(() => expect(service.ended.size).toBe(0));
 });
 
 it("#4187: only a conversation on Discord is in no workspace", () => {
