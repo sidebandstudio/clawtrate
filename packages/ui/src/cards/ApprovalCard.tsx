@@ -783,7 +783,7 @@ function PendingApproval({
     >
       <header className="request-head">
         <h2 className="request-title">{view.title}</h2>
-        {/* The title says it already; the call is behind Details, but for a web request's below. */}
+        {/* The title says it already; the call is behind Details, but for what stands below. */}
         {!view.engine && (
           <span className="tag" data-tone="warn">
             Needs approval
@@ -806,7 +806,13 @@ function PendingApproval({
       {/* Text alone: nothing here opens it. */}
       {view.asked && (
         <p className="request-asked" data-address={view.asked.address || undefined}>
-          <code>{view.asked.text}</code>
+          <code>
+            {view.asked.command ? (
+              <span className="request-command">{view.asked.text}</span>
+            ) : (
+              view.asked.text
+            )}
+          </code>
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />

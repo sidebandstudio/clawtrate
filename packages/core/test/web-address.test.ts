@@ -1,7 +1,7 @@
 // A web address before a bot may open it: which site it leads to, and how a long one is cut. The
 // site is the platform's own reading (`URL`), whatever the address looks like.
 import { describe, expect, it } from "vitest";
-import { cutMiddle, shortAddress, webAddress } from "../src/web-address.ts";
+import { cutEnd, cutMiddle, shortAddress, webAddress } from "../src/web-address.ts";
 
 const whole = (text: string) => {
   const address = webAddress(text);
@@ -103,5 +103,12 @@ describe("#4904: a long address is cut in its middle, never in its site", () => 
     expect(cutMiddle("🌱".repeat(10), 8)).toBe("🌱🌱…🌱");
     expect(cutMiddle(`ab[U+202E]${"c".repeat(20)}`, 9)).toBe("ab…cccc");
     expect(cutMiddle("abcdef", 6)).toBe("abcdef");
+  });
+
+  it("#4918: the start of a text is cut at neither", () => {
+    expect(cutEnd("🌱".repeat(10), 8)).toBe("🌱🌱🌱…");
+    expect(cutEnd(`ab[U+202E]${"c".repeat(20)}`, 9)).toBe("ab…");
+    expect(cutEnd("abcdef", 6)).toBe("abcdef");
+    expect(cutEnd("abcdefg", 6)).toBe("abcde…");
   });
 });

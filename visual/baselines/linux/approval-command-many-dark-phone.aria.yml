@@ -1,0 +1,9 @@
+- region "Otto wants to run a command. Needs approval.":
+  - heading "Otto wants to run a command" [level=2]
+  - paragraph:
+    - code: for bed in north south east; do sort -u "$bed.csv" > "$bed.sorted" done…
+  - paragraph: Packs the season's photos into one file.
+  - group: Details
+  - button "Allow once"
+  - button "Always allow"
+  - button "Don't allow"

@@ -30,6 +30,8 @@
           - text: Marlow
           - region "Marlow wants to run a command. Needs approval.":
             - heading "Marlow wants to run a command" [level=2]
+            - paragraph:
+              - code: du -sh /data/* | sort -h
             - group:
               - text: Hide details
               - code: du -sh /data/* | sort -h

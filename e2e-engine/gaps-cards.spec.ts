@@ -180,10 +180,14 @@ test.describe("approvals", () => {
       const approval = page.getByTestId("approval-card");
       await expect(approval.getByRole("heading")).toHaveText("Curlew wants to run a command");
       await expect(approval).toContainText(SPRINKLER.reason);
-      // The call itself waits behind Details.
-      await expect(approval.getByText(SPRINKLER.command)).toBeHidden();
+      // The command stands on the card, and Details has it too.
+      await expect(approval.locator(".request-asked")).toHaveText(SPRINKLER.command);
+      await expect(approval.locator(".request-asked")).toBeVisible();
+      const whole = approval.locator(".request-inset code");
+      await expect(whole).toBeHidden();
       await approval.getByText("Details", { exact: true }).click();
-      await expect(approval.getByText(SPRINKLER.command).first()).toBeVisible();
+      await expect(whole).toBeVisible();
+      await expect(whole).toHaveText(SPRINKLER.command);
       await expect(approval.locator('.request-actions[data-row="main"] button')).toHaveText([
         "Allow once",
         "Always allow",

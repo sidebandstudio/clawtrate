@@ -80,6 +80,8 @@
     - group: Wants to run a command Waiting for you
     - region "Otto wants to run a command. Needs approval.":
       - heading "Otto wants to run a command" [level=2]
+      - paragraph:
+        - code: rm -rf /srv/media/cache/thumbs
       - group: Details
       - button "Allow" [disabled]
       - button "Don't allow" [disabled]

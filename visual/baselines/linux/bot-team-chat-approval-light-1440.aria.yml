@@ -77,6 +77,8 @@
           - text: Marlow
           - region "Marlow wants to run a command. Needs approval.":
             - heading "Marlow wants to run a command" [level=2]
+            - paragraph:
+              - code: sort -t, -k3 nearby-sales.csv
             - group: Details
             - button "Allow once"
             - button "Always allow"

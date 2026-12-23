@@ -75,6 +75,8 @@
     - group: Wants to run a command Waiting for approval
     - region "Otto wants to run a command. Needs approval.":
       - heading "Otto wants to run a command" [level=2]
+      - paragraph:
+        - code: rm -rf /srv/media/cache/thumbs
       - group: Details
       - paragraph: You can read this request but not answer it from this device.
     - paragraph: Otto is waiting for an approval or an answer. This device can read it but not answer it.

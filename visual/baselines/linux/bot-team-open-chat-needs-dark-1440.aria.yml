@@ -73,6 +73,8 @@
         - button "Open in Otto"
       - region "Otto wants to run a command. Needs approval.":
         - heading "Otto wants to run a command" [level=2]
+        - paragraph:
+          - code: sort -t, -k3 nearby-sales.csv
         - group: Details
         - button "Allow once"
         - button "Always allow"
