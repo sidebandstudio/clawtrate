@@ -161,6 +161,7 @@ async function heldPeer(
   const me = await peer(address, {
     ...(fileLimits === undefined ? {} : { fileLimits }),
     rewrite: (frame) => held.rewrite?.(frame),
+    holdsQueued: true,
   });
   me.hold.defer = (frame, go) => {
     if (!holding || (holding.which && (!frame || !holding.which(frame)))) return false;

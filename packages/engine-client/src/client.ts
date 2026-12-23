@@ -94,8 +94,8 @@ export type Shown = {
   /** The call it is said in, so its row shows in that call while it goes. */
   callId?: string;
   /**
-   * Sent to wait for the running turn: it shows as waiting, never as a steer. It goes after this
-   * client's messages to the task still on their way, and only if they go (`sending`).
+   * Sent to wait for the running turn: it shows as waiting, never as a steer. With `holdsQueued`,
+   * it goes after this client's messages to the task still on their way, and only if they go.
    */
   queue?: true;
   /** The tasks it links, so taking it back while it waits here gives them back. */
@@ -194,6 +194,12 @@ export type EngineClientOptions = {
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
   showsServiceWaits?: boolean;
+  /**
+   * A message asked to wait (`Shown.queue`) is held here until this client's messages to the task
+   * still on their way have gone, and shows at once as waiting. Off, it goes to the engine at once,
+   * which keeps it even if the app quits.
+   */
+  holdsQueued?: boolean;
   /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
@@ -426,6 +432,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsT3Code = false,
     readsProgress = false,
     showsServiceWaits = false,
+    holdsQueued = false,
     liveness = false,
     here,
     waits,
@@ -1384,11 +1391,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         onItsWay: true,
       };
       const went: Went = { id, sends: 0 };
-      // Asked to wait, it goes after this client's messages to the task still on their way, never
-      // ahead of one, and only if they all go; meanwhile it shows here as waiting.
-      const ahead = shown.queue
-        ? [...sendings.values()].flatMap((each) => (each.taskId === taskId ? [each.done] : []))
-        : [];
+      // Asked to wait on a client that holds, it goes after this client's messages to the task still
+      // on their way, never ahead of one, and only if they all go; meanwhile it shows as waiting.
+      const ahead =
+        shown.queue && holdsQueued
+          ? [...sendings.values()].flatMap((each) => (each.taskId === taskId ? [each.done] : []))
+          : [];
       let settle = (_why?: unknown) => {};
       const done = new Promise<unknown>((resolve) => (settle = resolve));
       const going: Going = {

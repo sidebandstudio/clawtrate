@@ -160,6 +160,8 @@ export function engineClient(
     shownComputer,
     // The approval card lists the files a bot asks to send another bot.
     showsFiles: true,
+    // A message pressed behind one still sending shows at once as waiting (#4719).
+    holdsQueued: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
   });

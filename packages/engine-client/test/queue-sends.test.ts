@@ -11,9 +11,9 @@ import { bot, engine, peer, until, type Peer } from "./engine.ts";
 /**
  * A task whose first turn runs until `release`, its agent able to take a message meanwhile. While
  * `is.lost` is set, the engine's answer to a message never arrives; with `is.older`, its welcome
- * doesn't say it takes `queue`.
+ * doesn't say it takes `queue`. `holdsQueued` is the client's, as the phone's is.
  */
-async function working(older = false) {
+async function working(older = false, holdsQueued = false) {
   const is = { lost: false, older };
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -22,6 +22,7 @@ async function working(older = false) {
     agent: { clock: { sleep: () => held }, capabilities: { canSteer: true } },
   });
   const me = await peer(address, {
+    holdsQueued,
     withhold: (frame) => is.lost && frame.kind === "message.send",
     reshape(frame) {
       if (is.older && frame.t === "welcome") delete frame.queueSends;
@@ -116,8 +117,8 @@ describe("#4719: a message asked to wait behind one still on its way from this c
    * A task whose turn runs, with "Water first" sent into it and nothing the engine says back, and
    * another task of its bot, "Map", to link.
    */
-  async function behindOne() {
-    const task = await working();
+  async function behindOne(holdsQueued = true) {
+    const task = await working(false, holdsQueued);
     const { me, key } = task;
     const botId = me.client.state.bots[0]!.id;
     const other = await me.apply({ type: "newTask", botId, label: "Map" });
@@ -153,6 +154,16 @@ describe("#4719: a message asked to wait behind one still on its way from this c
       { text: "Water first" },
       { text: "Then the beds", queue: true },
     ]);
+    release();
+  });
+
+  it("#4719: a client that doesn't hold, as the Mac's, sends it to the engine at once with `queue`", async () => {
+    const { me, send, release, row, answer } = await behindOne(false);
+    const second = send("Then the beds", "queue");
+    expect(await row("Then the beds")).toMatchObject({ mode: "queue", onItsWay: true });
+    await expect.poll(() => sends(me).at(-1)).toMatchObject({ text: "Then the beds", queue: true });
+    answer();
+    await second;
     release();
   });
 
@@ -205,7 +216,7 @@ describe("#4719: a message asked to wait behind one still on its way from this c
   });
 
   it("#4719: the one before refused, it never reaches the engine and comes back in that one's words", async () => {
-    const { me, key, send, release } = await working();
+    const { me, key, send, release } = await working(false, true);
     const first = me
       .apply({
         type: "sendMessage",
@@ -227,7 +238,7 @@ describe("#4719: a message asked to wait behind one still on its way from this c
   });
 
   it("#4719: an engine from before `queue`, met on a reconnect while it waits, never gets it: it comes back", async () => {
-    const { me, send, release, is } = await working();
+    const { me, send, release, is } = await working(false, true);
     is.lost = true;
     const first = send("Water first", "auto");
     await expect.poll(() => texts(me)).toContain("Water first");
