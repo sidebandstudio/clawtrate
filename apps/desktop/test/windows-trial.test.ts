@@ -2,25 +2,45 @@
 // the trial (here with keys made for the test), carried as one input and checked as the app reads
 // them. No real key and no network.
 
+import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ending,
+  handedOver,
+  identified,
+  leftovers,
+  parseMains,
+  present,
+  runnerRefusal,
+  same,
+  stopScript,
+  type Ended,
+  type Main,
+} from "../../../e2e-packaged/windows-beta/app.ts";
+import {
+  installerStart,
   lookScript,
   lookUntil,
   ordinaryProfile,
   parseLook,
+  restartEndings,
+  restartStates,
   row,
+  runState,
   settled,
+  summary,
   trialSwitches,
   walkWindow,
   withoutMarkers,
   type Look,
   type Walk,
 } from "../../../e2e-packaged/windows-beta/first-window.ts";
+import { restartNoteOf } from "../../../packages/ui/src/live.ts";
 import { sha512Base64 } from "../packaging/feed.ts";
 import { OUTCOMES, type Outcome, type ResultRecord } from "../packaging/windows-beta.ts";
 import { signWindowsFeed, WINDOWS_BETA_FEED_URL } from "../packaging/windows-feed.ts";
@@ -586,9 +606,8 @@ describe("the first window after the installer reopens the app", () => {
       "the first window is on the data folder the upgrade began with",
       "the first window shows Fern, made before the update",
     ]);
-    expect(seen[0]!.seen).toEqual({
-      error: "Error: Cannot find a process with the process identifier 4242.",
-    });
+    // In fixed words: what PowerShell says can hold the script and its paths.
+    expect(seen[0]!.seen).toEqual({ error: "the process is gone" });
     // It kept looking until its limit, then stopped: nothing was pressed.
     expect(looks).toBeGreaterThan(1);
     expect(seen).toHaveLength(3);
@@ -604,11 +623,14 @@ describe("the first window after the installer reopens the app", () => {
             { className: "#32770", name: "Error" },
           ],
         },
-        'a dialog is open: "Error"',
+        "a dialog is open",
       ],
+      // A message box it owns, which UI Automation puts under its window, and a dialog in the page.
+      [{ dialogs: [{ kind: "window", name: "Clawtrate" }] }, "a dialog is open"],
+      [{ dialogs: [{ kind: "page", name: "Something went wrong" }] }, "a dialog is open"],
       [
         { windows: [{ className: "Chrome_WidgetWin_1", name: "Clawtrate couldn't start" }] },
-        'its window is titled "Clawtrate couldn\'t start"',
+        "its window has another title",
       ],
       [{ responding: false }, "Windows says it is not responding"],
     ];
@@ -662,9 +684,129 @@ describe("the first window after the installer reopens the app", () => {
     ]);
   });
 
+  it("#4005: a step passes only on a real press, never because what it should show is already there", async () => {
+    // Everything already shows, and nothing in the window can be pressed.
+    const all = [...VIEWS.task, "Main"];
+    const shown = await walk(window({ pressed: null }, { start: all, bot: all, task: all }).look);
+    expect(failing(shown)).toEqual([
+      "the first window answers a press on Fern with its task Trial",
+    ]);
+    expect(shown.at(-1)!.seen).toEqual({ error: "nothing it names could be pressed" });
+    // A press the look says landed on something else.
+    const elsewhere = await walk(window({ pressed: "New bot" }).look);
+    expect(failing(elsewhere)).toEqual([
+      "the first window answers a press on Fern with its task Trial",
+    ]);
+    // A press on the bot, then nothing to press for its task.
+    const base = window();
+    let presses = 0;
+    const once = await walk(async (press) => {
+      const seen = await base.look(press);
+      if (press) presses += 1;
+      return press && presses > 1 ? { ...seen, pressed: null } : seen;
+    });
+    expect(failing(once)).toEqual(["the first window answers a press on Trial with its messages"]);
+  });
+
+  it("#4005: a busy upgrade's first window fails on the run's own last words alone, or a run an agent took up again", async () => {
+    const busy = { asked: "Please wait", states: restartStates("Fern") };
+    // "Working on it." was in the task before the update: it says nothing of the restart.
+    const stale = await walk(
+      window({}, { ...VIEWS, task: [...VIEWS.task, "Please wait", "Working on it."] }).look,
+      busy,
+    );
+    expect(failing(stale)).toEqual([
+      "the first window shows the run that was going, with a state the engine gives it",
+    ]);
+    // On a person's own start the agents are real: a run picked up again would be real work.
+    const resumed = await walk(
+      window(
+        {},
+        {
+          ...VIEWS,
+          task: [
+            ...VIEWS.task,
+            "Please wait",
+            "Fern picked up where it left off after the engine restarted.",
+            "Fern stopped when Clawtrate restarted.",
+          ],
+        },
+      ).look,
+      busy,
+    );
+    expect(failing(resumed)).toEqual([
+      "the first window shows the run that was going, with a state the engine gives it",
+    ]);
+    const stopped = await walk(
+      window(
+        {},
+        {
+          ...VIEWS,
+          task: [...VIEWS.task, "Please wait", "Fern stopped when Clawtrate restarted."],
+        },
+      ).look,
+      busy,
+    );
+    expect(failing(stopped)).toEqual([]);
+  });
+
+  it("#4005: takes the restart's endings from the lines the interface draws", () => {
+    const title = (outcome: string) =>
+      restartNoteOf({ recovery: { outcome } } as never, "Fern")!.title;
+    expect(restartEndings("Fern")).toEqual([title("unknown"), title("not-resumed")]);
+    const states = restartStates("Fern");
+    expect(states.test(title("unknown"))).toBe(true);
+    expect(states.test(title("not-resumed"))).toBe(true);
+    expect(states.test(title("resumed"))).toBe(false);
+    expect(states.test("Working on it.")).toBe(false);
+    expect(states.test("Ferny couldn't continue")).toBe(false);
+    // The trial's own start reads the task's text the same way.
+    expect(runState(`Say hello\n${title("unknown")}`, "Fern")).toBe("unable-to-continue");
+    expect(runState(`Working on it.\n${title("not-resumed")}`, "Fern")).toBe("stopped");
+    expect(runState(`Working on it.\n${title("resumed")}`, "Fern")).toBe("resumed");
+    expect(runState("Please wait\nWorking on it.", "Fern")).toBe("none");
+  });
+
+  it("#4005: keeps paths, addresses, switches and long text out of a check's record", () => {
+    const look: Look = {
+      windows: [{ className: "#32770", name: "C:\\Users\\someone\\AppData failed" }],
+      dialogs: [{ kind: "page", name: "x".repeat(300) }],
+      names: [
+        "Fern, idle",
+        "C:\\Users\\someone\\.clawtrate-engine",
+        "D:/a/_temp/trial",
+        "someone@example.com",
+        "Clawtrate.exe --user-data-dir=x",
+        "https://example.com/x",
+        ...Array.from({ length: 200 }, (_, index) => `Row ${index}`),
+      ],
+      responding: true,
+      held: true,
+      holders: [4242],
+      pressed: null,
+    };
+    const kept = summary(look) as {
+      windows: { name: string }[];
+      dialogs: { name: string }[];
+      names: string[];
+      fault: string;
+    };
+    expect(kept.windows[0]!.name).toBe("");
+    expect(kept.dialogs[0]!.name).toHaveLength(80);
+    expect(kept.names.slice(0, 2)).toEqual(["Fern, idle", "Row 0"]);
+    expect(kept.names).toHaveLength(60);
+    expect(kept.fault).toBe("a dialog is open");
+    expect(JSON.stringify(kept)).not.toMatch(/someone|_temp|--user|example/);
+  });
+
   it("#4005: a busy upgrade's first window must show the message whose run was going, with its state", async () => {
-    const busy = { asked: "Please wait", states: /couldn't continue|Working on it\./ };
-    const going = [...VIEWS.task, "Please wait", "Working on it."];
+    const busy = { asked: "Please wait", states: restartStates("Fern") };
+    const going = [
+      ...VIEWS.task,
+      "Please wait",
+      "Working on it.",
+      "Fern couldn't continue after the engine restarted.",
+    ];
     const shown = await walk(window({}, { ...VIEWS, task: going }).look, busy);
     expect(failing(shown)).toEqual([]);
     expect(shown.at(-1)!.what).toBe(
@@ -709,6 +851,16 @@ describe("the first window after the installer reopens the app", () => {
     );
     expect(script).toContain("$press = $null");
     expect(script).not.toMatch(/remote-debugging|DevTools|SetFocus|SendKeys/);
+    // The lock file's holders, from the Restart Manager: this process and no other.
+    expect(script).toContain("$holders = @([LockHolders]::Of($lock))");
+    expect(script).toContain("$held = $holders.Count -eq 1 -and $holders[0] -eq 4242");
+    expect(script).not.toMatch(/IO\.File\]::Open/);
+    // Dialogs it owns and dialogs in the page, among a bounded walk of its one window.
+    expect(script).toContain("$frames[0].FindAll($scope::Descendants");
+    expect(script).toContain("[Windows.Automation.ControlType]::Window");
+    expect(script).toContain("$current.LocalizedControlType -in 'dialog', 'alert dialog'");
+    expect(script).toContain("[Math]::Min($all.Count, 4000)");
+    expect(script).toContain("$dialogs.Count -lt 10");
     expect(lookScript(4242, "C:\\p", row("Fern"))).toContain("$press = '^Fern(,|$)'");
   });
 
@@ -719,28 +871,34 @@ describe("the first window after the installer reopens the app", () => {
       ),
     ).toEqual({
       windows: [{ className: "Chrome_WidgetWin_1", name: "Clawtrate" }],
+      dialogs: [],
       names: ["Fern"],
       responding: true,
       held: true,
+      holders: [],
       pressed: null,
     });
     // Windows PowerShell 5.1 can print a list it wrapped with its count.
     expect(
       parseLook(
-        '{"windows":{"value":[{"className":"#32770","name":"Error"}],"Count":1},"names":{"value":["Fern","Trial"],"Count":2},"responding":true,"held":true,"pressed":"Fern"}',
+        '{"windows":{"value":[{"className":"#32770","name":"Error"}],"Count":1},"dialogs":{"kind":"page","name":"Oops"},"names":{"value":["Fern","Trial"],"Count":2},"responding":true,"held":true,"holders":4242,"pressed":"Fern"}',
       ),
     ).toEqual({
       windows: [{ className: "#32770", name: "Error" }],
+      dialogs: [{ kind: "page", name: "Oops" }],
       names: ["Fern", "Trial"],
       responding: true,
       held: true,
+      holders: [4242],
       pressed: "Fern",
     });
     expect(parseLook('{"windows":[],"names":null,"responding":false,"held":false}')).toEqual({
       windows: [],
+      dialogs: [],
       names: [],
       responding: false,
       held: false,
+      holders: [],
       pressed: null,
     });
   });
@@ -755,6 +913,11 @@ describe("the first window after the installer reopens the app", () => {
     ]);
     expect(trialSwitches(`${exe} "--user-data-dir=C:\\a b"`)).toEqual(["user-data-dir"]);
     expect(trialSwitches(`${exe} --inspect-brk=9229`)).toEqual(["inspect-brk"]);
+    // Windows takes a switch after -, / or --, in any case.
+    expect(trialSwitches(`${exe} -remote-debugging-port=0`)).toEqual(["remote-debugging-port"]);
+    expect(trialSwitches(`${exe} /inspect`)).toEqual(["inspect"]);
+    expect(trialSwitches(`${exe} --USER-DATA-DIR=C:\\p`)).toEqual(["user-data-dir"]);
+    expect(trialSwitches(`C:\\a/inspect\\Clawtrate.exe`)).toEqual([]);
     expect(
       withoutMarkers({
         CI: "true",
@@ -792,11 +955,208 @@ describe("the first window after the installer reopens the app", () => {
     expect(after).toBeGreaterThan(reopened);
     expect(after).toBeLessThan(upgrade.indexOf("open(replaced.location"));
     // Nothing between the reopen and that read starts the app or stops it.
-    expect(upgrade.slice(reopened, after)).not.toMatch(/open\(|launch\(|startAsPerson\(|stopPid\(/);
+    expect(upgrade.slice(reopened, after)).not.toMatch(
+      /open\(|launch\(|startAsPerson\(|stop\w*\(|askToClose\(/,
+    );
     const read = between("async function afterReopen(", "async function upgrade(");
-    expect(read.indexOf('await walk("the first window"')).toBeGreaterThan(0);
+    // Only a start positively the installer's is read and pressed.
+    expect(read.indexOf("if (!theInstallers) return null;")).toBeGreaterThan(
+      read.indexOf("installerStart(reopened.commandLine"),
+    );
+    expect(read.indexOf('await walk("the first window"')).toBeGreaterThan(
+      read.indexOf("if (!theInstallers) return null;"),
+    );
     expect(read.indexOf('await walk("the first window"')).toBeLessThan(
       read.indexOf("startAsPerson("),
     );
+    // Nothing in a start that isn't scripted is sent or typed.
+    expect(read).not.toMatch(/say\(|fill\(|press\("Enter"\)|send\(/);
+    // It stops only by a process's ID and start time, never by a bare ID.
+    expect(trial).not.toMatch(/stopPid|taskkill[^\n]*each\.pid/);
+  });
+
+  it("#4005: takes as the installer's start only the installed executable with --updated alone", () => {
+    const exe = "C:\\Users\\runner\\AppData\\Local\\Programs\\clawtrate\\Clawtrate.exe";
+    expect(installerStart(`"${exe}" --updated`, exe)).toBe(true);
+    expect(installerStart(`${exe} --updated`, exe)).toBe(true);
+    expect(installerStart(`"${exe.toUpperCase()}"  --updated `, exe)).toBe(true);
+    for (const line of [
+      "",
+      "   ",
+      `"${exe}"`,
+      `"${exe}" --updated --remote-debugging-port=0`,
+      `"${exe}" --updated -remote-debugging-port=0`,
+      `"${exe}" --updated /inspect`,
+      `"${exe}" --user-data-dir=C:\\p --updated`,
+      `"${exe}" --UPDATED`,
+      `"${exe}" "--updated"`,
+      `"C:\\Other\\Clawtrate.exe" --updated`,
+      `${exe}x --updated`,
+      `"${exe}"--updated`,
+    ])
+      expect(installerStart(line, exe), line).toBe(false);
+    expect(installerStart("--updated", "")).toBe(false);
+  });
+
+  it("#4005: a second open passes only when it started, ended by itself with 0 and left the first window alone", () => {
+    const first: Main = { pid: 4242, started: "638700000000000000", commandLine: "" };
+    const clean: Ended = { pid: 5151, code: 0, signal: null, failed: false };
+    expect(handedOver(clean, [first], first)).toBe(true);
+    for (const [ended, mains] of [
+      [null, [first]],
+      [{ ...clean, pid: undefined, failed: true, code: null }, [first]],
+      [{ ...clean, pid: undefined }, [first]],
+      [{ ...clean, pid: 0 }, [first]],
+      [{ ...clean, pid: 4242 }, [first]],
+      [{ ...clean, code: 1 }, [first]],
+      [{ ...clean, code: -1 }, [first]],
+      [{ ...clean, code: 3221225477 }, [first]],
+      [{ ...clean, code: null, signal: "SIGTERM" }, [first]],
+      [clean, []],
+      [clean, [first, { ...first, pid: 5151 }]],
+      // The first window's ID, now another process's.
+      [clean, [{ ...first, started: "638700000000000001" }]],
+      [clean, [{ ...first, started: "" }]],
+    ] as [Ended | null, Main[]][])
+      expect(handedOver(ended, mains, first), JSON.stringify([ended, mains])).toBe(false);
+  });
+
+  it("#4005: sees how a start of its own ended, or that it never started", async () => {
+    const node = process.execPath;
+    const ended = (args: string[], ms = 10_000) =>
+      ending(
+        spawn(node, args, { stdio: "ignore" }).on("error", () => {}),
+        ms,
+      );
+    expect(await ended(["-e", "process.exit(0)"])).toMatchObject({
+      code: 0,
+      signal: null,
+      failed: false,
+    });
+    expect((await ended(["-e", "process.exit(3)"]))!.code).toBe(3);
+    const missing = spawn(join(dir, "no-such-program"), [], { stdio: "ignore" });
+    missing.on("error", () => {});
+    expect(await ending(missing, 10_000)).toEqual({
+      pid: undefined,
+      code: null,
+      signal: null,
+      failed: true,
+    });
+    const slow = spawn(node, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    expect(await ending(slow, 200)).toBeNull();
+    slow.kill();
+    // One that ended before anyone asked.
+    const quick = spawn(node, ["-e", "process.exit(0)"], { stdio: "ignore" });
+    await new Promise((resolve) => quick.once("exit", resolve));
+    expect((await ending(quick, 1000))!.code).toBe(0);
+  });
+
+  it("#4005: names a process by its ID and start time, and stops it only while it is still that one", () => {
+    const main: Main = { pid: 4242, started: "638700000000000000", commandLine: "" };
+    expect(identified(main)).toBe(true);
+    expect(identified({ ...main, started: "" })).toBe(false);
+    expect(same(main, { ...main })).toBe(true);
+    expect(same(main, { ...main, started: "638700000000000001" })).toBe(false);
+    expect(same({ ...main, started: "" }, { ...main, started: "" })).toBe(false);
+    expect(
+      parseMains(
+        '[{"pid":4242,"started":"638700000000000000","commandLine":"x"},{"pid":0,"started":"1"},{"pid":"7"},null]',
+      ),
+    ).toEqual([main.pid].map((pid) => ({ ...main, pid, commandLine: "x" })));
+    expect(parseMains('{"pid":7,"started":"","commandLine":null}')).toEqual([
+      { pid: 7, started: "", commandLine: "" },
+    ]);
+    expect(parseMains("")).toEqual([]);
+    const exe = "C:\\Programs\\O'Claw\\Clawtrate.exe";
+    const script = stopScript(main, exe);
+    // The handle first: from then on the ID can't name another process. Then who it is, then stop.
+    const handle = script.indexOf("$null = $p.Handle");
+    const who = script.indexOf("StartTime.ToUniversalTime().Ticks -ne 638700000000000000");
+    expect(handle).toBeGreaterThan(0);
+    expect(who).toBeGreaterThan(handle);
+    expect(script).toContain("$p.Path -ne 'C:\\Programs\\O''Claw\\Clawtrate.exe'");
+    expect(script.indexOf("taskkill.exe /PID 4242 /T /F")).toBeGreaterThan(who);
+    expect(script).not.toMatch(/-Name|\/IM/);
+    // An unknown start time matches no process.
+    expect(stopScript({ ...main, started: "" }, exe)).toContain("Ticks -ne -1");
+  });
+
+  it("#4005: runs only on a GitHub-hosted Windows runner, in folders inside its temporary folder", () => {
+    const env = {
+      GITHUB_ACTIONS: "true",
+      RUNNER_ENVIRONMENT: "github-hosted",
+      RUNNER_OS: "Windows",
+      RUNNER_TEMP: "D:\\a\\_temp",
+    };
+    const paths = ["D:\\a\\_temp\\download\\inputs", "D:\\a\\_temp\\trial"];
+    expect(runnerRefusal("win32", env, paths)).toBeNull();
+    expect(runnerRefusal("linux", env, paths)).toBe("not Windows");
+    expect(runnerRefusal("win32", { ...env, GITHUB_ACTIONS: undefined }, paths)).toBe(
+      "not GitHub Actions",
+    );
+    expect(runnerRefusal("win32", { ...env, RUNNER_ENVIRONMENT: "self-hosted" }, paths)).toBe(
+      "not a GitHub-hosted runner",
+    );
+    expect(runnerRefusal("win32", { ...env, RUNNER_OS: "macOS" }, paths)).toBe(
+      "not a Windows runner",
+    );
+    for (const temp of [undefined, "", "a\\_temp", "\\\\server\\share", "D:/a/_temp"])
+      expect(runnerRefusal("win32", { ...env, RUNNER_TEMP: temp }, paths), temp).toBe(
+        "the runner's temporary folder is not a drive path",
+      );
+    for (const path of [
+      "trial",
+      "D:\\a\\_temp",
+      "D:\\a\\_temp\\..\\elsewhere",
+      "D:\\a\\_temporary\\trial",
+      "C:\\Users\\someone\\trial",
+      "\\\\?\\D:\\a\\_temp\\trial",
+      "D:\\a\\_temp/trial",
+    ])
+      expect(runnerRefusal("win32", env, [paths[0]!, path]), path).toBe(
+        "its folders are not drive paths inside the runner's temporary folder",
+      );
+  });
+
+  it("#4005: counts a link, a junction or a file in the way as something there", () => {
+    const places = join(dir, "places");
+    mkdirSync(places);
+    // A link to nothing: a check that follows links would call it absent.
+    symlinkSync(join(places, "nowhere"), join(places, "link"));
+    writeFileSync(join(places, "file"), "");
+    expect(present(join(places, "link"))).toBe(true);
+    expect(present(join(places, "file"))).toBe(true);
+    expect(present(join(places, "file", "under"))).toBe(true);
+    expect(present(join(places, "none"))).toBe(false);
+    const there = new Set(["D:\\held"]);
+    expect(
+      leftovers({ held: "D:\\held", free: "D:\\free", relative: "Clawtrate", blank: "" }, (path) =>
+        there.has(path),
+      ),
+    ).toEqual(["held", "relative", "blank"]);
+  });
+
+  it("#4005: changes nothing before it knows it is on a fresh GitHub-hosted Windows runner", () => {
+    const trial = readFileSync(
+      new URL("../../../e2e-packaged/windows-beta/trial.ts", import.meta.url),
+      "utf8",
+    );
+    const refusal = trial.indexOf("runnerRefusal(process.platform, process.env, [inputs, out])");
+    expect(refusal).toBeGreaterThan(0);
+    expect(refusal).toBeLessThan(trial.indexOf("mkdirSync(out"));
+    expect(refusal).toBeLessThan(trial.indexOf("readFileSync(join(inputs"));
+    // The hosts file, the trusted roots and the server come only after `fresh` found nothing.
+    expect(trial).toMatch(/const server = fresh\(\)\n {2}\? await stage\(\)/);
+    const start = trial.indexOf("function fresh(");
+    const fresh = trial.slice(start, trial.indexOf("\n}\n", start));
+    expect(fresh).not.toMatch(/writeFileSync|appendFileSync|mkdirSync|install\(|launch\(|spawn/);
+    for (const place of [
+      "the account's ordinary data folder",
+      "the background engine's folder",
+      "the trial's own data folder",
+      "an installation of Clawtrate",
+      "a running Clawtrate",
+    ])
+      expect(fresh).toContain(place);
   });
 });
