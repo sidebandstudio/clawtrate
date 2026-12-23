@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatDelivery } from "@clawtrate/core";
 import { LINES } from "../src/words.ts";
 import { engineKey, type StandInEngine } from "./stand-ins.ts";
@@ -228,13 +228,20 @@ describe("a private conversation", () => {
     await world.host.settled();
     const send = sender(engine);
     const done: string[] = [];
-    world.slack.next("chat.postMessage", { slow: 1_500 });
-    await Promise.all([
+    const release = world.slack.hold(one.ts);
+    const stuck = [
       send(one.ts, { as: "post", text: "a" }).then(() => done.push("a")),
       send(one.ts, { as: "post", text: "b" }).then(() => done.push("b")),
-      send(two.ts, { as: "post", text: "c" }).then(() => done.push("c")),
-    ]);
+    ];
+    const texts = () => world.slack.of("chat.postMessage").map(({ body }) => body.text);
+    await vi.waitFor(() => expect(texts()).toEqual(["a"]), { timeout: 5_000 });
+    await send(two.ts, { as: "post", text: "c" }).then(() => done.push("c"));
+    expect(done).toEqual(["c"]);
+    expect(texts()).toEqual(["a", "c"]);
+    release();
+    await Promise.all(stuck);
     expect(done).toEqual(["c", "a", "b"]);
+    expect(texts()).toEqual(["a", "c", "b"]);
   });
 
   it("#4187: a send under way when the service stops is unsure for ever, and never made again", async () => {
@@ -245,11 +252,13 @@ describe("a private conversation", () => {
     await world.post(world.event(message));
     await engine.seen("event");
     await world.host.settled();
-    world.slack.next("chat.postMessage", { slow: 2_000 });
+    // Slack has it, and the service stops before it hears so.
+    const release = world.slack.hold(message.ts);
     void sender(engine)(message.ts, { as: "post", text: "once" }, "send-1");
     while (world.slack.of("chat.postMessage").length === 0)
       await new Promise((resolve) => setTimeout(resolve, 5));
     await world.restart();
+    release();
     const again = await world.engine({}, own);
     expect(await sender(again)(message.ts, { as: "post", text: "once" }, "send-1")).toMatchObject({
       value: { outcome: "uncertain" },
