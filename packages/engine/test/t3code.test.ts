@@ -1306,7 +1306,10 @@ describe("#4320: T3 Code's send and start among the tools a bot asks about befor
   ])(
     "#4320: a bot %s is told of the two at the start only when it has them",
     async (_which, options, change, told) => {
-      const e = await asking([], options);
+      // Its list is from when it had both.
+      const now: typeof options = {};
+      const e = await asking([], now);
+      Object.assign(now, options);
       await update(e, { ...change, askFirst: ["mcp__clawtrate__message_bot", ...BOTH] });
       await e.say(GO);
       await e.ended(1);

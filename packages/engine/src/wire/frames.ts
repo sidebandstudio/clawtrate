@@ -2517,6 +2517,20 @@ export interface MemoryChange {
   differs?: "link" | "formatting" | "both";
 }
 
+/** What `bot.update` takes into a bot's `askFirst` now, by its program and where it works. */
+export interface CanAsk {
+  /**
+   * Those of the welcome's `askFirst.tools` that can't, by name; absent when they all can. A bot
+   * isn't given some where it works, and a program that can't be held to any has them all here.
+   */
+  without?: string[];
+  /**
+   * Whether its connected tools can, such as those `ShellBot.tools` names. "needs-update": once its
+   * agent's program is updated where it works. "needs-update-there": once Clawtrate is, there.
+   */
+  connected: boolean | "needs-update" | "needs-update-there";
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** Creation sequence, zero for bots predating account history. */
@@ -2591,6 +2605,8 @@ export interface ShellBot {
    * none); there only when it has any. They never let it do more than its other settings.
    */
   askFirst?: string[];
+  /** What can go on that list now, to a connection with `manage`; absent from an older engine. */
+  canAsk?: CanAsk;
   /**
    * What it does without asking, each as a person answered "Always allow" for it; there only when
    * it has any. `bot.update` with `allowed` only takes some away.
