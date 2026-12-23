@@ -137,7 +137,9 @@ function run() {
       // there. What waits isn't in the thread's messages yet. Once the run before it fails, is
       // stopped or reaches its limit, T3 Code holds it back and shows that earlier run as the
       // latest: a check says so by the thread's `status` and `latestRunId`.
-      const busy = ["preparing", "queued", "starting", "running"].includes(thread.status);
+      const busy = ["preparing", "queued", "starting", "running", "waiting"].includes(
+        thread.status,
+      );
       const delivery = state.delivery ?? (busy ? "queued" : "started");
       thread.sends = (thread.sends ?? 0) + 1;
       const runId = `run-${thread.sends}`;

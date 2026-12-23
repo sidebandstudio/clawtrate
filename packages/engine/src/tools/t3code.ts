@@ -424,7 +424,9 @@ async function look(
   return thread;
 }
 
-const stateOf = (status: string, waiting: boolean) => (waiting ? "waiting for you" : status);
+/** T3 Code's own `waiting` is work in the background: only `waiting` here is for the person. */
+const stateOf = (status: string, waiting: boolean) =>
+  waiting ? "waiting for you" : status === "waiting" ? "working in the background" : status;
 const quote = (title: string) => `“${title.replaceAll("\n", " ")}”`;
 /** One of a thread's messages, as the bot reads it, at most. */
 const MESSAGE_CHARS = 4_000;
