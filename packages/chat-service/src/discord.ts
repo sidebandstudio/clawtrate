@@ -1,6 +1,7 @@
 // Discord as the service uses it: the only calls it may make and what each answer means. A command
 // is answered through its own token, so no post needs a sign-in of the app's.
 import type { ChatSendFailure } from "@clawtrate/core";
+import { within } from "./room.ts";
 import { record, type CallAnswer } from "./slack.ts";
 
 export const DISCORD_API = "https://discord.com/api/v10";
@@ -68,14 +69,17 @@ export function createDiscord(send: typeof fetch): Discord {
     if (bearer !== undefined) headers.authorization = `Bearer ${bearer}`;
     const body = form ? new URLSearchParams(form).toString() : json && JSON.stringify(json);
     try {
-      const response = await send(`${answers ? answersPath(answers) : DISCORD_API}${path}`, {
-        method,
-        headers,
-        ...(body !== undefined && { body }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(DISCORD_TIMEOUT_MS),
-      });
-      return await discordAnswer(response);
+      return await within(DISCORD_TIMEOUT_MS, async (signal) =>
+        discordAnswer(
+          await send(`${answers ? answersPath(answers) : DISCORD_API}${path}`, {
+            method,
+            headers,
+            ...(body !== undefined && { body }),
+            redirect: "manual",
+            signal,
+          }),
+        ),
+      );
     } catch {
       return { ok: null };
     }

@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,8 +16,10 @@ import {
   callOf,
   HEARD_A_MINUTE,
   heardOf,
+  listenerSignInText,
   PING,
   readPiece,
+  type ToListener,
   type Heard,
 } from "../../src/listener/protocol.ts";
 import { LINES } from "../../src/words.ts";
@@ -379,6 +381,40 @@ describe("The listener and the service", () => {
       { channel: DIRECT, size: 18, sum: 18 },
       { channel: DIRECT, size: 18, sum: 36 },
     ]);
+  });
+
+  it("#4187: a listener that has signed in leaves no timer that would keep its room awake", async () => {
+    vi.useFakeTimers();
+    try {
+      const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+      const frames: ToListener[] = [];
+      const closed: number[] = [];
+      const socket: RoomSocket = {
+        state: null,
+        send: (data) => void frames.push(JSON.parse(String(data))),
+        close: (code) => void closed.push(code),
+      };
+      const listenerKey = publicKey.export({ format: "jwk" }).x!;
+      const settings = { origin: "https://chat.example.com", discord: { listenerKey } };
+      const room = new ListenerRoom(
+        { now: Date.now, settings } as never,
+        { sockets: () => [socket] } as never,
+      );
+      room.opened(socket);
+      expect(vi.getTimerCount()).toBe(1);
+      const [hello] = frames;
+      if (hello?.t !== "hello") throw new Error("The service speaks first.");
+      const text = listenerSignInText(hello);
+      const signature = sign(null, Buffer.from(text), privateKey).toString("base64url");
+      const { protocol } = hello;
+      await room.message(socket, JSON.stringify({ t: "listener", protocol, signature }));
+      expect(frames.at(-1)).toEqual({ t: "ready" });
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(closed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#4187: a file whose engine sends no more is cut, and one that only drips has an end", async () => {

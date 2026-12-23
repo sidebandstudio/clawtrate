@@ -2,6 +2,7 @@
 // takes from an event. A name, a text or an error of Slack's never leaves this file for a log.
 import type { ChatFace, ChatSendFailure } from "@clawtrate/core";
 import { CHAT_PART_MAX } from "@clawtrate/core";
+import { within } from "./room.ts";
 
 export const SLACK_SCOPES = [
   "app_mentions:read",
@@ -89,14 +90,17 @@ export function createSlack(send: typeof fetch): Slack {
     let response: Response;
     let value: unknown;
     try {
-      response = await send(`https://slack.com/api/${method}`, {
-        method: "POST",
-        headers,
-        body: form
-          ? new URLSearchParams(body as Record<string, string>).toString()
-          : JSON.stringify(body),
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
+      [response, value] = await within<[Response, unknown]>(timeoutMs, async (signal) => {
+        const came = await send(`https://slack.com/api/${method}`, {
+          method: "POST",
+          headers,
+          body: form
+            ? new URLSearchParams(body as Record<string, string>).toString()
+            : JSON.stringify(body),
+          redirect: "manual",
+          signal,
+        });
+        return [came, came.status === 429 ? null : await came.json()];
       });
       if (response.status === 429) {
         await response.body?.cancel();
@@ -107,7 +111,6 @@ export function createSlack(send: typeof fetch): Slack {
           ...(seconds > 0 && { retryAfterMs: seconds * 1000 }),
         };
       }
-      value = await response.json();
     } catch {
       return { ok: null };
     }

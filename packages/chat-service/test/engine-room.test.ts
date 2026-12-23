@@ -1,5 +1,7 @@
 // An engine's room by itself, for what no real socket shows: an installation that can't be reached,
 // an answer that is lost, sockets nobody signs in on, and how often the store is read.
+import { CHAT_PROTOCOL, chatSignInText } from "@clawtrate/core";
+import { sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLOSED, FRAMES_A_DAY, SIGN_IN_MS } from "../src/engine-room.ts";
 import {
@@ -10,6 +12,7 @@ import {
   type RoomSocket,
 } from "../src/handler.ts";
 import { DAY, KEEP_MS, MINUTE, sweep } from "../src/room.ts";
+import { engineKey } from "./stand-ins.ts";
 
 afterEach(() => void vi.useRealTimers());
 
@@ -29,7 +32,7 @@ function store(entries: [string, unknown][] = []) {
   return { values, listed, kept };
 }
 
-function createRoom(entries: [string, unknown][], port: Partial<InstallationPort>) {
+function createRoom(entries: [string, unknown][], port: Partial<InstallationPort>, id = "engine") {
   const { values, kept } = store(entries);
   const sockets: RoomSocket[] = [];
   const working: Promise<unknown>[] = [];
@@ -39,7 +42,7 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
     settings: { origin: "https://chat.example.com" },
     installation: () => port,
   };
-  const room = new EngineRoom("engine", parts as unknown as Parts, {
+  const room = new EngineRoom(id, parts as unknown as Parts, {
     kept,
     background: (work) => void working.push(work),
     sockets: () => sockets,
@@ -181,6 +184,23 @@ describe("an engine's room", () => {
     vi.advanceTimersByTime(SIGN_IN_MS);
     expect(all.slice(2).every(({ closed }) => closed[0] === CLOSED.refused)).toBe(true);
     expect(values.size).toBe(0);
+  });
+
+  it("#4187: an engine that has signed in leaves no timer that would keep its room awake", async () => {
+    vi.useFakeTimers();
+    const own = engineKey();
+    const { room, socket } = createRoom([], {}, own.id);
+    const { made, frames, closed } = socket();
+    room.opened(made);
+    expect(vi.getTimerCount()).toBe(1);
+    const text = chatSignInText(frames[0] as unknown as { origin: string; nonce: string });
+    const signature = sign(null, Buffer.from(text), own.privateKey).toString("base64url");
+    const frame = { t: "engine", protocol: CHAT_PROTOCOL, key: own.key, signature };
+    await room.message(made, JSON.stringify(frame));
+    expect(frames.at(-1)).toMatchObject({ t: "ready" });
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(2 * SIGN_IN_MS);
+    expect(closed).toEqual([]);
   });
 });
 

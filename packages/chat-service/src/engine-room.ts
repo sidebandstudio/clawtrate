@@ -134,6 +134,8 @@ export class EngineRoom implements EnginePort {
   /** In memory: an engine that floods never lets its room rest. */
   readonly #frames: () => boolean;
   readonly #framesToday: () => boolean;
+  /** What closes each socket that doesn't sign in. */
+  readonly #late = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(id: string, parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#id = id;
@@ -164,9 +166,12 @@ export class EngineRoom implements EnginePort {
       nonce,
     });
     // In memory: nothing is written for a socket that may be anyone's.
-    setTimeout(() => {
+    const { id } = socket.state;
+    const late = setTimeout(() => {
+      this.#late.delete(id);
       if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
     }, SIGN_IN_MS);
+    this.#late.set(id, late);
   }
 
   async message(socket: RoomSocket, data: unknown): Promise<void> {
@@ -229,6 +234,9 @@ export class EngineRoom implements EnginePort {
         one.close(CLOSED.replaced, "replaced");
       }
     socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now() };
+    // Left alone it would keep the room awake for the rest of its time, after each connection.
+    clearTimeout(this.#late.get(state.id));
+    this.#late.delete(state.id);
     this.#tidy();
     const ended = this.#host.kept.list<{ why: ChatEnded }>("ended:");
     this.#frame(socket, {
