@@ -104,10 +104,12 @@ export class TaskAnswer {
     const { note } = last;
     last.note = false;
     if (phase === "partial_answer") {
-      if (!note) return [];
+      // A part from now on, also when they were said unmarked before: a later whole answer keeps it.
+      this.#final.splice(0, this.#final.length, ...this.#final.filter((id) => id !== last.id));
+      this.#since = this.#since.filter((id) => id !== last.id);
       this.#parts.push(last.id);
       this.#last = undefined;
-      return [last.id];
+      return note ? [last.id] : [];
     }
     if (!responseId || responseId !== this.#responseId) this.#final.length = 0;
     this.#responseId = responseId;
