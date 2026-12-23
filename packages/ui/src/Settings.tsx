@@ -352,7 +352,7 @@ export function Settings({
   const accessNotYet = engine && !accessShown && notYetOf(connection, botHomes).google;
   const shown = {
     access: accessShown || accessNotYet,
-    computerUse: computerUseShown(useClawtrateState()),
+    computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
@@ -369,7 +369,7 @@ export function Settings({
     else if (forLine.current) setSectionState("accounts");
   }, [section, shown.access, accessNotYet]);
   // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
-  const computerUseLeft = computerUseGone(useClawtrateState());
+  const computerUseLeft = computerUseGone(useClawtrateState(), bridge);
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
   // The bots now live on an engine that keeps no shared skills.
   if (section === "skills" && skillsGone(connection))

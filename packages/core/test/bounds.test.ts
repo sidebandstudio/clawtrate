@@ -309,6 +309,11 @@ it("#4657: a bot's level on its Mac, and its line, card and request that name it
   expect(kept.bots[0]?.macLevel).toBe("view");
 });
 
+it("#4657: a chat's own yes to the Mac is kept", () => {
+  const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);
+});
+
 it("#4657: the chat whose bot has the Mac is kept, and its Stop names it with the engine it was pressed on", () => {
   const state = { tasksByBot: { ada: [{ usesMac: true }] } } as unknown as ClawtrateState;
   const kept = enforceState(state);
