@@ -2,6 +2,7 @@
 // date in each one's name, 7 days after it was made, never while a switch is unfinished. Only the
 // files the update wrote, by the exact names on its list, are ever removed, by the update's own
 // runs and by the engine, at its start and once a day.
+import { spawn } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -27,6 +28,7 @@ import {
   isOwnCopy,
   KEPT_MS,
   keptUntil,
+  latestCopy,
   removeCopies,
   recordSchema,
   removeExpired,
@@ -34,6 +36,7 @@ import {
   restoreSeam,
   SWITCH_FILE,
   WRITTEN_FILE,
+  type Copy,
 } from "../src/record-copy.ts";
 import {
   clearAttempt,
@@ -95,7 +98,7 @@ const links = (folder: string) =>
 const list = (folder: string) =>
   (
     JSON.parse(readFileSync(join(folder, WRITTEN_FILE), "utf8")) as {
-      written: { name: string; kind: string }[];
+      written: { name: string; kind: string; link?: string }[];
     }
   ).written;
 
@@ -463,6 +466,11 @@ function flushedEach(steps: readonly DiskStep[], named: (name: string) => boolea
   return given.length;
 }
 
+/** Whether `file` in `folder` is a draft of the list that names the copy `name`. */
+const namesCopy = (folder: string, file: string, name: string): boolean =>
+  /^\.record-copies-[0-9a-f]{12}$/.test(file) &&
+  readFileSync(join(folder, file), "utf8").includes(`"${name}"`);
+
 describe("what the update writes", () => {
   it("is on the disk before it takes its name: a copy, the list and a record put back", () => {
     const folder = home();
@@ -557,26 +565,53 @@ describe("what the update writes", () => {
     expect(tried).toBeGreaterThanOrEqual(4);
   });
 
-  it("leaves a file put in the place of its copy when the list that names the copy can't be saved", () => {
-    const folder = home();
-    const kept = copyRecord(folder, MADE);
-    const name = copyName(50, MADE + DAY + KEPT_MS);
-    let saves = 0;
-    // The third save of the list is the one that names the copy; just before its flush fails,
-    // another file takes the copy's name.
-    diskSteps((file) => {
-      if (!/^\.record-copies-[0-9a-f]{12}$/.test(file) || (saves += 1) !== 3) return false;
-      rmSync(join(folder, name));
-      writeFileSync(join(folder, name), "theirs");
-      return true;
-    });
-    expect(() => copyRecord(folder, MADE + DAY)).toThrow("EIO");
-    expect(readFileSync(join(folder, name), "utf8")).toBe("theirs");
-    expect(files(folder)).toEqual([kept.name, name, "record.sqlite"].sort());
-    expect(links(folder)).toEqual([kept.link]);
-    expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
-    expect(recordSchema(folder)).toBe(50);
-  });
+  it.each(["while the list that names the copy is saved, which fails", "just as it is given"])(
+    "leaves a file put in the place of its copy %s",
+    (when) => {
+      const folder = home();
+      const kept = copyRecord(folder, MADE);
+      const name = copyName(50, MADE + DAY + KEPT_MS);
+      const theirs = () => {
+        rmSync(join(folder, name), { force: true });
+        writeFileSync(join(folder, name), "theirs");
+      };
+      if (when.startsWith("while")) {
+        // Just before the flush of the list that names the copy fails, another file takes its name.
+        diskSteps((file) => {
+          if (!namesCopy(folder, file, name)) return false;
+          theirs();
+          return true;
+        });
+      } else {
+        // Another file takes the name the moment the copy has it.
+        const { linkSync } = fs;
+        fs.linkSync = (from: NodeFs.PathLike, to: NodeFs.PathLike) => {
+          linkSync(from, to);
+          if (basename(String(to)) === name) theirs();
+        };
+        syncBuiltinESMExports();
+        onTestFinished(() => {
+          fs.linkSync = linkSync;
+          syncBuiltinESMExports();
+        });
+      }
+      expect(() => copyRecord(folder, MADE + DAY)).toThrow(
+        when.startsWith("while") ? "EIO" : "The copy's file is not the one made.",
+      );
+      expect(readFileSync(join(folder, name), "utf8")).toBe("theirs");
+      expect(files(folder)).toEqual([kept.name, name, "record.sqlite"].sort());
+      expect(links(folder)).toEqual([kept.link]);
+      expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+      expect(latestCopy(folder)?.name).toBe(kept.name);
+      expect(unlisted(folder)).toEqual([name]);
+      expect(recordSchema(folder)).toBe(50);
+      // Never taken for a copy, and never removed.
+      copyRecord(folder, MADE + 2 * DAY);
+      removeExpired(folder, MADE + 365 * DAY);
+      expect(files(folder)).toEqual([name, "record.sqlite"].sort());
+      expect(readFileSync(join(folder, name), "utf8")).toBe("theirs");
+    },
+  );
 
   it("keeps a copy whose temporary name can't be removed yet, keeps that name on the list, and the next copy removes it", () => {
     const folder = home();
@@ -598,9 +633,7 @@ describe("what the update writes", () => {
   it("leaves no file of its own off the list when the list that names the copy can't be saved and its temporary name can't be removed then", () => {
     const folder = home();
     const kept = copyRecord(folder, MADE);
-    let saves = 0;
-    // The third save of the list names the copy.
-    diskSteps((file) => /^\.record-copies-[0-9a-f]{12}$/.test(file) && (saves += 1) === 3);
+    diskSteps((file) => namesCopy(folder, file, copyName(50, MADE + DAY + KEPT_MS)));
     const refused = refuseRemoving(TEMP);
     expect(() => copyRecord(folder, MADE + DAY)).toThrow("EIO");
     refused.stop();
@@ -639,6 +672,284 @@ function refuseRemoving(match: RegExp): { stop(): void } {
   });
   return { stop: () => void (refusing = false) };
 }
+
+/** A file's device and inode, as the system gives them: one file by any of its names. */
+function fileOf(path: string): string | undefined {
+  try {
+    const found = lstatSync(path, { bigint: true });
+    return `${found.dev}:${found.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `flags` make a file only where there is none. */
+const exclusive = (flags: unknown): boolean =>
+  typeof flags === "number" ? (flags & fs.constants.O_EXCL) !== 0 : String(flags).includes("x");
+
+/**
+ * Refuses every removal of the file the next copy is written to, from the moment it is made, by
+ * any of its names, until `release`: as Windows does while another program, such as a virus
+ * scanner, holds that file open. A removal is refused by the file it would remove, not its name.
+ */
+function holdCopyFile(): { arm(): void; release(): void } {
+  const { openSync, rmSync } = fs;
+  let armed = false;
+  let held: string | undefined;
+  fs.openSync = (...args: Parameters<typeof openSync>) => {
+    const fd = openSync(...args);
+    const [path, flags] = args;
+    if (armed && held === undefined && TEMP.test(basename(String(path))) && exclusive(flags)) {
+      held = fileOf(String(path));
+    }
+    return fd;
+  };
+  fs.rmSync = (path: NodeFs.PathLike, options?: NodeFs.RmOptions) => {
+    if (held !== undefined && fileOf(String(path)) === held) {
+      throw Object.assign(new Error("EBUSY: resource busy or locked, unlink"), { code: "EBUSY" });
+    }
+    rmSync(path, options);
+  };
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    Object.assign(fs, { openSync, rmSync });
+    syncBuiltinESMExports();
+  });
+  return {
+    arm: () => void ((armed = true), (held = undefined)),
+    release: () => void ((armed = false), (held = undefined)),
+  };
+}
+
+/** A draft of the list, written beside it before it is renamed into place. */
+const LIST_DRAFT = /^\.record-copies-[0-9a-f]{12}$/;
+
+/** The names in `folder` that the list does not name, but the record's and the list's own. */
+function unlisted(folder: string): string[] {
+  const listed = new Set(list(folder).map((entry) => entry.name));
+  return readdirSync(folder)
+    .filter(
+      (name) =>
+        !/^record\.sqlite(?:-wal|-shm)?$/.test(name) && name !== WRITTEN_FILE && !listed.has(name),
+    )
+    .sort();
+}
+
+/**
+ * Whether `name` in `folder` is a file of a copy's that it could not list, as a run killed or
+ * refused just after making it leaves: one made empty and not yet listed, or a draft of the list.
+ * Neither holds any of the record. Never removed, as its owner can't be told.
+ */
+const untracked = (folder: string, name: string): boolean =>
+  (TEMP.test(name) && lstatSync(join(folder, name)).size === 0) || LIST_DRAFT.test(name);
+
+/** The copy the list names last, which must be whole: the very file made, by both its names. */
+function lastWhole(folder: string): string | undefined {
+  const last = latestCopy(folder);
+  if (last === undefined) return undefined;
+  const { link } = list(folder).find((entry) => entry.name === last.name)!;
+  expect(isCopyOf(folder, last.name, link!), last.name).toBe(true);
+  return last.name;
+}
+
+/**
+ * A home with a copy kept, and files of another's beside it, named as the update's own and not.
+ * `theirs` are those files' names.
+ */
+function keptHome(): { folder: string; kept: Copy; theirs: string[] } {
+  const folder = home();
+  for (const name of LOOKALIKES) writeFileSync(join(folder, name), "theirs");
+  const theirs = files(folder).filter((name) => name !== "record.sqlite");
+  return { folder, kept: copyRecord(folder, MADE), theirs };
+}
+
+/** Each file of another's in `folder` is there, as it was. */
+const theirsKept = (folder: string, theirs: readonly string[]) =>
+  expect(theirs.map((name) => readFileSync(join(folder, name), "utf8"))).toEqual(
+    theirs.map(() => "theirs"),
+  );
+
+describe("#312: a copy whose file another program holds open, as on Windows", () => {
+  it("leaves no name of that file off the list, whichever save of the list fails, and once it is let go a later copy and the dates leave one copy, then none, and nothing on the list", () => {
+    let failAt = 0;
+    let saves = 0;
+    diskSteps((name) => failAt > 0 && LIST_DRAFT.test(name) && (saves += 1) === failAt);
+    const hold = holdCopyFile();
+    let tried = 0;
+    for (let n = 0; ; n += 1) {
+      let past = false;
+      for (const way of ["a later copy", "the dates"] as const) {
+        const { folder, kept, theirs } = keptHome();
+        saves = 0;
+        failAt = n;
+        hold.arm();
+        let made: Copy | undefined;
+        let threw: unknown;
+        try {
+          made = copyRecord(folder, MADE + DAY);
+        } catch (error) {
+          threw = error;
+        }
+        failAt = 0;
+        // Past the copy's last save: nothing failed.
+        past = n > 0 && saves < n;
+        if (past) {
+          hold.release();
+          break;
+        }
+        tried += 1;
+        const at = `save ${n}, ${way}`;
+        expect(recordSchema(folder), at).toBe(50);
+        if (made === undefined) {
+          expect(threw, at).toMatchObject({ code: "EIO" });
+          expect(isCopyOf(folder, kept.name, kept.link), at).toBe(true);
+        }
+        expect(lastWhole(folder), at).toBe(made?.name ?? kept.name);
+        // While the file is held: every name of it the run gave is on the list, to go once let go.
+        const left = unlisted(folder).filter((name) => !theirs.includes(name));
+        expect(
+          left.filter((name) => !untracked(folder, name)),
+          at,
+        ).toEqual([]);
+        hold.release();
+        if (way === "a later copy") {
+          const again = copyRecord(folder, MADE + 2 * DAY);
+          expect(isCopyOf(folder, again.name, again.link), at).toBe(true);
+          expect(files(folder), at).toEqual(
+            [again.name, "record.sqlite", ...theirs, ...left].sort(),
+          );
+          expect(links(folder), at).toEqual([again.link]);
+          expect(
+            list(folder).map((entry) => entry.name),
+            at,
+          ).toEqual([again.link, again.name]);
+        }
+        // One look once every date has come takes every file of the copies', and the list is empty.
+        removeExpired(folder, MADE + 365 * DAY);
+        expect(list(folder), at).toEqual([]);
+        expect(files(folder), at).toEqual(["record.sqlite", ...theirs, ...left].sort());
+        expect(links(folder), at).toEqual([]);
+        expect(recordSchema(folder), at).toBe(50);
+        theirsKept(folder, theirs);
+      }
+      if (past) break;
+    }
+    expect(tried).toBeGreaterThanOrEqual(6);
+  });
+
+  it("never takes a name already taken, and once let go leaves nothing of its own", () => {
+    const hold = holdCopyFile();
+    const { folder, kept, theirs } = keptHome();
+    const taken = copyName(50, MADE + DAY + KEPT_MS);
+    writeFileSync(join(folder, taken), "theirs");
+    hold.arm();
+    expect(() => copyRecord(folder, MADE + DAY)).toThrow(
+      expect.objectContaining({ code: "EEXIST" }),
+    );
+    expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+    expect(lastWhole(folder)).toBe(kept.name);
+    expect(unlisted(folder)).toEqual([...theirs, taken].sort());
+    hold.release();
+    copyRecord(folder, MADE + 2 * DAY);
+    removeExpired(folder, MADE + 365 * DAY);
+    expect(list(folder)).toEqual([]);
+    expect(files(folder)).toEqual(["record.sqlite", ...theirs, taken].sort());
+    theirsKept(folder, [...theirs, taken]);
+  });
+});
+
+/**
+ * A process of its own that copies the record in a home, and kills itself (SIGKILL) just after the
+ * `step`th change it makes on the disk: a file made where there was none, a name given, a rename
+ * or a removal. It says "killed" just before, or "done" when the copy ends first.
+ */
+const KILLED_COPY = `
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const [copying, home, at, step] = process.argv.slice(1);
+let steps = 0;
+const counted = (call) => (...args) => {
+  const done = call(...args);
+  if ((steps += 1) === Number(step)) {
+    fs.writeSync(1, "killed\\n");
+    process.kill(process.pid, "SIGKILL");
+  }
+  return done;
+};
+for (const name of ["linkSync", "renameSync", "rmSync"]) fs[name] = counted(fs[name]);
+const { openSync } = fs;
+const exclusive = (flags) =>
+  typeof flags === "number" ? (flags & fs.constants.O_EXCL) !== 0 : String(flags).includes("x");
+fs.openSync = (path, flags, ...rest) =>
+  (exclusive(flags) ? counted(openSync) : openSync)(path, flags, ...rest);
+syncBuiltinESMExports();
+const { copyRecord } = await import(copying);
+copyRecord(home, Number(at));
+fs.writeSync(1, "done\\n");
+`;
+
+/** Copies the record in `folder` in a process of its own, killed after its `step`th change. */
+async function killedCopy(folder: string, at: number, step: number): Promise<"killed" | "done"> {
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      KILLED_COPY,
+      new URL("../src/record-copy.ts", import.meta.url).href,
+      folder,
+      String(at),
+      String(step),
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let said = "";
+  child.stdout.on("data", (chunk: Buffer) => void (said += chunk.toString("utf8")));
+  await new Promise((resolve) => child.once("close", resolve));
+  expect(["killed\n", "done\n"]).toContain(said);
+  return said === "done\n" ? "done" : "killed";
+}
+
+describe("#312: a copy killed on the way", () => {
+  it(
+    "after any change it makes on the disk, once or twice in a row, leaves the record and a whole copy, and a later copy and the dates leave nothing of its own but an empty file it never listed",
+    async () => {
+      let tried = 0;
+      for (let step = 1; ; step += 1) {
+        const { folder, kept, theirs } = keptHome();
+        if ((await killedCopy(folder, MADE + DAY, step)) === "done") break;
+        // And the next start's copy, killed at the same step of its own.
+        await killedCopy(folder, MADE + DAY + 1, step);
+        tried += 1;
+        const at = `killed after step ${step}`;
+        expect(recordSchema(folder), at).toBe(50);
+        // The copy kept, or one a killed run made once it was whole.
+        const made = [MADE + DAY, MADE + DAY + 1].map((when) => copyName(50, when + KEPT_MS));
+        expect([kept.name, ...made], at).toContain(lastWhole(folder));
+        const left = unlisted(folder).filter((name) => !theirs.includes(name));
+        expect(
+          left.filter((name) => !untracked(folder, name)),
+          at,
+        ).toEqual([]);
+        const again = copyRecord(folder, MADE + 2 * DAY);
+        expect(files(folder), at).toEqual([again.name, "record.sqlite", ...theirs, ...left].sort());
+        expect(links(folder), at).toEqual([again.link]);
+        expect(
+          list(folder).map((entry) => entry.name),
+          at,
+        ).toEqual([again.link, again.name]);
+        removeExpired(folder, MADE + 365 * DAY);
+        expect(list(folder), at).toEqual([]);
+        expect(files(folder), at).toEqual(["record.sqlite", ...theirs, ...left].sort());
+        expect(links(folder), at).toEqual([]);
+        theirsKept(folder, theirs);
+      }
+      expect(tried).toBeGreaterThanOrEqual(8);
+    },
+    // A process of its own for each step starts slower on a loaded Windows runner.
+    120_000,
+  );
+});
 
 describe("a copy and a record whose file ids round to one Number", () => {
   it("are told apart: the fourth start after three that ended puts the copy back, and a restart migrates again", () => {
