@@ -5,7 +5,7 @@ import type { ConnectionAccess, ConnectionCapability, UnknownAccess } from "../w
 import { isCapability } from "./record.ts";
 
 const RETENTION_MS = 30 * 86_400_000;
-const MAX_ENTRIES = 1000;
+export const MAX_ENTRIES = 1000;
 /** Of the tries on an account that isn't connected, kept apart so they push none of the others out. */
 const MAX_UNKNOWN = 100;
 /** The same bot refused the same access to the same account again within this is one entry. */
