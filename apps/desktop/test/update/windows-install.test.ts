@@ -117,6 +117,20 @@ it("#309: the pinned installer picks its destination from its own key, elevating
   ).not.toMatch(/INSTALL_REGISTRY_KEY|APP_GUID/);
 });
 
+it("#309: the pinned installer finds the app to close by a prefix of its folder, in single quotes", () => {
+  // What the guard's spelling and quote checks stand on, in app-builder-lib 26.18.1. The guard's
+  // Windows test runs the same check against a stand-in started by each spelling.
+  const nsh = nsis("include/allowOnlyOneInstallerInstance.nsh");
+  const filter = "? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')}";
+  expect(nsh).toContain(
+    'StrCpy $PowerShellPath "$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe"',
+  );
+  expect(nsh).toContain(
+    `nsExec::Exec \`"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-CimInstance -ClassName Win32_Process | ${filter}).Count -gt 0) { exit 0 } else { exit 1 }"\``,
+  );
+  expect(nsh).toContain(`Get-CimInstance -ClassName Win32_Process | ${filter} | % { Stop-Process`);
+});
+
 it("#309: the helper reads the key the pinned installer registers, for the folder the app runs from", async () => {
   const target = readFileSync(join(builderLib, "out", "targets", "nsis", "NsisTarget.js"), "utf8");
   expect(target).toContain(

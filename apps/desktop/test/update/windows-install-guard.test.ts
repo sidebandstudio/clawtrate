@@ -2,12 +2,27 @@
 // own, cut from the script windowsInstaller hands its runner. Its registrations sit in two hives
 // of the test's own, loaded from files with RegLoadAppKey: no other program sees them, loading
 // them needs no administrator, and they go when the test's PowerShell ends. Its folders sit in a
-// temporary folder of the test's own, which it removes. The two whole launches read the
-// computer's registry at a key nobody has and change nothing there. Nothing is started.
+// temporary folder of the test's own, which it removes, with a drive letter of its own for one
+// of them while it runs. Where a case starts the app, a stand-in program the test compiles runs
+// from that spelling of its folder and says the path Windows gives it, which is what
+// process.execPath reads; the pinned installer's own PowerShell check for a running app is then
+// asked whether it would find it, and the stand-in is stopped. The two whole launches read the
+// computer's registry at a key nobody has and change nothing there. No installer is started.
 // Elsewhere these are skipped.
 
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -15,8 +30,24 @@ import { inspectUpdateFile } from "../../src/main/inspect-update-file.ts";
 import { runUpdatePowerShell } from "../../src/main/private-update-directory.ts";
 import { windowsInstaller, type RunScript } from "../../src/main/windows-install.ts";
 
-/** The test's folders: the app's, others beside it, a junction to it and a file in it. */
-type Folders = Record<"root" | "app" | "other" | "claw" | "link" | "exe" | "gone", string>;
+/**
+ * The test's folders: the app's, others beside it, a junction to it, a file in it, folders whose
+ * names hold a quote, and the app's folder by its short name and through a drive letter.
+ */
+type Folders = Record<
+  | "root"
+  | "app"
+  | "other"
+  | "claw"
+  | "link"
+  | "exe"
+  | "gone"
+  | "quote"
+  | "curly"
+  | "short"
+  | "drive",
+  string
+>;
 
 type Kind = "Key" | "String" | "ExpandString" | "MultiString" | "DWord" | "Binary";
 
@@ -35,12 +66,20 @@ type Case = {
   closed?: "machine" | "user";
   /** A per-machine value written after a first look, before a second. */
   then?: Value;
+  /**
+   * Starts the stand-in from this path, and the guard gets the folder Windows names for it in
+   * place of `app`. The case then also asks the installer's own check, with the per-user value,
+   * whether it finds the stand-in, and expects it to exactly when the guard lets the update start.
+   */
+  launch?: (at: Folders) => string;
   allowed: boolean | [boolean, boolean];
 };
 
 const s = (data: (at: Folders) => string): Value => ({ kind: "String", data });
 const mine = s((at) => at.app);
 const extended = (at: Folders) => `\\\\?\\${at.app}`;
+const program = (folder: (at: Folders) => string) => (at: Folders) =>
+  join(folder(at), "Clawtrate.exe");
 
 const cases: Case[] = [
   {
@@ -208,7 +247,105 @@ const cases: Case[] = [
     then: mine,
     allowed: [true, false],
   },
+  {
+    name: "an app started from its registered folder is found by the installer",
+    machine: null,
+    user: mine,
+    launch: program((at) => at.app),
+    allowed: true,
+  },
+  {
+    name: "an app started from its folder in other case is found by the installer",
+    machine: null,
+    user: mine,
+    launch: program((at) => at.app.toUpperCase()),
+    allowed: true,
+  },
+  {
+    name: "an app started through the junction it was registered by is found by the installer",
+    machine: null,
+    user: s((at) => at.link),
+    launch: program((at) => at.link),
+    allowed: true,
+  },
+  {
+    name: "an app started by the extended-length path it was registered by is found by the installer",
+    machine: null,
+    user: s(extended),
+    launch: program(extended),
+    allowed: true,
+  },
+  {
+    name: "an app started by the short name it was registered by is found by the installer",
+    machine: null,
+    user: s((at) => at.short),
+    launch: program((at) => at.short),
+    allowed: true,
+  },
+  {
+    name: "an app started through the drive letter it was registered by is found by the installer",
+    machine: null,
+    user: s((at) => at.drive),
+    launch: program((at) => at.drive),
+    allowed: true,
+  },
+  {
+    name: "a second copy started from another folder refuses and is left alone by the installer",
+    machine: null,
+    user: mine,
+    launch: program((at) => at.other),
+    allowed: false,
+  },
+  {
+    name: "a registration with a quote, which breaks the installer's check, refuses",
+    machine: null,
+    user: s((at) => at.quote),
+    launch: program((at) => at.quote),
+    allowed: false,
+  },
+  {
+    name: "a registration with a curly quote, which breaks the installer's check, refuses",
+    machine: null,
+    user: s((at) => at.curly),
+    launch: program((at) => at.curly),
+    allowed: false,
+  },
 ];
+
+const builder = createRequire(join(import.meta.dirname, "../../package.json")).resolve(
+  "electron-builder",
+);
+const builderLib = join(createRequire(builder).resolve("app-builder-lib/package.json"), "..");
+
+/**
+ * The arguments the pinned installer gives PowerShell to find a running copy under `folder`,
+ * with NSIS's `$$` and `$INSTDIR` filled in as it fills them.
+ */
+function installerCheck(folder: string): string {
+  const nsh = readFileSync(
+    join(builderLib, "templates", "nsis", "include", "allowOnlyOneInstallerInstance.nsh"),
+    "utf8",
+  );
+  const line = /!macro FIND_PROCESS[\s\S]*?nsExec::Exec `"\$PowerShellPath" ([^`]+)`/.exec(
+    nsh,
+  )![1]!;
+  return line
+    .replaceAll("$$", "\0")
+    .replace("$INSTDIR", () => folder)
+    .replaceAll("\0", () => "$");
+}
+
+/** The installer's PowerShell: the 32-bit one on 64-bit Windows, as the installer runs 32-bit. */
+const installerShell = (() => {
+  const windows = process.env.SystemRoot ?? "C:\\Windows";
+  const wow = join(windows, "SysWOW64");
+  return join(
+    existsSync(wow) ? wow : join(windows, "System32"),
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+})();
 
 const driver = `
 $ErrorActionPreference = 'Stop'
@@ -216,7 +353,9 @@ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:CLAWTRATE_GUARD_SOURCE))
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 public static class TestHive {
@@ -227,6 +366,53 @@ public static class TestHive {
     int error = RegLoadAppKeyW(file, out key, 0xF003F, 0, 0);
     if (error != 0) throw new Win32Exception(error);
     return RegistryKey.FromHandle(new SafeRegistryHandle(key, true));
+  }
+}
+public static class TestProgram {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  struct Startup {
+    public int size;
+    public string reserved, desktop, title;
+    public int x, y, width, height, columns, rows, fill, flags;
+    public short show, extra;
+    public IntPtr more, input, output, error;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct Started { public IntPtr process, thread; public int id, threadId; }
+  [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern bool CreateProcessW(string app, StringBuilder line, IntPtr processSecurity,
+    IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string folder,
+    ref Startup startup, out Started started);
+  [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
+  // Starts the program by exactly this path, without a window, as a shortcut would name it.
+  public static Process Start(string path, string argument) {
+    var startup = new Startup();
+    startup.size = Marshal.SizeOf(startup);
+    Started started;
+    var line = new StringBuilder("\\"" + path + "\\" \\"" + argument + "\\"");
+    if (!CreateProcessW(path, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null,
+        ref startup, out started)) throw new Win32Exception();
+    try { return Process.GetProcessById(started.id); }
+    finally { CloseHandle(started.thread); CloseHandle(started.process); }
+  }
+}
+'@
+# The stand-in: it writes the path Windows gives as its own, as process.execPath reads it, and waits.
+$standIn = @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class StandIn {
+  [DllImport("kernel32", CharSet=CharSet.Unicode)]
+  static extern uint GetModuleFileNameW(IntPtr module, StringBuilder name, uint size);
+  public static void Main(string[] args) {
+    var name = new StringBuilder(32768);
+    GetModuleFileNameW(IntPtr.Zero, name, (uint)name.Capacity);
+    File.WriteAllText(args[0] + ".part", name.ToString());
+    File.Move(args[0] + ".part", args[0]);
+    Thread.Sleep(Timeout.Infinite);
   }
 }
 '@
@@ -245,11 +431,18 @@ function Put($root, $key, $value) {
     $made.SetValue('InstallLocation', $data, [Microsoft.Win32.RegistryValueKind]$value.kind)
   } finally { $made.Dispose() }
 }
+# Read as UTF-8: two folders' names hold a quote outside ASCII.
+$plan = [IO.File]::ReadAllText($env:CLAWTRATE_GUARD_CASES) | ConvertFrom-Json
+Add-Type -TypeDefinition $standIn -OutputAssembly $plan.program -OutputType ConsoleApplication
+foreach ($copy in $plan.copies) { Copy-Item -LiteralPath $plan.program -Destination $copy }
+$ids = @([UpdateLaunch]::Identity(7, 0, 0), [UpdateLaunch]::Identity(7, [uint32]::MaxValue, [uint32]::MaxValue),
+  [UpdateLaunch]::Identity(7, 0, 5), [UpdateLaunch]::Identity(7, [uint32]::MaxValue, 0))
+"identity $(ConvertTo-Json -Compress -InputObject $ids)"
 $machine = [TestHive]::Load($env:CLAWTRATE_GUARD_MACHINE)
 $user = [TestHive]::Load($env:CLAWTRATE_GUARD_USER)
 $closed = [TestHive]::Load($env:CLAWTRATE_GUARD_CLOSED)
 $closed.Dispose()
-$cases = Get-Content -Raw -LiteralPath $env:CLAWTRATE_GUARD_CASES | ConvertFrom-Json
+$cases = $plan.cases
 for ($i = 0; $i -lt $cases.Count; $i++) {
   $c = $cases[$i]
   $key = "Software\\case-$i"
@@ -258,12 +451,41 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
   [Environment]::CurrentDirectory = $c.cwd
   $m = if ($c.closed -eq 'machine') { $closed } else { $machine }
   $u = if ($c.closed -eq 'user') { $closed } else { $user }
-  $seen = @([UpdateLaunch]::InPlace($m, $u, $key, $c.app))
-  if ($null -ne $c.then) {
-    Put $machine $key $c.then
-    $seen += [UpdateLaunch]::InPlace($m, $u, $key, $c.app)
+  $app = $c.app
+  $seen = @()
+  $found = $null
+  $module = $null
+  $failed = $null
+  $running = $null
+  try {
+    if ($null -ne $c.launch) {
+      $said = Join-Path $plan.root "said-$i.txt"
+      $running = [TestProgram]::Start($c.launch, $said)
+      $until = [DateTime]::UtcNow.AddSeconds(20)
+      while (-not [IO.File]::Exists($said) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+      $module = [IO.File]::ReadAllText($said)
+      $app = $module.Substring(0, $module.LastIndexOf('\\'))
+    }
+    $seen = @([UpdateLaunch]::InPlace($m, $u, $key, $app))
+    if ($null -ne $c.then) {
+      Put $machine $key $c.then
+      $seen += [UpdateLaunch]::InPlace($m, $u, $key, $app)
+    }
+    if ($null -ne $c.check) {
+      $ask = New-Object Diagnostics.ProcessStartInfo($plan.shell, $c.check)
+      $ask.UseShellExecute = $false
+      $ask.CreateNoWindow = $true
+      $asked = [Diagnostics.Process]::Start($ask)
+      $asked.WaitForExit()
+      $found = $asked.ExitCode -eq 0
+    }
+  } catch {
+    $failed = $_.Exception.Message
+  } finally {
+    if ($null -ne $running) { $running.Kill(); $running.WaitForExit() }
   }
-  "$i $(($seen | ForEach-Object { $_.ToString().ToLower() }) -join ',')"
+  $result = @{ i = $i; answers = $seen; found = $found; module = $module; failed = $failed }
+  "case $(ConvertTo-Json -Compress -InputObject $result)"
 }
 `;
 
@@ -287,24 +509,52 @@ async function helper(): Promise<{ script: string; source: string }> {
   return { script, source: script.slice(start, end) };
 }
 
+/** What the driver saw for one case: the guard's answers and, for a launch, the installer's. */
+type Seen = {
+  answers: boolean[];
+  found: boolean | null;
+  module: string | null;
+  failed: string | null;
+};
+
 describe.runIf(process.platform === "win32")("the update helper's install guard on Windows", () => {
   let root: string;
-  const seen = new Map<string, boolean[]>();
+  let letter: string | undefined;
+  const seen = new Map<string, Seen>();
+  let identities: unknown;
 
   beforeAll(async () => {
     root = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-guard-")));
+    const app = join(root, "Clawtrate");
+    const made = [app, join(root, "Other"), join(root, "Claw")];
+    made.push(join(root, "Claw'trate"), join(root, "Claw\u2019trate"));
+    for (const folder of made) mkdirSync(folder);
+    // The app's folder by its 8.3 name, which this volume must give it, and by a letter of its own.
+    const short = (
+      await runUpdatePowerShell(
+        "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:CLAWTRATE_GUARD_APP).ShortPath",
+        { CLAWTRATE_GUARD_APP: app },
+        60_000,
+      )
+    ).stdout.trim();
+    expect(short.toLowerCase()).not.toBe(app.toLowerCase());
+    letter = [..."ZYXWVUTSRQPONM"].find((l) => !existsSync(`${l}:\\`));
+    expect(letter).toBeDefined();
+    execFileSync("subst", [`${letter}:`, root]);
     const at: Folders = {
       root,
-      app: join(root, "Clawtrate"),
-      other: join(root, "Other"),
-      claw: join(root, "Claw"),
+      app,
+      other: made[1]!,
+      claw: made[2]!,
       link: join(root, "Link"),
-      exe: join(root, "Clawtrate", "Clawtrate.exe"),
+      exe: join(app, "Clawtrate.exe"),
       gone: join(root, "Gone"),
+      quote: made[3]!,
+      curly: made[4]!,
+      short,
+      drive: `${letter}:\\Clawtrate`,
     };
-    for (const folder of [at.app, at.other, at.claw]) mkdirSync(folder);
     symlinkSync(at.app, at.link, "junction");
-    writeFileSync(at.exe, "not a program");
     const value = (v: Value) => v && { kind: v.kind, data: v.data?.(at) };
     const resolved = cases.map((c) => ({
       machine: value(c.machine),
@@ -313,10 +563,15 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
       app: (c.app ?? ((f) => f.app))(at),
       cwd: (c.cwd ?? ((f) => f.root))(at),
       closed: c.closed ?? null,
+      launch: c.launch?.(at) ?? null,
+      check: c.launch ? installerCheck(c.user!.data!(at)) : null,
     }));
     const { source } = await helper();
     writeFileSync(join(root, "guard.cs"), source);
-    writeFileSync(join(root, "cases.json"), JSON.stringify(resolved));
+    // The stand-in is compiled to the app's own program, then copied to the other folders.
+    const copies = [at.other, at.quote, at.curly].map((folder) => join(folder, "Clawtrate.exe"));
+    const plan = { root, program: at.exe, copies, shell: installerShell, cases: resolved };
+    writeFileSync(join(root, "cases.json"), JSON.stringify(plan));
     const { stdout } = await runUpdatePowerShell(
       driver,
       {
@@ -329,20 +584,30 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
       120_000,
     );
     for (const line of stdout.trim().split(/\r?\n/)) {
-      const [index, answers] = line.split(" ");
-      seen.set(
-        cases[Number(index)]!.name,
-        answers!.split(",").map((answer) => answer === "true"),
-      );
+      if (line.startsWith("identity ")) identities = JSON.parse(line.slice("identity ".length));
+      if (!line.startsWith("case ")) continue;
+      const { i, ...result } = JSON.parse(line.slice("case ".length)) as Seen & { i: number };
+      seen.set(cases[i]!.name, result);
     }
   }, 150_000);
 
   afterAll(() => {
+    if (letter) execFileSync("subst", [`${letter}:`, "/D"]);
     if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   });
 
-  it.each(cases)("#309: $name", ({ name, allowed }) => {
-    expect(seen.get(name)).toEqual(Array.isArray(allowed) ? allowed : [allowed]);
+  it.each(cases)("#309: $name", ({ name, allowed, launch }) => {
+    const result = seen.get(name);
+    // For a launch the installer must find the app exactly when the guard lets the update start.
+    expect({ answers: result?.answers, found: result?.found }, JSON.stringify(result)).toEqual({
+      answers: Array.isArray(allowed) ? allowed : [allowed],
+      found: launch ? allowed === true : null,
+    });
+  });
+
+  it("#309: a folder whose file index reads 0 or all ones has no identity to compare", () => {
+    // The two indexes no folder can be told apart by, and two that are real.
+    expect(identities).toEqual([null, null, "7.0.5", "7.4294967295.0"]);
   });
 
   it("#309: a whole launch over an install nobody registered starts nothing", async () => {

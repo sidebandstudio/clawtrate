@@ -17,10 +17,10 @@
 // the helper requires what it can prove updates the running copy in place: no per-machine
 // registration, and a per-user one naming the folder this app runs from. The two must be the same
 // folder by volume and file index, and the registration must be spelled so the installer's own
-// running-app check, a prefix test that ignores case (allowOnlyOneInstallerInstance.nsh), finds
-// this app. Anything else is refused. That keeps the installer per user, so anything able to
-// change the update folder or this registration could already change the installed app. Signed
-// builds never get here (update/build-info.ts).
+// running-app check, a prefix test that ignores case run with the path in PowerShell's single
+// quotes (allowOnlyOneInstallerInstance.nsh), finds this app. Anything else is refused. That keeps
+// the installer per user, so anything able to change the update folder or this registration could
+// already change the installed app. Signed builds never get here (update/build-info.ts).
 
 import type { UpdateInstallRefusal } from "@clawtrate/core";
 import { win32 } from "node:path";
@@ -62,14 +62,19 @@ public static class UpdateLaunch {
     uint creation, uint flags, IntPtr template);
   [DllImport("kernel32")] static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
   [DllImport("kernel32")] static extern uint GetFileType(SafeFileHandle handle);
-  // A folder's volume and file index, following links, or null. A file system that reports
-  // index 0 has no index to compare, so it gives null too.
+  // A volume and file index that name one file, or null. Some file systems report index 0 when
+  // they keep none, and ReFS reports all ones when a file's own identifier doesn't fit in 64 bits.
+  public static string Identity(uint volume, uint high, uint low) {
+    if ((high == 0 && low == 0) || (high == 0xFFFFFFFF && low == 0xFFFFFFFF)) return null;
+    return volume + "." + high + "." + low;
+  }
+  // A folder's identity, following links, or null.
   static string Folder(string path) {
     using (var handle = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
       Info info;
       if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info)
-          || (info.attributes & 0x10) == 0 || (info.indexHigh == 0 && info.indexLow == 0)) return null;
-      return info.volume + "." + info.indexHigh + "." + info.indexLow;
+          || (info.attributes & 0x10) == 0) return null;
+      return Identity(info.volume, info.indexHigh, info.indexLow);
     }
   }
   // The InstallLocation under one hive's key, unexpanded, or null.
@@ -98,6 +103,9 @@ public static class UpdateLaunch {
       if (Location(machine, key, out kind) != null) return false;
       var path = Location(user, key, out kind) as string;
       if (!Whole(path, kind)) return false;
+      // The installer's PowerShell holds the path in single quotes, which any of these would end.
+      if (path.IndexOfAny(new[] { '\\'', '\\u2018', '\\u2019', '\\u201A', '\\u201B' }) >= 0)
+        return false;
       if (!(app.TrimEnd('\\\\') + "\\\\").StartsWith(path, StringComparison.CurrentCultureIgnoreCase)) return false;
       var running = Folder(app);
       return running != null && running == Folder(path);
