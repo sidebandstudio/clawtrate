@@ -1291,6 +1291,7 @@ describe("the iOS app", () => {
       const key = await engineTask(engine.url, engine.credential, sedge!, "Picture check");
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
+        { name: "plan.pdf", type: "application/pdf", bytes: Buffer.from("%PDF-1.4\n%%EOF\n") },
       ]);
       const checkLog = watchForLogTokens();
       launchThrough();
@@ -1332,14 +1333,17 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
-      // #3822: one message on its side: the picture first, the words directly beneath it.
+      // #4640: one message on its side: every file above the words in the order sent, the
+      // picture and then the PDF, with the words directly beneath them.
       const drawn = await layout();
       const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
+      const pdf = drawn.get("sent-file")?.find((each) => each.text.startsWith("plan.pdf"));
       const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
-      expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
-      expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
-        bubble!.y1,
+      expect(picture && pdf && bubble, "the picture, the PDF and the words on screen").toBeTruthy();
+      expect(picture!.y2, "the picture's bottom against the PDF's top").toBeLessThanOrEqual(
+        pdf!.y1,
       );
+      expect(pdf!.y2, "the PDF's bottom against the words' top").toBeLessThanOrEqual(bubble!.y1);
       expect(Math.abs(picture!.x2 - bubble!.x2), "their right edges apart").toBeLessThanOrEqual(2);
 
       // Each connection the app made was its engine socket: one request, upgraded at once, that
@@ -3627,7 +3631,7 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Vetch"]));
       const [vetch] = await engineBots(engine.url, engine.credential, ["Vetch"], ENGINE_NOTER);
       const key = await engineTask(engine.url, engine.credential, vetch!, "Sent file");
-      // A file sent from the owner's other client, under the message that carried it.
+      // A file sent from the owner's other client, above the words of the message that carried it.
       await engineSendFiles(engine.url, engine.credential, key, "Here are the field notes.", [
         {
           name: "field-notes.md",

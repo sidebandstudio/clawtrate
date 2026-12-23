@@ -109,6 +109,7 @@ async function app(
   joinWaitMs?: number,
   /** Where it runs; by default this computer has no engine's folder of its own. */
   runsHere: RunsHere = runsBeside({ home: join(tempDir("beside-"), "none") }),
+  giveUpMs?: number,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -129,6 +130,7 @@ async function app(
     ...(open ? { open } : {}),
     ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
     ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
+    ...(giveUpMs === undefined ? {} : { giveUpMs }),
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -1908,9 +1910,13 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
    * back once `back` resolves, with the forward up all along. Each dial of the machine is counted,
    * and when it went (`at`); one made while `away.held` goes nowhere, as one to an engine that
    * isn't back yet. `retryFirstMs` is the first of the usual waits, `restartRetryMs` the wait
-   * between dials while it restarts.
+   * between dials while it restarts, `giveUpMs` when the app stops trying over SSH.
    */
-  async function updating({ retryFirstMs = 20, restartRetryMs = 20 } = {}) {
+  async function updating({
+    retryFirstMs = 20,
+    restartRetryMs = 20,
+    giveUpMs,
+  }: { retryFirstMs?: number; restartRetryMs?: number; giveUpMs?: number } = {}) {
     const local = await thisMac();
     const back = Promise.withResolvers<void>();
     const box = await engineBox({
@@ -1929,7 +1935,17 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
       away.at.push(performance.now());
       return throughSocket(away.held ? nowhere : socketPath, url);
     };
-    const runtime = await app(local, fake.transport, store, retryFirstMs, dial, restartRetryMs);
+    const runtime = await app(
+      local,
+      fake.transport,
+      store,
+      retryFirstMs,
+      dial,
+      restartRetryMs,
+      undefined,
+      undefined,
+      giveUpMs,
+    );
     runtime.add("box");
     expect((await ended(runtime)).status).toBe("done");
     await onMachine(runtime);
@@ -2083,6 +2099,34 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     // In at a later dial, through the same forward: no new SSH connection, nothing pressed.
     await onMachine(runtime);
     await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    expect(forwardsOf(fake)).toBe(1);
+  });
+
+  it("#3873: dials again through the forward it holds after a Retry that Tailscale's check held unanswered, and is back with no press", async () => {
+    // The check outlasts the app's own tries, as its ten minutes do.
+    const { box, fake, runtime, away } = await updating({ giveUpMs: 0 });
+    const back = Promise.withResolvers<void>();
+    const restarted = box.restart(back.promise);
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    const answered = Promise.withResolvers<"approved" | "expired">();
+    fake.say.check = {
+      link: "https://login.tailscale.com/a/0example1",
+      answered: answered.promise,
+    };
+    const id = runtime.client.state.botHomeId!;
+    await runtime.retryBotHome(id);
+    await until(
+      runtime.client.store,
+      (state) => state.connection.machine?.check?.state === "waiting",
+    );
+    // The dial that was due meanwhile met the try under way, and nobody answers the check.
+    await pause(200);
+    answered.resolve("expired");
+    await until(runtime.client.store, () => runtime.tries(id)?.goOn === false);
+    await dials(away, 1);
+    back.resolve();
+    await restarted;
+    await onMachine(runtime);
     expect(forwardsOf(fake)).toBe(1);
   });
 

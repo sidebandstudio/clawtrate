@@ -1459,6 +1459,7 @@ const connection = object<ConnectionState>()({
   google: object<GoogleOffer>()({ groups: list(2, ENUM), disconnect: FLAG }),
   pageRevisions: FLAG,
   botEdits: FLAG,
+  queueSends: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,

@@ -11,20 +11,29 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = { ...SIZES.find((size) => size.name === "1440")!, height: 1300 };
 const PHONE = SIZES.find((size) => size.name === "phone")!;
-const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on&connections=granted&notify=on&speechchoice=off`;
+const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on&connections=granted&notify=on&speech=words&speechchoice=off`;
 
 const GROUPS = [
   ["Preferences", ["General", "Appearance", "Notifications", "Voice"]],
   ["Bots", ["Providers", "Usage"]],
-  ["Access", ["Connections", "Allowed without asking"]],
+  ["Access", ["Connections", "Computer use", "Allowed without asking"]],
   ["System", ["Computers", "Updates", "Advanced"]],
 ] as const;
 
 async function open(page: Page, theme: "dark" | "light") {
   await openFixture(page, ENGINE, theme);
+  // The bots may be let use the Mac they live on.
+  await page.evaluate(() => {
+    const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+    fixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) => ({ ...bot, canUseMac: bot.id === "otto" })),
+    }));
+  });
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
@@ -46,6 +55,10 @@ for (const [size, theme] of [
       const settings = await open(page, theme);
       const list = page.getByRole("navigation", { name: "Settings" });
       if (size.phone) await picture(page, `settings-frame-list-${theme}-${size.name}.png`);
+      // One search field: the rail's own waits until Settings closes.
+      await expect(page.locator(".rail").getByRole("button", { name: /^Search/ })).toHaveText([
+        /^Search settings/,
+      ]);
       await expect(list.getByRole("group")).toHaveCount(GROUPS.length);
       for (const [at, [group, names]] of GROUPS.entries()) {
         const shown = list.getByRole("group").nth(at);
@@ -89,6 +102,7 @@ test.describe("settings frame, from the keyboard", () => {
     await expect(settings.locator("#b-section-title")).toBeFocused();
     await find("dictate", "Voice");
     await expect(settings.getByTestId("dictate-switch")).toBeFocused();
+    await find("mac access", "Computer use");
     await find("your phone", "Computers");
     await expect(settings.getByTestId("settings-your-phone")).toBeFocused();
   });

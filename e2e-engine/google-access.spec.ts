@@ -387,9 +387,9 @@ async function crowdedDesk(page: Page, count = 35) {
     await page.getByTestId("connections").getByRole("button").filter({ hasText: DESK }).click();
     const access = page.getByTestId("connections-account");
     await expect(access.getByTestId("access-address")).toHaveText(DESK);
-    const set = async (botId: string, capability: string, mode: string) => {
+    const set = async (botId: string, capability: string, mode: string, connectionId = desk) => {
       const { sequence } = await owner.command("grant.set", {
-        connectionId: desk,
+        connectionId,
         botId,
         capability,
         mode,
@@ -433,6 +433,53 @@ async function crowdedDesk(page: Page, count = 35) {
     throw error;
   }
 }
+
+test("#4696: Remove all on a bot's page takes its access on both accounts off the record", async ({
+  page,
+}) => {
+  const desk = await crowdedDesk(page, 2);
+  try {
+    const { owner, made, names, set, signIn } = desk;
+    await signIn(CLUB);
+    const accounts = () => owner.state.connections!.accounts;
+    const club = accounts().find((each) => each.address === CLUB)!.id;
+    await set(made[0]!, "read", "allow");
+    await set(made[0]!, "calendar-read", "allow", club);
+    await set(made[1]!, "read", "allow");
+    await page.getByRole("button", { name: "Back to Connections" }).click();
+    await page.getByRole("radio", { name: "By bot" }).click();
+    const row = (name: string) =>
+      page.getByTestId("connections-by-bot").getByRole("button", { name: new RegExp(`^${name}`) });
+    await expect(row(names[0]!)).toContainText("Gmail and Calendar");
+    await row(names[0]!).click();
+    const shown = page.getByTestId("connections-bot");
+    await expect(shown.getByRole("group")).toHaveCount(2);
+    const all = shown.getByRole("button", { name: `Remove all of ${names[0]}'s access` });
+    await all.click();
+    const ask = page.getByTestId("confirm");
+    await expect(ask).toContainText(DESK);
+    await expect(ask).toContainText(CLUB);
+    await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect(all).toHaveCount(0);
+    await expect(shown.getByRole("switch", { checked: true })).toHaveCount(0);
+    await expect(shown.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(row(names[0]!)).toContainText("No access");
+    await expect(row(names[1]!)).toContainText("Gmail");
+    expect(desk.errors).toEqual([]);
+
+    // The record keeps the other bot's alone.
+    const record = await desk.close();
+    try {
+      const kept = record.prepare("SELECT bot_id FROM connection_grants").all();
+      expect(kept.map((each) => each.bot_id)).toEqual([made[1]]);
+    } finally {
+      record.close();
+    }
+  } finally {
+    await desk.remove();
+  }
+});
 
 /**
  * The page's socket to its host, able to hold what reaches the page: the state's updates, or the

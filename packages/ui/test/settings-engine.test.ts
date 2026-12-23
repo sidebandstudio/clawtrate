@@ -5,6 +5,7 @@ import {
   initialAccountsState,
   initialState,
   type AccountsState,
+  type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -457,6 +458,9 @@ describe("#3737: Settings in plain words", () => {
     ["notifications", "notifications"],
     ["long replies", "general"],
     ["iphone", "gateway"],
+    ["computer use", "computer-use"],
+    ["mac access", "computer-use"],
+    ["screen recording", "computer-use"],
   ])("#4654: searching %s on the engine finds %s", (query, section) => {
     const found = settingEntries(true, ALL_SHOWN).filter(
       ([, name, line, also = []]) =>
@@ -469,7 +473,7 @@ describe("#3737: Settings in plain words", () => {
 });
 
 /** Every page that has something in it on some devices or engines, here with something in it. */
-const ALL_SHOWN = { access: true, notifications: true, voice: true };
+const ALL_SHOWN = { access: true, computerUse: true, notifications: true, voice: true };
 
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>
@@ -520,6 +524,32 @@ describe("#4654: what has moved is found by its old words", () => {
     ]);
   });
 
+  it("#4654: Computer use is listed between Connections and Allowed without asking, only where the bots may use their Mac", () => {
+    const bot = { id: "pip", name: "Pip", canUseMac: true } as Bot;
+    const account = { id: "g", email: "pip@example.com" };
+    const at = (engine: boolean, bots: Bot[]) =>
+      nav(
+        draw("general", engine, [CODEX], info, undefined, {
+          getState: () =>
+            ({
+              ...initialState,
+              connection: connectionOf(engine),
+              connections: { accounts: [account] },
+              accounts: ready,
+              bots,
+            }) as unknown as ClawtrateState,
+        }),
+      );
+    const listed = at(true, [bot]);
+    expect(listed.slice(listed.indexOf("Usage") + 1, listed.indexOf("Computers"))).toEqual([
+      "Connections",
+      "Computer use",
+      "Allowed without asking",
+    ]);
+    expect(at(true, [{ id: "pip", name: "Pip" } as Bot])).not.toContain("Computer use");
+    expect(at(false, [bot])).not.toContain("Computer use");
+  });
+
   it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {
     // Notifications off: the quiet hours' switch is there, switched off.
     const html = draw("notifications", true, [CODEX], info, undefined, macWith(false));
@@ -562,6 +592,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
     ["gateway", "Computers"],
     ["general", "General"],
     ["appearance", "Appearance"],
+    ["computer-use", "Computer use"],
     ["allowed", "Allowed without asking"],
     ["updates", "Updates"],
     ["advanced", "Advanced"],

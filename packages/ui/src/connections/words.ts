@@ -29,9 +29,8 @@ export const ACCESS_WORDS = {
   sendLine: "Not available yet.",
   off: "Off",
   ask: "Ask",
-  sendAsks: "Asks you before each email.",
-  sendOff: "Off. This bot can't send.",
-  sendNotHere: "The engine doesn't offer this here.",
+  sendApproval: "Requires your approval every time.",
+  sendNotHere: "This can't be turned on from here.",
   sendRenew: (bot: string) =>
     `Turned off when ${bot}'s setup changed. Choose Ask to turn it on again.`,
   draftsOffTitle: "Turn off drafts and sending?",
@@ -101,11 +100,11 @@ export function sendWords(
   canAsk: boolean,
 ): { text: string; renew: boolean } {
   const send = sendOf(account, bot.id);
-  if (send === "ask") return { text: ACCESS_WORDS.sendAsks, renew: false };
+  if (send === "ask") return { text: ACCESS_WORDS.sendApproval, renew: false };
   if (!account.offered.includes("draft")) return { text: ACCESS_WORDS.notHeld, renew: false };
   if (!canAsk) return { text: ACCESS_WORDS.sendNotHere, renew: false };
   if (send === "stale") return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
-  return { text: ACCESS_WORDS.sendOff, renew: false };
+  return { text: ACCESS_WORDS.sendApproval, renew: false };
 }
 
 /** The abilities in the order Settings lists them. */

@@ -211,7 +211,7 @@ it("#4244: an email closed when its sending was stopped says that, on the owner'
     });
   let view!: Renderer;
   await act(() => {
-    view = create(pressing(new Error("unused"))("dismissed", "refused"));
+    view = create(pressing(new Error("unused"))("closed", "refused"));
   });
   const { root } = view;
   expect(root.findAll((node) => node.type === "h2")[0]?.children).toEqual(["Not sent"]);

@@ -2,6 +2,7 @@
 - region "Computers":
   - button "Back to settings"
   - heading "Computers" [level=3]
+  - button "Your iPhone"
   - status:
     - text: Removed Clawtrate from homelab. Your bots and their files stay there.
     - button "About Removed Clawtrate from homelab. Your bots and their files stay there." [expanded]

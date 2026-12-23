@@ -101,6 +101,7 @@ export function welcomed(
     ...(google && { google }),
     pageRevisions: frame.pageRevisions === true,
     botEdits: frame.botEdits === true,
+    queueSends: frame.queueSends === true,
     canAnswer: operate,
     canApprove: operate,
     canManage: frame.scopes.includes("manage"),

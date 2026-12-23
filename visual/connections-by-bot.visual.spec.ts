@@ -4,7 +4,7 @@
 // and light.
 
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -76,6 +76,26 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(club.getByRole("switch", { name: "Read calendar" })).toBeChecked();
         await expect(club.getByRole("switch", { name: "Read Gmail", exact: true })).toBeDisabled();
         await picture(page, name("bot"));
+        // The account's words, each ability's and the line between two start at one left edge,
+        // which the record of a screen's words can't say.
+        for (const each of [desk, club]) {
+          const words = await each.locator(".sp-words").all();
+          expect(words).toHaveLength(5);
+          const edge = (await words[0]!.boundingBox())!.x;
+          for (const one of words)
+            expect(Math.abs((await one.boundingBox())!.x - edge)).toBeLessThan(0.5);
+          const lines = await each
+            .locator(".cx-bot-rows > * + *")
+            .evaluateAll((rows) =>
+              rows.map(
+                (one) =>
+                  one.getBoundingClientRect().left +
+                  parseFloat(getComputedStyle(one, "::before").left),
+              ),
+            );
+          expect(lines).toHaveLength(3);
+          for (const line of lines) expect(Math.abs(line - edge)).toBeLessThan(0.5);
+        }
 
         // Under the accounts, all of it at once: the question names each account.
         await shown.getByRole("button", { name: "Remove all of Pip's access" }).click();
@@ -203,6 +223,7 @@ test("#4249: Remove all takes the bot's access on every account, and then goes",
   await expect(shown.getByRole("button", { name: "Remove Pip's access" })).toHaveCount(0);
   for (const each of await shown.getByRole("switch").all()) await expect(each).not.toBeChecked();
   await expect(shown.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByTestId("b-announcer")).toHaveText("All of Pip's access removed");
   await expect(title(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(row(page, "Pip")).toContainText("No access");
@@ -230,6 +251,148 @@ test("#4249: when Remove all can't take one account, it says which, and takes th
   await expect(all).toBeFocused();
 });
 
+/** What Remove all's answers are here: see each case. The accounts it asked about, in order. */
+async function removals(page: Page, how: "no answer" | "dropped" | "given elsewhere") {
+  await page.evaluate((answer) => {
+    const w = window as unknown as Host;
+    const { clawtrateFixture: host } = w;
+    const invoke = host.invoke.bind(host);
+    w.asked = [];
+    host.invoke = async (command) => {
+      if (command.type !== "removeGoogleAccess") return invoke(command);
+      w.asked.push(command.connectionId);
+      if (answer === "given elsewhere") {
+        const result = await invoke(command);
+        // Another window gives it something on desk again before the last answer is read.
+        if (w.asked.length === 2)
+          host.setState((state) => ({
+            ...state,
+            connections: {
+              ...state.connections!,
+              accounts: state.connections!.accounts.map((each, at) =>
+                at === 0
+                  ? {
+                      ...each,
+                      bots: [
+                        ...each.bots,
+                        { botId: "pip", allowed: ["read" as const], renew: [], stored: true },
+                      ],
+                    }
+                  : each,
+              ),
+            },
+          }));
+        return result;
+      }
+      if (answer === "dropped")
+        host.setState((state) => {
+          const { connections, ...rest } = state;
+          w.was = connections;
+          return rest;
+        });
+      throw new Error("The engine didn't confirm it.");
+    };
+  }, how);
+  return () => page.evaluate(() => (window as unknown as Host).asked);
+}
+type Host = {
+  clawtrateFixture: {
+    invoke: (command: BridgeCommand) => Promise<unknown>;
+    getState: () => ClawtrateState;
+    setState: (change: (state: ClawtrateState) => ClawtrateState) => void;
+  };
+  asked: string[];
+  was: ClawtrateState["connections"];
+};
+const UNANSWERED = [
+  "No answer came for desk@example.com, so this may not have gone through. Check the access shown here before trying again.",
+  "Pip's access to club@example.com wasn't removed.",
+];
+
+test("#4696: with no answer for one account, Remove all says so and doesn't try the rest", async ({
+  page,
+}) => {
+  await byBot(page, "mixed");
+  const shown = await bot(page, "Pip");
+  const asked = await removals(page, "no answer");
+  const all = shown.getByRole("button", { name: "Remove all of Pip's access" });
+  await all.click();
+  await page.getByTestId("confirm").getByRole("button", { name: "Remove access" }).click();
+  await expect(shown.getByRole("alert")).toHaveText(UNANSWERED);
+  expect(await asked()).toEqual(["account-desk"]);
+  await expect(page.getByTestId("b-announcer")).toHaveText("");
+  // Another account's change leaves what was said of this one; its own takes it away.
+  await card(page, "club@example.com").getByRole("switch", { name: "Read calendar" }).click();
+  await expect(shown.getByRole("alert")).toHaveText(UNANSWERED.slice(0, 1));
+});
+
+test("#4696: a connection dropped during Remove all still says what wasn't removed once it's back", async ({
+  page,
+}) => {
+  await byBot(page, "mixed");
+  const shown = await bot(page, "Pip");
+  const asked = await removals(page, "dropped");
+  await shown.getByRole("button", { name: "Remove all of Pip's access" }).click();
+  await page.getByTestId("confirm").getByRole("button", { name: "Remove access" }).click();
+  await expect(shown.getByRole("group")).toHaveCount(0);
+  await expect(shown.getByRole("alert")).toHaveCount(0);
+  await page.evaluate(() => {
+    const { clawtrateFixture, was } = window as unknown as Host;
+    clawtrateFixture.setState((state) => ({ ...state, ...(was && { connections: was }) }));
+  });
+  await expect(shown.getByRole("group")).toHaveCount(2);
+  await expect(shown.getByRole("alert")).toHaveText(UNANSWERED);
+  expect(await asked()).toEqual(["account-desk"]);
+});
+
+test("#4696: Remove all names the accounts, not all, when the bot was given access meanwhile", async ({
+  page,
+}) => {
+  await byBot(page, "mixed");
+  const shown = await bot(page, "Pip");
+  const asked = await removals(page, "given elsewhere");
+  await shown.getByRole("button", { name: "Remove all of Pip's access" }).click();
+  await page.getByTestId("confirm").getByRole("button", { name: "Remove access" }).click();
+  await expect(page.getByTestId("b-announcer")).toHaveText(
+    "Pip's access to desk@example.com and club@example.com removed",
+  );
+  expect(await asked()).toEqual(["account-desk", "account-club"]);
+  await expect(
+    card(page, "desk@example.com").getByRole("switch", { name: "Read Gmail", exact: true }),
+  ).toBeChecked();
+  await expect(shown.getByRole("alert")).toHaveCount(0);
+});
+
+for (const [question, lands] of [
+  ["Remove Pip's access", "the account's card"],
+  ["Remove all of Pip's access", "the title"],
+] as const)
+  test(`#4696: access removed elsewhere while "${question}" is asked closes the question, and the keyboard goes to ${lands}`, async ({
+    page,
+  }) => {
+    await byBot(page, "mixed");
+    const shown = await bot(page, "Pip");
+    const desk = card(page, "desk@example.com");
+    const opener = question === "Remove Pip's access" ? desk : shown;
+    await opener.getByRole("button", { name: question }).click();
+    await expect(page.getByTestId("confirm")).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as Host;
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connections: {
+          ...state.connections!,
+          accounts: state.connections!.accounts.map((each) => ({
+            ...each,
+            bots: each.bots.filter((one) => one.botId !== "pip"),
+          })),
+        },
+      }));
+    });
+    await expect(page.getByTestId("confirm")).toHaveCount(0);
+    await expect(question === "Remove Pip's access" ? desk : title(page)).toBeFocused();
+  });
+
 test("#4249: Send email on a bot's page is Off or Ask, as on the account's page", async ({
   page,
 }) => {
@@ -255,9 +418,7 @@ test("#4249: a bot that's gone while its page is open takes the page with it", a
   const shown = await bot(page, "Marlow");
   await shown.getByRole("button", { name: "Remove Marlow's access" }).focus();
   await page.evaluate(() => {
-    const { clawtrateFixture } = window as unknown as {
-      clawtrateFixture: { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
-    };
+    const { clawtrateFixture } = window as unknown as Host;
     clawtrateFixture.setState((state) => ({
       ...state,
       bots: state.bots.filter((each) => each.id !== "marlow"),
@@ -267,6 +428,29 @@ test("#4249: a bot that's gone while its page is open takes the page with it", a
   await expect(title(page)).toBeFocused();
   await expect(row(page, "Marlow")).toHaveCount(0);
   await expect(row(page, "Pip")).toBeVisible();
+});
+
+test("#4249: a bot whose access was turned off as its setup changed can have it turned on again on its page", async ({
+  page,
+}) => {
+  await byBot(page, "mixed");
+  await expect(row(page, "Marlow")).toContainText("Turned off when its setup changed");
+  await bot(page, "Marlow");
+  const desk = card(page, "desk@example.com");
+  const gmail = desk.getByRole("switch", { name: "Read Gmail", exact: true });
+  const line = desk.getByText(
+    "Turned off when Marlow's setup changed. Turn it on to allow it again.",
+  );
+  // On the one ability it was allowed there, and no other.
+  await expect(line).toHaveCount(1);
+  await expect(gmail).toHaveAccessibleDescription(/Turned off when Marlow's setup changed/);
+  await expect(gmail).not.toBeChecked();
+  await gmail.click();
+  await expect(gmail).toBeChecked();
+  await expect(line).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(row(page, "Marlow")).toContainText("Gmail");
+  await expect(row(page, "Marlow")).not.toContainText("Turned off");
 });
 
 test("#4249: a refused change shows on the card of the account it was for", async ({ page }) => {

@@ -191,12 +191,15 @@ describe("Send email's words", () => {
 
   it("#4244: says what is recorded, and where Ask can't be set, why", () => {
     const line = (account: GoogleAccount, canAsk = true) => sendWords(account, pip, canAsk);
-    expect(line(holding())).toEqual({ text: "Off. This bot can't send.", renew: false });
+    expect(line(holding())).toEqual({ text: "Requires your approval every time.", renew: false });
     expect(line({ ...desk, bots: [] })).toEqual({
-      text: "Off. This bot can't send.",
+      text: "Requires your approval every time.",
       renew: false,
     });
-    expect(line(holding("ask"))).toEqual({ text: "Asks you before each email.", renew: false });
+    expect(line(holding("ask"))).toEqual({
+      text: "Requires your approval every time.",
+      renew: false,
+    });
     expect(line(holding("stale"))).toEqual({
       text: "Turned off when Pip's setup changed. Choose Ask to turn it on again.",
       renew: true,
@@ -209,9 +212,9 @@ describe("Send email's words", () => {
     });
     expect(mayAsk(calendar, true)).toBe(false);
     // The engine takes no Ask from this app: Off says so, and a recorded Ask still shows.
-    expect(line(holding(), false).text).toBe("The engine doesn't offer this here.");
-    expect(line(holding("stale"), false).text).toBe("The engine doesn't offer this here.");
-    expect(line(holding("ask"), false).text).toBe("Asks you before each email.");
+    expect(line(holding(), false).text).toBe("This can't be turned on from here.");
+    expect(line(holding("stale"), false).text).toBe("This can't be turned on from here.");
+    expect(line(holding("ask"), false).text).toBe("Requires your approval every time.");
     expect(mayAsk(holding(), false)).toBe(false);
     expect(mayAsk(holding(), true)).toBe(true);
   });

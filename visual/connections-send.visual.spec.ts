@@ -72,7 +72,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         const { shown, send, drafts } = await account(page, "on", { theme });
         await expect(send).toHaveValue("off");
         await expect(send.getByRole("option")).toHaveText(["Off", "Ask"]);
-        await expect(send).toHaveAccessibleDescription("Off. This bot can't send.");
+        await expect(send).toHaveAccessibleDescription("Requires your approval every time.");
         await expect(
           shown.getByText(
             "Only the person who connected this account can approve an email. Every send needs a separate review.",
@@ -82,7 +82,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
 
         await send.selectOption("ask");
         await expect(send).toHaveValue("ask");
-        await expect(send).toHaveAccessibleDescription("Asks you before each email.");
+        await expect(send).toHaveAccessibleDescription("Requires your approval every time.");
         // Ask asks nothing, and leaves Save drafts as it was.
         await expect(page.getByRole("alertdialog")).toHaveCount(0);
         await expect(drafts).toHaveAttribute("aria-checked", "false");
@@ -148,6 +148,23 @@ test("#4244: a choice from a menu opened before the account changed goes with wh
   );
   await send.selectOption("ask");
   await expect.poll(() => changes(page)).toMatchObject([{ mode: "ask", reviewed: 1 }]);
+});
+
+test("#4244: a menu left without a choice keeps nothing of what the owner saw then", async ({
+  page,
+}) => {
+  const { send } = await account(page, "on");
+  await send.focus();
+  await send.dispatchEvent("pointerdown");
+  await send.blur();
+  await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      connections: { ...state.connections!, reviewed: 9 },
+    })),
+  );
+  await send.selectOption("ask");
+  await expect.poll(() => changes(page)).toMatchObject([{ mode: "ask", reviewed: 9 }]);
 });
 
 test("#4244: Cancel keeps drafts and sending, and Turn off both turns off both in one change", async ({
@@ -229,18 +246,32 @@ test("#4244: where Ask can't be set the row is Off and says why, a recorded Ask 
   const elsewhere = await account(page, "on", { choice: "elsewhere" });
   await expect(elsewhere.shown.getByTestId("access-send")).toHaveText("Off");
   await expect(elsewhere.send).toHaveCount(0);
-  await expect(elsewhere.shown.getByText("The engine doesn't offer this here.")).toBeVisible();
+  await expect(elsewhere.shown.getByText("This can't be turned on from here.")).toBeVisible();
 
   // Recorded already: shown as it is, and taking it away still goes.
   const recorded = await account(page, "asking", { choice: "elsewhere" });
   await expect(recorded.send).toHaveValue("ask");
+  await recorded.send.focus();
   await recorded.send.selectOption("off");
   await expect(recorded.send).toHaveCount(0);
   await expect(recorded.shown.getByTestId("access-send")).toHaveText("Off");
+  // The menu went with it: the keyboard is on the bot's tab.
+  await expect(recorded.shown.getByRole("tab", { name: "Pip" })).toBeFocused();
 
   // The app doesn't offer it yet.
   const without = await account(page, "on", { choice: "none" });
   await expect(without.send).toHaveCount(0);
   await expect(without.shown.getByText("Not available yet.")).toBeVisible();
   await expect(without.shown.getByText(approve)).toHaveCount(0);
+
+  // Nor there, with one recorded: it only shows, and Save drafts still asks before both go off.
+  const shows = await account(page, "asking", { choice: "none" });
+  await expect(shows.send).toHaveCount(0);
+  await expect(shows.shown.getByTestId("access-send")).toHaveText("Ask");
+  await shows.drafts.click();
+  const question = page.getByRole("alertdialog", { name: "Turn off drafts and sending?" });
+  await expect(question).toBeVisible();
+  expect(await changes(page)).toEqual([]);
+  await question.getByRole("button", { name: "Turn off both" }).click();
+  await expect(shows.shown.getByTestId("access-send")).toHaveText("Off");
 });
