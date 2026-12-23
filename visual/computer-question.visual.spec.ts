@@ -163,6 +163,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 }
 
+test.describe("a change to the computers a bot elsewhere asks for, in one pane", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "phone")!));
+
+  test("#3873: over an open chat or Routines, why a change didn't work shows there, and in the list once that is back", async ({
+    page,
+  }) => {
+    const { composer } = await open(page);
+    const line = page.getByTestId("computer-notice");
+    const list = page.getByRole("navigation", { name: "Bots" });
+    await says(page, { notDone: { id: "ask-1", what: "add", name: "pi", why: "reach" } });
+    await expect(list).toBeHidden();
+    await expect(line).toHaveCount(1);
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await expect(line).toHaveText("pi wasn't added. Connecting to it over SSH didn't work.");
+    await expect(composer).toBeInViewport({ ratio: 1 });
+    await showList(page);
+    await expect(line).toHaveCount(1);
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await list.getByRole("button", { name: "Routines", exact: true }).click();
+    await expect(list).toBeHidden();
+    await expect(line).toHaveCount(1);
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await line.getByRole("button", { name: "Dismiss" }).click();
+    await expect(line).toHaveCount(0);
+  });
+});
+
 test.describe("a change to the computers a bot elsewhere asks for", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 

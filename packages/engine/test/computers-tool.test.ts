@@ -7,6 +7,7 @@ import {
   type AgentLook,
   type ScriptStep,
 } from "@clawtrate/agents";
+import { MAX_SSH_NAME_CHARS } from "@clawtrate/core";
 import { once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,10 +16,12 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   checkedAnswer,
+  COMPUTER_NAME_CHARS,
   createComputerRequests,
   MAX_HEARD,
   MAX_KEPT_IDS,
   THIS_COMPUTER,
+  WHOLE_NAME_CHARS,
   type ComputerCarrier,
   type ComputerRequest,
 } from "../src/computer-requests.ts";
@@ -1576,13 +1579,38 @@ describe("#3873: a change to the computers an app on another computer asks the p
     await e.say(REMOVE, e.app);
     await answer(e.app, { asked: "done" });
     expect(replies(await e.ended(2)).at(-1)).toContain("Ada removed Office from your computers.");
-    e.plays[REMOVE] = [tool("gone", "remove_computer", { computer: "c0123456789ab" })];
-    await e.say(REMOVE, e.app);
-    expect(replies(await e.ended(3)).at(-1)).toBe(COMPUTERS_WORDS.listAgain);
+    for (const [n, gone] of ["c0123456789ab", " c0123456789ab "].entries()) {
+      e.plays[REMOVE] = [tool(`gone-${n}`, "remove_computer", { computer: gone })];
+      await e.say(REMOVE, e.app);
+      expect(replies(await e.ended(3 + n)).at(-1)).toBe(COMPUTERS_WORDS.listAgain);
+    }
     expect(requests(e.app)).toEqual([
       { action: "list" },
       { action: "ask-remove", found: "Office", computer: "home-1" },
     ]);
+  });
+
+  it("#3873: a computer with a long name is named whole to that app, and cut where it is shown", async () => {
+    const e = await told();
+    const name = `build-${"x".repeat(80)}.example`;
+    const cut = name.slice(0, COMPUTER_NAME_CHARS);
+    await e.say(LIST, e.app);
+    await answer(e.app, { listed: [{ id: "home-1", name, kind: "ssh", connected: true }] });
+    const [said] = replies(await e.ended(1)) as string[];
+    expect(said).toContain(cut);
+    expect(said).not.toContain(name);
+    const computer = /id (c[0-9a-f]{12})/u.exec(said!)![1]!;
+    e.plays[REMOVE] = [tool("remove", "remove_computer", { computer })];
+    await e.say(REMOVE, e.app);
+    await answer(e.app, { asked: "done" });
+    expect(lines(await e.ended(2))).toEqual([`Ada removed ${cut} from your computers.`]);
+    expect(requests(e.app).at(-1)).toEqual({
+      ...{ action: "ask-remove", found: name, computer: "home-1" },
+    });
+  });
+
+  it("#3873: a computer's whole name may be as long as the app lets it be", () => {
+    expect(WHOLE_NAME_CHARS).toBe(MAX_SSH_NAME_CHARS);
   });
 
   it("#3873: an app from before it is sent nothing and is told to update, and another's words ask nobody", async () => {

@@ -102,6 +102,7 @@ const standHere = (
   rename: async () => ({ refused: "not-allowed" }),
   add,
   remove: async () => ({ refused: "not-allowed" }),
+  stoppedAt: () => "unknown",
 });
 
 describe("#3873: the requests the Mac app carries out", () => {
@@ -1402,13 +1403,41 @@ describe("#3873: a bot on another computer asks, and the person answers in this 
       // Off the list already.
       [{ refused: "not-found" }, null],
     ] as (readonly [Answer | null, string | null])[]) {
-      const e = asked();
+      const homes = [OFFICE, STUDIO];
+      const e = asked(STUDIO, homes);
       e.remove.mockImplementationOnce(async () => answer ?? Promise.reject(new Error("x")));
       const told = e.wants("ask-remove", "Office");
+      await e.question();
+      if (why === null) homes.shift();
       await e.say(true);
       expect(await told).toEqual(why === null ? DONE : { asked: "not-done" });
       expect(e.asking.now).toEqual(why === null ? undefined : { notDone: { ...REMOVE, why } });
     }
+  });
+
+  it("#3873: a computer the person removed meanwhile whose entry stayed in the list isn't said as removed", async () => {
+    const gone = { ...OFFICE, connected: false, ended: true as const };
+    const homes: BotHome[] = [OFFICE, STUDIO];
+    const list = [{ id: "home-1", removal: { state: "save-failed" } } as KeptMachineEntry];
+    const { runtime, set } = standRuntime(gone);
+    set((now) => ({
+      ...now,
+      connection: { ...now.connection, machine: { ...now.connection.machine!, list } },
+    }));
+    const e = asked(STUDIO, homes);
+    const page = computersHere(runtime);
+    e.here.wayBack = page.wayBack;
+    e.here.stoppedAt = page.stoppedAt;
+    const told = e.wants("ask-remove", "Office");
+    await e.question();
+    // Clawtrate is off it, and the list couldn't be written: its page offers only Remove.
+    homes[0] = gone;
+    await e.say(true);
+    expect(await told).toEqual({ asked: "not-done" });
+    expect(e.remove).not.toHaveBeenCalled();
+    expect(e.asking.now).toEqual({
+      notDone: { id: "ask-1", what: "remove", name: "Office", kind: "ssh", why: "list" },
+    });
   });
 
   it("#3873: after ten minutes with no answer the question goes, and the engine is told no", async () => {
