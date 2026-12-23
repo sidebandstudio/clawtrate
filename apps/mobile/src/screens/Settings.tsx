@@ -1511,15 +1511,19 @@ export function Settings({
       </NavigationStack>
     </Host>
   );
-  const beside = split && draw(path[0]!);
-  // A page with nothing for the computer chosen since, such as Notifications, closes its pane.
+  // A page with nothing for the computer chosen since closes its pane: Notifications without
+  // notifications draws nothing, and Bot settings without bots only its title.
+  const beside = split && (path[0] !== "bots" || bots.length > 0) && draw(path[0]!);
   if (split && !beside) follow([]);
   // VoiceOver stays on the chosen row, so it hears which page opened beside the list.
   const openBeside = (to: string) => {
     follow([to]);
-    AccessibilityInfo.announceForAccessibilityWithOptions(titles[to as keyof typeof titles], {
-      queue: true,
-    });
+    // A computer found by search opens its own page, under its own name.
+    const computer = machines.find((each) => to === `machine-${each.generation}`);
+    AccessibilityInfo.announceForAccessibilityWithOptions(
+      computer ? machineLabel(computer) : titles[to as keyof typeof titles],
+      { queue: true },
+    );
   };
   const content = (
     <RuntimeContext.Provider value={runtime}>

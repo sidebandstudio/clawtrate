@@ -614,8 +614,12 @@ describe("Settings' device switches on iPhone", () => {
     });
 });
 
-/** Two computers, the first one's notifications on this iPhone when `push` is given. */
-function pairedSettings(connected: boolean, layout?: Panes, push?: Push) {
+/** Two computers, Pip on each unless `first` gives the first one's bots, and its notifications. */
+function pairedSettings(
+  connected: boolean,
+  layout?: Panes,
+  { push, bots }: { push?: Push; bots?: Bot[] } = {},
+) {
   const machines = createStore<readonly Runtime[]>([]);
   const add = vi.fn();
   const open = vi.fn();
@@ -639,7 +643,7 @@ function pairedSettings(connected: boolean, layout?: Panes, push?: Push) {
         gatewayUrl: "wss://garden.example/ws",
         ...(push && { pushKinds: true }),
       },
-      bots: [{ id: "pip", name: "Pip" } as Bot],
+      bots: (generation === 1 && bots) || [{ id: "pip", name: "Pip" } as Bot],
     });
     const runtime = {
       generation,
@@ -1420,12 +1424,34 @@ it("#4743: on the open iPhone Duo, a page with nothing for the computer chosen i
     choices: createStore<PushChoices>({ offKinds: [], off: [] }),
     showWords: null,
   } as unknown as Push;
-  const { renderer } = pairedSettings(true, openDuo("horizontal").layout, push);
+  const { renderer } = pairedSettings(true, openDuo("horizontal").layout, { push });
   press(renderer, "notifications");
   expect(titles(renderer)).toEqual(["Settings", "Notifications"]);
   act(() => renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(2));
   expect(stackPaths(renderer)).toEqual([[]]);
   expect(titles(renderer)).toEqual(["Settings"]);
+  act(() => renderer.unmount());
+});
+
+it("#4743: on the open iPhone Duo, Bot settings beside Settings' list closes when Settings for moves to a computer without bots", () => {
+  const bots = ["pip", "fern"].map((id) => ({ id, name: id }) as Bot);
+  const { renderer, second } = pairedSettings(true, openDuo("horizontal").layout, { bots });
+  act(() => second.update((state) => ({ ...state, bots: [] })));
+  press(renderer, "settings-bots");
+  expect(titles(renderer)).toEqual(["Settings", "Bot settings"]);
+  act(() => renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(2));
+  expect(stackPaths(renderer)).toEqual([[]]);
+  expect(titles(renderer)).toEqual(["Settings"]);
+  act(() => renderer.unmount());
+});
+
+it("#4743: on the open iPhone Duo, VoiceOver says a computer's name as its page opens from Settings' search", () => {
+  const { renderer } = pairedSettings(true, openDuo("horizontal").layout);
+  searchSettings(renderer, "garden mac 2");
+  native.announce.mockClear();
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Settings", "Garden Mac 2"]);
+  expect(native.announce).toHaveBeenLastCalledWith("Garden Mac 2", { queue: true });
   act(() => renderer.unmount());
 });
 

@@ -5571,14 +5571,20 @@ describe("the iOS app", () => {
         expect(await backs()).toEqual([]);
         await shoot("duo-settings-plan-wide");
         // In dark mode the bar's area over the page is the app's background, not the stack's black.
+        // The list's margin beside Subscriptions says when Settings is drawn in an appearance.
+        const { frame } = plan.entries[0]!;
+        const drawnOn = (bg: string) =>
+          until(`Settings drawn on ${bg}`, async () => {
+            const pixel = screen(plan.screen.width);
+            return near(pixel(4, frame.y + frame.height / 2), rgb(bg)) ? pixel : null;
+          });
         simctlOnce(["ui", env.device, "appearance", "dark"]);
         try {
-          await pause(1500);
-          const pixel = screen(plan.screen.width);
+          const pixel = await drawnOn(DARK.bg);
           expect(near(pixel(plan.entries[1]!.frame.x + 4, 8), rgb(DARK.bg))).toBe(true);
         } finally {
           simctlOnce(["ui", env.device, "appearance", "light"]);
-          await pause(1500);
+          await drawnOn(LIGHT.bg);
         }
 
         tapDuo({ id: "usage-open-claude:claude" });
