@@ -678,7 +678,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (device && !saidHere) sayHere(frame.engineId);
         joinWaiting = false;
         sayCarries();
-        send({ t: "follow", stream: "shell" });
+        send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));

@@ -1371,7 +1371,7 @@ The desktop app lists the files under the message, on the sender's Messaged card
 
 ### Bot teams
 
-A bot team is several of a person's bots that work together, one that leads, and what each does there ([`bots/teams.ts`](../packages/engine/src/bots/teams.ts), migration `BOT_TEAMS_MIGRATION` in `schema.ts`). It works in its [chat](#a-bot-teams-chat), through its lead. No app shows one yet, and the `welcome` doesn't mention it. It is not a [team](#teams), which is several people sharing one engine.
+A bot team is several of a person's bots that work together, one that leads, and what each does there ([`bots/teams.ts`](../packages/engine/src/bots/teams.ts), migration `BOT_TEAMS_MIGRATION` in `schema.ts`). It works in its [chat](#a-bot-teams-chat), through its lead. Settings › Bot teams on the Mac shows them, to a client whose `welcome` has `botTeams`. It is not a [team](#teams), which is several people sharing one engine.
 
 **Joining gives a bot nothing.** Each bot keeps its own rules, access, memory, folder, accounts and subscription. A role is words, never a permission. No event of a team touches any row but the team's own.
 
@@ -1380,7 +1380,7 @@ A team has a name no other bot team has in any case, and two to six bots, its le
 - `botTeam.create` `{ name, leadBotId, members: [{ botId, role? }], goal?, example?, route? }` makes one. Its id is the receipt's `made`.
 - `botTeam.update` `{ teamId, revision, … }` changes only the fields given; `members` is given whole. `revision` is the team's as it was read. After any other change it is refused with "This team changed since you opened it. Review it again."
 - `botTeam.remove` `{ teamId }` keeps the team for an hour (`BOT_TEAM_KEEP_MS`), and `botTeam.restore` `{ teamId }` puts it back as it was, unless another team has taken its name. The next removal after the hour deletes its rows.
-- `botTeams.list` gives each team with its `revision`. No client is sent a team unasked. A change of one moves the shell's sequence, as every change of the record does.
+- `botTeams.list` gives each team with its `revision`. A client that follows the shell with `botTeams: true`, which it does only after a `welcome` that has `botTeams`, gets the same teams in each shell. There each has a `chatId` too: its newest chat that is not archived and has the lead, the bots and the route the team has now, or null. A removed bot has its `removedName`. No client is sent a team unasked. A change of one moves the shell's sequence, as every change of the record does.
 - `bot.teams` `{ botId }` names the teams that deleting the bot for good would change: whether it leads each (`leads`), and how many of the team's chats are its tasks and so go with it (`chats`).
 
 The commands need `manage`, the reads `read`.

@@ -1147,7 +1147,9 @@ function staticFoldOf(
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
-    if (message.fromTask !== undefined) repliedFrom.add(message.fromTask);
+    // The engine's word that the bot's run didn't finish is no reply of the bot's.
+    if (message.fromTask !== undefined && message.unfinished === undefined)
+      repliedFrom.add(message.fromTask);
     if (message.turnId !== null) {
       if (message.role === "bot") {
         lastBotByTurn.set(message.turnId, { message, index: i });

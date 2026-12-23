@@ -17,6 +17,7 @@ import {
   type BotTeamLeft,
   type BotTeamMember,
   type BotTeamRoute,
+  type ShellBotTeam,
 } from "../wire/frames.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
@@ -302,8 +303,41 @@ function toShown(db: DatabaseSync, team: KeptBotTeam): BotTeam {
   return { ...team, members };
 }
 
+/** The teams not removed, each with what its bots are now. */
+const shownTeams = (db: DatabaseSync): BotTeam[] => teamsOf(db).map((team) => toShown(db, team));
+
+/** The same teams for the shell, each with the chat a person goes on with. */
+export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
+  return shownTeams(db).map((team) => {
+    const chats = db
+      .prepare(
+        `SELECT chat.task_id, chat.members_json FROM bot_team_chats AS chat
+           JOIN tasks ON tasks.id = chat.task_id
+         WHERE chat.team_id = ? AND chat.route = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
+         ORDER BY chat.rowid DESC`,
+      )
+      .all(team.id, team.route, team.leadBotId);
+    const now = team.members.map((member) => member.botId).toSorted();
+    const same = chats.find((chat) => {
+      const began = (JSON.parse(String(chat.members_json)) as Member[]).map((each) => each.botId);
+      return began.toSorted().join() === now.join();
+    });
+    const members = team.members.map((member) =>
+      member.removed
+        ? {
+            ...member,
+            removedName: String(
+              db.prepare("SELECT name FROM bots WHERE id = ?").get(member.botId)?.name,
+            ),
+          }
+        : member,
+    );
+    return { ...team, members, chatId: same === undefined ? null : String(same.task_id) };
+  });
+}
+
 export const BOT_TEAM_READERS: Record<string, Reader> = {
-  "botTeams.list": (db) => ({ value: { teams: teamsOf(db).map((team) => toShown(db, team)) } }),
+  "botTeams.list": (db) => ({ value: { teams: shownTeams(db) } }),
 
   /** What deleting the bot for good would change: the question before it names these. */
   "bot.teams"(db, { botId }) {

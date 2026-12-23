@@ -9,6 +9,7 @@ import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
+import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
@@ -234,6 +235,7 @@ export class EngineRecord {
             })),
           ),
         ),
+        botTeams: shellBotTeams(this.#db),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),

@@ -16,6 +16,7 @@ import type {
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
+import { botTeamsOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
 import {
   offeredBy,
@@ -405,8 +406,11 @@ export function foldShell(
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
+  const botTeams = botTeamsOf(shell);
+  const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
   if (
     connections === state.connections &&
+    sameTeams &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -421,11 +425,13 @@ export function foldShell(
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, engineWork: _work, joining: _joins, ...rest } = base;
+  const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
+  const { botTeams: _teams, ...rest } = others;
   const { lan: _gone, ...connection } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
+    ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,

@@ -48,6 +48,7 @@ import { ABOUT_YOU } from "./memory/memory-groups.ts";
 import { AboutYouPage, useAboutYou } from "./settings/AboutYouPage.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
+import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
@@ -57,6 +58,7 @@ import {
   BellIcon,
   BlocksIcon,
   BookIcon,
+  ChatsIcon,
   ChevronIcon,
   CommandIcon,
   DevicesIcon,
@@ -91,6 +93,7 @@ import {
   settingsGroupsOn,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
+  TEAMS_NAME,
   type SettingsSection,
 } from "./settings-meta.ts";
 export {
@@ -142,6 +145,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <NodesIcon />;
     case "usage":
       return <TrendIcon />;
+    case "teams":
+      return <ChatsIcon />;
     case "skills":
       return <BookIcon />;
     case "gateway":
@@ -271,6 +276,7 @@ export function Settings({
   updateReading,
   onClose,
   onOpenBot = null,
+  onOpenTask = null,
 }: {
   connection: ConnectionState;
   info: HostInfo;
@@ -292,6 +298,8 @@ export function Settings({
   onClose: () => void;
   /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
   onOpenBot?: ((botId: string) => void) | null;
+  /** Closes Settings and opens one of a bot's tasks; null when the shell isn't shown. */
+  onOpenTask?: OpenTask | null;
 }) {
   const slots = useContext(SettingsSlotsContext);
   // Settings is two parts, the list and the section: in the shell they stand in different places.
@@ -322,6 +330,7 @@ export function Settings({
   const shown = {
     access: accessShown,
     computerUse: computerUseShown(useClawtrateState()),
+    teams: connection.botTeams === true,
     skills: skillsShown(connection),
     notifications: bridge.notifications !== undefined,
     voice: bridge.speech?.choice !== undefined || replies,
@@ -334,6 +343,9 @@ export function Settings({
   if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
   // The bots now live on an engine that keeps no shared skills.
   if (section === "skills" && skillsGone(connection))
+    setSectionState(engine ? "usage" : "accounts");
+  // Or on one that keeps no bot teams, which each welcome says.
+  if (section === "teams" && connection.status === "connected" && connection.botTeams !== true)
     setSectionState(engine ? "usage" : "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
@@ -746,6 +758,13 @@ export function Settings({
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
         return engine ? usagePage : usageSection;
+      case "teams":
+        return {
+          title: TEAMS_NAME,
+          back: toNav,
+          body: <BotTeamsSection announce={announce} onOpenTask={onOpenTask} />,
+          foot: null,
+        };
       case "skills":
         return skillsSection;
       case "access":

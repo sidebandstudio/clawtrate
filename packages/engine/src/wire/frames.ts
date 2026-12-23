@@ -2708,6 +2708,17 @@ export interface BotTeamMember {
   unreachable?: "closed" | "computer";
 }
 
+/** A bot team as the shell carries it to a client that follows it with `botTeams`. */
+export interface ShellBotTeam extends BotTeam {
+  /**
+   * Its newest chat, a task of its lead's, that still has the lead, the bots and the route the team
+   * has now; null when there is none, and `botTeam.chat` opens one.
+   */
+  chatId: string | null;
+  /** A removed bot with its name, as the shell lists none that is removed. */
+  members: (BotTeamMember & { removedName?: string })[];
+}
+
 /** A team that deleting one bot for good would change, as `bot.teams` gives it. */
 export interface BotTeamLeft {
   id: string;
@@ -2855,6 +2866,8 @@ export interface Shell {
   tasks: ShellTask[];
   /** Each with how many check-ins it has on and when the next one is. */
   bots: (ShellBot & BotCheckIns)[];
+  /** The bot teams, in the order they were made, to a client that follows the shell with `botTeams`. */
+  botTeams?: ShellBotTeam[];
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
@@ -3153,7 +3166,8 @@ export type ClientFrame =
    * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
    * and always its turns at work and its open requests.
    */
-  | { t: "follow"; stream: "shell" }
+  /** With `botTeams`, after a welcome that has it, each shell carries the bot teams too. */
+  | { t: "follow"; stream: "shell"; botTeams?: true }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -3264,6 +3278,12 @@ export type ServerFrame =
        * an app sends nothing the engine has not said it takes.
        */
       handTo?: { files?: true };
+      /**
+       * It keeps bot teams: the `botTeam.*` commands, and a shell that carries them to a client that
+       * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
+       * told inside, as `open: true` will be for Team chat.
+       */
+      botTeams?: { open?: true };
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -3437,8 +3457,9 @@ export function decodeClientFrame(text: string): ClientFrame {
       return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
     case "follow": {
       if (frame.stream === "shell") {
-        exactKeys(frame, ["t", "stream"]);
-        return { t: "follow", stream: "shell" };
+        const teams = frame.botTeams === true;
+        exactKeys(frame, ["t", "stream", ...(teams ? ["botTeams"] : [])]);
+        return { t: "follow", stream: "shell", ...(teams && { botTeams: true as const }) };
       }
       const optional = ["after", "limit"].filter((key) => key in frame);
       exactKeys(frame, ["t", "stream", "taskId", ...optional]);

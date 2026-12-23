@@ -191,6 +191,34 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "settings/bot-teams.css": {
+    shadow: {
+      reason: "The edge of a team's banner and of the faces on it: a night picture in every theme.",
+      literals: {
+        "#9ccbd32e": 1,
+        "#ffffff1c": 1,
+      },
+    },
+    paint: {
+      reason:
+        "A team's banner: a night picture in every theme, with its own shade, words and button on it.",
+      literals: {
+        "#0a1a2591": 1,
+        "#0a1a25ae": 1,
+        "#0b172518": 1,
+        "#0d1c28fd": 1,
+        "#0e1922": 1,
+        "#0e1a21": 1,
+        "#0f1e28ef": 1,
+        "#1118273d": 1,
+        "#13222c": 1,
+        "#142633ea": 1,
+        "#d6e1e3": 1,
+        "#eff6f6": 1,
+        "#fff": 3,
+      },
+    },
+  },
   "settings/computer-use.css": {
     shadow: {
       reason: "The drawn Mac's own shadows and edges: a small picture, the same in every theme.",
