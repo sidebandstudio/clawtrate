@@ -1,7 +1,8 @@
 import type { ChatDelivery } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENTS_A_MINUTE } from "../src/installation-room.ts";
-import { createSlack, toSlackText, type SlackMethod } from "../src/slack.ts";
+import { createDiscord, DISCORD_TIMEOUT_MS } from "../src/discord.ts";
+import { createSlack, SLACK_TIMEOUT_MS, toSlackText, type SlackMethod } from "../src/slack.ts";
 import { LINES } from "../src/words.ts";
 import { engineKey } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, TEAM, type World } from "./world.ts";
@@ -553,6 +554,36 @@ describe("what leaves for Slack", () => {
     for (const method of ["conversations.history", "users.list", "constructor"])
       await expect(slack(method as SlackMethod, {}, {})).rejects.toThrow("isn't on the list");
     expect(left).toBe(0);
+  });
+
+  it("#4187: each call ends in time, and leaves no timer that would keep a room awake", async () => {
+    vi.useFakeTimers();
+    let answers = true;
+    const send = (async (_: string, { signal }: RequestInit) => {
+      if (answers) return Response.json({ ok: true, id: "1" });
+      return new Promise((_resolve, reject) =>
+        signal!.addEventListener("abort", () => reject(new Error("over"))),
+      );
+    }) as typeof fetch;
+    const calls = {
+      [SLACK_TIMEOUT_MS]: () => createSlack(send)("files.info", {}, {}),
+      1_200: () => createSlack(send)("files.info", {}, { timeoutMs: 1_200 }),
+      [DISCORD_TIMEOUT_MS + 1]: () => createDiscord(send)("me", {}),
+    };
+    try {
+      for (const [most, call] of Object.entries(calls)) {
+        answers = true;
+        expect(await call()).toMatchObject({ ok: true });
+        expect(vi.getTimerCount()).toBe(0);
+        answers = false;
+        const late = call();
+        await vi.advanceTimersByTimeAsync(Number(most));
+        expect(await late).toEqual({ ok: null });
+        expect(vi.getTimerCount()).toBe(0);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#4187: a bot's words can't address anyone or hide an address", () => {

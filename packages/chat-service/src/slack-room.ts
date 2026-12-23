@@ -23,13 +23,14 @@ import {
   type Hold,
   type Link,
 } from "./installation-room.ts";
-import { DAY, KEEP_MS, MINUTE } from "./room.ts";
+import { DAY, KEEP_MS, MINUTE, within } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import {
   createSlack,
   dressed,
   plain,
   record,
+  SLACK_TIMEOUT_MS,
   stableId,
   tooLong,
   toSlackText,
@@ -499,13 +500,15 @@ export class SlackRoom extends InstallationRoom {
   /** An answer at the address Slack gave for one press or one "Ask": seen by that person alone. */
   async #respond(address: string, body: Record<string, unknown>): Promise<CallAnswer> {
     try {
-      const response = await this.parts.fetch(address, {
-        method: "POST",
-        headers: { "content-type": "application/json; charset=utf-8" },
-        body: JSON.stringify({ response_type: "ephemeral", ...QUIET, ...body }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
+      const response = await within(SLACK_TIMEOUT_MS, (signal) =>
+        this.parts.fetch(address, {
+          method: "POST",
+          headers: { "content-type": "application/json; charset=utf-8" },
+          body: JSON.stringify({ response_type: "ephemeral", ...QUIET, ...body }),
+          redirect: "manual",
+          signal,
+        }),
+      );
       await response.body?.cancel();
       if (response.status === 200) return { ok: true, value: {} };
       if (response.status === 429) return { ok: false, why: "slow-down" };

@@ -178,6 +178,20 @@ export function sweep(kept: Kept, keeps: Record<string, number>, now: number): n
 }
 
 /**
+ * Work that is given up after `ms`. The limit goes with the work: a timer that stays behind keeps
+ * its room awake, and the host counts that time.
+ */
+export async function within<T>(ms: number, work: (over: AbortSignal) => Promise<T>): Promise<T> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), ms);
+  try {
+    return await work(limit.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * At most `max` in each minute, or each `ms`. Kept in memory: a room that rested starts at none.
  */
 export function minuteLimit(
