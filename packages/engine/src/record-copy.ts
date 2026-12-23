@@ -141,9 +141,9 @@ function saveWritten(home: string, list: readonly Written[]): void {
   const fresh = join(home, `.record-copies-${randomBytes(6).toString("hex")}`);
   try {
     writeFileSync(fresh, `${JSON.stringify({ written: list })}\n`, { flag: "wx", mode: 0o600 });
-    flush(fresh);
+    flushFile(fresh);
     renameSync(fresh, join(home, WRITTEN_FILE));
-    flush(home);
+    flushFolder(home);
   } catch (error) {
     rmSync(fresh, { force: true });
     throw error;
@@ -349,8 +349,21 @@ export function roomFor(
   return { needed: roomNeeded(sizeOf(path) + sizeOf(`${path}-wal`)), free: free(home) };
 }
 
-/** Writes a file's bytes, or a folder's entries, to the disk; where a folder can't be opened, nothing. */
-function flush(path: string): void {
+/**
+ * Writes a file's bytes to the disk, or throws. Opened to write: Windows flushes only a file opened
+ * to write, and refuses one opened to read alone (`EPERM`).
+ */
+function flushFile(path: string): void {
+  const fd = openSync(path, "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Writes a folder's entries to the disk; where a folder can't be opened or flushed, nothing. */
+function flushFolder(path: string): void {
   let fd: number;
   try {
     fd = openSync(path, "r");
@@ -449,7 +462,7 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
-    flush(temp);
+    flushFile(temp);
     // Second names, each failing on a file there already, then the first one goes: never over a
     // file this run did not make. The private one first, so the copy is listed with it.
     linkSync(temp, join(home, link));
@@ -465,7 +478,7 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     made = false;
     linked = false;
     rmSync(temp, { force: true });
-    flush(home);
+    flushFolder(home);
   } catch (error) {
     if (made) {
       try {
@@ -635,7 +648,7 @@ export function restoreRecord(
       db.close();
     }
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(`${work}${suffix}`, { force: true });
-    flush(work);
+    flushFile(work);
   } catch (error) {
     workFiles();
     try {
@@ -702,7 +715,7 @@ export function restoreRecord(
     }
     throw error;
   }
-  flush(home);
+  flushFolder(home);
   restoreSeam.afterReplace?.();
   // The copy is back as the record: its own name and its private one go, each only while it is still
   // the file made; a file put in the place of either meanwhile is another's, and stays.

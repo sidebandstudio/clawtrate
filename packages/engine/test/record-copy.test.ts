@@ -11,7 +11,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -366,6 +368,132 @@ describe("a copy", () => {
       expect(written).toEqual([full]);
     },
   );
+});
+
+/** `node:fs` as a module object: a function set on it reaches the engine's own imports. */
+const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+
+type DiskStep =
+  | { flushed: string; writable: boolean; ok: boolean }
+  | { closed: string }
+  | { named: string; as: string };
+
+/**
+ * Each flush of a file opened by name, each close of one, and each name given a file, by a rename
+ * or a second name, in order, until the test ends. Every call goes on to the system's own, so each
+ * flush is a real one; one of a file `fails` takes then throws, as a disk that can't write it does.
+ */
+function diskSteps(fails: (name: string) => boolean = () => false): DiskStep[] {
+  const steps: DiskStep[] = [];
+  const open = new Map<number, { path: string; writable: boolean }>();
+  const { openSync, fsyncSync, closeSync, renameSync, linkSync } = fs;
+  fs.openSync = (...args: Parameters<typeof openSync>) => {
+    const fd = openSync(...args);
+    const [path, flags] = args;
+    const writable =
+      typeof flags === "number"
+        ? (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR)) !== 0
+        : /[wa+]/.test(flags ?? "r");
+    open.set(fd, { path: String(path), writable });
+    return fd;
+  };
+  fs.fsyncSync = (fd: number) => {
+    const file = open.get(fd);
+    let ok = false;
+    try {
+      fsyncSync(fd);
+      if (file !== undefined && fails(basename(file.path))) {
+        throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" });
+      }
+      ok = true;
+    } finally {
+      if (file !== undefined) steps.push({ flushed: file.path, writable: file.writable, ok });
+    }
+  };
+  fs.closeSync = (fd: number) => {
+    const file = open.get(fd);
+    closeSync(fd);
+    open.delete(fd);
+    if (file !== undefined) steps.push({ closed: file.path });
+  };
+  fs.renameSync = (from: NodeFs.PathLike, to: NodeFs.PathLike) => {
+    renameSync(from, to);
+    steps.push({ named: String(from), as: String(to) });
+  };
+  fs.linkSync = (from: NodeFs.PathLike, to: NodeFs.PathLike) => {
+    linkSync(from, to);
+    steps.push({ named: String(from), as: String(to) });
+  };
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    Object.assign(fs, { openSync, fsyncSync, closeSync, renameSync, linkSync });
+    syncBuiltinESMExports();
+  });
+  return steps;
+}
+
+/**
+ * How many times a file was given a name `named` takes. Each time, the file must have been flushed
+ * first through a descriptor that could write it, the flush done, and that descriptor closed.
+ */
+function flushedEach(steps: readonly DiskStep[], named: (name: string) => boolean): number {
+  const given = steps.flatMap((step, at) =>
+    "named" in step && named(basename(step.as)) ? [{ from: step.named, at }] : [],
+  );
+  for (const { from, at } of given) {
+    const flushed = steps
+      .slice(0, at)
+      .findLastIndex((step) => "flushed" in step && step.flushed === from);
+    expect(steps[flushed]).toEqual({ flushed: from, writable: true, ok: true });
+    expect(steps.slice(flushed, at)).toContainEqual({ closed: from });
+  }
+  return given.length;
+}
+
+describe("what the update writes", () => {
+  it("is on the disk before it takes its name: a copy, the list and a record put back", () => {
+    const folder = home();
+    const steps = diskSteps();
+    const copy = copyRecord(folder, MADE);
+    const { aside } = restoreRecord(folder, copy.name, 51, MADE, () => {}, copy.link);
+    expect(flushedEach(steps, (name) => name === copy.name)).toBe(1);
+    expect(flushedEach(steps, (name) => name === copy.link)).toBe(1);
+    expect(flushedEach(steps, (name) => name === "record.sqlite")).toBe(1);
+    expect(flushedEach(steps, (name) => name === WRITTEN_FILE)).toBeGreaterThanOrEqual(5);
+    // As it was: the copy back as the record, and the record it replaced set aside.
+    expect(recordSchema(folder)).toBe(50);
+    expect(files(folder)).toEqual([aside, "record.sqlite"]);
+    expect(links(folder)).toEqual([]);
+    expect(list(folder).map(({ name, kind }) => [name, kind])).toEqual([[aside, "aside"]]);
+  });
+
+  it("is not made when its flush fails, and leaves no file of its own", () => {
+    const folder = home();
+    const kept = copyRecord(folder, MADE);
+    const state = () => ({ files: files(folder), links: links(folder), list: list(folder) });
+    const before = state();
+    const own = /^\.record-copy-[0-9a-f]{12}$/;
+    let fails = own;
+    const steps = diskSteps((name) => fails.test(name));
+    // The copy's own file, then the list's.
+    for (const each of [own, /^\.record-copies-[0-9a-f]{12}$/]) {
+      fails = each;
+      steps.length = 0;
+      expect(() => copyRecord(folder, MADE + DAY)).toThrow("EIO");
+      expect(steps).toContainEqual(expect.objectContaining({ writable: true, ok: false }));
+      expect(state()).toEqual(before);
+    }
+    // A restore whose own file can't be flushed leaves the record in place, and the copy to put
+    // back later.
+    const migrated = new DatabaseSync(join(folder, "record.sqlite"));
+    migrated.exec("UPDATE meta SET value = '51' WHERE key = 'schema_version'");
+    migrated.close();
+    fails = own;
+    expect(() => restoreRecord(folder, kept.name, 51, MADE, () => {}, kept.link)).toThrow("EIO");
+    expect(recordSchema(folder)).toBe(51);
+    expect(state()).toEqual(before);
+    expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+  });
 });
 
 describe("an engine", () => {

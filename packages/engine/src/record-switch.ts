@@ -104,13 +104,17 @@ export interface Attempt {
   held?: boolean;
 }
 
-/** Writes a small file whole, or not at all: beside it, flushed, renamed over it. */
+/**
+ * Writes a small file whole, or not at all: beside it, flushed, renamed over it. Flushed through
+ * the descriptor it was written with: Windows flushes only a file opened to write, and refuses one
+ * opened to read alone (`EPERM`).
+ */
 function writeWhole(path: string, value: object): void {
   const fresh = `${path}.${randomBytes(6).toString("hex")}`;
   try {
-    writeFileSync(fresh, `${JSON.stringify(value)}\n`, { flag: "wx", mode: 0o600 });
-    const fd = openSync(fresh, "r");
+    const fd = openSync(fresh, "wx", 0o600);
     try {
+      writeFileSync(fd, `${JSON.stringify(value)}\n`);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
