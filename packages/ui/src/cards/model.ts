@@ -33,6 +33,7 @@ import {
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
+import { firstWords } from "./first-words.ts";
 import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
 import { titleWords } from "./question-draft.ts";
 import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
@@ -985,9 +986,13 @@ export function conversationLine(recipient: string, unavailable?: BotMessageCard
     : `The conversation is in ${recipient}'s task.`;
 }
 
-/** The first line of a message, for the folded card. */
+/**
+ * The first line of a message, for the folded card: its words without its Markdown's marks, or the
+ * line as it was written when the message has none, as one that is only a picture or a table.
+ */
 export function firstLineOf(text: string | null): string {
-  return text ? (text.split("\n").find((line) => line.trim()) ?? "").trim() : "";
+  if (!text) return "";
+  return firstWords(text) || (text.split("\n").find((line) => line.trim()) ?? "").trim();
 }
 
 /** A request's first line is read out up to about this long. */
