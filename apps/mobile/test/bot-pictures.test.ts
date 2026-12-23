@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotFiles } from "../src/components/BotFiles.tsx";
+import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures } from "../src/inline-pictures.ts";
 import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
@@ -13,6 +14,7 @@ import { said } from "./fixtures/run-model.ts";
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: () => {} },
   Image: "Image",
   Text: "Text",
   View: "View",
@@ -25,7 +27,11 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
 }));
 vi.mock("../src/components/MessageActions.tsx", () => ({}));
-vi.mock("../src/components/icons.tsx", () => ({ CloseIcon: "CloseIcon", FileIcon: "FileIcon" }));
+vi.mock("../src/components/icons.tsx", () => ({
+  CloseIcon: "CloseIcon",
+  FileIcon: "FileIcon",
+  ShareIcon: "ShareIcon",
+}));
 const key = "agent:pip:picture";
 const stamp = { gatewayId: "gateway", target: 1, connectedAt: 20 };
 const expectedStamp = { gatewayId: stamp.gatewayId, target: stamp.target };
@@ -90,7 +96,9 @@ function phone(
   const connection = { ...drawnOn, status: "connected" };
   const listeners = new Set<() => void>();
   const picturePixels = vi.fn(async () => 16);
+  const shareFile = vi.fn<ShareFile>(async () => "shared");
   runtime.mockReturnValue({
+    shareFile,
     previews: { picturePixels },
     inlinePictures: createInlinePictures(),
     client: {
@@ -108,6 +116,7 @@ function phone(
   return {
     connection,
     picturePixels,
+    shareFile,
     identify: (id: string) =>
       act(async () => {
         connection.gatewayId = id;
@@ -163,6 +172,26 @@ it("F-535: the visible image-only message reads its id once, shows the failure, 
   await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
   expect(images()).toHaveLength(1);
   expect(() => host("bot-picture")).toThrow();
+});
+
+it("#1936: Share in the picture viewer hands the share sheet the bytes drawn, named by their type, and says why it couldn't", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  await app.show(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  const share = () => host("picture-viewer-share");
+  expect(share().props).toMatchObject({
+    accessibilityLabel: "Share",
+    accessibilityHint: "Opens the share sheet",
+  });
+  await act(async () => share().props.onPress({ nativeEvent: {} }));
+  expect(app.shareFile).toHaveBeenCalledWith("picture.png", fromBase64(data), expect.anything());
+  expect(() => host("picture-viewer-share-error")).toThrow();
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.noSheet));
+  await act(async () => share().props.onPress({ nativeEvent: {} }));
+  expect(host("picture-viewer-share-error").props.children).toBe(SHARE_WORDS.noSheet);
 });
 
 it("F-535: the inline image receives bytes only after the device checks their dimensions and frames", async () => {

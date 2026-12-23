@@ -13,13 +13,7 @@
 // Zoom and pan (F-117; ZoomView.tsx): the view opens with the picture fitted to the window, and
 // in the Work pane the picture's body zooms in place, fitted to the pane's width at first.
 
-import {
-  fromBase64,
-  PICTURE_EXTENSIONS,
-  pictureTypeOf,
-  toBase64,
-  type ClawtrateBridge,
-} from "@clawtrate/core";
+import { pictureBytes, pictureFileName, toBase64, type ClawtrateBridge } from "@clawtrate/core";
 import {
   useCallback,
   useEffect,
@@ -44,20 +38,6 @@ type Point = { x: number; y: number };
 
 /** The menu's width (`.menu`), to keep it inside the window. */
 const MENU_WIDTH = 232;
-
-/** The picture's own bytes and the type they really are, from the `data:` address it was drawn from. */
-export function pictureBytes(url: string): { bytes: Uint8Array; type: string } | null {
-  const match = /^data:[^,;]*;base64,(.*)$/s.exec(url);
-  const bytes = match ? fromBase64(match[1]!) : null;
-  const type = bytes ? pictureTypeOf(bytes) : null;
-  return bytes && type ? { bytes, type } : null;
-}
-
-/** The name it is saved or opened under: its own, or "picture", with the extension of its real type. */
-export function pictureFileName(name: string | null, type: string): string {
-  const stem = (name ?? "").replace(/\.[^.]*$/, "").trim();
-  return `${stem || "picture"}.${PICTURE_EXTENSIONS[type]}`;
-}
 
 /** Whether this page can put an image on the clipboard. */
 const canCopyImage = () =>
