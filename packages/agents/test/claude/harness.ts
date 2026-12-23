@@ -10,6 +10,7 @@ import {
   type AgentSession,
   type OpenSessionInput,
   type Recording,
+  type StartProgram,
 } from "../../src/index.ts";
 import type { HoldPoint } from "../../src/replay/player.ts";
 import { loadRecording } from "../recordings.ts";
@@ -32,6 +33,17 @@ export function fakeClaudeFolder(): {
 
 /** The one fake `claude` of a test file; its folder is the PATH sessions are opened with. */
 export const claude = fakeClaudeFolder();
+
+/** Answers `--version` with what `version` gives, as the program prints it, and nothing else. */
+export const saysVersion =
+  (version: () => string): StartProgram =>
+  ({ args }) => ({
+    ended:
+      args.join(" ") === "--version"
+        ? Promise.resolve({ code: 0, stdout: `${version()} (Claude Code)\n` })
+        : Promise.reject(new Error("only its version is asked")),
+    stop() {},
+  });
 
 export interface Played {
   readonly recording: Recording;

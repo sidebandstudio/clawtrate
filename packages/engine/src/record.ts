@@ -92,6 +92,13 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
       : null,
 });
 
+/** Keeps on a turn that it was given words from Slack or Discord, or used an account; or takes it back. */
+export type MarkTurn = (
+  turnId: string,
+  what: "read_service" | "used_account",
+  on?: boolean,
+) => void;
+
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
@@ -145,6 +152,19 @@ export class EngineRecord {
   }
 
   /**
+   * `view`, for a call that may give a turn words from Slack or Discord of another chat, or use an
+   * account in it: `mark` keeps that on the turn, in the same transaction. One it can't keep throws,
+   * so the call does neither.
+   */
+  viewMarking<T>(read: (state: StateView, mark: MarkTurn) => T): T {
+    return this.view((state) =>
+      read(state, (turnId, what, on = true) => {
+        this.#db.prepare(`UPDATE turns SET ${what} = ? WHERE id = ?`).run(Number(on), turnId);
+      }),
+    );
+  }
+
+  /**
    * Decides the command and, in one transaction, writes its receipt, its events, the state rows
    * they change and its effects. A command id already decided writes nothing and returns the
    * earlier result. Reusing an account or grant command id for another operation gives a conflict instead.
@@ -152,6 +172,11 @@ export class EngineRecord {
    */
   commit(command: Command): CommitResult {
     return this.#commit(command, () => {});
+  }
+
+  /** `commit`, with `alsoInside` in the same transaction: whatever it throws undoes both. */
+  commitWith(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
+    return this.#commit(command, alsoInside);
   }
 
   /** Which of `commandIds` were decided already, read in one query a few hundred at a time. */

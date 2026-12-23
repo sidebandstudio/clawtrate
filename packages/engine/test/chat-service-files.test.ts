@@ -1,0 +1,140 @@
+// The files a bot hands over with its answer (#4187): they go after its words, or the person is
+// told which stay in Clawtrate. Stand-ins only, on loopback.
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { EngineRecord } from "../src/index.ts";
+import {
+  CHANNEL,
+  chatEngine,
+  chatService,
+  discord,
+  DIRECT,
+  DISCORD_DIRECT,
+  soon,
+} from "./chat-service-stand-in.ts";
+
+/** An engine whose bot hands over `files` in each answer, as its tools do. */
+async function handing(files: Record<string, string | number>, placeId = DIRECT.placeId) {
+  const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
+  const service = await chatService();
+  const at = discord();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: at.key },
+    // Long enough for the files, which its tools send while it works.
+    answer: () => [
+      { type: "pause", ms: 200 },
+      { type: "say", pieces: ["Here it is."] },
+    ],
+  });
+  const record = subscribed.mock.contexts.at(-1) as EngineRecord;
+  subscribed.mockRestore();
+  mkdirSync(join(engine.home, "files"), { recursive: true });
+  const send = (taskId: string, name: string, held: string | number) => {
+    const hash = createHash("sha256").update(name).digest("hex");
+    if (typeof held === "string") writeFileSync(join(engine.home, "files", hash), held);
+    const size = typeof held === "number" ? held : Buffer.byteLength(held);
+    const { receipt } = record.commit({
+      id: `test:${taskId}:${name}`,
+      kind: "file.send",
+      at: Date.now(),
+      payload: { taskId, name, type: "text/plain", size, hash },
+    });
+    expect(receipt.error).toBeNull();
+  };
+  record.subscribe(({ kind, taskId }) => {
+    if (kind !== "turn.began") return;
+    setImmediate(() => {
+      for (const [name, held] of Object.entries(files)) send(taskId!, name, held);
+    });
+  });
+  const linkId = await engine.link(placeId);
+  return { at, engine, linkId, service };
+}
+
+it("#4187: at Slack an answer's files are handed over first and go in one post after its words", async () => {
+  const { linkId, service } = await handing({ "plan.txt": "Nine boats.", "list.txt": "Ten." });
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(() =>
+    expect(service.posted.filter(({ what }) => what.as !== "status")).toMatchObject([
+      { threadId: "100.1", what: { as: "post", text: "Here it is." } },
+      { threadId: "100.1", what: { as: "files", files: ["F-out-1", "F-out-2"] } },
+    ]),
+  );
+  expect(service.handed).toMatchObject([
+    { linkId, name: "plan.txt", text: "Nine boats." },
+    { linkId, name: "list.txt", text: "Ten." },
+  ]);
+});
+
+it("#4187: at Discord each file is a post of its own, by the address of its command alone", async () => {
+  const { at, linkId, service } = await handing(
+    { "plan.txt": "Nine boats." },
+    DISCORD_DIRECT.placeId,
+  );
+  const asked = at.interaction();
+  service.deliver(linkId, { ...asked, text: "Is the light on?" });
+  await soon(() => expect(service.handed).toHaveLength(1));
+  expect(service.handed[0]).toMatchObject({
+    name: "plan.txt",
+    text: "Nine boats.",
+    send: { threadId: asked.threadId, reply: asked.reply.token },
+  });
+  expect(service.texts()).toEqual(["Here it is."]);
+});
+
+it("#4187: a file too large for the place is named, and the rest still goes", async () => {
+  const { engine, linkId, service } = await handing({
+    "film.mov": 40 * 1024 * 1024,
+    "plan.txt": "Nine boats.",
+  });
+  service.deliver(linkId);
+  await soon(() => expect(service.handed.map(({ name }) => name)).toEqual(["plan.txt"]));
+  expect(service.texts()).toEqual([
+    "Here it is.\n\nfilm.mov can't be sent here. It's in Clawtrate.",
+  ]);
+  expect(await engine.waiting()).toEqual([]);
+});
+
+it("#4187: a card names the files that go with the answer, and they go once it is posted", async () => {
+  const { linkId, service } = await handing({ "plan.txt": "Nine boats." }, CHANNEL.placeId);
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(() =>
+    expect(service.cards()).toMatchObject([{ text: "Here it is.", note: "With plan.txt." }]),
+  );
+  expect(service.handed).toEqual([]);
+  const { card } = service.cards()[0]!;
+  service.deliver(linkId, { kind: "press", press: "post", card, threadId: "100.1" } as never);
+  await soon(() => expect(service.posted.map(({ what }) => what.as)).toContain("files"));
+  expect(service.handed).toMatchObject([{ name: "plan.txt" }]);
+});
+
+it("#4187: an answer with more files than a card can name is shown in Clawtrate alone", async () => {
+  const names = ["a", "b", "c"].map((letter) => `${letter.repeat(180)}.txt`);
+  const { engine, linkId, service } = await handing(
+    Object.fromEntries(names.map((name) => [name, "Nine boats."])),
+    CHANNEL.placeId,
+  );
+  service.deliver(linkId, { threadId: "100.1" });
+  await soon(() =>
+    expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "waiting" }),
+  );
+  expect(service.cards()).toEqual([]);
+  const [waits] = await engine.waiting();
+  expect(waits!.reply!.files.map(({ name }) => name).sort()).toEqual(names);
+  await engine.call("post", { seq: waits!.seq, digest: waits!.reply!.digest });
+  expect(service.handed).toHaveLength(3);
+});
+
+it("#4187: a file that isn't taken posts nothing twice, and goes when the person asks again", async () => {
+  const { engine, linkId, service } = await handing({ "plan.txt": "Nine boats." });
+  service.filing = () => 503;
+  service.deliver(linkId);
+  await soon(() => expect(service.texts()).toEqual(["Here it is."]));
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  service.filing = () => undefined;
+  expect(await engine.call("again", { seq: 1 })).toEqual({ outcome: "posted" });
+  expect(service.texts()).toEqual(["Here it is."]);
+  expect(service.handed).toMatchObject([{ name: "plan.txt" }]);
+});

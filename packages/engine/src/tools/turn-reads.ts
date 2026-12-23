@@ -1,12 +1,23 @@
-// With a team, one turn reads a chat with someone else's words or uses the owner's connected
-// accounts, never both: whichever comes second is refused, and the next message starts clean. One
-// that makes changes without asking reads no chat with a Member's words at all. A
-// brief's list counts as reading the chats it is made from, also one a routine's run was handed.
-// What a turn read or used is kept in memory: a turn a restart puts back was never given its input,
-// and one a retry runs again keeps what it did before.
-import { handedSources, type BriefMaterial, type HandedSource } from "../briefs/state.ts";
+// With a team, or once a message came from Slack or Discord, one turn reads a chat with someone
+// else's words or uses the owner's connected accounts, never both: whichever comes second is
+// refused, and the next message starts clean. One that makes changes without asking reads no chat
+// with a Member's words at all. A brief's list counts as reading the chats it is made from, also one
+// a routine's run was handed.
+// That a turn used an account, or read words from Slack or Discord, is kept in the record with it,
+// written before it does either: one a retry runs again keeps what it did before, after a restart
+// too, and what it hands on carries such words (`carriedFrom`). Which other chat it read is kept in
+// memory.
+import { handedSources, type BriefMaterial } from "../briefs/state.ts";
 import type { EngineRecord } from "../record.ts";
-import { memberIn, othersIn, turnAsks } from "../turns/speaker.ts";
+import {
+  chatsOf,
+  holdsService,
+  memberIn,
+  othersIn,
+  readService,
+  turnAsks,
+  usedAccount,
+} from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { refuse, retriedTurns, type ToolContext } from "./tool.ts";
 
@@ -16,6 +27,9 @@ const LEFT_OUT = "Say in your reply what you left out.";
 const USED = `This run used the owner's connected accounts, so it can't read a chat someone else wrote in. ${NEXT}`;
 const read = (who: string): string =>
   `This run read a chat ${who} wrote in, so it can't use the owner's connected accounts. ${NEXT}`;
+
+/** Who wrote what a run read before a restart: which service is not kept. */
+const SOMEONE_THERE = "someone in Slack or Discord";
 
 /** `on`: the bot asks from its next run, as it was set to since this one began. */
 const DOES_NOT_ASK = (who: string, on: boolean): string =>
@@ -30,22 +44,10 @@ const ENDS: ReadonlySet<string> = new Set(["turn.ended", "turn.retry.cancelled",
 interface Done {
   /** Who wrote in the first chat it read that isn't the owner's alone. */
   read?: string;
-  /** Uses of an account under way, and whether one was made. */
+  /** Uses of an account under way, and whether they alone are why the record says it used one. */
   using: number;
-  used: boolean;
+  only: boolean;
 }
-
-/** The chats a brief's sources come from. */
-const chatsOf = (state: StateView, sources: readonly HandedSource[]): string[] =>
-  sources.flatMap(({ kind, id, turnId }) => {
-    const taskId =
-      kind === "task"
-        ? id
-        : kind === "request" && turnId !== undefined
-          ? state.turn(turnId)?.taskId
-          : undefined;
-    return taskId === undefined ? [] : [taskId];
-  });
 
 export interface TurnReads {
   /** Keeps that the call's turn is given these chats, or refuses the call. */
@@ -68,13 +70,11 @@ export function createTurnReads(record: EngineRecord): TurnReads {
   /** Those, and the ones they run again. */
   const all = (state: StateView, context: ToolContext) =>
     own(state, context).flatMap((turn) => [...retriedTurns(state, turn), turn.id]);
-  const mark = (state: StateView, context: ToolContext): Done[] =>
-    own(state, context).flatMap(({ id, status }) => {
-      if (status !== "running") return [];
-      const done = turns.get(id) ?? { using: 0, used: false };
-      turns.set(id, done);
-      return [done];
-    });
+  const doneIn = (id: string): Done => {
+    const done = turns.get(id) ?? { using: 0, only: false };
+    turns.set(id, done);
+    return done;
+  };
   const inRoutine = (state: StateView, context: ToolContext): boolean =>
     own(state, context).some(({ messageId }) => state.message(messageId)?.checkInId != null);
   const said = (state: StateView, context: ToolContext, why: string): string =>
@@ -104,8 +104,7 @@ export function createTurnReads(record: EngineRecord): TurnReads {
   });
 
   const keep = (context: ToolContext, chats: (state: StateView) => readonly string[]): void => {
-    const refused = record.view((state) => {
-      if (!state.team()) return undefined;
+    const refused = record.viewMarking((state, mark) => {
       // The chat it is in is what its agent is given already, and counts by its words.
       const other = chats(state).filter((taskId) => taskId !== context.taskId);
       // Only where its program was opened to ask, which nothing since changes, and it still is to.
@@ -120,12 +119,12 @@ export function createTurnReads(record: EngineRecord): TurnReads {
       }
       const who = othersIn(state, other);
       if (who === undefined) return undefined;
-      const used = all(state, context).some((id) => {
-        const done = turns.get(id);
-        return done !== undefined && (done.used || done.using > 0);
-      });
-      if (used) return said(state, context, USED);
-      for (const done of mark(state, context)) done.read ??= who;
+      if (own(state, context).some(({ id }) => usedAccount(state, id)))
+        return said(state, context, USED);
+      if (other.some((taskId) => holdsService(state, taskId)))
+        for (const { id } of own(state, context)) mark(id, "read_service");
+      for (const { id, status } of own(state, context))
+        if (status === "running") doneIn(id).read ??= who;
       return undefined;
     });
     if (refused !== undefined) refuse(refused);
@@ -135,9 +134,8 @@ export function createTurnReads(record: EngineRecord): TurnReads {
     read: (context, taskIds) => keep(context, () => taskIds),
     readBrief: (context, material) =>
       keep(context, (state) => chatsOf(state, handedSources(material))),
-    use: (context) =>
-      record.view((state) => {
-        if (!state.team()) return { end: () => {} };
+    use(context) {
+      const may = record.viewMarking((state, mark) => {
         for (const id of all(state, context)) {
           const handed = state.briefHandoff(id);
           const listed =
@@ -149,17 +147,34 @@ export function createTurnReads(record: EngineRecord): TurnReads {
           const who = turns.get(id)?.read ?? listed;
           if (who !== undefined) return { refused: said(state, context, read(who)) };
         }
-        const marked = mark(state, context);
-        for (const done of marked) done.using += 1;
-        return {
-          end(used) {
-            for (const done of marked) {
-              done.using -= 1;
-              done.used ||= used;
+        if (own(state, context).some((turn) => readService(state, turn)))
+          return { refused: said(state, context, read(SOMEONE_THERE)) };
+        return own(state, context).map(({ id }) => {
+          const first = !state.usedAccount(id);
+          if (first) mark(id, "used_account");
+          return { id, first };
+        });
+      });
+      if ("refused" in may) return may;
+      const held = may.map(({ id, first }) => {
+        const done = doneIn(id);
+        done.using += 1;
+        done.only ||= first;
+        return { id, done };
+      });
+      return {
+        end(used) {
+          for (const { id, done } of held) {
+            done.using -= 1;
+            if (used) done.only = false;
+            else if (done.only && done.using === 0) {
+              done.only = false;
+              record.viewMarking((_state, mark) => mark(id, "used_account", false));
             }
-          },
-        };
-      }),
+          }
+        },
+      };
+    },
     close() {
       stop();
       turns.clear();

@@ -18,6 +18,7 @@ import type {
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
 import { botTeamsOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
+import { serviceLinksOf } from "./service-links.ts";
 import {
   offeredBy,
   type Shell,
@@ -411,9 +412,11 @@ export function foldShell(
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
+  const serviceLinks = serviceLinksOf(state, shell);
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
   if (
+    serviceLinks === state.serviceLinks &&
     connections === state.connections &&
     sameTeams &&
     bots === state.bots &&
@@ -430,13 +433,14 @@ export function foldShell(
   )
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
-  const { connections: _accounts, workMachines: _machines, ...base } = state;
+  const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
   const { botTeams: _teams, ...rest } = others;
   const { lan: _gone, tunnel: _tunnel, ...connection } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
+    ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     bots,

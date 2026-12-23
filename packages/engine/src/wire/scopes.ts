@@ -190,6 +190,20 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.disconnect": "owner",
   "connection.forget": "owner",
   "connection.refresh": "owner",
+  // Slack and Discord (`chat/service.ts`), which also asks whose device it is: the original owner's
+  // or an Owner's, and for a link that is there, the person's who made it.
+  "serviceLinks.start": "manage",
+  "serviceLinks.finish": "manage",
+  "serviceLinks.confirm": "manage",
+  "serviceLinks.cancel": "manage",
+  "serviceLinks.bot": "manage",
+  "serviceLinks.unlink": "manage",
+  "serviceLinks.retry": "manage",
+  "serviceLinks.waiting": "manage",
+  "serviceLinks.run": "manage",
+  "serviceLinks.post": "manage",
+  "serviceLinks.dismiss": "manage",
+  "serviceLinks.again": "manage",
   ...MAC_CALLS,
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.

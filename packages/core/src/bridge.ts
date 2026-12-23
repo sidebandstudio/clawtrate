@@ -3803,6 +3803,8 @@ function exchangePlace(value: unknown): ExchangePlace {
   return { at, n };
 }
 
+const CHAT_SERVICES: readonly ChatServiceName[] = ["slack", "discord"];
+
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
   if (value === null || typeof value !== "object") throw new Error("invalid command");
@@ -5935,7 +5937,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       only(command, ["type", "service", "stamp"]);
       return {
         type: command.type,
-        service: oneOf(command.service, ["slack", "discord"] as const, "service"),
+        service: oneOf(command.service, CHAT_SERVICES, "service"),
         stamp: phoneStampOf(command.stamp),
       };
     case "cancelServiceLink":
@@ -6229,6 +6231,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
   }
 }
 
+/** The page where Slack or Discord is allowed. The browser comes back with `request` and a code. */
+export type ServicePage = {
+  url: string;
+  request: string;
+  /** Goes to the engine that began it, from the device that did. */
+  finish(code: string): Promise<void>;
+};
+
 export type BridgePolicy = {
   /** Files viewers added for their next message. */
   attachments?: AttachmentStore;
@@ -6240,6 +6250,11 @@ export type BridgePolicy = {
   maxResultChars?: number;
   /** Tasks one viewer may hold open: `MAX_VIEWER_OPEN_TASKS` unless the host sets fewer. */
   maxOpenTasks?: number;
+  /**
+   * Opens the page in the person's browser, and takes the browser's way back. A host that can't
+   * gives none, and starts no linking.
+   */
+  openService?: (page: ServicePage) => void | Promise<void>;
 };
 
 /**

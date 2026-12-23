@@ -211,6 +211,98 @@ export interface Message {
    * message. An app from before briefs reads only `text`.
    */
   brief?: Brief;
+  /**
+   * The service a person's message came through, from a place linked to the bot. Its turn only
+   * answers: it has no tools. Absent on every other message, also of the same task.
+   */
+  via?: ChatService;
+}
+
+/** A chat service a bot can be linked to. */
+export type ChatService = "slack" | "discord";
+
+/** Where a link answers, by the service's own ids and as it names the place. */
+export interface ServiceLinkPlace {
+  service: ChatService;
+  workspaceId: string;
+  /** As the service verified it; null when it gave none. */
+  workspace: string | null;
+  placeId: string;
+  /** Null for the person's own conversation with the app, or when the service gave none. */
+  place: string | null;
+  /** The person's own conversation with the app, with nobody else in it. */
+  direct: boolean;
+  audience: "private" | "shared";
+}
+
+/** One bot linked to one place, or a link that ended, until its person takes it off the list. */
+export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
+  id: string;
+  /** Only on this connection's person's own: of a private conversation it is the person's id. */
+  placeId?: string;
+  botId: string;
+  /** Null when it is this connection's person's, else the name of who linked it. */
+  by: string | null;
+  linkedAt: number;
+  /** Whether the bot may use there what it can in Clawtrate: never yet. Null in a shared place. */
+  use: "off" | null;
+  /** Whether the bot may read the channel: no engine offers it yet. */
+  read: null;
+  /**
+   * Why it doesn't answer there. `moved`: its person linked the place from another engine.
+   * `ended`: the service has it no more and said no reason. `cleanup`: unlinked here, and the
+   * service hasn't confirmed it yet. `unrevoked`: unlinked, and Slack never confirmed the end of
+   * the app's sign-in there.
+   */
+  trouble:
+    | "app-removed"
+    | "sign-in-ended"
+    | "permission-missing"
+    | "place-gone"
+    | "moved"
+    | "ended"
+    | "cleanup"
+    | "unrevoked"
+    | null;
+}
+
+/** Where the one linking a person has under way stands, or how their last one ended. */
+export type ServiceLinking =
+  | { step: "browser"; service: ChatService }
+  /** Allowed there, and waiting for the person to use the app in the place they choose. */
+  | { step: "command"; service: ChatService; person: string | null }
+  /** `laterIgnored`: the person used the app somewhere else since, and the place stays the first. */
+  | ({
+      step: "confirm";
+      request: string;
+      chosenAt: number | null;
+      laterIgnored: boolean;
+    } & ServiceLinkPlace)
+  | { step: "linking"; service: ChatService; botId: string }
+  | { step: "linked"; service: ChatService; linkId: string }
+  | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
+
+/** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */
+export interface ShellServiceLinks {
+  offered: ChatService[];
+  /** Whether the engine and the channel service reach each other now. */
+  reachable: boolean;
+  links: ServiceLink[];
+  /** Each bot that can't be linked: `codex`, its agent can't be held to only answering. */
+  cannotLink: { botId: string; why: "codex" | "other" }[];
+  linking: ServiceLinking | null;
+}
+
+/** A message that waits for Start, or a reply for others to see that waits for its person's yes. */
+export interface ServiceWaiting {
+  seq: number;
+  linkId: string;
+  service: ChatService;
+  botId: string;
+  taskId: string;
+  messageId: string;
+  /** The exact words and the files that go with them, and what a yes to them names. */
+  reply?: { text: string; files: TaskFile[]; digest: string };
 }
 
 /** A brief's sections, in the order they are read. */
@@ -272,6 +364,8 @@ export interface BriefSummary {
    * asking. Counted in no other number here.
    */
   leftOut?: number;
+  /** The same of chats with words from Slack or Discord, with a team or none: in no other number. */
+  leftOutService?: number;
 }
 
 /**
@@ -2876,6 +2970,8 @@ export interface Shell {
   subscriptions: ShellSubscription[];
   /** Account metadata and bot grants, for the owner alone. */
   connections?: ShellConnection[];
+  /** Slack and Discord; absent for anyone who can't link a bot, and from an engine that offers neither. */
+  serviceLinks?: ShellServiceLinks;
   /** The engine's own settings; absent from an engine before them. */
   settings?: EngineSettings;
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */

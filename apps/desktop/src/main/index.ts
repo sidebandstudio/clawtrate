@@ -103,6 +103,7 @@ import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
+import { ServicePages } from "./service-pages.ts";
 import { loadNotices } from "./notices.ts";
 import {
   electronNotifier,
@@ -316,6 +317,8 @@ let refreshMenuBar: (() => void) | undefined;
 const links = new LinkInbox(() => {
   if (window && !window.isDestroyed()) window.webContents.send("clawtrate:link");
 });
+/** The one link no window gets: the browser's way back from Slack or Discord. */
+const servicePages = new ServicePages((url) => shell.openExternal(url));
 
 /**
  * The one page the window loads, and the address it is checked against: the dev server's when
@@ -1281,7 +1284,8 @@ async function startInterface(): Promise<void> {
     if (atLogin) app.quit();
     return;
   }
-  const { client, info, policy } = engine!;
+  const { client, info } = engine!;
+  const policy = { ...engine!.policy, openService: servicePages.open };
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
@@ -2009,7 +2013,7 @@ function cameBack(): void {
 
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
-  links.receive(raw);
+  if (!servicePages.receive(raw)) links.receive(raw);
   if (!started) {
     openAsked = true;
     return;

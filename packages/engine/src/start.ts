@@ -1,5 +1,9 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { limitedText } from "./chat/limited.ts";
+import type { ChatServiceConfig } from "./chat/service-config.ts";
+import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
@@ -103,6 +107,8 @@ import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
   google?: GoogleOptions;
+  /** The channel service, as the build names it; without it neither Slack nor Discord is offered. */
+  chat?: ChatServiceConfig;
   /** The engine's folder, made when missing. One engine at a time may run in it. */
   home: string;
   /**
@@ -483,6 +489,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let lan: Lan | undefined;
   let own: OwnBots | undefined;
   let ownWork: KeptWork | undefined;
+  let chats: ChatServices | undefined;
+  const chatsChanged = new Set<() => void>();
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
@@ -514,6 +522,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
+      // Nothing more comes in or is posted.
+      chats?.close();
       const controlClosed = control?.close();
       // Name calls end first and at once: none is waited on, and none touches the record after.
       namer?.close();
@@ -886,6 +896,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.
         ...(ownWork && heldUntilWorking(ownWork.callers)),
+        ...(options.chat && heldUntilWorking(chatCallers(() => chats))),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
         // The local network left on listens again with the new key, as at a start: why it can't is in
@@ -912,6 +923,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       ...(ownWork && { ownWork }),
+      ...(options.chat && {
+        serviceLinks: {
+          shown: (from) => chats?.shown(from),
+          subscribe: (changed) => {
+            chatsChanged.add(changed);
+            return () => chatsChanged.delete(changed);
+          },
+        },
+      }),
       sessionsChanged: settlePort,
       ...(machines && { machines }),
       computers,
@@ -993,6 +1013,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
+        onlyAnswers: (turn) => limitedText(made.record, botsRoot, turn),
         ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;
@@ -1041,6 +1062,33 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }),
       });
       scheduler.start();
+      const { chat } = options;
+      if (chat) {
+        chats = new ChatServices({
+          config: chat,
+          home: folder,
+          record,
+          db: opened.db,
+          clock,
+          onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
+          uploads: uploads!,
+          bytes: (taskId, fileId) => {
+            const found = held.readers()["file.stored"]!({ taskId, fileId });
+            const row = "value" in found ? (found.value as { hash: string } | null) : null;
+            return row === null ? undefined : readFileSync(files.path(row.hash));
+          },
+          // What waits for a yes, or an answer that is in Clawtrate alone.
+          notify: ({ taskId, what }, personId) => {
+            if (personId !== undefined)
+              server?.notifyPerson(personId, taskId, what === "here" ? "finished" : "approval");
+          },
+          changed: () => {
+            for (const changed of chatsChanged) changed();
+          },
+          ...(log && { log }),
+        });
+        for (const changed of chatsChanged) changed();
+      }
       markWorking();
     };
     if (mayRunWork(folder, version, options.programRoot)) runWork();

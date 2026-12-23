@@ -39,6 +39,11 @@
 //   or environment, and the first prompt waits until Claude Code has taken the server. Its
 //   `timeout` is this server's alone: a call that waits for a person outlasts Claude Code's own.
 //
+// A session that answers from what it is given alone (`answersOnly`) is started by options of its
+// own (`limitedQueryOptions`), which leave out all of the above that gives a bot something to act
+// with or tells it of the person. What they leave out is asked for twice where Claude Code has two
+// ways, and its first frame has to say it has none of it (`startedLimited`).
+//
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
 // directly rather than through the SDK: the session's environment as given, the small model at
 // standard speed (`fastMode` false in its settings), no tools (`--tools ""`), no hooks, no slash
@@ -62,6 +67,7 @@ import type {
   SDKControlInitializeResponse,
   SDKControlInterruptResponse,
   SDKMessage,
+  SDKSystemMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -344,6 +350,102 @@ export function queryOptions(
           mcpServersDelivery: "initialize",
         }),
   };
+}
+
+/** Said to the program for any tool it still tries in a limited session. */
+const NO_TOOLS_HERE = "There are no tools here. Answer from what you were given.";
+
+/**
+ * The options of a session that answers from what it is given alone (`answersOnly`): no tools of
+ * its own or anyone's, no skills, and only the instructions given. None of the settings files here
+ * apply, so none of the hooks, plugins and rules in them; what an administrator set still does.
+ * Prompts go as written, so an `@path` in one is never read, nor a `/command` run. Nothing is saved.
+ * Its answer comes whole, with no part of it before, for the session to look at first.
+ */
+export function limitedQueryOptions(
+  input: OpenSessionInput,
+  executable: string,
+  stderr: (data: string) => void,
+): Options {
+  return {
+    pathToClaudeCodeExecutable: executable,
+    cwd: input.cwd,
+    env: {
+      ...claudeEnv(input.env, input.home),
+      CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+      CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1",
+      CLAUDE_CODE_DISABLE_POLICY_SKILLS: "1",
+      CLAUDE_CODE_DISABLE_CRON: "1",
+      CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+      CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    },
+    systemPrompt: input.instructions,
+    settingSources: [],
+    settings: {
+      fastMode: input.fast === true,
+      disableAllHooks: true,
+      disableBundledSkills: true,
+      autoMemoryEnabled: false,
+    },
+    tools: [],
+    skills: [],
+    mcpServers: {},
+    strictMcpConfig: true,
+    permissionMode: "dontAsk",
+    canUseTool: async () => ({ behavior: "deny", message: NO_TOOLS_HERE }),
+    hooks: {
+      PreToolUse: [
+        {
+          hooks: [
+            async () => ({
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: "deny",
+                permissionDecisionReason: NO_TOOLS_HERE,
+              },
+            }),
+          ],
+        },
+      ],
+    },
+    maxTurns: 1,
+    verbatimPrompts: true,
+    // Nothing shows it: given, so the model isn't asked for one.
+    title: "Clawtrate",
+    persistSession: false,
+    stderr,
+    ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
+  };
+}
+
+/**
+ * Whether the program's first frame says it started with nothing `limitedQueryOptions` leaves out.
+ * Claude Code has parts of its own it lists as plugins and skills whatever it is asked, more in
+ * some versions: those alone may be there, each skill marked as its own in `commands`, the start
+ * request's answer. With no tools, nothing can open one.
+ */
+export function startedLimited(
+  init: SDKSystemMessage,
+  commands: readonly { readonly name: string; readonly builtin?: boolean }[],
+): boolean {
+  const own = new Set(commands.filter(({ builtin }) => builtin === true).map(({ name }) => name));
+  const none = (list: unknown) => Array.isArray(list) && list.length === 0;
+  const all = <T>(list: readonly T[], is: (entry: T) => boolean) =>
+    Array.isArray(list) && list.every(is);
+  // The SDK's types leave out where a plugin is from.
+  const plugins: readonly { path: string; source?: string }[] = init.plugins;
+  return (
+    none(init.tools) &&
+    none(init.mcp_servers) &&
+    all(init.skills, (name) => own.has(name)) &&
+    all(plugins, ({ path, source }) => path === "builtin" && !!source?.endsWith("@builtin")) &&
+    init.permissionMode === "dontAsk"
+  );
 }
 
 /**

@@ -43,7 +43,12 @@ export {
   STARTED_TASK_ADDRESS,
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
-export { ProgramNotFoundError, programOnPath, SignInNeededError } from "./find.ts";
+export {
+  CantAnswerOnlyError,
+  ProgramNotFoundError,
+  programOnPath,
+  SignInNeededError,
+} from "./find.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,

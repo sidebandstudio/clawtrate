@@ -229,21 +229,27 @@ export function toolView(
   "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac" | "ownTasks"
 > {
   return {
-    ownTasks(botId, before, limit) {
+    ownTasks(botId, before, limit, from) {
+      const reached = `AND (tasks.id = ? OR tasks.started_by_task = ? OR tasks.id IN (
+          SELECT json_extract(link.value, '$.taskId') FROM messages
+            JOIN json_each(messages.links_json) AS link
+          WHERE messages.task_id = ? AND json_extract(link.value, '$.unlinkedAt') IS NULL))`;
+      const own = from === undefined ? [botId] : [botId, from, from, from];
       // Each task with the time it is ordered by: its last message's, else its own making.
       const listed = `WITH listed AS (
           SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
             COALESCE(last.created_at, tasks.created_at) AS sort_at
           FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
             AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
-          WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL)`;
+          WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
+            ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";
       const keys = before === undefined ? [] : [before.at, before.at, before.row];
       const page = `${listed} SELECT * FROM listed ${after}
         ORDER BY sort_at DESC, row_id DESC LIMIT ?`;
-      const rows = db.prepare(page).all(botId, ...keys, limit);
+      const rows = db.prepare(page).all(...own, ...keys, limit);
       const count = `${listed} SELECT count(*) AS n FROM listed ${after}`;
-      const all = db.prepare(count).get(botId, ...keys);
+      const all = db.prepare(count).get(...own, ...keys);
       return {
         tasks: rows.map((row) => ({
           id: String(row.id),

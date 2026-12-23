@@ -241,6 +241,10 @@ export const ENGINE_PATHS = [
   "apps/desktop/src/main/update/**",
   "site/install.sh",
   "tools/credits/manual.json",
+  // What the engine and the channel service say to each other.
+  "packages/core/package.json",
+  "packages/core/src/bytes.ts",
+  "packages/core/src/chat-service.ts",
   ...ENGINE_PACKAGE_PATHS,
 ];
 

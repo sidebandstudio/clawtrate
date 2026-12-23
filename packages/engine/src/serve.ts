@@ -8,6 +8,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { ChatServiceConfig } from "./chat/service-config.ts";
 import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
@@ -181,6 +182,8 @@ export interface RunServeOptions {
   pushUrl?: string;
   /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: said once, at the start. */
   pushUnusable?: true;
+  /** The service for Slack and Discord; none offers neither. */
+  chat?: ChatServiceConfig;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
   trash?: TrashPlace;
   stdout: Writable;
@@ -273,6 +276,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.computerHost && { computerHost: options.computerHost }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(options.pushUnusable && { pushUnusable: true }),
+    ...(options.chat && { chat: options.chat }),
     ...(options.trash && { trash: options.trash }),
     ...(options.update && { update: options.update }),
     stop: options.stop,
