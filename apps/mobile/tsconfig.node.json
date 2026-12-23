@@ -22,6 +22,7 @@
     "test/task-computer.test.ts",
     "test/attachments.test.ts",
     "test/question-card.test.ts",
+    "test/question-lines.test.ts",
     "test/held-messages.test.ts",
     "test/action-cards.test.ts",
     "test/long-chat.test.ts",
