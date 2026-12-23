@@ -516,6 +516,36 @@ export function recordAt(raw: DatabaseSync, version: number): void {
   raw.exec("DETACH kept; PRAGMA foreign_keys = ON");
 }
 
+/**
+ * Clears in `raw` what a newer engine writes on its own that a release at schema `version` never
+ * did, so `recordAt` takes the record back as that release kept it: when a waited reply was given,
+ * who named a task, in its row and in the event that made it, and T3 Code's switch, which
+ * `settings.set` writes as off. Each only where this engine's record has it and that schema
+ * doesn't.
+ */
+export function asReleaseWrote(raw: DatabaseSync, version: number): void {
+  const target = new DatabaseSync(":memory:");
+  try {
+    migrateTo(target, version);
+    const has = (db: DatabaseSync, table: string, column: string) =>
+      db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !==
+      undefined;
+    /** Clears `table.column` where only this engine's record has it; whether it did. */
+    const cleared = (table: string, column: string) => {
+      if (!has(raw, table, column) || has(target, table, column)) return false;
+      raw.exec(`UPDATE "${table}" SET "${column}" = NULL`);
+      return true;
+    };
+    cleared("handoffs", "given_at");
+    cleared("settings", "t3_code");
+    if (cleared("tasks", "title_person"))
+      raw.exec(`UPDATE events SET payload_json = json_remove(payload_json, '$.titledBy')
+        WHERE json_extract(payload_json, '$.titledBy') IS NOT NULL`);
+  } finally {
+    target.close();
+  }
+}
+
 /** Open this test's record without adding a bot. Only a new file gets the empty schema. */
 export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
   if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });

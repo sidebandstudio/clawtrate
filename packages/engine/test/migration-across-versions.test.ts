@@ -27,13 +27,11 @@ import {
 } from "../src/record-switch.ts";
 import { MIGRATIONS, SCHEMA_VERSION, transaction, writeMeta } from "../src/schema.ts";
 import { PortTakenError, startEngine } from "../src/start.ts";
-import { recordAt } from "./helpers.ts";
+import { asReleaseWrote, recordAt } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 import { waitedHandoff } from "./waited-handoff.ts";
 
 const TURN_LIMIT = 45;
-/** The migration that began keeping when a waited reply was given (`handoffs.given_at`). */
-const GIVEN_AT_MIGRATION = 99;
 
 /** What a person sees again: bots, tasks, messages, runs and what each used, and the settings. */
 function kept(path: string) {
@@ -80,8 +78,7 @@ async function olderHome(schema: number) {
   }
   const db = new DatabaseSync(record);
   try {
-    // A release from before migration 99 kept no time a waited reply was given.
-    if (schema < GIVEN_AT_MIGRATION) db.exec("UPDATE handoffs SET given_at = NULL");
+    asReleaseWrote(db, schema);
     recordAt(db, schema);
     markOpened(db, schema);
   } finally {

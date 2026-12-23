@@ -18,7 +18,7 @@ import { copyName, KEPT_MS, latestAside, latestCopy } from "../src/record-copy.t
 import { ATTEMPT_FILE, MAX_FAILED_STARTS, openedFor, readAttempt } from "../src/record-switch.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { EngineHeldError, startEngine } from "../src/start.ts";
-import { recordAt } from "./helpers.ts";
+import { asReleaseWrote, recordAt } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 import { waitedHandoff } from "./waited-handoff.ts";
 
@@ -66,6 +66,7 @@ async function olderHome() {
   }
   const db = new DatabaseSync(record);
   try {
+    asReleaseWrote(db, BEFORE);
     recordAt(db, BEFORE);
   } finally {
     db.close();
