@@ -14,5 +14,5 @@
     - paragraph: main can answer from its own files. Its answers go to Slack.
     - button "Cancel"
     - button "Link"
-  - status: Not linked. Nothing changed.
+  - status
 - status
