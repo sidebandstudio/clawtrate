@@ -2875,6 +2875,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           name: NAME,
           removedThere: FLAG,
           otherJoin: text(MAX_MOVE_REASON_CHARS),
+          closedToAll: FLAG,
         }),
       ),
       moved: NUMBER,

@@ -112,6 +112,7 @@ function MoveList({ move, to }: { move: EngineMove; to: string }) {
               <p className="fr-name">{bot.name}</p>
               {bot.removedThere && <p className="fr-line">{W.removedThere(bot.name, to)}</p>}
               {bot.otherJoin && <p className="fr-line">{bot.otherJoin}</p>}
+              {bot.closedToAll && <p className="fr-line">{W.closedToAll(bot.name, to)}</p>}
             </div>
             <span className="fr-state">
               {ended ? (
