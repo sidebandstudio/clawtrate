@@ -61,6 +61,12 @@ const CallViewContext = createContext<CallView>(CALL_OFF);
 /** This window's call in the open task, for the composer: null where Call isn't offered. */
 export const useCall = () => useContext(CallContext);
 
+/** What a call that just ended couldn't send, refused at the bot's weekly limit; else null. */
+export function useCallUnsent() {
+  const view = useContext(CallViewContext);
+  return view.phase === "off" && view.line?.kind === "failed" ? (view.line.unsent ?? null) : null;
+}
+
 type On = Exclude<CallView, { phase: "off" }>;
 
 /**
@@ -659,7 +665,7 @@ export function CallNote() {
     );
   return (
     <p className="dictation-line" role="status" data-testid="call-line">
-      {line.kind === "ended"
+      {line.kind === "ended" || (line.kind === "failed" && line.unsent)
         ? CALL_SCREEN_WORDS.ended
         : line.kind === "dropped"
           ? CALL_WORDS.dropped

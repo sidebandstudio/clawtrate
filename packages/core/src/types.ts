@@ -587,6 +587,17 @@ export type BotWeek = {
   reports: boolean;
 };
 
+/** What new work refused at a bot's weekly limit says beside its words. */
+export type WeekLimitRefused = {
+  botId: string;
+  botName: string;
+  tokens: number;
+  /** When its next week starts. */
+  resetsAt: number;
+  /** Whether this person may change the limit, and send this once anyway. */
+  mayChange: boolean;
+};
+
 /** A bot's runs today, as the engine counts them. */
 export type BotRuns = {
   /** Its limit; null for none. */

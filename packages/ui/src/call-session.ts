@@ -16,18 +16,20 @@
 // A call the record says ended elsewhere, or dropped, ends here too and writes nothing. Every
 // callback a source makes is checked against the listening or reading it belongs to, also one that
 // arrives before the call that started it returns.
-import type {
-  ClawtrateBridge,
-  SpeechEvent,
-  SpeechAccess,
-  CallListening,
-  CallSpeechSource,
-  TaskCall,
-  TranscriptItem,
-  VoiceEvent,
-  VoicePlayback,
-  VoiceSettings,
-  VoiceSource,
+import {
+  refusedWeekLimit,
+  type ClawtrateBridge,
+  type SpeechEvent,
+  type SpeechAccess,
+  type CallListening,
+  type CallSpeechSource,
+  type TaskCall,
+  type TranscriptItem,
+  type VoiceEvent,
+  type VoicePlayback,
+  type VoiceSettings,
+  type VoiceSource,
+  type WeekLimitRefused,
 } from "@clawtrate/core";
 
 /** How many of the latest levels the meter draws. */
@@ -43,7 +45,13 @@ export type CallLine =
   | { kind: "dropped" }
   | { kind: "refused"; what: SpeechAccess }
   /** `language`: the chosen one is gone from the device, so the line leads to the choice. */
-  | { kind: "failed"; message: string; language?: true | undefined };
+  | {
+      kind: "failed";
+      message: string;
+      language?: true | undefined;
+      /** Refused at the bot's weekly limit: every word said and not sent, for the composer. */
+      unsent?: { text: string; reason: string; refused: WeekLimitRefused };
+    };
 
 export type CallPhase = "calling" | "listening" | "working" | "speaking";
 
@@ -121,6 +129,10 @@ type Active = {
   /** Stops hearing the host end the call. */
   unheard?: (() => void) | undefined;
   early: string[];
+  /** How many things said are on their way. */
+  going: number;
+  /** Refused at the bot's weekly limit: the call ends once nothing said is still on its way. */
+  unsent?: { text: string; reason: string; refused: WeekLimitRefused };
   taken: Set<string>;
   queue: Reply[];
   working: boolean;
@@ -302,13 +314,31 @@ export function createCallSession({
     mine.sent = sent;
     mine.own = true;
     count(mine);
+    mine.going += 1;
+    const answered = () => {
+      mine.going -= 1;
+      const { unsent } = mine;
+      if (!unsent || mine.going > 0) return;
+      const line: CallLine = { kind: "failed", message: unsent.reason, unsent };
+      // Hung up while they were on their way: the words still go to the composer.
+      if (current === null && view.phase === "off") set({ phase: "off", line });
+      else end(mine, line);
+    };
     void invoke({ type: "sendSpoken", key, callId, text }).then(
       ({ messageId }) => {
+        answered();
         if (current !== mine || mine.sent !== sent) return;
         sent.messageId = messageId;
         resume(mine);
       },
-      (error: unknown) => end(mine, { kind: "failed", message: messageOf(error) }),
+      (error: unknown) => {
+        const refused = refusedWeekLimit(error);
+        if (refused === null) return end(mine, { kind: "failed", message: messageOf(error) });
+        // Its words aren't lost with the call: the composer takes them.
+        const said = mine.unsent ? `${mine.unsent.text}\n${text}` : text;
+        mine.unsent = { text: said, reason: messageOf(error), refused };
+        answered();
+      },
     );
   };
 
@@ -449,6 +479,7 @@ export function createCallSession({
         chosen: settings(),
         asked: false,
         early: [],
+        going: 0,
         taken: new Set(),
         queue: [],
         working: false,

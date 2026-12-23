@@ -41,7 +41,8 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
 
 /**
  * A message to a task, shown in it at once while it goes; with `replyTo`, a reply to that one; with
- * `queue`, it waits for the running turn even where that turn would take it.
+ * `queue`, it waits for the running turn even where that turn would take it; with `past`, it goes
+ * once though its bot has used its tokens for the week.
  */
 function send(
   client: EngineClient,
@@ -52,6 +53,7 @@ function send(
   quotes?: ReplyQuote[],
   sendId?: string,
   queue = false,
+  past?: true,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -71,6 +73,7 @@ function send(
       ...reply,
       ...(quotes?.length && { quotes }),
       ...(queue && { queue: true as const }),
+      ...(past && { pastWeekLimit: true as const }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -102,6 +105,7 @@ function handOff(
       ...(replyToId !== undefined && { replyTo: replyToId }),
       ...(quotes?.length && { quotes }),
       ...(ids.length > 0 && { files: ids }),
+      ...(command.pastWeekLimit && { pastWeekLimit: true as const }),
     };
     const { made } = await client.command("task.handTo", payload, outgoing);
     return made[0]!;
@@ -165,10 +169,11 @@ export const TASK_COMMANDS = {
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
     const links = await checkedLinks(client, botId, command.linkKeys);
-    const limited = Boolean(client.bot(botId)?.weekLimit);
+    const limited = Boolean(client.bot(botId)?.weekLimit) || command.pastWeekLimit;
     if (text !== "" && (limited || links.links !== undefined)) {
       return created(async () => {
-        const payload = { botId, title: label ?? "", text, ...links };
+        const past = command.pastWeekLimit && { pastWeekLimit: true as const };
+        const payload = { botId, title: label ?? "", text, ...links, ...past };
         return (await client.sendingNew("task.create", payload)).made[0]!;
       });
     }
@@ -211,6 +216,7 @@ export const TASK_COMMANDS = {
           command.quotes,
           command.sendId,
           queue,
+          command.pastWeekLimit,
         ),
       };
     }
@@ -225,6 +231,7 @@ export const TASK_COMMANDS = {
         command.quotes,
         queue,
         command.engineFiles,
+        command.pastWeekLimit,
       ),
     };
   },
@@ -233,8 +240,20 @@ export const TASK_COMMANDS = {
   async sendSetupMessage(command, { client, mine }) {
     const key = mine(command.key);
     heldTo(client, command.stamp);
-    const go = () => send(client, key, command.text).then((messageId) => ({ messageId }));
-    const { id } = command;
+    const { id, text, pastWeekLimit: past } = command;
+    const go = async () => ({
+      messageId: await send(
+        client,
+        key,
+        text,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        past,
+      ),
+    });
     if (id === undefined) return go();
     const byId = setups.get(client) ?? new Map<string, Promise<{ messageId: string }>>();
     setups.set(client, byId);

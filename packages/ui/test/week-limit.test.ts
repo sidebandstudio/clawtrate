@@ -11,6 +11,7 @@ import {
   limitRow,
   limitSaved,
   pausedNow,
+  refusalOver,
   tokensTyped,
   uncountedWords,
   weekRow,
@@ -146,6 +147,31 @@ describe("#4659: a weekly limit's words", () => {
       "Otto · Limited for this week",
     );
     expect(limitSaved("Otto", limit(1000), week())).toBe("Otto · New work paused");
+  });
+});
+
+describe("#4659: a message refused at the limit", () => {
+  const at = { botId: "otto", botName: "Otto", tokens: 5000, resetsAt: NEXT, mayChange: true };
+  const limit: WeekLimit = { tokens: 5000, pause: true, held: true };
+  const first = JSON.stringify(limit);
+  it("#4659: stands while the limit does, and is over once it is raised, removed, only warns, or the week turned", () => {
+    expect(refusalOver(at, limit, first, FROM)).toBe(false);
+    expect(refusalOver(at, limit, first, NEXT)).toBe(true);
+    expect(refusalOver(at, null, first, FROM)).toBe(true);
+    expect(refusalOver(at, { ...limit, tokens: 6000 }, first, FROM)).toBe(true);
+    expect(refusalOver(at, { ...limit, pause: false }, first, FROM)).toBe(true);
+    expect(refusalOver(at, { ...limit, held: false }, first, FROM)).toBe(true);
+  });
+
+  it("#4659: a lower limit, or only its duration changed, still refuses it", () => {
+    expect(refusalOver(at, { ...limit, tokens: 4000 }, first, FROM)).toBe(false);
+    expect(refusalOver(at, { ...limit, until: NEXT }, first, FROM)).toBe(false);
+  });
+
+  it("#4659: a list still behind the refusal, or that doesn't say the limit, doesn't end it", () => {
+    expect(refusalOver(at, null, JSON.stringify(null), FROM)).toBe(false);
+    expect(refusalOver(at, limit, JSON.stringify(null), FROM)).toBe(false);
+    expect(refusalOver(at, undefined, undefined, FROM)).toBe(false);
   });
 });
 

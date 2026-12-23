@@ -867,6 +867,8 @@ export const LINK_TOO_MANY = `A message links at most ${MAX_MESSAGE_LINKS} threa
 export const LINK_TWICE = "A thread is linked twice.";
 /** The message's own task. */
 export const LINK_OWN_TASK = "A message can't link its own thread.";
+/** Why a routine's run that came due at its bot's weekly limit is skipped (`skipped-run-limit`). */
+export const WEEK_SKIPPED = "Its bot had used its tokens for the week.";
 /** Why a task archived since it was linked, or linked as it is, is not read. */
 export const LINK_ARCHIVED = "That thread is archived.";
 /** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */

@@ -559,6 +559,48 @@ it("#3530: a failed spoken send ends only the live call and releases the listene
   expect(h.sent).toEqual([start, said("Hello"), end]);
 });
 
+const AT_LIMIT = {
+  botId: "otto",
+  botName: "Otto",
+  tokens: 5_000_000,
+  resetsAt: 9_000,
+  mayChange: true,
+};
+const REACHED = "Otto has used its 5M tokens this week. New work can start on Monday.";
+const refusedAtLimit = () => Object.assign(new Error(REACHED), { weekLimit: AT_LIMIT });
+const unsentLine = (text: string): CallLine => ({
+  kind: "failed",
+  message: REACHED,
+  unsent: { text, reason: REACHED, refused: AT_LIMIT },
+});
+
+it("#4659: words refused at the bot's weekly limit end the call and are kept for the message box", async () => {
+  const h = harness({ sendSpoken: () => Promise.reject(refusedAtLimit()) });
+  await h.open();
+  h.speech.say("Hello");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  h.off(unsentLine("Hello"));
+  expect(h.sent).toEqual([start, said("Hello"), end]);
+});
+
+it("#4659: words refused there after the person hung up are kept too, unless another call is on", async () => {
+  for (const another of [false, true]) {
+    const pending = Promise.withResolvers<{ messageId: string }>();
+    const h = harness({ sendSpoken: () => pending.promise });
+    await h.open();
+    h.speech.say("Hello");
+    await run(SAY_WORD_MS + SAY_PAUSE_MS);
+    h.session.hangUp();
+    h.off(ended);
+    if (another) await h.open();
+    pending.reject(refusedAtLimit());
+    await run();
+    if (another) expect(h.session.view()).toMatchObject({ phase: "listening" });
+    else h.off(unsentLine("Hello"));
+    h.session.hangUp();
+  }
+});
+
 it("#3530: another window's call and a missing snapshot never take over this microphone", async () => {
   const h = harness();
   const other = {

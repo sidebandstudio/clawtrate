@@ -53,7 +53,8 @@ import {
 import { Choice, useLimitsRead, useNow, useWindowShown } from "../usage/parts.tsx";
 import { planCards, type UseGrouping } from "../usage/plan-use.ts";
 import { PRICE_SOURCES } from "../usage/prices.ts";
-import { BotLimits, useBotWeeks, useWeekLimit, WeekLimitButton } from "../usage/WeekLimit.tsx";
+import { BotLimits } from "../usage/BotLimits.tsx";
+import { useBotWeeks, useWeekLimit, WeekLimitButton } from "../usage/WeekLimit.tsx";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import {
   deviceTimeZone,
@@ -89,6 +90,7 @@ import {
   type Missing,
   type UsageFigureKind,
 } from "./usage-chart.ts";
+import "../usage/week-limit.css";
 import "./usage-page.css";
 
 const RANGE_NAMES: ReadonlyArray<readonly [UsageRange, string]> = USAGE_RANGES.map(

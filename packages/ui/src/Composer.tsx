@@ -21,6 +21,7 @@ import {
   refusedFiles,
   refusedLinkState,
   refusedTaskId,
+  refusedWeekLimit,
   unansweredSend,
   type AttachmentInfo,
   type LinkedThread,
@@ -32,6 +33,7 @@ import {
   type Run,
   type SendLimits,
   type Transcript,
+  type WeekLimitRefused,
   type WorkMachine,
 } from "@clawtrate/core";
 import {
@@ -79,7 +81,7 @@ import {
   MicIcon,
   PlusIcon,
 } from "./icons.tsx";
-import { CallNote, useCall } from "./Call.tsx";
+import { CallNote, useCall, useCallUnsent } from "./Call.tsx";
 import { CALL_SCREEN_WORDS } from "./calls.ts";
 import {
   createDictation,
@@ -149,6 +151,7 @@ import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
+import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -343,6 +346,11 @@ export type Notice = {
   retry?: () => void;
   /** Said in full, wrapping where it needs to, rather than cut to one line. */
   wrap?: true;
+  /**
+   * Refused at a bot's weekly limit: Change limit, and Send once anyway, which is `again`, or
+   * what the composer holds sent as it was (`how`).
+   */
+  week?: { refused: WeekLimitRefused } & ({ again: () => void } | { how: SendMode | "new-task" });
 };
 
 // A pure module's, so the phone says it in the same words (`live.ts`).
@@ -931,6 +939,19 @@ export function Composer({
     },
     [restoreWords, setText, setHandTo],
   );
+  // What was said on a call and refused at the bot's weekly limit: in the box, as typed.
+  const unsent = useCallUnsent();
+  const takenUnsent = useRef<typeof unsent>(null);
+  useEffect(() => {
+    if (!unsent || takenUnsent.current === unsent) return;
+    takenUnsent.current = unsent;
+    restoreMeant({ text: unsent.text, handTo: null }, "failed send");
+    onNotice({
+      title: "Couldn't send this message.",
+      reason: unsent.reason,
+      week: { refused: unsent.refused, how: "send" },
+    });
+  }, [unsent, restoreMeant, onNotice]);
   const putWords = useCallback(
     (words: string) => {
       const { start, end } = dictatedAt.current;
@@ -1193,11 +1214,12 @@ export function Composer({
 
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
-  /** The draft goes: a notice that it is still in the composer no longer holds. */
+  /** The draft goes: a notice that it is still in the composer, or was refused, no longer holds. */
   const takeDraft = useCallback(() => {
     submitting.current = true;
     for (const notice of notices)
-      if (notice.title === STILL_IN_COMPOSER) onDismissNotice(notice.id);
+      if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
+        onDismissNotice(notice.id);
   }, [notices, onDismissNotice]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
@@ -1206,7 +1228,7 @@ export function Composer({
   useImperativeHandle(
     pageRequest,
     () =>
-      async ({ text: words, replyTo, sendId }) => {
+      async ({ text: words, replyTo, sendId, past, again }) => {
         if (
           !connected ||
           bot.missingFolder ||
@@ -1232,14 +1254,17 @@ export function Composer({
             attachmentIds: [],
             sendId,
             ...(replyTo === undefined ? {} : { replyToId: replyTo }),
+            ...(past && { pastWeekLimit: true as const }),
           });
           return { messageId };
         } catch (error) {
           // Sent, and no answer came: its row says so, and it may still turn out to have arrived.
           if (unansweredSend(error)) return { messageId: null };
+          const week = refusedWeekLimit(error);
           onNotice({
             title: "Couldn't send these edits.",
             reason: error instanceof Error ? error.message : String(error),
+            ...(week && { week: { refused: week, again } }),
           });
           return null;
         } finally {
@@ -1253,10 +1278,11 @@ export function Composer({
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
    * words while it goes out and nothing later clears them. If the host
-   * refuses it, the words and files come back, ahead of anything typed since.
+   * refuses it, the words and files come back, ahead of anything typed since. `pastWeek`: Send
+   * once anyway, past its bot's weekly limit.
    */
   const sendAs = useCallback(
-    async (how: SendMode | "new-task", quoteOnly = false) => {
+    async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
       // While the message goes to another bot, no new task of this one is offered, by its keys too.
       if (how === "new-task" && handTo !== null) return;
       // `/theme` at the very start of the box, with nothing else to send, where the engine can
@@ -1529,7 +1555,10 @@ export function Composer({
       const engineFiles = engine && attachmentIds.length > 0 ? { engineFiles: kept } : {};
       // The chips' tasks, only when there are any: a send without chips is the command it was.
       const linkKeys = sentKeys;
-      const links = linkKeys.length > 0 ? { linkKeys } : {};
+      const links = {
+        ...(linkKeys.length > 0 && { linkKeys }),
+        ...(pastWeek && { pastWeekLimit: true as const }),
+      };
       try {
         if (goingTo !== null) {
           await bridge.invoke({
@@ -1592,8 +1621,11 @@ export function Composer({
         }
         const back = putBack(error);
         send.settle(false);
+        const week = refusedWeekLimit(error);
+        // Beside the limit's buttons stands its own sentence: a missing file says so on its chip.
         const reason =
-          missingFilesReason(back) ?? (error instanceof Error ? error.message : String(error));
+          (week ? null : missingFilesReason(back)) ??
+          (error instanceof Error ? error.message : String(error));
         // A file read may have found the folder gone while this send was on its way.
         const now = bridge.getState().bots.find((each) => each.id === bot.id);
         if (folderExplains(folderWords(now), reason)) return;
@@ -1606,6 +1638,7 @@ export function Composer({
             title:
               how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
             reason,
+            ...(week && { week: { refused: week, how } }),
           });
       } finally {
         submitting.current = false;
@@ -2481,6 +2514,32 @@ export function Composer({
   }
   const noticeRows: ReactNode[] = [];
   for (const notice of notices) {
+    const { week } = notice;
+    if (week) {
+      const drop = () => onDismissNotice(notice.id);
+      noticeRows.push(
+        <WeekLimitRefusal
+          key={notice.id}
+          shelf
+          at={{ refused: week.refused, reason: notice.reason ?? "" }}
+          title={notice.title}
+          // Nothing is written while the connection is away or this chat not caught up.
+          disabled={!connected || ("how" in week && !canSend)}
+          announce={onAnnounce}
+          fallbackFocus={focusRef}
+          onSend={() => {
+            drop();
+            focusRef.current?.focus();
+            if ("again" in week) week.again();
+            // Only past the limit of the bot it names: what now goes to another is sent as ever.
+            else void sendAs(week.how, false, (handTo?.botId ?? bot.id) === week.refused.botId);
+          }}
+          onOver={drop}
+          onDismiss={() => act(drop)}
+        />,
+      );
+      continue;
+    }
     noticeRows.push(
       <div
         className="shelf-row"
