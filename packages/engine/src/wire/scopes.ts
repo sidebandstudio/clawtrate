@@ -135,6 +135,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.week": "read",
   // The bot teams, and what deleting one bot for good would take from them.
   "botTeams.list": "read",
+  "botTeam.entries": "read",
+  "botTeam.asked": "read",
   "bot.teams": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",

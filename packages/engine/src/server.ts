@@ -65,6 +65,8 @@ import {
   type ClientFrame,
   type RefusedReason,
   type RequestAction,
+  type BotTeamAskedList,
+  type BotTeamEntries,
   type WeekLimitRefused,
   type Scope,
   type ServerFrame,
@@ -748,6 +750,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       })),
     );
     return { ...seen, calls };
+  };
+  /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
+  type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
+  const teamChatFor = (value: TeamChat, connection: Connection): TeamChat => {
+    const { entries, asked } = value;
+    const seen = (turns: Turn[], requests: AgentRequest[]) =>
+      heldFor({ turns, messages: [], requests }, connection);
+    return {
+      ...value,
+      ...(entries && {
+        entries: entries.map((entry) =>
+          entry.kind === "request"
+            ? { ...entry, request: seen([], [entry.request]).requests[0]! }
+            : entry,
+        ),
+      }),
+      ...(asked && {
+        asked: asked.map((each) => ({
+          ...each,
+          run: each.run && seen([each.run], []).turns[0]!,
+        })),
+      }),
+    };
   };
   /** An event that opens an email's card. */
   const opensCard = ({ kind, payload }: StoredEvent): boolean =>
@@ -1590,7 +1615,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       queueSends: true,
       ...(scopes.includes("operate") && { handTo: {} }),
-      botTeams: { proposals: true },
+      botTeams: { proposals: true, open: true },
       // A machine's own bots may be moved here on its link (`move.ts`).
       // One moved here keeps its weekly limit.
       ...(scopes.includes("work") && { moves: true as const, movesWeekLimit: true as const }),
@@ -1724,7 +1749,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
-        if (history) connection.delivered = true;
+        // So is what a bot team's chat reads of its bots' tasks.
+        const teamChat =
+          frame.t === "read" && ["botTeam.entries", "botTeam.asked"].includes(frame.kind);
+        if (history || teamChat) connection.delivered = true;
         // An app that reads every kind this engine knows is sent each answer as it is.
         const listed =
           listsByKind(frame.kind) && !KNOWN_AGENTS.every((kind) => connection.kinds.has(kind));
@@ -1741,18 +1769,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           new Map(
             record.shell(clock.now(), false).subscriptions.map((each) => [each.id, each.agent]),
           );
-        const viewed = (answer: ServerFrame): ServerFrame =>
-          history && answer.t === "answer" && answer.ok
-            ? {
-                ...answer,
-                value: heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection),
-              }
-            : listed && answer.t === "answer" && answer.ok
-              ? {
-                  ...answer,
-                  value: answerForKinds(frame.kind, answer.value, connection.kinds, left, agentOf),
-                }
-              : answer;
+        const viewed = (answer: ServerFrame): ServerFrame => {
+          if (answer.t !== "answer" || !answer.ok) return answer;
+          const value = history
+            ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
+            : teamChat
+              ? teamChatFor(answer.value as TeamChat, connection)
+              : answer.value;
+          return {
+            ...answer,
+            value: listed
+              ? answerForKinds(frame.kind, value, connection.kinds, left, agentOf)
+              : value,
+          };
+        };
         const reply = (answer: ServerFrame): void => {
           const text = JSON.stringify(viewed(answer));
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
