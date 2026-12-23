@@ -170,6 +170,8 @@ describe("a bot team a bot proposes", () => {
     s.ok("checkin.create", {
       ...{ botId: "pip", taskId, name: "Morning", text: "Look at the week." },
       ...{ schedule: { kind: "every", ms: 86_400_000, anchor: 1_000 }, target: "one-task" },
+      // Of the routines, a brief's runs come to the person's own chat.
+      ...{ purpose: "brief", reads: [{ kind: "tasks" }], deliver: { chat: true, phone: false } },
     });
     const routine = s.db.prepare("SELECT id FROM check_ins").get()!;
     s.ok("checkin.run", { checkInId: String(routine.id) });
