@@ -177,7 +177,9 @@ import {
   ENGINE_COMPUTER,
   ENGINE_NEWEST,
   serveBehindEngine,
+  serveJoinEngine,
   serveMachineEngine,
+  JOIN_COMMAND,
   ENGINE_MACHINE,
   MACHINE_SAYS,
   engineWorksOn,
@@ -4476,6 +4478,57 @@ describe("the iOS app", () => {
         tap({ id: "engine-update-close" }),
         waitGone({ id: "engine-update-open" }, 20_000),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: #4647: on iPhone, a phone that joins with a code from the engine's computer waits for a yes, and once in it lets a new device in",
+    { tags: ["engine"] },
+    async () => {
+      // An engine of this check's own whose switch has a device wait: the shared one lets each in.
+      const at = await serveJoinEngine();
+      onTestFinished(() => at.close());
+      launch({ fresh: true, engine: "joined" });
+      await steps("join-wait-welcome", [
+        waitFor({ id: "welcome" }, 120_000),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      const link = await at.link();
+      await withSetupCode("join-wait", link, () =>
+        picturedSteps("join-wait", [
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "setup-code-waiting" }, 30_000),
+          see(lit("Waiting for your yes on another device.")),
+          see(lit("No other device? Run this in Terminal on your bots' computer:")),
+          see({ id: "setup-code-command", text: lit(JOIN_COMMAND) }),
+          see({ id: "setup-code-waiting-cancel" }),
+          still,
+          capture("join-waiting"),
+        ]),
+      );
+      // The phone already in says yes, and this one is let in.
+      await at.letIn();
+      await steps("join-let-in", [waitFor({ id: "home" }, 120_000)]);
+
+      // Now this phone is asked about the next device that waits, and lets it in.
+      const joined = at.join("Studio laptop");
+      await picturedSteps("join-asked", [
+        waitFor({ text: lit("Let a new device in?") }, 60_000),
+        see({
+          text: `${lit("It calls itself “Studio laptop”. It asked on ")}.+${lit(". If that wasn't you, say no.")}`,
+        }),
+        see({ text: "No" }),
+        still,
+        capture("join-asked"),
+        tap({ text: "Let it in" }),
+        waitGone({ text: lit("Let a new device in?") }, 20_000),
+      ]);
+      expect(await joined).toBe(true);
     },
   );
 
