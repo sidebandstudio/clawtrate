@@ -709,7 +709,8 @@ for (const size of [DESKTOP, PHONE])
         await showList(page);
         const button = updateButton(page);
         await button.click();
-        const surface = updates === "failcheck" ? page.locator(".updates-section") : panel(page);
+        const surface =
+          updates === "failcheck" ? page.getByTestId("updates-computers") : panel(page);
         await expect(surface).toBeVisible();
         await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
         await expect(surface.getByRole("button", { name: "Update now" })).toBeVisible();

@@ -9,7 +9,6 @@
     - text: Running
     - button "studio Setup code · Not connected"
     - button "mini SSH · No bots yet Connected"
-    - button "Switch to mini": Switch
   - group "Paired with This Mac":
     - heading "Paired with This Mac" [level=4]
     - button "Phones and other apps Paired": Phones and other apps iPhone Paired

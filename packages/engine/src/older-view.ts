@@ -169,10 +169,16 @@ function viewRequest<
 
 /** An event as a connection with `view` is sent it. */
 export function viewEvent(given: StoredEvent, view: View): StoredEvent {
-  // Who said it (`turns/speaker.ts`) and the first message it came from (`turns/first-message.ts`)
-  // are the engine's own record: no client is sent them.
-  const { speaker: _speaker, firstMessageId: _first, ...payload } = given.payload;
-  const own = "speaker" in given.payload || "firstMessageId" in given.payload;
+  // Who said it (`turns/speaker.ts`), the first message it came from (`turns/first-message.ts`) and
+  // which instructions a conversation has (`turns/made-on.ts`) are the engine's own record: no
+  // client is sent them.
+  const {
+    speaker: _speaker,
+    firstMessageId: _first,
+    givenHash: _given,
+    ...payload
+  } = given.payload;
+  const own = ["speaker", "firstMessageId", "givenHash"].some((key) => key in given.payload);
   const event = own ? { ...given, payload } : given;
   const kept = withoutUsed(event);
   const retried = view.retries ? kept : olderEvent(kept);

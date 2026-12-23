@@ -3,13 +3,16 @@
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
   - group "Update status":
-    - text: Clawtrate 0.1.0 Couldn't hand the update to the installer.
-    - button "Check for Updates"
-  - text: Update track
+    - text: Clawtrate Version 0.1.0 · Couldn't hand the update to the installer.
+    - button "Check for updates"
+  - text: Update track Use this track for the next check.
   - radiogroup "Update track":
     - radio "Stable" [checked]
     - text: Stable
     - radio "Beta"
     - text: Beta
-  - group: Build details
+  - group: Build details Stable
   - status: Couldn't hand the update to the installer.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - text: This Mac Engine 0.1.0

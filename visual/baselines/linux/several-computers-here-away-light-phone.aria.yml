@@ -1,0 +1,8 @@
+- status
+- region "This Mac":
+  - button "Back to Computers"
+  - heading "This Mac" [level=3]
+  - text: Bots here work while This Mac is on. main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands Connected
+  - button "Switch to This Mac": Switch
+  - status
+- status

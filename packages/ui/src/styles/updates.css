@@ -117,18 +117,13 @@
   font-size: var(--text-base);
   font-weight: var(--weight-strong);
 }
-/* A long build number wraps rather than being cut. */
-.updates-card .settings-card-title {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 /* On a card too narrow for the update's lines beside its button, the button goes under them. */
 @container (max-width: 400px) {
   .update-result {
     flex-wrap: wrap;
   }
-  .update-result > .settings-card-text {
-    flex-basis: 100%;
+  .update-result > .sp-words {
+    flex-basis: calc(100% - 50px);
   }
 }
 /* A failed check's small triangle, before its sentence: no tint and no amber. */
