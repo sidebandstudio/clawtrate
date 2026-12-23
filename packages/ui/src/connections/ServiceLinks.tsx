@@ -917,7 +917,7 @@ export function useServiceLinks({
             <SettingsCard testId="service-links">{group.links.map(linkRow)}</SettingsCard>
             {answerLine}
           </SettingsGroup>
-          {live.length > 0 && (
+          {live.length > 0 ? (
             <SettingsGroup heading={SERVICE_WORDS.canDo} foot={transit}>
               <SettingsCard testId="service-can-do">
                 <SettingsRow
@@ -954,6 +954,9 @@ export function useServiceLinks({
                 )}
               </SettingsCard>
             </SettingsGroup>
+          ) : (
+            // Known before anything there is linked again.
+            <p className="sp-group-foot">{transit}</p>
           )}
           {dialog}
           {over === "more" && (

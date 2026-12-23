@@ -593,6 +593,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           // What Slack will ask for stands beside each button that opens it.
           await expect(link.getByText(PERMISSION)).toHaveCount(repair ? 1 : 0);
           await expect(page.getByTestId("service-can-do")).toHaveCount(0);
+          await expect(page.getByText(TRANSIT)).toBeVisible();
           await picture(page, name(scene));
           if (!repair) {
             await link.getByRole("button").click();
@@ -845,8 +846,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           const link = page.getByTestId("link-link-slack");
           await expect(link).toContainText(said);
           await expect(link.getByRole("button")).toHaveText([...buttons]);
-          // No link here works, so nothing says what a linked bot can do.
+          // No link here works, so nothing says what a linked bot can do, only how messages travel.
           await expect(page.getByTestId("service-can-do")).toHaveCount(0);
+          await expect(page.getByText(TRANSIT)).toBeVisible();
           await picture(page, name(scene));
           await link.getByRole("button", { name: /^Take off the list/ }).click();
           await expect(page.getByTestId("b-announcer")).toHaveText("Taken off the list");

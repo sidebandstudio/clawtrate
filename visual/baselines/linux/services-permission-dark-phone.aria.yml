@@ -10,5 +10,6 @@
     - button "Allow in Slack, Your direct messages with Clawtrate": Allow in Slack
     - button "Unlink, Your direct messages with Clawtrate": Unlink
     - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
+  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
   - status
 - status
