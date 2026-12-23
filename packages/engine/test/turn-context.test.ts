@@ -29,7 +29,7 @@ import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** Runs `then` once, just before the engine next looks at the path `at`. */
-const onLook = vi.hoisted((): { at?: string; then?: () => void } => ({}));
+const onLook = vi.hoisted((): { at?: string | undefined; then?: () => void } => ({}));
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof nodeFs>();
   return {
