@@ -3,12 +3,14 @@ import { dirname, join } from "node:path";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
+import { macPermissionsOf } from "@clawtrate/core";
 import type { ComputerAction, ComputerHost } from "@clawtrate/engine";
 import { computerOnPort, serveComputer } from "../src/engine/computer.ts";
 import {
   appComputer,
   screenPreview,
   macComputer,
+  macPermissions,
   startDriver,
   windowlessComputer,
   type Driver,
@@ -71,6 +73,35 @@ describe("Mac computer", () => {
         ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"],
       ]);
       host.close();
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "#4657: Settings reads both permissions without opening anything, and leaves out one it can't tell",
+    async () => {
+      const folder = tempDir("app-check-");
+      const said = async (state: string, trusted: boolean) => {
+        // Only the bare check: any argument could ask macOS for access.
+        writeFileSync(
+          join(folder, "ClawtrateConsole"),
+          `#!${process.execPath}\nconsole.log(process.argv.length > 2 ? "asked" : "${state}");`,
+          { mode: 0o700 },
+        );
+        return macPermissions(folder, () => trusted);
+      };
+      expect(await said("ready", true)).toEqual({ recording: true, accessibility: true });
+      expect(await said("recording", false)).toEqual({ recording: false, accessibility: false });
+      // One missing never hides the other.
+      expect(await said("ready", false)).toEqual({ recording: true, accessibility: false });
+      expect(await said("locked", true)).toEqual({ accessibility: true });
+      expect(await macPermissions(join(folder, "gone"), () => true)).toEqual({
+        accessibility: true,
+      });
+      // What crosses to the page is checked again: nothing but true or false is a state.
+      expect(macPermissionsOf({ recording: "yes", accessibility: false, more: 1 })).toEqual({
+        accessibility: false,
+      });
+      for (const raw of [undefined, null, "on"]) expect(macPermissionsOf(raw)).toEqual({});
     },
   );
 

@@ -22,14 +22,18 @@
   height: 18px;
 }
 
-.cx-filter.input {
-  width: auto;
+/* Activity's bot menu, in the title row: as wide as the bot shown, never as the longest name. */
+.sp-title-action > .cx-mode {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  align-items: center;
+}
+
+.sp-title-action > .cx-mode select {
   max-width: 200px;
-  height: 32px;
-  padding: 0 34px 0 12px;
-  border-radius: 10px;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
+  field-sizing: content;
+  text-overflow: ellipsis;
 }
 
 .cx-logo {
@@ -421,9 +425,14 @@
 }
 
 /* Activity. */
-/* What Activity holds, said right under its title. */
+/* What Activity holds, said right under its title: the title row leaves less room below it. */
+:is(.settings-pane, .b-settings-page)
+  .b-section-head.sp-title-row:has(+ .b-section-body .cx-intro) {
+  margin-bottom: 6px;
+}
+
 .cx-intro {
-  margin: -12px 0 0;
+  margin: 0;
   font-size: var(--text-base);
   line-height: 1.45;
   color: var(--text-muted);
@@ -501,7 +510,7 @@ ul.cx-rows {
   .cx-face {
     width: 28px;
     height: 28px;
-    margin-left: -12px;
+    margin-left: -8px;
   }
 
   .cx-face .cx-avatar {

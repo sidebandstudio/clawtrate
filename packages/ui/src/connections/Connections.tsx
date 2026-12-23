@@ -255,7 +255,7 @@ export function useConnectionsSection({
     const { id: connectionId } = of;
     const { id: to, name } = who;
     // Off for drafts takes sending with it: ask first, on what the owner sees now.
-    if (sendOffered && ability === "draft" && on && sendOf(of, to) === "ask") {
+    if (ability === "draft" && on && sendOf(of, to) === "ask") {
       setOver({ draftsOff: { accountId: connectionId, botId: to, reviewed } });
       return;
     }

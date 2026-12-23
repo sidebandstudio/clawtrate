@@ -18,6 +18,10 @@
     "writeBotInstruction": "set_instructions",
     "writeMemory": "replace_memory"
   },
+  "hostTools": {
+    "machineConnectAgain": "connect_computer_again",
+    "machinesFound": "list_computers"
+  },
   "notYet": [
     "addBotSkill",
     "checkEngineUpdate",
@@ -33,12 +37,10 @@
     "importUndo",
     "installAgent",
     "machineAdd",
-    "machineConnectAgain",
     "machineForget",
     "machinePhoneRemove",
     "machineRemove",
     "machineVerify",
-    "machinesFound",
     "moveAllow",
     "moveBot",
     "moveBots",
@@ -96,6 +98,7 @@
     "readBotRuns",
     "readBotSkill",
     "readGoogleActivity",
+    "readGoogleSendActivity",
     "readMemory",
     "readTurnContext",
     "readWorkCounts",
@@ -110,10 +113,12 @@
     "machineUse",
     "otherComputerUse",
     "removeBotReference",
+    "removeGoogleAccess",
     "retry",
     "retryBotHome",
     "sendAgentSignInCode",
     "setGoogleAccess",
+    "setGoogleSend",
     "undoBotName",
     "useBotHome"
   ],

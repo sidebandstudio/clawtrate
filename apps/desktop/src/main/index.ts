@@ -31,6 +31,7 @@ import {
   safeStorage,
   systemPreferences,
   powerMonitor,
+  powerSaveBlocker,
   session,
   shell,
   utilityProcess,
@@ -44,7 +45,13 @@ import {
   type HostClient,
 } from "@clawtrate/engine-client";
 import { botComputer } from "@clawtrate/engine/computer";
-import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
+import {
+  acceptComputer,
+  appComputer,
+  installedComputer,
+  macPermissions,
+  permissionPane,
+} from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -67,6 +74,8 @@ import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
+import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
+import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
@@ -161,6 +170,7 @@ import {
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
 import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
+import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
@@ -269,6 +279,10 @@ app.on("ready", (_event, launch) => {
 /** Dictate's helper, and the person's switch for it: read once at launch, off until they turn it on. */
 let speech: { start: StartHelper; choice: ReturnType<typeof dictateSwitch> } | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
+/** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
+let calls: CallCheck | undefined;
+let calling: ReturnType<typeof bindCall> | undefined;
+const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
 
@@ -432,7 +446,10 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
-      ...(speech && { additionalArguments: ["--clawtrate-dictate-ready"] }),
+      additionalArguments: [
+        ...(speech ? ["--clawtrate-dictate-ready"] : []),
+        ...(calls ? ["--clawtrate-call-ready"] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -454,6 +471,21 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.choice,
     );
   }
+  if (calls) {
+    let awake: number | undefined;
+    calling = bindCall(
+      win,
+      calls,
+      stillAppPage,
+      () => quitting,
+      SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
+      (on) => {
+        // The Mac stays up; its screen still turns off and locks as usual, and a lock ends the call.
+        if (on) awake = powerSaveBlocker.start("prevent-app-suspension");
+        else if (awake !== undefined) powerSaveBlocker.stop(awake);
+      },
+    );
+  }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
     win.on("show", menuItem.windowChanged);
@@ -471,6 +503,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     if (window !== win) return;
     window = null;
     dictation = undefined;
+    calling = undefined;
     menuItem.windowChanged();
   });
   // The Dock icon comes back with a window (`menu-bar.ts`).
@@ -835,11 +868,16 @@ const keyboard = heldKeyboard(
   () => app.focus({ steal: true }),
 );
 
+/** The signed helpers beside the app, on a Mac. */
+const helpers = () => join(process.resourcesPath, "..", "Helpers");
+/** `false`: a look, never macOS's own question. */
+const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
-    join(process.resourcesPath, "..", "Helpers"),
-    () => systemPreferences.isTrustedAccessibilityClient(false),
+    helpers(),
+    accessible,
     (url) => shell.openExternal(url),
     stopped,
     keyboard,
@@ -970,6 +1008,8 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  // A change to the person's computers a bot asked an engine for, carried out by this app itself.
+  carryComputers(engine);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -1086,9 +1126,9 @@ async function startInterface(): Promise<void> {
     },
   );
   // Nothing starts the helper until a press of Dictate with the person's switch on.
+  const macHelper = macSpeech(realMac, process.resourcesPath);
   const helper =
-    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ??
-    macSpeech(realMac, process.resourcesPath);
+    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ?? macHelper;
   if (helper) {
     speech = { start: helper, choice: dictateSwitch(join(app.getPath("userData"), "dictate")) };
     hideWhenAway(powerMonitor, () => dictation?.hide());
@@ -1098,6 +1138,13 @@ async function startInterface(): Promise<void> {
       () => dictation?.hide(),
     );
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
+  }
+  // Nothing checks for calls before a window is up: its page asks once it shows a task.
+  const callHelper =
+    sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
+  if (callHelper) {
+    calls = callCheck(callHelper, callChecks.signal);
+    hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
   }
   if (quitting) return;
   // The update handlers are in place before the page loads, as hello is: an ask that comes before
@@ -1494,6 +1541,15 @@ async function startInterface(): Promise<void> {
     { notifications: systemPreferences },
   );
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
+  // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one, and only
+  // the person gives one, in System Settings. Nothing to tell where no bot can use this Mac.
+  ipcMain.handle("clawtrate:mac-permissions:get", (event) =>
+    macMode && fromAppPage(event) ? macPermissions(helpers(), accessible) : {},
+  );
+  ipcMain.on("clawtrate:mac-permissions:open", (event, raw: unknown) => {
+    if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
+      void shell.openExternal(permissionPane(raw));
+  });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
@@ -1691,15 +1747,7 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) =>
-              botComputer(
-                installedComputer(
-                  APP_ID,
-                  join(process.resourcesPath, "..", "Helpers"),
-                  stop,
-                  keyboard,
-                ),
-              ),
+            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
             menuItem.activity,
             ended,
           ),
@@ -1800,6 +1848,8 @@ app.on("before-quit", (event) => {
     menuItem.quit();
   }
   dictation?.hide();
+  callChecks.abort();
+  calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one).

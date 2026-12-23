@@ -58,6 +58,7 @@ import { EngineRecord } from "./record.ts";
 import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { computerNames } from "./computer-names.ts";
+import { createComputerRequests } from "./computer-requests.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { botsToAsk, createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
@@ -471,6 +472,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let library: Library | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
+  // The owner's apps that carry out a change to their computers, as the server and the tools share it.
+  const computers = createComputerRequests();
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
@@ -689,6 +692,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     tools = createToolEndpoint({
       record,
       programs,
+      computers,
       botsRoot,
       home: folder,
       files,
@@ -887,6 +891,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(ownWork && { ownWork }),
       sessionsChanged: settlePort,
       ...(machines && { machines }),
+      computers,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
       ...(options.administratorCommand && {

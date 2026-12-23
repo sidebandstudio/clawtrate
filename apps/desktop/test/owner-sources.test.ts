@@ -23,6 +23,11 @@ const SCANNED = [
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
+  // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
+  "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
+    "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
+    "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
@@ -395,6 +400,7 @@ describe("the source keeps no collection outside the registry", () => {
     root,
   );
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

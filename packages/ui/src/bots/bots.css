@@ -1761,6 +1761,42 @@ button.b-open > .icon {
   margin: 0 4px 19px 0;
 }
 
+/* In the rail, Settings' own search stands in for the rail's while Settings is open, and its title
+   takes the rail's top band beside the fold button. The list scrolls under it. */
+.rail:not([data-width="pictures"]):has(> .rail-settings .b-nav-search)
+  :is(.rail-find, .rail-search, .rail-filter) {
+  display: none;
+}
+
+@container app (min-width: 688px) {
+  .rail:not([data-width="pictures"]):has(> .rail-settings .b-nav-search) > .rail-top {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 2;
+  }
+
+  .rail:not([data-width="pictures"]) > .rail-settings > .b-nav:has(> .b-nav-search) {
+    padding-top: 0;
+  }
+
+  .rail:not([data-width="pictures"]) > .rail-settings .b-nav-head:has(+ .b-nav-search) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: none;
+    height: var(--header-height);
+    margin: 0 0 6px;
+    padding-right: 44px;
+    background: var(--bg-rail);
+    -webkit-app-region: drag;
+  }
+
+  .rail > .rail-settings .b-nav-back {
+    -webkit-app-region: no-drag;
+  }
+}
+
 .b-nav h2 {
   margin: 0;
   font-size: 23px;
@@ -2634,6 +2670,10 @@ button.b-open > .icon {
     padding: 18px 16px 14px;
   }
 
+  .rail:has(> .rail-settings .b-nav-search) .rail-find-row {
+    display: none;
+  }
+
   .b-nav-head {
     margin: 0 0 14px -3px;
   }
@@ -2713,7 +2753,11 @@ button.b-open > .icon {
     display: block;
   }
 
-  .b-nav-version + .b-nav-chevron {
+  .b-nav-item:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .b-nav-version ~ .b-nav-chevron {
     margin-left: 0;
   }
 

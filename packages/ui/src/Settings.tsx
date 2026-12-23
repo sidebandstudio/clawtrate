@@ -34,6 +34,7 @@ import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
+import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
@@ -61,6 +62,7 @@ import {
   NodesIcon,
   PaletteIcon,
   RefreshIcon,
+  ScreenIcon,
   SearchIcon,
   SettingsIcon,
   ShieldIcon,
@@ -84,6 +86,7 @@ function useNarrow(): boolean {
 }
 
 import {
+  COMPUTER_USE_TITLE,
   sectionNameOn,
   settingsGroupsOn,
   SETTINGS_SECTIONS,
@@ -143,6 +146,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return engine ? <DevicesIcon /> : <ShieldIcon />;
     case "allowed":
       return <ShieldIcon />;
+    case "computer-use":
+      return <ScreenIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
@@ -502,12 +507,16 @@ export function Settings({
   const bridge = useBridge();
   const shown = {
     access: accessShown,
+    computerUse: computerUseShown(useClawtrateState()),
     notifications: bridge.notifications !== undefined,
     voice: bridge.speech?.choice !== undefined,
   };
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
   );
+  // The bots now live where none can use a Mac: its page goes, and Settings shows its first one.
+  const computerUseLeft = computerUseGone(useClawtrateState());
+  if (section === "computer-use" && computerUseLeft) setSectionState(engine ? "usage" : "accounts");
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -882,6 +891,13 @@ export function Settings({
         return usageSection;
       case "access":
         return connections;
+      case "computer-use":
+        return {
+          title: COMPUTER_USE_TITLE,
+          back: toNav,
+          body: <ComputerUsePage announce={announce} />,
+          foot: null,
+        };
       case "allowed":
         return {
           title: ALLOWED_LABEL,

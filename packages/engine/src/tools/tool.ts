@@ -3,6 +3,7 @@ import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import { readBotBytes } from "../bots/index.ts";
+import type { ComputerRequests } from "../computer-requests.ts";
 import type { EngineRecord } from "../record.ts";
 import type {
   CommitResult,
@@ -34,6 +35,13 @@ export interface ToolContext {
    * sign-ins and the models they listed. Absent where the engine looks at none.
    */
   readonly programs?: ToolPrograms;
+  /**
+   * The owner's Mac apps that carry out a change to their computers (#3873): the engine only asks
+   * one, and that app decides. Absent where the engine has none.
+   */
+  readonly computers?: ComputerRequests;
+  /** What a sentence calls the engine's computer now (`computerNames`), if known. */
+  computerName?(): string | undefined;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
   /**
@@ -118,6 +126,12 @@ export interface ToolContext {
    * Absent, or not known, it has not.
    */
   ownerOnly?(turnId: string): boolean;
+  /**
+   * The message ids of the words that started and joined the running turn, newest first, when the
+   * owner sent every one from an app, by their credential or on a device they marked as theirs
+   * (`turns/speaker.ts`). Absent, or not known, they did not.
+   */
+  ownersWords?(turnId: string): readonly string[] | undefined;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
 }

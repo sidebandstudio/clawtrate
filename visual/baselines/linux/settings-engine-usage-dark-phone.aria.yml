@@ -1,7 +1,7 @@
 - status
-- region "Your plan":
+- region "Usage":
   - button "Back to settings"
-  - heading "Your plan" [level=3]
+  - heading "Usage" [level=3]
   - heading "Limits" [level=4]
   - text: Your ChatGPT plan 64% used Resets Nov 20 · Read 5:38 PM
   - 'meter "Your ChatGPT plan: 64% used, resets Nov 20. Read 5:38 PM."'

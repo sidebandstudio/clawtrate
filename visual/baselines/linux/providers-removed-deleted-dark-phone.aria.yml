@@ -1,7 +1,7 @@
 - status
-- region "Subscriptions":
+- region "Providers":
   - button "Back to settings"
-  - heading "Subscriptions" [level=3]
+  - heading "Providers" [level=3]
   - status: Subscription removed. Clawtrate deleted the empty folder on this Mac. You may still be signed in.
   - list:
     - listitem:
