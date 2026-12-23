@@ -2239,7 +2239,8 @@ export function createFixtureBridge(
         return read as unknown as BridgeResultFor<C>;
       }
       case "pairedDeviceRename":
-      case "pairedDeviceRemove": {
+      case "pairedDeviceRemove":
+      case "pairedDeviceMark": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
       }

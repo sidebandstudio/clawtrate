@@ -31,7 +31,7 @@ export function mailRefused(viewer: Viewer, address: string, machine: string | u
   if (claimed(viewer)) return "Only the owner can send this email.";
   return (
     `Only the person who connected ${address} can send this email. If that's you, use Clawtrate ` +
-    `on ${machine?.trim() || "this bot's computer"}.`
+    `on ${machine?.trim() || "this bot's computer"}, or mark this device as yours there.`
   );
 }
 

@@ -376,12 +376,13 @@ export type BridgeCommand =
   | { type: "machineVerify"; homeId?: string }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
-   * that engine: read the list, then rename or remove one device of it, carrying where the list
-   * was read.
+   * that engine: read the list, then rename or remove one device of it, or say whether it is the
+   * owner's own, carrying where the list was read.
    */
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
+  | { type: "pairedDeviceMark"; stamp: DevicesStamp; deviceId: string; mine: boolean }
   /**
    * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
    * to join, or remove one.
@@ -1885,6 +1886,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
+  pairedDeviceMark: PairedDeviceChange;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
@@ -4820,6 +4822,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "pairedDeviceRemove",
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
+      };
+    case "pairedDeviceMark":
+      if (typeof command.mine !== "boolean") throw new Error("Invalid choice.");
+      return {
+        type: "pairedDeviceMark",
+        stamp: devicesStampOf(command.stamp),
+        deviceId: deviceIdOf(command.deviceId),
+        mine: command.mine,
       };
     case "moveBots": {
       const { botIds } = command;

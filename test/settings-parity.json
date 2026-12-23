@@ -126,6 +126,7 @@
     "googleSignInCancel",
     "machineUse",
     "otherComputerUse",
+    "pairedDeviceMark",
     "removeBotReference",
     "removeGoogleAccess",
     "retry",

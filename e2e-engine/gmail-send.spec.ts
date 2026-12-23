@@ -127,7 +127,7 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
     const away = transcript(second).getByTestId("mail-card");
     await expect(away.getByRole("heading", { level: 2 })).toHaveText("Waiting for approval");
     await expect(away).toContainText(
-      `Only the person who connected ${DESK} can send this email. If that's you, use Clawtrate on ${COMPUTER}.`,
+      `Only the person who connected ${DESK} can send this email. If that's you, use Clawtrate on ${COMPUTER}, or mark this device as yours there.`,
     );
     await expect(away.getByRole("button")).toHaveText(["Don’t send"]);
     expect(google.fake.sent).toEqual([]);

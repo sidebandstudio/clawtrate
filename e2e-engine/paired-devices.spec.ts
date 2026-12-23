@@ -453,6 +453,21 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
     expect(writes()).toEqual([]);
     expect((await devicesOn(owner)).length).toBe(4);
 
+    // The owner says the garage tablet is theirs, once asked, and that it isn't, at once (#4146).
+    const mark = row(section, garage.id()).getByTestId("device-mark");
+    await mark.click();
+    const claim = page.getByRole("dialog", { name: "Is Garage tablet yours?" });
+    await expect(claim.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await claim.getByRole("button", { name: "Yes, it's mine" }).click();
+    await expect(claim).toHaveCount(0);
+    await expect(row(section, garage.id())).toContainText("Yours · Connected");
+    expect(await listed(owner, garage.id())).toMatchObject({ ownerDevice: true });
+    await expect(mark).toHaveText("Not mine");
+    await mark.click();
+    await expect(mark).toHaveText("This is mine");
+    expect(await listed(owner, garage.id())).not.toHaveProperty("ownerDevice");
+    expect(writes()).toEqual([]);
+
     // 4. Rename the phone that went away, still away: a changed name not yet saved holds the other
     // rows back, as does the write and the list read after it; then the engine and the list both
     // have the new name for its id, and it is still not connected.

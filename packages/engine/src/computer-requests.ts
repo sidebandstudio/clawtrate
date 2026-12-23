@@ -112,6 +112,8 @@ export interface ComputerRequests {
    * id no list gave, or whose app has gone or may carry nothing now.
    */
   nameOf(computer: string): string | undefined;
+  /** Whether the app on the engine's own computer is connected, where the owner marks a device. */
+  appHere(): boolean;
   /**
    * Tells it how to find an owner's app connected here that can't carry requests, by its computer's
    * name: the engine server's own look at its connections.
@@ -338,6 +340,7 @@ export function createComputerRequests(): ComputerRequests {
       );
     },
     nameOf: (computer) => heldBy(computer)?.name,
+    appHere: () => carriers.some((each) => each.local && each.eligible()),
     olderApp(find) {
       findOlder = find;
     },
