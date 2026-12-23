@@ -748,12 +748,20 @@ const TranscriptView = memo(function TranscriptView({
     currentRun(transcript),
     transcript,
   );
+  // The run whose status line was drawn here last: only that line leaves with a fade. A run that
+  // ended before the chat was opened has none here, and drawing one just to take it away would
+  // move the messages above it under a press (#4789).
+  const activeId = currentRun(transcript)?.id;
+  const [watched, setWatched] = useState(activeId);
+  if (activeId !== undefined && activeId !== watched) setWatched(activeId);
+  const leaving = liveOptions.leaving?.run.id === watched ? liveOptions.leaving : null;
   // Drawing another batch of history or moving the scroll controls does not
   // change any runs. Keep their feeds and the messages that read them intact.
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
         ...liveOptions,
+        leaving,
         engine: connection.engine === true,
         reading,
         quiet: !commandsShown,
@@ -765,6 +773,7 @@ const TranscriptView = memo(function TranscriptView({
       task,
       transcript,
       liveOptions,
+      leaving,
       connection.engine,
       reading,
       commandsShown,
