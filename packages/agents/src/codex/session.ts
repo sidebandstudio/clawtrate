@@ -137,6 +137,8 @@ export class CodexSession implements AgentSession {
   readonly #toolServers = new Set<string>();
   /** The person's own servers, which a rule can turn off; undefined until they are read. */
   #ownServers: readonly string[] | undefined;
+  /** Those of them set up only in the bot's folder, whose settings a bot with rules runs without. */
+  #folderServers: readonly string[] = [];
   #readingServers = false;
   #toolsReported = false;
   /** Codex started a tool server the bot's rules deny, or gave the bot a tool they deny. */
@@ -480,7 +482,10 @@ export class CodexSession implements AgentSession {
     if (this.#readingServers) return;
     this.#readingServers = true;
     const answer = await this.#rpc
-      .request<{ config?: { mcp_servers?: unknown } } | null>("config/read", {
+      .request<{
+        config?: { mcp_servers?: unknown };
+        origins?: Record<string, { name?: { type?: string } } | null> | null;
+      } | null>("config/read", {
         cwd: this.#input.cwd,
         includeLayers: false,
       })
@@ -488,6 +493,12 @@ export class CodexSession implements AgentSession {
     const servers = answer?.config?.mcp_servers;
     if (typeof servers !== "object" || servers === null) return;
     this.#ownServers = Object.keys(servers);
+    // The kind of file each setting comes from, by the setting's whole name.
+    const origins = Object.entries(answer?.origins ?? {});
+    this.#folderServers = this.#ownServers.filter((name) => {
+      const its = origins.filter(([setting]) => setting.startsWith(`mcp_servers.${name}.`));
+      return its.length > 0 && its.every(([, from]) => from?.name?.type === "project");
+    });
     if (this.#starting.size === 0) this.#reportTools();
   }
 
@@ -509,7 +520,8 @@ export class CodexSession implements AgentSession {
       !denied.some((pattern) => isAboutServer(pattern, name));
     const held = seen.filter(holds);
     // One a rule turns off is not named by its server, and stays one a rule can name.
-    const patterns = held.flatMap((name) => [
+    const withTools = held.filter((name) => !this.#folderServers.includes(name));
+    const patterns = withTools.flatMap((name) => [
       ...(this.#tools.get(name) ?? []).map((tool) => `mcp__${name}__${tool}`),
       ...this.#toolRules(name)
         .filter((pattern) => !denied.includes(pattern))

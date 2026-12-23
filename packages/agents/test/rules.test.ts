@@ -725,6 +725,7 @@ describe("#4320: a rule about a tool server on Codex", () => {
     {
       recording = recordingOf(),
       own = ["docs"],
+      origins = undefined as unknown,
       listed = ["docs"],
       clock = heldClock().clock,
       holdAt = [] as NonNullable<ReplayOptions["holdAt"]>,
@@ -737,6 +738,7 @@ describe("#4320: a rule about a tool server on Codex", () => {
   ) =>
     playCodex(recording, { holdAt: [...holdAt, "turn/completed"] }, clock, {
       own,
+      origins,
       startProgram: lists(listed.map(on)).start,
       says,
       lingers,
@@ -912,6 +914,31 @@ describe("#4320: a rule about a tool server on Codex", () => {
     // None of a server no rule can name, and only the server when Codex doesn't say.
     expect(await report("my docs", ["read"])).toMatchObject({ tools: [] });
     expect(await report("docs", undefined)).toMatchObject({ tools: ["mcp__docs"] });
+  });
+
+  /** What is reported of `docs` and its tool `read` when Codex says its settings come from `origins`. */
+  const reportedFrom = async (origins: unknown) => {
+    const play = playing(() => ["read"], { origins });
+    return (await finished(play, await play.open()))?.tools;
+  };
+  const [folder, person] = ["project", "user"].map((type) => ({ name: { type }, version: "1" }));
+
+  it("#4320: a server set up only in the bot's folder is offered whole, without its single tools", async () => {
+    const origins = {
+      "mcp_servers.docs.command": folder,
+      "mcp_servers.docs.args.0": folder,
+      // Another server's, whatever its name starts with.
+      "mcp_servers.docs2.command": person,
+      model: person,
+    };
+    expect(await reportedFrom(origins)).toEqual(["mcp__docs"]);
+  });
+
+  it("#4320: the person's own server keeps its single tools on offer, also with something added in the bot's folder", async () => {
+    const own = { "mcp_servers.docs.command": person, "mcp_servers.docs.env.LANG": folder };
+    // As one does when Codex doesn't say where its settings come from.
+    for (const origins of [own, undefined, null, {}, "?", { "mcp_servers.docs.command": null }])
+      expect(await reportedFrom(origins)).toEqual(["mcp__docs", "mcp__docs__read"]);
   });
 
   it("#4320: Codex is asked for tools only from the version that answers about a session's own server", async () => {
