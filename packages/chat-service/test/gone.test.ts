@@ -2,7 +2,7 @@
 // asks an engine that says nothing whether it is there, and tells the person once.
 import type { ChatDelivery, ChatFromService } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AWAY_MS, CLOSED } from "../src/engine-room.ts";
+import { AWAY_MS, BACK_MS, CLOSED } from "../src/engine-room.ts";
 import { KEEP_MS, MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { engineKey, type EngineKey, type StandInEngine } from "./stand-ins.ts";
@@ -110,16 +110,31 @@ describe("an engine that is gone while something runs", () => {
     expect(texts()).toEqual(told);
   });
 
-  it("#4187: a computer that fell asleep closes no connection, so its engine is asked and then waited for", async () => {
+  it("#4187: a computer that fell asleep closes no connection, so its engine is asked and its person reads it half a minute later", async () => {
     const engine = await start();
     await world.link(engine);
     await asks(engine);
     asleep = true;
     await later(AWAY_MS);
     expect(await engine.closed).toBe(CLOSED.silent);
+    await later(BACK_MS - 5_000);
     expect(texts()).toEqual([]);
-    await later(AWAY_MS);
+    await later(5_000);
     expect(texts()).toEqual([AWAY]);
+  }, 20_000);
+
+  it("#4187: nothing is said of one that didn't answer in time but is back within half a minute", async () => {
+    let engine = await start();
+    await world.link(engine);
+    await asks(engine);
+    asleep = true;
+    await later(AWAY_MS);
+    expect(await engine.closed).toBe(CLOSED.silent);
+    asleep = false;
+    await later(BACK_MS - 5_000);
+    engine = await start();
+    await later(5 * MINUTE);
+    expect(texts()).toEqual([]);
   }, 20_000);
 
   it("#4187: only a card, or a word that it is over, ends the wait: not a part of the answer", async () => {

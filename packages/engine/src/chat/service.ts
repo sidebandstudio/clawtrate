@@ -50,6 +50,7 @@ import {
   type ChatNotice,
   type ChatPlace,
   type ChatReceived,
+  type ChatWaiting,
 } from "./chat.ts";
 import { saidNames } from "./file-names.ts";
 import { offeredServices, type ChatServiceConfig } from "./service-config.ts";
@@ -63,7 +64,7 @@ import {
   type Delivered,
 } from "./service-in.ts";
 import { chatKey, type ChatKey } from "./service-key.ts";
-import { CHAT_HOLD_MS, ChatOut, type ReplyToken } from "./service-out.ts";
+import { CHAT_HOLD_MS, ChatOut, postedOf, type ReplyToken } from "./service-out.ts";
 import { ChatSocket, type ChatCallResult, type ChatHeard } from "./service-socket.ts";
 import { withoutTables } from "./service-tables.ts";
 
@@ -81,6 +82,7 @@ const CHANGED = "That link has changed. Look at it again.";
 const REFUSED = "Nothing was linked.";
 const CANT_LINK = "That bot can't be linked.";
 const SETTLED = "This was already settled.";
+const REWORDED = "The answer has changed. Look at it again.";
 
 /** One person's linking, in memory: with the process it is over, at the service soon after. */
 interface Attempt {
@@ -229,6 +231,9 @@ export class ChatServices {
   /** The addresses each card was shown at after "See it". Never written down either. */
   readonly #copies = new Map<number, ReplyToken[]>();
   #copyOver = (): void => {};
+  /** What waits for anyone, as last told, and what looks again when a yes would come too late. */
+  #waits = "[]";
+  #waitOver = (): void => {};
   #listened = (): void => {};
   /** The face each link was last given, and the links whose end is being told. */
   readonly #faces = new Map<string, string>();
@@ -311,6 +316,7 @@ export class ChatServices {
         this.#out.post(reply, how).finally(() => void setImmediate(() => this.#settle())),
       postMs: POSTING_MS,
       left: (seq) => this.#out.left(seq),
+      there: (seq) => this.#out.there(seq),
       files,
       notify: options.notify,
       clock,
@@ -327,6 +333,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#waitOver();
     this.#listened();
     this.chat.close();
     this.#socket.close();
@@ -488,6 +495,28 @@ export class ChatServices {
       this.#dress();
     }
     this.#socket.update();
+    this.#told();
+  }
+
+  /** Tells each person's apps when what waits for them has changed, also by its time running out. */
+  #told(): void {
+    const { changed, clock } = this.#options;
+    const waits = this.chat.waits();
+    const now = JSON.stringify(waits);
+    if (now === this.#waits) return;
+    this.#waits = now;
+    const untils = waits.flatMap(({ until }) => until ?? []);
+    this.#waitOver();
+    this.#waitOver =
+      untils.length === 0
+        ? () => {}
+        : clock.after(Math.max(Math.min(...untils) - clock.now(), 0), () => {
+            // Also when nothing changed, as with a timer a little early.
+            this.#waits = "";
+            this.chat.sweep();
+            this.#settle();
+          });
+    changed();
   }
 
   /** The bot's name on its replies, whenever it is another than the service was last given. */
@@ -1299,38 +1328,66 @@ export class ChatServices {
     "serviceLinks.bot": (...given) => this.#changeBot(...given),
     "serviceLinks.unlink": (...given) => this.#unlink(...given),
     "serviceLinks.retry": (...given) => this.#retry(...given),
-    "serviceLinks.waiting": this.#on(async (from) => ({
+    "serviceLinks.waiting": this.#on(async (from, _seq, { taskId }) => ({
       value: this.chat
-        .waiting(from)
-        .map(({ botId, linkId, messageId, reply, seq, service, taskId }): ServiceWaiting => ({
-          seq,
-          linkId,
-          service,
-          botId,
-          taskId,
-          messageId,
-          ...(reply && { reply }),
-        })),
+        .waiting(from, typeof taskId === "string" ? taskId : undefined)
+        .map((each) => this.#waiting(each)),
     })),
     "serviceLinks.run": this.#on(async (from, seq) =>
       this.chat.start(from, seq) ? { value: null } : { refused: SETTLED },
     ),
-    "serviceLinks.dismiss": this.#on(async (from, seq) => {
-      this.chat.dismiss(from, seq);
-      return { value: null };
-    }),
+    "serviceLinks.dismiss": this.#on(async (from, seq) =>
+      this.chat.dismiss(from, seq) ? { value: null } : { refused: SETTLED },
+    ),
     "serviceLinks.post": this.#on(async (from, seq, { digest }) => {
       if (typeof digest !== "string") return { refused: SETTLED };
       const posting = this.chat.approve(from, seq, digest);
       this.#settle();
       const outcome = await posting;
-      return outcome === undefined ? { refused: SETTLED } : { value: { outcome } };
+      if (outcome !== undefined) return { value: { outcome } };
+      const waits = this.chat.waiting(from).some((one) => one.seq === seq && one.reply);
+      return { refused: waits ? REWORDED : SETTLED };
     }),
     "serviceLinks.again": this.#on(async (from, seq) => {
-      const outcome = await this.chat.again(from, seq);
+      const posting = this.chat.again(from, seq);
+      this.#settle();
+      const outcome = await posting;
       return outcome === undefined ? { refused: SETTLED } : { value: { outcome } };
     }),
   };
+
+  /** What waits, as its person's apps show it. */
+  #waiting({ audience, reply, ...one }: ChatWaiting): ServiceWaiting {
+    const { botId, cameAt, linkId, messageId, sentAt, seq, service, stands, taskId, turnId } = one;
+    const row = this.#db.prepare("SELECT place FROM chat_service_links WHERE id = ?").get(linkId);
+    const posted = reply && postedOf({ audience, service, ...reply }, this.#alone(seq));
+    const { part, why } = this.#out.missed(seq);
+    return {
+      seq,
+      linkId,
+      service,
+      place: named(row?.place),
+      botId,
+      taskId,
+      messageId,
+      turnId,
+      stands,
+      sentAt,
+      cameAt,
+      ...(reply &&
+        posted && {
+          reply: {
+            text: posted.text,
+            files: reply.files,
+            stay: posted.stay.map(({ id }) => id),
+            digest: reply.digest,
+            ...(part && stands !== "posted" && { part: true as const }),
+            ...(stands === "failed" && { why }),
+            ...(reply.again && { again: true as const }),
+          },
+        }),
+    };
+  }
 
   /** A call on what waits for its person: `chat` holds each to whose it is. */
   #on(call: (from: From, seq: number, payload: Payload) => ReturnType<DirectCall>): DirectCall {
@@ -1405,6 +1462,17 @@ export class ChatServices {
         (attempt?.device === device ? attempt.step : undefined) ??
         this.#ended.get(endedAt(personId, device)) ??
         null,
+      waiting: this.chat
+        .waits()
+        .filter((each) => each.personId === personId)
+        .map(({ at, botId, linkId, seq, stands, taskId }) => ({
+          seq,
+          linkId,
+          botId,
+          taskId,
+          stands,
+          at,
+        })),
     };
   }
 

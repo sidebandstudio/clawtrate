@@ -2668,7 +2668,8 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    for (const kept of OWN_TOOLS) expect(names).toContain(kept);
+    // One of them is offered only where a bot can use the Mac (#4657).
+    for (const kept of OWN_TOOLS) expect([...names, "set_mac_level"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",

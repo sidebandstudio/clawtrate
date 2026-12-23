@@ -41,6 +41,10 @@ export function computerWords(host?: string) {
     meanwhileRest: `The person used ${it} meanwhile, so the rest wasn't sent.`,
     /** They went on for too long. The bot passes it on to them. */
     busy: `You're using ${it}. Tell me when I can go on.`,
+    /** A bot on View only that would do more than look. */
+    viewOnly:
+      `You can only look at ${it}. To click or type, ask the person to choose View and control ` +
+      "for you in Settings, under Computer use. Don't try another way.",
     // Of a bot that works on another computer, whose own this one isn't.
     otherBot: `This bot can't use ${name ?? "that Mac"}.`,
     otherTask: `This task isn't on ${name ?? "that computer"}.`,

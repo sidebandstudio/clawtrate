@@ -30,6 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.ts";
+import { MAC_LEVEL_WORDS, macControlRequest } from "../src/bots/mac-level.ts";
 import { STOP_ASKING_WORDS, stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
@@ -2382,6 +2383,88 @@ describe.each(CARDS)(
       const again = (await older.ask("resend")) as { sent: { messageId: string }; thrown: [] };
       expect(again.thrown).toEqual([]);
       expect(rows()).toEqual([{ name: "seeds.txt", messageId: again.sent.messageId }]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot on View only of its engine's Mac (#4657): an app from before it draws the Mac's card in the
+// words it was given, and the card for control as a question whose choices do what they say. The
+// line of the bot's own change is of a kind no such app draws: it is left out.
+describe.each(CARDS)(
+  "$tag, following a task of a bot on View only of its Mac",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4657: shows both cards with their buttons, each choice does what it says, and the line is left out", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const level = () => e.record().view((state) => state.bot("ada")?.macViewOnly);
+      let turnId = "";
+      const begin = () => {
+        // At the server's own time, which an app's answer is kept with.
+        e.ok("message.send", { taskId, text: "You may click there too" }, Date.now());
+        turnId = e.turns(taskId).at(-1)!.id;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      };
+      begin();
+      e.ok("computer.level.own", { botId: "ada", taskId });
+      const line = e.record().snapshot(taskId).messages.at(-1)!;
+      expect(line.line?.kind).toBe("mac-view-only");
+      const looks = "Ada wants to see this Mac";
+      e.ok("turn.request", {
+        turnId,
+        requestId: "look",
+        kind: "approval",
+        prompt: looks,
+        options: [
+          { id: "allow_once", label: "Allow for this task" },
+          { id: "always_allow", label: "Always allow" },
+        ],
+        status: "open",
+        action: { kind: "access", computer: "consent", macLevel: "view" },
+      });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      type Cards = { cards: { words: string; offers: string[] }[]; thrown: string[] };
+      /** The app draws this many cards, the last one with `words`; what that one offers. */
+      const drawn = async (count: number, words: string) => {
+        let offers: string[] = [];
+        await vi.waitFor(async () => {
+          const seen = (await older.ask("cards none")) as Cards;
+          expect(seen.thrown).toEqual([]);
+          expect(seen.cards).toHaveLength(count);
+          const card = seen.cards.find((each) => each.words === words);
+          expect(card).toBeDefined();
+          offers = card!.offers;
+        }, 5000);
+        return offers;
+      };
+      expect((await drawn(1, looks)).length).toBeGreaterThan(0);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      const { prompt } = MAC_LEVEL_WORDS;
+      begin();
+      e.ok("turn.request", macControlRequest(turnId, "control-1", "Ada"));
+      expect(await drawn(2, prompt("Ada"))).toEqual(["Allow", "Don't allow"]);
+      expect(await older.ask("choose Don't allow")).toEqual({ chosen: "Don't allow", thrown: [] });
+      e.ok("computer.level.given", { turnId, requestId: "control-1" });
+      expect(level()).toBe(true);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      begin();
+      e.ok("turn.request", macControlRequest(turnId, "control-2", "Ada"));
+      await drawn(3, prompt("Ada"));
+      expect(await older.ask("choose Allow")).toEqual({ chosen: "Allow", thrown: [] });
+      // The bot's own call raises the level once the answer is in.
+      e.ok("computer.level.given", { turnId, requestId: "control-2" });
+      expect(level()).toBe(false);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      const last = e.record().snapshot(taskId).messages.at(-1)!.id;
+      const { history } = await older.look((seen) => seen.history.includes(last));
+      expect(history).not.toContain(line.id);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },

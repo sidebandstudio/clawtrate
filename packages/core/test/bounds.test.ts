@@ -296,6 +296,18 @@ it("#4144: the line of Ask before changes turned off keeps an 80-character devic
   }
 });
 
+it("#4657: a bot's level on its Mac, and its line, card and request that name it, are kept", () => {
+  const engineLine = { kind: "mac-view-only", botId: "ada", changeId: "change", undone: false };
+  expect(enforce(TRANSCRIPT, { items: [{ engineLine }] }).items[0]?.engineLine).toEqual(engineLine);
+  for (const action of [
+    { kind: "access", computer: "consent", macLevel: "view" },
+    { kind: "access", macControl: "given" },
+  ])
+    expect(enforce(APPROVAL, { action }).action).toEqual(action);
+  const kept = enforce(STATE, { bots: [{ macLevel: "view" }] }) as ClawtrateState;
+  expect(kept.bots[0]?.macLevel).toBe("view");
+});
+
 it("#3873: a line about a bot's own effort or fast mode keeps its 100-character levels whole", () => {
   for (const each of ["e", '"', "\\"]) {
     const level = each.repeat(100);

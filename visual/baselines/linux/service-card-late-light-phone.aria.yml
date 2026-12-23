@@ -1,0 +1,5 @@
+- region "Answer this now?":
+  - heading "Answer this now?" [level=2]
+  - paragraph: "Asked in #desk on Slack at 2:10 PM. It got here late, at 2:31 PM."
+  - button "Answer"
+  - button "Don’t answer"

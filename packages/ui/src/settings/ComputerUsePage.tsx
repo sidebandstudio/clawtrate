@@ -1,5 +1,6 @@
 // Settings › Computer use: which bots may use the Mac their engine runs on, each with the switch its
-// own settings have (`setBotComputer`), whether macOS has given Clawtrate Screen Recording and
+// own settings have (`setBotComputer`) and whether it may control that Mac or only look
+// (`MacLevel.tsx`), whether macOS has given Clawtrate Screen Recording and
 // Accessibility, and how a session is watched, taken over and stopped. The permissions are read
 // without asking macOS for anything; a row opens its page in System Settings only at a press.
 // While macOS says a permission isn't given, the first card offers to set this Mac up: the two
@@ -25,6 +26,7 @@ import {
 } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { allowedOn, availableMac, availableScreen, machineName } from "../format.ts";
@@ -221,12 +223,13 @@ function MacPermissionRows({ read }: { read: MacPermissions }) {
   );
 }
 
-/** One bot's row: its name and the very switch its own settings have, with the same write. */
+/** One bot's row: its name, and the very choice and switch its own settings have, with the same writes. */
 function BotRow({
   bot,
   mac,
   announce,
   at = "computer-use",
+  choice = true,
   onOn,
 }: {
   bot: Bot;
@@ -235,6 +238,8 @@ function BotRow({
   announce: (text: string) => void;
   /** Where the row is drawn, for its test id: the page, or the setup card over it. */
   at?: string;
+  /** Whether it offers View only; the setup card doesn't. */
+  choice?: boolean;
   /** Told once this bot's access has been turned on here. */
   onOn?: (botId: string) => void;
 }) {
@@ -244,10 +249,12 @@ function BotRow({
   const [error, setError] = useState<string | null>(null);
   const on = bot.canUseMac === true;
   const how = on ? W.allowed : W.asks;
+  const level = useMacLevel(bot, mac ?? "", announce);
   const save = (next: boolean) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
     if (busy) return;
     setError(null);
+    level.clear();
     setBusy(true);
     screenStamp(bridge, shownStamp(connection))
       .then((stamp) => bridge.invoke({ type: "setBotComputer", botId: bot.id, on: next, stamp }))
@@ -271,6 +278,7 @@ function BotRow({
         line={how}
         testId={`${at}-${bot.id}`}
       >
+        {bot.macLevel === "view" && <span>{MAC_LEVEL_WORDS.view}</span>}
         <span>{on ? W.on : W.off}</span>
       </SettingsRow>
     );
@@ -278,7 +286,20 @@ function BotRow({
     <SettingsSwitchRow
       icon={<Avatar bot={bot} />}
       title={bot.name}
-      line={error ?? how}
+      line={error ?? level.line ?? how}
+      beside={
+        choice &&
+        hasMacLevel(bot) && (
+          <MacLevelChoice
+            bot={bot}
+            mac={mac}
+            onChoose={(next) => {
+              setError(null);
+              level.choose(next);
+            }}
+          />
+        )
+      }
       on={on}
       onToggle={() => save(!on)}
       busy={busy}
@@ -504,6 +525,7 @@ function SetUpMac({
                     mac={mac}
                     announce={announce}
                     at="computer-use-setup"
+                    choice={false}
                     onOn={setTurnedOn}
                   />
                 ))}
@@ -531,6 +553,10 @@ export function ComputerUsePage({
   const listed = macBots(bots);
   const on = allowedOn(connection);
   const added = connection.otherComputer?.current === true;
+  const foot = [
+    mac === undefined && on !== undefined ? W.ownerOnly(on) : null,
+    listed.some((bot) => bot.macLevel === "view") ? MAC_LEVEL_WORDS.note(shown) : null,
+  ].filter((line) => line !== null);
   // The same rule as the Computer view beside a chat: an added Mac's engine offers none yet.
   const watched = listed.some((bot) => availableScreen(connection, bot) !== undefined);
   // macOS's answers are this Mac's: only its owner, on its own engine, sees them.
@@ -585,10 +611,7 @@ export function ComputerUsePage({
           </section>
         </div>
         {listed.length > 0 && (
-          <SettingsGroup
-            heading={W.bots(shown)}
-            foot={mac === undefined && on !== undefined ? W.ownerOnly(on) : null}
-          >
+          <SettingsGroup heading={W.bots(shown)} foot={foot.join(" ")}>
             <SettingsCard>
               {listed.map((bot) => (
                 <BotRow key={bot.id} bot={bot} mac={mac} announce={announce} />

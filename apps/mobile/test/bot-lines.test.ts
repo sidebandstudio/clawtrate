@@ -123,6 +123,12 @@ const FAST: Extract<EngineLine, { kind: "run-setting-changed" }> = {
   setting: "fast",
   undone: false,
 };
+const LOOKS: Extract<EngineLine, { kind: "mac-view-only" }> = {
+  kind: "mac-view-only",
+  botId: "otto",
+  changeId: "v1",
+  undone: false,
+};
 const PAUSED: Extract<EngineLine, { kind: "routine-changed" }> = {
   kind: "routine-changed",
   checkInId: "k1",
@@ -438,6 +444,46 @@ describe("a bot's change to its own settings on iPhone", () => {
     expect((await draw({ ...ASKING, undone: true })).words()).toBe(
       "Ask before changes is off again.",
     );
+  });
+});
+
+describe("#4657: a bot's change of itself to View only on iPhone", () => {
+  /** The phone may use the engine's Mac, unless `macComputer` is false. */
+  const phone = (macComputer = true, canManage = true): ClawtrateState => {
+    const state = stateWith(canManage);
+    const scopes = ["read", "operate", ...(canManage ? ["manage"] : [])];
+    return { ...state, connection: { ...state.connection, scopes, macComputer } };
+  };
+  const SAYS = "Otto changed itself to View only in Computer use.";
+
+  it("#4657: says so in the Mac's words with Undo, which sends its own call and says what it puts back", async () => {
+    const line = await draw(LOOKS, phone());
+    expect(line.words()).toBe(SAYS);
+    expect(line.job()).toBeNull();
+    expect(line.buttons()).toEqual([`Undo: ${SAYS}`]);
+    await line.press("setting-line-undo");
+    expect(line.sent).toEqual([
+      { type: "undoMacLevel", botId: "otto", changeId: "v1", stamp: STAMP },
+    ]);
+    expect(line.words()).toBe("Putting back View and control for Otto…");
+    expect(line.buttons()).toEqual([]);
+  });
+
+  it("#4657: a refused Undo says why, without Undo", async () => {
+    const line = await draw(LOOKS, phone(), async () => {
+      throw new Error("It was changed again.");
+    });
+    await line.press("setting-line-undo");
+    expect(line.words()).toBe(`${SAYS} Undo didn't go through: It was changed again.`);
+    expect(line.buttons()).toEqual([]);
+  });
+
+  it("#4657: no Undo on a phone that may not change Mac access, and none once undone", async () => {
+    expect((await draw(LOOKS, phone(false))).buttons()).toEqual([]);
+    expect((await draw(LOOKS, phone(true, false))).buttons()).toEqual([]);
+    const undone = await draw({ ...LOOKS, undone: true }, phone());
+    expect(undone.words()).toBe("Otto is back to View and control in Computer use.");
+    expect(undone.buttons()).toEqual([]);
   });
 });
 

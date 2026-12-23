@@ -1636,6 +1636,10 @@ it("#4187: a shared reply waits for its person's approval of its exact words and
     botId: "maple",
     taskId,
     messageId,
+    turnId: f.record.snapshot(taskId).turns[0]!.id,
+    stands: "post",
+    sentAt: f.now,
+    cameAt: f.now,
     question: "the lighthouse",
     reply: { text: "The light is on.", files: [], digest },
   });

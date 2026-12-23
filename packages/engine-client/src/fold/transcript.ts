@@ -1,5 +1,6 @@
 // A followed task's record as the transcript an open task draws.
 import {
+  CHAT_SERVICES,
   type AnsweredQuestion,
   boundHistoryBriefs,
   type BriefRow,
@@ -205,6 +206,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       if (setting === "job" && typeof line.job === "string")
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
+    }
+    case "mac-view-only": {
+      const { botId, changeId, undone } = line;
+      return { kind: line.kind, botId, changeId, undone };
     }
     case "asking-turned-off": {
       const { botId, by, device } = line;
@@ -569,6 +574,7 @@ function itemOf(
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
+    ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),

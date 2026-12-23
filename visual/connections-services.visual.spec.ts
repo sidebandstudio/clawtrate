@@ -3,10 +3,9 @@
 // a place is kept there; a service's page with its
 // links, Change bot, Unlink and "…"; both in Add an app; what lets a bot use its tools and accounts
 // from there; why a link ended, with what repairs it; linking from Slack, step by step, and how it
-// can end; the command Discord asks for, and the mention in a channel Slack does; the place each
-// confirms; a channel with no name, by when it was linked; and the pages of an engine that lets a
-// linked bot answer and nothing more. Wide and at phone width, dark
-// and light.
+// can end; the direct messages a sign-in to Discord links, and the mention in a channel Slack asks
+// for; the place each confirms; a channel with no name, by when it was linked; and the pages of an
+// engine that lets a linked bot answer and nothing more. Wide and at phone width, dark and light.
 
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, ServiceLinking } from "../packages/core/src/index.ts";
@@ -512,12 +511,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "The time ran out. Nothing was linked.",
         );
 
-        await connections(page, "command", theme);
+        await connections(page, "direct", theme);
         await engineStep(page, "expired");
         await over.getByRole("button", { name: "Start again" }).click();
         await expect(over).toHaveCount(0);
-        await expect(page.getByTestId("link-command").getByRole("heading")).toHaveText(
-          "Use /clawtrate link in Discord",
+        await expect(page.getByTestId("link-confirm").getByRole("heading")).toHaveText(
+          "Let Otto answer you in Discord?",
         );
       });
 
@@ -794,6 +793,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "slack:T0HARBOUR", "Slack");
         await page.getByRole("button", { name: "Manage Slack" }).click();
         const more = page.getByTestId("service-more");
+        await expect(more).toContainText("Ask a bot in another Slack workspace.");
         await expect(more.getByRole("button", { name: "Add to Slack" })).toBeVisible();
         await picture(page, name("more"));
       });
@@ -1566,22 +1566,22 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("codex"));
       });
 
-      test("#4187: Discord asks for its command, then confirms the place it was used", async ({
+      test("#4187: signing in to Discord links your direct messages there, and a channel is linked where its command was used", async ({
         page,
       }) => {
-        await connections(page, "command", theme);
-        const command = page.getByTestId("link-command");
-        await expect(command.getByRole("heading")).toHaveText("Use /clawtrate link in Discord");
-        // In a direct message there the command links nothing.
-        await expect(command).toContainText("Type it in the channel where you want to ask Otto.");
-        await expect(command).toContainText("Signed in to Discord as");
-        await expect(command.getByRole("status")).toHaveText(
-          "Waiting for /clawtrate link in Discord",
-        );
-        await picture(page, name("command"));
+        const confirm = page.getByTestId("link-confirm");
+        await connections(page, "direct", theme);
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Discord?");
+        await expect(confirm).toContainText("Who sees the answersOnly you");
+        await expect(confirm).not.toContainText("/clawtrate");
+        await picture(page, name("direct"));
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        const linked = page.getByTestId("link-done");
+        await expect(linked).toContainText("Send Clawtrate a message in Discord to ask Otto.");
+        await linked.getByRole("button", { name: "Done" }).click();
+        await expect(row(page, "discord:@me")).toContainText("Direct messages in Discord");
 
         await connections(page, "place", theme);
-        const confirm = page.getByTestId("link-confirm");
         await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #rota?");
         await expect(confirm).not.toContainText(/Place|Where you used/);
         await expect(confirm).toContainText("Discord serverRiverside Rowing");
