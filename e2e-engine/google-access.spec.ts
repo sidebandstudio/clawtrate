@@ -165,7 +165,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
 
     const settings = settingsPage(page);
     await page.keyboard.press("ControlOrMeta+,");
-    await settings.getByRole("button", { name: "App access", exact: true }).click();
+    await settings.getByRole("button", { name: "Connections", exact: true }).click();
     const access = page.getByTestId("app-access");
     await expect(access.getByRole("combobox", { name: "Account" })).toHaveValue(desk);
     const pick = (name: string) =>
@@ -390,7 +390,7 @@ async function crowdedDesk(page: Page, count = 35) {
       page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${names[0]}(,|$)`) }),
     ).toBeVisible();
     await page.keyboard.press("ControlOrMeta+,");
-    await settingsPage(page).getByRole("button", { name: "App access", exact: true }).click();
+    await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
     const access = page.getByTestId("app-access");
     await expect(access.getByRole("combobox", { name: "Account" })).toHaveValue(desk);
     const listed = await access
@@ -1087,7 +1087,7 @@ test("#3881 review: reattaching with the welcome held draws no account in either
       second.getByTestId("bot-list").getByRole("button", { name: /^Ledger 1(,|$)/ }),
     ).toBeVisible();
     await second.keyboard.press("ControlOrMeta+,");
-    await settingsPage(second).getByRole("button", { name: "App access", exact: true }).click();
+    await settingsPage(second).getByRole("button", { name: "Connections", exact: true }).click();
     const other = second.getByTestId("app-access");
     await desk.set(desk.made[0]!, "read", "allow");
     await expect(writing(other).gmail).toHaveAttribute("aria-checked", "true");

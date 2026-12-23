@@ -558,7 +558,7 @@ type Mine = {
 };
 
 /**
- * A named subscription's sign-in, on its page in Settings › Subscriptions (#4119): first run's
+ * A named subscription's sign-in, on its page in Settings › Providers (#4119): first run's
  * sign-in for one subscription of `row`'s agent, `account`. Its program's own page signs in on its
  * own folder; by code where first run's would. It waits as first run does, by the sign-in's own
  * mark, and the page's account says when it is signed in.

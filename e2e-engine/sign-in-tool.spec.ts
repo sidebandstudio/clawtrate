@@ -87,7 +87,7 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
     await send(second, ASK);
     const refused =
       "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
-      "Ask there, or use Settings › Subscriptions.";
+      "Ask there, or use Settings.";
     await expect(said(second, refused)).toBeVisible();
     await expect(said(page, refused)).toBeVisible();
     expect(engine.here).toEqual([]);

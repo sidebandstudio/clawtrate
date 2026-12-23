@@ -128,7 +128,7 @@ test("#3783 review: Back to settings then Your plan on a narrow layout starts wi
   await seedBot(own.url, "Beechwood");
   await page.setViewportSize({ width: 390, height: 844 });
   await openSettings(page);
-  const plan = settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
+  const plan = settingsPage(page).getByRole("button", { name: "Usage", exact: true });
   await plan.click();
   const counts = openerOf(page);
   await expect(counts).toHaveAttribute("aria-expanded", "false");
@@ -162,7 +162,7 @@ test("#3783 review: coming back to Your plan reads the runs again only on a pres
     await page.setViewportSize(narrow ? { width: 390, height: 844 } : { width: 1440, height: 900 });
     await openSettings(page);
     const settings = settingsPage(page);
-    const plan = settings.getByRole("button", { name: "Your plan", exact: true });
+    const plan = settings.getByRole("button", { name: "Usage", exact: true });
     const counts = openerOf(page);
     // The answer shows: the rows, or the line that there are none.
     const line = page.getByTestId("runs-line").or(page.getByTestId("use-row").first());
@@ -524,7 +524,7 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
     other.close();
   }
   await openSettings(page);
-  const plan = () => settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
+  const plan = () => settingsPage(page).getByRole("button", { name: "Usage", exact: true });
   await plan().click();
   const limits = page.getByTestId("limits");
   const chatgpt = limits.locator('[data-account="codex:codex"]');
@@ -564,7 +564,7 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   // Stale: the same reading, a day and more on, says so with no number, and names its day.
   const readOn = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
   await page.clock.setFixedTime(Date.now() + 26 * 3_600_000);
-  await settingsPage(page).getByRole("button", { name: "Subscriptions", exact: true }).click();
+  await settingsPage(page).getByRole("button", { name: "Providers", exact: true }).click();
   await plan().click();
   await openerOf(page).click();
   await expect(chatgpt).toHaveAttribute("data-state", "stale");

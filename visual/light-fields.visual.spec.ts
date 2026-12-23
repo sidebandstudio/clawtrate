@@ -16,19 +16,22 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const GENERAL = "scene=main&notify=quiet";
+const FIELDS = {
+  General: ["turn-limit"],
+  Notifications: ["quiet-hours-from", "quiet-hours-to"],
+} as const;
 // The gateway's Usage, a bar a window; the engine's Your plan draws the same bar, one a plan.
 const USAGE = "gateway=on&scene=main&plimit=words";
 const BUDGET =
   "gateway=on&scene=main&panel=open&tab=settings&access=admin&bot=otto&uview=usage&budget=invalid";
 
-async function openGeneral(page: Page, theme: "light" | "dark") {
+/** General, or Notifications, whose fields stand on their cards. */
+async function openPage(page: Page, theme: "light" | "dark", name: "General" | "Notifications") {
   await openFixture(page, GENERAL, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
-  await expect(settings.getByTestId("turn-limit")).toBeVisible();
-  await expect(settings.getByTestId("quiet-hours-from")).toBeVisible();
-  await expect(settings.getByTestId("quiet-hours-to")).toBeVisible();
+  await settings.getByRole("button", { name, exact: true }).click();
+  for (const field of FIELDS[name]) await expect(settings.getByTestId(field)).toBeVisible();
   await settle(page);
   return settings;
 }
@@ -151,19 +154,19 @@ async function measureMeterTracks(page: Page): Promise<TrackCheck[]> {
 test.describe("light mode fields and usage meter tracks (#2920)", () => {
   test.use(contextFor(WIDE, "light"));
 
-  test("General fields in light mode differ from their card and keep full-contrast text", async ({
+  test("General's and Notifications' fields in light mode differ from their card and keep full-contrast text", async ({
     page,
   }) => {
-    await openGeneral(page, "light");
-    const fields = await measureCardFields(page);
-    expect(fields.map((f) => f.testId)).toEqual([
-      "turn-limit",
-      "quiet-hours-from",
-      "quiet-hours-to",
-    ]);
-    for (const field of fields) {
-      expect(field.fieldBg, `${field.testId} fill differs from card`).not.toBe(field.cardBg);
-      expect(field.textColor, `${field.testId} keeps full-contrast text`).toBe(field.expectedText);
+    for (const name of ["General", "Notifications"] as const) {
+      await openPage(page, "light", name);
+      const fields = await measureCardFields(page);
+      expect(fields.map((f) => f.testId)).toEqual(FIELDS[name]);
+      for (const field of fields) {
+        expect(field.fieldBg, `${field.testId} fill differs from card`).not.toBe(field.cardBg);
+        expect(field.textColor, `${field.testId} keeps full-contrast text`).toBe(
+          field.expectedText,
+        );
+      }
     }
   });
 
@@ -208,8 +211,13 @@ for (const size of [WIDE, PHONE]) {
     test.use(contextFor(size, "light"));
 
     test(`General in light at ${size.name}`, async ({ page }) => {
-      await openGeneral(page, "light");
+      await openPage(page, "light", "General");
       await picture(page, `light-fields-general-light-${size.name}.png`);
+    });
+
+    test(`#4654: Notifications in light at ${size.name}`, async ({ page }) => {
+      await openPage(page, "light", "Notifications");
+      await picture(page, `light-fields-notifications-light-${size.name}.png`);
     });
 
     test(`Usage in light at ${size.name}`, async ({ page }) => {
@@ -229,16 +237,14 @@ test.describe("dark fields unchanged", () => {
   test.use(contextFor(WIDE, "dark"));
 
   test("General in dark stays unchanged at 1440", async ({ page }) => {
-    await openGeneral(page, "dark");
-    const fields = await measureCardFields(page);
-    expect(fields.map((f) => f.testId)).toEqual([
-      "turn-limit",
-      "quiet-hours-from",
-      "quiet-hours-to",
-    ]);
-    for (const field of fields) {
-      expect(field.fieldBg, `${field.testId} dark inset stays #1a1b1d`).toBe("26,27,29,255");
-      expect(field.cardBg, `${field.testId} dark card stays #1f2022`).toBe("31,32,34,255");
+    for (const name of ["Notifications", "General"] as const) {
+      await openPage(page, "dark", name);
+      const fields = await measureCardFields(page);
+      expect(fields.map((f) => f.testId)).toEqual(FIELDS[name]);
+      for (const field of fields) {
+        expect(field.fieldBg, `${field.testId} dark inset stays #1a1b1d`).toBe("26,27,29,255");
+        expect(field.cardBg, `${field.testId} dark card stays #1f2022`).toBe("31,32,34,255");
+      }
     }
     await picture(page, "light-fields-general-dark-1440.png");
   });

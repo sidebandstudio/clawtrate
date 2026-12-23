@@ -1066,7 +1066,7 @@ export type BridgeCommand =
   /** On the engine, the owner's own app: the account's moved or changed folder is still theirs. */
   | { type: "confirmAccountHome"; profileId: string }
   /**
-   * On the engine, from Settings › Subscriptions: a named subscription of `agent`, in a new, empty
+   * On the engine, from Settings › Providers: a named subscription of `agent`, in a new, empty
    * folder the engine makes for it. `stamp` is where the page was read.
    */
   | { type: "addSubscription"; agent: "claude" | "codex"; name: string; stamp: GatewayStamp }

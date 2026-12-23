@@ -164,7 +164,7 @@ export function planCard(name: string, windows: readonly LimitWindow[], now: num
 export const noPlanLimits = (provider: string): string =>
   `${PLAN_SERVICES[provider] ?? ENGINE_AGENT_NAMES[provider] ?? provider} hasn't shared this plan's limits yet.`;
 
-/** On the engine, the section Usage stands as: the plans. */
+/** On the engine, the iPhone's name for its page of the plans; this app's Settings calls it Usage. */
 export const PLAN_SECTION = "Your plan";
 
 /** Under the plans: what else draws on them. */
