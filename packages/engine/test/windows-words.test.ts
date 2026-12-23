@@ -148,7 +148,10 @@ async function engineOn(platform: NodeJS.Platform, host: ComputerHost | null) {
     return { taskId, call, mcp, instructions: opened[index]!.instructions };
   };
   const level = (to: string) => send(me, "call", "computer.level", { botId, level: to });
-  return { welcomes, working, card, answer, level };
+  /** The app's Undo of a level change, for a bot the engine has no such change of. */
+  const undo = (of: string) =>
+    send(me, "call", "computer.level.undo", { botId: of, changeId: "c" });
+  return { welcomes, working, card, answer, level, undo };
 }
 
 describe("#2880: the engine on a PC words its own sentences for it", () => {
@@ -225,6 +228,16 @@ describe("#2880: the engine on a PC words its own sentences for it", () => {
       error: false,
     });
   });
+});
+
+it("#2880: an Undo the record refuses for a bot that can't use the engine's computer names this PC on Windows, this Mac on a Mac", async () => {
+  const windows = await engineOn("win32", standIn());
+  expect(await windows.undo("nobody")).toMatchObject({
+    ok: false,
+    reason: "This bot can't use this PC.",
+  });
+  const mac = await engineOn("darwin", standIn());
+  expect(await mac.undo("nobody")).toMatchObject({ ok: false, reason: MAC_LEVEL_WORDS.cantHere });
 });
 
 describe("#2880: the words for each computer", () => {

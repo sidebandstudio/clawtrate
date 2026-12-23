@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
-import { macLevelOf } from "../bots/mac-level.ts";
+import { macLevelOf, macLevelRefusal } from "../bots/mac-level.ts";
 import type { MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
@@ -731,7 +731,11 @@ export function computerTool(
         "computer.level.undo"({ botId, changeId }: Payload) {
           const { receipt } = commit("computer.level.undo", { botId, changeId });
           return receipt.status === "refused"
-            ? { refused: receipt.error ?? computerWords(name?.(), own).otherBot }
+            ? {
+                refused: receipt.error
+                  ? macLevelRefusal(receipt.error, own)
+                  : computerWords(name?.(), own).otherBot,
+              }
             : { value: null };
         },
         /**
