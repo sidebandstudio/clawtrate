@@ -41,7 +41,14 @@ import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
 import { GetStarted, SetUpTaskDialog } from "./SetUpTask.tsx";
 import { turnOn } from "./task-access.ts";
-import { jobsFor, TASK_WORDS, type Job, type Missing } from "./task-words.ts";
+import {
+  failedWords,
+  jobsFor,
+  TASK_WORDS,
+  type Job,
+  type Missing,
+  type TaskFailed,
+} from "./task-words.ts";
 import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
 import "./connections.css";
 import "./connect.css";
@@ -153,9 +160,16 @@ export function useConnectionsSection({
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
-  // account is sent, or the account leaves the list; moving between pages never clears it.
+  // account is sent, or the account leaves the list; moving between pages never clears it. One from
+  // setting up a task has what was `asked`: a dropped connection leaves it, so it is said once the
+  // account is back, and it goes once all of that is on.
   const [answers, setAnswers] = useState<
-    Readonly<Record<string, { botId?: string | undefined; text: string }>>
+    Readonly<
+      Record<
+        string,
+        { botId?: string | undefined; text: string; asked?: readonly GoogleAbility[] | undefined }
+      >
+    >
   >({});
   // What Remove all left, for the bot's page. A dropped connection takes the accounts off the list
   // and leaves this, so it is said once they are back. It goes once the bot holds nothing on that
@@ -173,7 +187,13 @@ export function useConnectionsSection({
       if (!now.has(was)) leaves.current.set(was, (leaves.current.get(was) ?? 0) + 1);
     listed.current = now;
     setAnswers((held) => {
-      const kept = Object.entries(held).filter(([of]) => now.has(of));
+      const kept = Object.entries(held).filter(([of, { botId: to, asked }]) => {
+        if (!asked || to === undefined) return now.has(of);
+        const on = accounts.find((each) => each.id === of);
+        if (!on) return accounts.length === 0;
+        const allowed = allowedFor(on, to);
+        return asked.some((ability) => !allowed.includes(ability));
+      });
       return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept);
     });
   }, [accounts]);
@@ -303,7 +323,8 @@ export function useConnectionsSection({
   };
   const answerOn = (of: GoogleAccount | undefined, on: Bot | undefined) => {
     const held = of ? answers[of.id] : undefined;
-    return held && (held.botId === undefined || held.botId === on?.id) ? held.text : null;
+    if (!held || (held.botId !== undefined && held.botId !== on?.id)) return null;
+    return held.asked ? failedWords({ asked: held.asked, text: held.text }, of, on) : held.text;
   };
 
   const toggle = (of: GoogleAccount, who: Bot, ability: GoogleAbility, on: boolean) => {
@@ -462,7 +483,21 @@ export function useConnectionsSection({
     // After the card gave the keyboard back to what opened it.
     requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
   };
-  // A card closed meanwhile leaves what went wrong on the account's page.
+  /** What a task's Allow left to say when its card can't: on the account's page, for that bot. */
+  const keepFailed = ({ accountId, ...held }: TaskFailed) =>
+    setAnswers((all) => ({ ...all, [accountId]: held }));
+  /**
+   * The card closed itself: the list, or the account's page when an Allow left something to say.
+   * The row that opened the card may be gone too, so the keyboard goes to the title.
+   */
+  const taskGone = (failed: TaskFailed | null) => {
+    if (failed) {
+      keepFailed(failed);
+      setPage({ page: "account", provider: "google", id: failed.accountId });
+      setBotId(failed.botId);
+    }
+    closeGone(null);
+  };
   const allowForTask = async (
     of: GoogleAccount,
     who: Bot,
@@ -471,7 +506,6 @@ export function useConnectionsSection({
     seen: number,
     open: () => boolean,
   ): Promise<string | null> => {
-    const left = leaves.current.get(of.id) ?? 0;
     setBusy(true);
     setCame(null);
     setAnswers(({ [of.id]: _sent, ...rest }) => rest);
@@ -481,8 +515,8 @@ export function useConnectionsSection({
     const failed = await turnOn(bridge, { job, accountId: of.id, bot: who, missing, seen, stamp });
     setBusy(false);
     if (failed !== null) {
-      if (!open() && (leaves.current.get(of.id) ?? 0) === left)
-        setAnswers((held) => ({ ...held, [of.id]: { botId: who.id, text: failed } }));
+      const asked = missing.map(({ ability }) => ability);
+      if (!open()) keepFailed({ accountId: of.id, botId: who.id, asked, text: failed });
       return failed;
     }
     const text = TASK_WORDS.updated(who.name);
@@ -808,6 +842,7 @@ export function useConnectionsSection({
             busy={busy}
             onAllow={allowForTask}
             onView={showOn}
+            onGone={taskGone}
             onClose={() => setOver(null)}
           />
         )}

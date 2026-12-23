@@ -3,6 +3,7 @@
   - button "Back to settings"
   - heading "Connections" [level=3]
   - button "Activity"
+  - button "Add app"
   - radiogroup "Show connections":
     - radio "By app" [checked]
     - radio "By bot"

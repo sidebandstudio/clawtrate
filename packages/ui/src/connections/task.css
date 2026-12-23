@@ -19,20 +19,22 @@
   text-wrap: pretty;
 }
 
-/* A menu beside its row's name, which stays whole: a long bot or address ends in "…". */
+/* A menu beside its row's name, which stays whole: a long bot or address ends in "…". The names
+   take the same room, so the menus line up. */
 .cx-task .sp-row:has(.cx-mode) .sp-words {
   flex: none;
+  min-width: 4em;
 }
 
 .cx-task .sp-value:has(> .cx-mode) {
   flex: 1;
-  justify-content: flex-end;
   min-width: 0;
   max-width: none;
 }
 
-.cx-task .cx-mode {
+.cx-task .sp-value > .cx-mode {
   flex: 0 1 236px;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 

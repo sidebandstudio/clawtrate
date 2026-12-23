@@ -41,9 +41,6 @@
     - button "Otto": Otto Calendar
     - button "Pip": Pip Gmail and Calendar
     - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands No access
-  - group "Get started":
-    - heading "Get started" [level=4]
-    - button "Set up a task": Set up a task Choose a job and review the access it needs.
     - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
   - status
 - status

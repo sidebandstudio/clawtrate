@@ -2,7 +2,7 @@
 // access the bot is missing there, turned on together once the owner has seen them. It starts no
 // task and makes no routine: what it changes is the same access the account's page shows.
 
-import type { Bot, GoogleAbility, GoogleAccount, GoogleOffer, HelloStamp } from "@clawtrate/core";
+import type { Bot, GoogleAccount, GoogleOffer, HelloStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BotIcon, CheckIcon, ChevronIcon, MailIcon, PlusIcon, SparkleIcon } from "../icons.tsx";
@@ -13,16 +13,19 @@ import { AddPermissionRow } from "./connect-parts.tsx";
 import { CalendarMark, GmailMark } from "./parts.tsx";
 import {
   choicesFor,
+  failedWords,
   fits,
   JOBS,
   jobsFor,
   missingFor,
+  rowAdded,
   shortOf,
   TASK_WORDS,
   type Job,
   type Missing,
+  type TaskFailed,
 } from "./task-words.ts";
-import { ABILITY_WORDS, ACCESS_WORDS, allowedFor } from "./words.ts";
+import { ABILITY_WORDS, ACCESS_WORDS } from "./words.ts";
 import "./task.css";
 
 const MARKS: Record<Job, ReactNode> = { draft: <GmailMark />, calendar: <CalendarMark /> };
@@ -46,7 +49,7 @@ export function GetStarted({ onOpen }: { onOpen: () => void }) {
 
 type Step =
   | { step: "jobs" }
-  | { step: "pick"; job: Job; changed?: true }
+  | { step: "pick"; job: Job; changed?: true; failed?: TaskFailed | null }
   | {
       step: "review";
       job: Job;
@@ -59,7 +62,7 @@ type Step =
       drawn: { list: string; reviewed: number } | null;
       note: { text: string; tone: "ok" | "warn" } | null;
       /** What a press asked for and why it didn't all go through. */
-      failed: { asked: readonly GoogleAbility[]; text: string } | null;
+      failed: TaskFailed | null;
     };
 
 const CARD = "connections-task";
@@ -76,6 +79,7 @@ export function SetUpTaskDialog({
   busy,
   onAllow,
   onView,
+  onGone,
   onClose,
 }: {
   accounts: readonly GoogleAccount[];
@@ -99,6 +103,8 @@ export function SetUpTaskDialog({
     open: () => boolean,
   ) => Promise<string | null>;
   onView: (account: GoogleAccount, bot: Bot) => void;
+  /** Nothing is left to set up: it closes itself, with what the last Allow left to say. */
+  onGone: (failed: TaskFailed | null) => void;
   onClose: () => void;
 }) {
   const [step, setStep] = useState<Step>({ step: "jobs" });
@@ -119,14 +125,14 @@ export function SetUpTaskDialog({
 
   const jobs = jobsFor(accounts, offer);
   const none = jobs.length === 0 || bots.length === 0;
-  const close = useRef(onClose);
+  const gone = useRef(() => {});
   useEffect(() => {
-    close.current = onClose;
+    gone.current = () => onGone((step.step !== "jobs" && step.failed) || null);
   });
   // Nothing left to set up, as when the last account needs to sign in again. A sign-in under way
   // says how it ended first.
   useEffect(() => {
-    if (none && !sent && !adding) close.current();
+    if (none && !sent && !adding) gone.current();
   }, [none, sent, adding]);
 
   /** Another step, with the keyboard on its title, or on what opened the step it came from. */
@@ -143,13 +149,21 @@ export function SetUpTaskDialog({
     ready && step.step === "review" ? missingFor(ready.on, ready.who, step.job, offer) : [];
   const list = shortOf(now);
   if (step.step === "review" && !sent && !adding) {
-    if (!ready) setStep({ step: "pick", job: step.job, changed: true });
-    else if (step.drawn?.list !== list)
+    if (!ready) setStep({ step: "pick", job: step.job, changed: true, failed: step.failed });
+    else if (step.drawn?.list !== list) {
+      // After a press that failed, a row may go as its change shows late. A row that comes is a
+      // change the owner hasn't seen, whatever was said before. With none left, nothing failed.
+      const more = step.drawn !== null && rowAdded(step.drawn.list, list);
       setStep({
         ...step,
         drawn: { list, reviewed },
-        note: step.drawn && !step.failed ? { text: TASK_WORDS.changed, tone: "warn" } : step.note,
+        note:
+          more || (step.drawn && !step.failed)
+            ? { text: TASK_WORDS.changed, tone: "warn" }
+            : step.note,
+        failed: more || list === "" ? null : step.failed,
       });
+    }
   }
   if (step.step === "pick" && !jobs.includes(step.job) && !none) setStep({ step: "jobs" });
   // What held the keyboard went with the step or the list before: it goes to the title.
@@ -158,6 +172,13 @@ export function SetUpTaskDialog({
     if (!adding && (held === null || held === document.body || held.tagName === "DIALOG"))
       inCard("h2")?.focus();
   }, [step.step, list, adding]);
+
+  const wordsOf = (failed: TaskFailed) =>
+    failedWords(
+      failed,
+      accounts.find(({ id }) => id === failed.accountId),
+      bots.find(({ id }) => id === failed.botId),
+    );
 
   let title: string = TASK_WORDS.title;
   let body: ReactNode;
@@ -187,8 +208,12 @@ export function SetUpTaskDialog({
     const usable = choices.filter(({ needs }) => needs === null);
     const account = (usable.find((each) => each.account.id === accountId) ?? usable[0])?.account;
     const bot = bots.find(({ id }) => id === botId) ?? bots[0];
+    // That the access changed is what the note says, unless some of it is on.
+    const said = step.failed ? wordsOf(step.failed) : null;
+    const failed = said === TASK_WORDS.changed ? null : said;
     body = (
       <>
+        {failed && <Failed text={failed} />}
         {step.changed && <Note text={TASK_WORDS.chooseAgain} tone="warn" />}
         <SettingsCard>
           <SettingsRow icon={<BotIcon />} title={ACCESS_WORDS.bot}>
@@ -255,27 +280,21 @@ export function SetUpTaskDialog({
       );
       if (!open.current) return;
       setSent(null);
-      if (text !== null) setStep({ ...step, drawn: null, note: null, failed: { asked, text } });
+      if (text !== null)
+        setStep({
+          ...step,
+          drawn: null,
+          note: null,
+          failed: { accountId: account.id, botId: bot.id, asked, text },
+        });
     };
-    const went = step.failed
-      ? allowedFor(account, bot.id).filter((ability) => step.failed!.asked.includes(ability))
-      : [];
     body = (
       <>
         <p className="cx-card-line cx-task-for">
           {bot.name} · {account.address}
         </p>
         {step.note && <Note {...step.note} />}
-        {step.failed && missing.length > 0 && (
-          <p className="form-error cx-task-note" role="alert" data-testid="task-failed">
-            {went.length > 0 &&
-              `${TASK_WORDS.on(
-                went.map((ability) => ABILITY_WORDS[ability].name),
-                bot.name,
-              )} `}
-            {step.failed.text}
-          </p>
-        )}
+        {step.failed && <Failed text={wordsOf(step.failed)} />}
         {missing.length > 0 ? (
           <>
             <SettingsCard testId="task-missing">
@@ -380,6 +399,12 @@ export function SetUpTaskDialog({
 
 const Note = ({ text, tone }: { text: string; tone: "ok" | "warn" }) => (
   <p className="cx-task-note" data-tone={tone} role="alert" data-testid="task-note">
+    {text}
+  </p>
+);
+
+const Failed = ({ text }: { text: string }) => (
+  <p className="form-error cx-task-note" role="alert" data-testid="task-failed">
     {text}
   </p>
 );
