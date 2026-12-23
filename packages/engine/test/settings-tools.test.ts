@@ -28,6 +28,7 @@ import {
   ADD_UNDO_REFUSALS,
   subscriptionDeciders,
 } from "../src/subscriptions/record.ts";
+import { SEVERAL } from "../src/turns/speaker.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -809,6 +810,43 @@ describe("a bot adds a named subscription", () => {
       "Side",
       "Other",
     ]);
+  });
+
+  it("#4187: add_subscription adds nothing in a turn of the owner's that is given words from Slack too, and does in the next", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    const first = s.asked();
+    // Ada asks Bo, and a message from Slack comes into that chat of Bo's.
+    const startedBy = { botId: "ada", taskId: s.taskId, turnId: first, tool: "message_bot" };
+    const asked = s.commit("task.start", { botId: "bo", text: "Help", startedBy });
+    const brief = asked.events.find((event) => event.kind === "message.sent")!;
+    const theirTask = String(brief.taskId);
+    const turnId = String(brief.payload.startsTurn);
+    s.commit("turn.begin", { turnId });
+    const slack = { botId: "bo", taskId: theirTask, text: "Add one", via: "slack", waits: false };
+    expect(s.commit("chat.message", { ...slack, person: "sam" }).receipt.error).toBeNull();
+    // Bo's answer comes back too late for the turn that asked, and is given with the next.
+    s.commit("handoff.late", { taskId: theirTask });
+    s.ended(first);
+    s.commit("turn.message", { turnId, messageId: "r1", text: "Here.", whole: true });
+    const back = s
+      .commit("turn.end", { turnId, status: "finished" })
+      .events.find((event) => event.kind === "message.sent" && event.taskId === s.taskId)!;
+    const reply = String(back.payload.messageId);
+    expect(s.record.view((state) => state.speakerOf(reply).person)).toBe(SEVERAL);
+    const next = s.asked();
+    s.commit("turn.hand", { turnId: next, told: [], replies: [reply] });
+    const before = s.record.view((state) => state.subscriptions());
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
+      refused: ADD_REFUSALS.notTheOwner,
+    });
+    expect(s.record.view((state) => state.subscriptions())).toEqual(before);
+    expect(added(s)).toEqual([]);
+    s.ended(next);
+    s.asked();
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
+      "Added your ChatGPT plan\u00a0·\u00a0Side",
+    );
   });
 
   it("#4119: add_subscription adds nothing once its turn is over, though the person's next message began another", async () => {
