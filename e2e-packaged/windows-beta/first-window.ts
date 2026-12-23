@@ -157,7 +157,7 @@ export function windowFault(look: Look): string | null {
 export const shows = (look: Look, name: RegExp): boolean =>
   look.names.some((each) => name.test(each));
 
-type Failed = { error: string };
+export type Failed = { error: string };
 const failed = (error: unknown): Failed => ({ error: String(error).slice(0, 1000) });
 
 /** A look as a check's record keeps it: short enough to read. */
@@ -179,7 +179,43 @@ export interface Seen {
   seen: unknown;
 }
 
-export interface Walk {
+/** How often to look, and for tests the clock and the wait between looks. */
+export interface Pace {
+  pause?: number;
+  now?: () => number;
+  wait?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Looks until `done` holds of what a look sees, or `ms` has passed: the last look either way, or
+ * why it failed. A look that fails is looked at again.
+ */
+export async function lookUntil(
+  look: () => Promise<Look>,
+  ms: number,
+  done: (look: Look) => boolean,
+  pace: Pace = {},
+): Promise<Look | Failed> {
+  const now = pace.now ?? Date.now;
+  const deadline = now() + ms;
+  for (;;) {
+    let last: Look | Failed;
+    try {
+      last = await look();
+    } catch (error) {
+      last = failed(error);
+    }
+    if (!("error" in last) && done(last)) return last;
+    if (now() >= deadline) return last;
+    await (pace.wait ?? sleep)(pace.pause ?? 2000);
+  }
+}
+
+/** Whether `look` is the app's one window, answering, on the ordinary data folder. */
+export const settled = (look: Look | Failed): look is Look =>
+  !("error" in look) && windowFault(look) === null && look.held;
+
+export interface Walk extends Pace {
   /** How the checks name the window, such as "the first window". */
   which: string;
   /** One look at the window; with `press`, pressing the first element whose name matches. */
@@ -192,9 +228,6 @@ export interface Walk {
   busy: { asked: string; states: RegExp } | null;
   /** How long the window may take to show the bot, and to answer each press, in milliseconds. */
   limits: { show: number; press: number };
-  pause?: number;
-  now?: () => number;
-  wait?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -205,28 +238,13 @@ export interface Walk {
  * missing, shows an error or a dialog, or shows another or an empty data folder fails.
  */
 export async function walkWindow(walk: Walk): Promise<Seen[]> {
-  const now = walk.now ?? Date.now;
-  const wait = walk.wait ?? ((ms: number) => sleep(ms));
-  const pause = walk.pause ?? 2000;
   const seen: Seen[] = [];
   const record = (what: string, ok: boolean, last: Look | Failed) => {
     seen.push({ what: `${walk.which} ${what}`, ok, seen: summary(last) });
     return ok;
   };
-  const until = async (ms: number, done: (look: Look) => boolean) => {
-    const deadline = now() + ms;
-    for (;;) {
-      let last: Look | Failed;
-      try {
-        last = await walk.look();
-      } catch (error) {
-        last = failed(error);
-      }
-      if (!("error" in last) && done(last)) return last;
-      if (now() >= deadline) return last;
-      await wait(pause);
-    }
-  };
+  const until = (ms: number, done: (look: Look) => boolean) =>
+    lookUntil(() => walk.look(), ms, done, walk);
   /** Presses the first element matching `name`, then looks until `done`. */
   const pressThen = async (name: RegExp, done: (look: Look) => boolean) => {
     let pressed: Look | Failed;

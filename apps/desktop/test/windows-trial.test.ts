@@ -10,9 +10,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   lookScript,
+  lookUntil,
   ordinaryProfile,
   parseLook,
   row,
+  settled,
   trialSwitches,
   walkWindow,
   withoutMarkers,
@@ -677,6 +679,24 @@ describe("the first window after the installer reopens the app", () => {
     expect(failing(stateless)).toEqual([
       "the first window shows the run that was going, with a state the engine gives it",
     ]);
+  });
+
+  it("#4005: looks again through a moment the window does not answer, and not past its limit", async () => {
+    const base = await window().look();
+    const looks = (...responding: boolean[]) => {
+      let at = 0;
+      return async () => ({
+        ...base,
+        responding: responding[Math.min(at++, responding.length - 1)]!,
+      });
+    };
+    let clock = 0;
+    const pace = { pause: 1, now: () => clock++, wait: async () => {} };
+    expect(settled(await lookUntil(looks(false, true), 10, settled, pace))).toBe(true);
+    const stuck = await lookUntil(looks(false), 3, settled, pace);
+    expect(settled(stuck)).toBe(false);
+    expect(settled({ error: "gone" })).toBe(false);
+    expect(settled({ ...base, held: false })).toBe(false);
   });
 
   it("#4005: reads only the reopened app's own windows, and its data folder's lock", () => {

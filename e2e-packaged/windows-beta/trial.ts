@@ -57,12 +57,13 @@ import {
 import {
   list,
   lookScript,
+  lookUntil,
   ordinaryProfile,
   parseLook,
+  settled,
   summary,
   trialSwitches,
   walkWindow,
-  windowFault,
   withoutMarkers,
 } from "./first-window.ts";
 import { askToClose } from "../windows.ts";
@@ -501,12 +502,14 @@ async function afterReopen(location: string, reopened: Main, profile: string, bu
     ended !== null && mains.length === 1 && mains[0] === reopened.pid,
     { exitCode: ended, mains },
   );
-  const still = await powershellAsync(lookScript(reopened.pid, profile))
-    .then(parseLook)
-    .catch((error: unknown) => ({ error: String(error).slice(0, 1000) }));
+  const still = await lookUntil(
+    async () => parseLook(await powershellAsync(lookScript(reopened.pid, profile))),
+    30_000,
+    settled,
+  );
   check(
     "the first window is still the app's one window, answering, after the second open",
-    !("error" in still) && windowFault(still) === null && still.held,
+    settled(still),
     summary(still),
   );
   await closeWindow("the first window", location, reopened.pid);
