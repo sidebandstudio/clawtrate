@@ -524,6 +524,11 @@ export type Bot = {
    * that can't hold one.
    */
   runsADay?: number | null;
+  /**
+   * On the engine, how many tokens it may use in a week, null for no limit; absent from an engine
+   * that has none to set. `readBotWeek` says what it has used, and whether the limit still holds.
+   */
+  weekLimit?: WeekLimit | null;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
@@ -538,6 +543,48 @@ export type Bot = {
   needsSubscription?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
+};
+
+/** The fewest and the most tokens a bot's weekly limit takes, as the engine has them. */
+export const WEEK_TOKENS_MIN = 1000;
+export const WEEK_TOKENS_MAX = 1_000_000_000_000;
+
+/** A bot's weekly limit, as the engine keeps it. */
+export type WeekLimit = {
+  tokens: number;
+  /** At the limit, new work is refused; false: only its chat is told. */
+  pause: boolean;
+  /** For one week only: when that week ends, in the engine's time. Absent: every week. */
+  until?: number;
+  /** False when its agent's program doesn't say what a run used: nothing is counted or refused. */
+  held: boolean;
+};
+
+/** What a person sets as a bot's weekly limit; `once`: for this week only. */
+export type WeekLimitAsked = { tokens: number; pause: boolean; once: boolean };
+
+/** A bot's week, from Monday at midnight on the engine's computer, as the engine counts it now. */
+export type BotWeek = {
+  /** As it holds now: null for none, and past a one-week limit's end. */
+  limit: WeekLimit | null;
+  /** Tokens counted for its runs that ended this week. */
+  used: number;
+  /** Whether `used` is at or past the limit. */
+  reached: boolean;
+  /** Its runs that ended this week and said what they used, and those that said nothing. */
+  counted: number;
+  unreported: number;
+  /** Runs that said only part of what they used. With one of these two, `used` is "at least". */
+  partly: number;
+  /** Its runs going now, counted as each ends. */
+  going: number;
+  /** When this week started and the next starts. */
+  from: number;
+  resetsAt: number;
+  /** When counting began, when that is after `from`. */
+  countedFrom: number | null;
+  /** Whether its agent's program says what a run used: a limit holds only when it does. */
+  reports: boolean;
 };
 
 /** A bot's runs today, as the engine counts them. */

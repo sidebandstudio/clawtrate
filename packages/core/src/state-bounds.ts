@@ -313,6 +313,7 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  WeekLimit,
 } from "./types.ts";
 import {
   BOT_TEAM_GOAL_MAX_CHARS,
@@ -1657,6 +1658,7 @@ const bot = flagged<Bot>()({
   keptAlways: list(8, ENUM),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   runsADay: NUMBER,
+  weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,

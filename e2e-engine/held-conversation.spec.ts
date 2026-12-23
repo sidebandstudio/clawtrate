@@ -87,8 +87,9 @@ const READ_ONLY_COMMANDS = new Set([
   "readStepRaw",
   // Settings reads what is kept about the person as it opens: General has a row for it.
   "listProfileItems",
-  // Settings opens on Usage, which reads what the bots used.
+  // Settings opens on Usage, which reads what the bots used, and each one's week for its limit.
   "readUsageHistory",
+  "readBotWeek",
   "readUsageLimits",
   "refreshAccounts",
 ]);

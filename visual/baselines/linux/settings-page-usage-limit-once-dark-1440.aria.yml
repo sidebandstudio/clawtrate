@@ -1,0 +1,85 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Marlow":
+  - button "Back to Usage": Usage
+  - heading "Marlow" [level=3]
+  - radiogroup "Usage range":
+    - radio "24h"
+    - radio "7d"
+    - radio "30d" [checked]
+    - radio "90d"
+  - group "Choose a metric to chart":
+    - button "Total tokens 8.13M" [pressed]
+    - button "API equivalent $13.05"
+    - button "Cached input 5.04M"
+    - button "About how usage is calculated"
+  - button "Claude Code" [disabled]
+  - slider "Inspect daily total tokens. Use the arrow keys.": "29"
+  - text: Daily · Oct 18 – Nov 16
+  - button "View data"
+  - group "Limits for Marlow":
+    - heading "Limits for Marlow" [level=4]
+    - text: This week only 562K of 4M tokens · Pause new work
+    - button "Edit limit for Marlow": Edit limit
+    - text: Current week Resets Mon, Nov 23, 12:00 AM 562,000 tokens
+  - group "What it went to":
+    - heading "What it went to" [level=4]
+    - radiogroup "Group its work by":
+      - radio "Tasks" [checked]
+      - radio "Routines"
+      - radio "Sources"
+    - text: Compare the two leases 2 runs Not reported
+    - paragraph: Shares of what Marlow used, not of your plan's limit.
+  - group "Subscription":
+    - heading "Subscription" [level=4]
+    - button "Claude Code": Claude Code Claude Max
+  - paragraph: Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
+  - dialog "Limit Marlow":
+    - heading "Limit Marlow" [level=2]
+    - button "Close"
+    - text: Marlow Claude Code · Claude Max
+    - paragraph:
+      - text: Marlow can use up to
+      - strong: 4,000,000 tokens
+      - text: .
+    - text: 562K used 4M
+    - paragraph: 3,438,000 tokens left this week.
+    - text: Tokens a week
+    - textbox "Tokens a week": 4,000,000
+    - paragraph: "Used last week: at least 1,803,442"
+    - text: At the limit
+    - 'button "At the limit: Pause new work"': Pause new work
+    - text: Duration
+    - 'button "Duration: This week only"': This week only
+    - paragraph: Ends Mon, Nov 23, 12:00 AM. Runs that have already started, or are waiting, still finish.
+    - button "Remove limit"
+    - button "Cancel"
+    - button "Save changes"
+  - status
+- status

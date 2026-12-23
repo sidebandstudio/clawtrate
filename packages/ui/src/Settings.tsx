@@ -636,6 +636,7 @@ export function Settings({
     shown: sectionShown,
     away: fromUsage !== null,
     toNav,
+    announce,
     onOpenAccount: (account) => setSection("accounts", false, account),
   });
   const connections = useConnectionsSection({

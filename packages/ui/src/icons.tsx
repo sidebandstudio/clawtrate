@@ -521,6 +521,23 @@ export const CalendarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** New work paused: two bars. */
+export const PauseIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4" y="3" width="2.75" height="10" rx="1" />
+    <rect x="9.25" y="3" width="2.75" height="10" rx="1" />
+  </Icon>
+);
+
+/** A limit a person sets: two sliders. */
+export const SlidersIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.25 5h5.5M11.25 5h2.5M2.25 11h2.5M8.25 11h5.5" />
+    <circle cx="9.5" cy="5" r="1.75" />
+    <circle cx="6.5" cy="11" r="1.75" />
+  </Icon>
+);
+
 /** Sending mail: a paper plane. */
 export const SendIcon = (props: IconProps) => (
   <Icon {...props}>
