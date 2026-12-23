@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type * as FileSystem from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { inspect } from "node:util";
 import type { AfterPackContext } from "electron-builder";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -98,7 +98,7 @@ posix(
     for (const call of made) {
       expect(call.args.join(" ")).not.toMatch(VALUES);
       expect(call.named).toEqual([]);
-      expect(call.temp.startsWith(temp)).toBe(true);
+      expect(dirname(call.temp)).toBe(out);
       expect(call.mode).toBe(0o700);
     }
     // The module itself holds them, and nothing else does.
@@ -178,7 +178,7 @@ await buildConnections(${JSON.stringify(join(out, "connections.node"))}, takeCon
           build.once("close", (...how) => resolve(how)),
         );
         await vi.waitFor(() => expect(existsSync(join(kept, "pids")), said).toBe(true), 10_000);
-        await vi.waitFor(() => expect(holding(temp).length).toBeGreaterThan(3), 10_000);
+        await vi.waitFor(() => expect(holding(out).length).toBeGreaterThan(3), 10_000);
         const pids = readFileSync(join(kept, "pids"), "utf8").split(" ").map(Number);
         // A build that failed to end them leaves none of them behind all the same.
         onTestFinished(() => {

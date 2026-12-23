@@ -87,7 +87,7 @@ An engine uses an early Google client only when [its home asks for it](../engine
 CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS=calendar pnpm release:beta
 ```
 
-The script then reads the client id and its client secret from the vault, together with the signing values. Nothing needs them in the environment. It hands them only to the two steps that compile `connections.node`, the engine's and the app's, and checks that both modules carry them. The app's build gets them in its environment, as in step 4. No other command gets them. They are never in an argument or a log, and the only files left holding them are those modules.
+The script then reads the client id and its client secret from the vault, together with the signing values. Nothing needs them in the environment. It hands them only to the two steps that compile `connections.node`, the engine's and the app's, and checks that both modules carry them. The app's build gets them in its environment, as in step 4. No other command gets them. They are never in an argument or a log. When the run ends by itself, by Ctrl-C or by `kill`, the only files left that hold them are those modules. For a run killed outright, see [If a run is killed](#if-a-run-is-killed).
 
 - Without the groups, or with blank ones, the vault isn't asked for the two.
 - With the id and the client secret in the environment beside the groups, those are used and the vault isn't asked. One of them alone stops the run.
@@ -103,6 +103,7 @@ A run killed outright (`kill -9`, a crash or a power cut) leaves its lock file a
 - during the certificate's import by `security`: possibly the certificate's file, readable by your user;
 - while `notarytool` stores the key: possibly the key's file (`notary.p8`), readable by your user;
 - at any later point: the keychain. Its password died with the run, but it stays unlocked, and usable by your user's processes, until it locks itself after an hour or when the Mac sleeps;
+- also, while `connections.node` compiles, for the engine or the app, pieces of it, readable by your user. They hold the Google sign-in settings of that beta, the same that every copy of its app carries;
 - also the build output, and `search-list.json`, your keychain search list from before the build.
 
 If the release process was force-killed during the build, its detached build group can still be signing or notarizing. Before retrying or removing anything, confirm that the build and its workers have exited. The `pid` file identifies only the release process. If you cannot establish which workers belonged to that run, leave its files and keychain list in place. After a machine restart, those workers have exited.

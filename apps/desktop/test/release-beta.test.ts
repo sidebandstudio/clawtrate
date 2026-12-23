@@ -3669,15 +3669,25 @@ describe("a release given the early groups without a client", () => {
     rmSync(place.root, { recursive: true, force: true });
   });
 
-  /** In place of candidate-build.ts: a program that compiles the app's module from its environment. */
+  /**
+   * In place of candidate-build.ts: a program that compiles the app's module from its environment, in
+   * the build's output as electron-builder does. A copy of it is kept as `module`.
+   */
   function appBuild(compiler: Compiler): { script: string; module: string } {
     const script = join(kept, "app.mts");
     const module = join(kept, "app-connections.node");
     writeFileSync(
       script,
-      `import { buildConnections, takeConnections } from ${JSON.stringify(join(import.meta.dirname, "../packaging/connections.ts"))};
+      `import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildConnections, takeConnections } from ${JSON.stringify(join(import.meta.dirname, "../packaging/connections.ts"))};
 process.execPath = ${JSON.stringify(join(kept, "bin/node"))};
-await buildConnections(${JSON.stringify(module)}, takeConnections(process.env), ${JSON.stringify(xcrun(kept, compiler))});
+writeFileSync(${JSON.stringify(join(kept, "app-pid"))}, String(process.pid));
+const helpers = join(process.env.${OUTPUT_VARIABLE}, "Helpers");
+mkdirSync(helpers, { recursive: true });
+const file = join(helpers, "connections.node");
+await buildConnections(file, takeConnections(process.env), ${JSON.stringify(xcrun(kept, compiler))});
+copyFileSync(file, ${JSON.stringify(module)});
 `,
     );
     return { script, module };
@@ -3923,6 +3933,61 @@ await buildConnections(${JSON.stringify(module)}, takeConnections(process.env), 
     }
   });
 
+  /** A release as a program of its own, once the compiler of `step`'s module has read the client. */
+  async function compiling(step: "engine" | "app") {
+    const list = join(place.root, "search-list");
+    const secrets = join(kept, "secrets.json");
+    writeFileSync(list, JSON.stringify(SEARCH_LIST));
+    writeFileSync(secrets, JSON.stringify({ ...SECRETS, ...PAIR }));
+    const compiler = xcrun(kept, step === "engine" ? "hangs" : "ends");
+    const { script: app } = appBuild("hangs");
+    const script = join(kept, "release.mts");
+    const { staging, appDir, state } = place;
+    writeFileSync(
+      script,
+      [
+        `import { readFileSync, writeFileSync } from "node:fs";`,
+        `import { main, prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
+        `import { compiledEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
+        ...toolsProgram(secrets, list),
+        `const node = process.execPath;`,
+        `process.execPath = ${JSON.stringify(join(kept, "bin/node"))};`,
+        `const places = ${JSON.stringify({ staging, appDir, state })};`,
+        `const pack = compiledEngine(${JSON.stringify(TEAM)}, ${JSON.stringify(compiler)});`,
+        // The entry runs a stand-in for the app's build to its end, so a build to stop is given here.
+        `const build = (command, args, options) => args[0] === "notarytool" ? { done: Promise.resolve(ok()), stop: async () => {} } : startBuild(node, [${JSON.stringify(app)}], options);`,
+        step === "engine"
+          ? `await main([], runner, "darwin", places, pack);`
+          : `await prepare(runner, new Date(), places, build, pack);`,
+      ].join("\n"),
+    );
+    const program = spawn(process.execPath, [script], {
+      env: { ...process.env, [GROUPS]: "calendar" },
+    });
+    let said = "";
+    for (const stream of [program.stdout, program.stderr])
+      stream.setEncoding("utf8").on("data", (text: string) => (said += text));
+    const ended = new Promise<unknown[]>((resolve) =>
+      program.once("close", (...how) => resolve(how)),
+    );
+    /** The app's build where it is the one that compiles, then the compiler and its child. */
+    let started: number[] = [];
+    onTestFinished(() => {
+      program.kill("SIGKILL");
+      for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
+    });
+    await vi.waitFor(() => expect(existsSync(join(kept, "pids")), said).toBe(true), 20_000);
+    started = [...(step === "app" ? ["app-pid"] : []), "pids"].flatMap((name) =>
+      readFileSync(join(kept, name), "utf8").split(" ").map(Number),
+    );
+    // Its pieces hold the client, in the release's signing folder and nowhere else.
+    await vi.waitFor(() => expect(holders()).not.toEqual([]), 10_000);
+    const signing = join(place.state, "clawtrate-signing-");
+    expect(holders().filter((file) => !file.startsWith(signing))).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+    return { program, ended, started, said: () => said };
+  }
+
   it.each<["engine" | "app", "SIGTERM" | "SIGINT"]>([
     ["engine", "SIGTERM"],
     ["engine", "SIGINT"],
@@ -3930,57 +3995,34 @@ await buildConnections(${JSON.stringify(module)}, takeConnections(process.env), 
   ])(
     "#4941: stopped while the %s's module compiles, by %s, no file and no printed word holds the vault's early client",
     async (step, signal) => {
-      const list = join(place.root, "search-list");
-      const secrets = join(kept, "secrets.json");
-      writeFileSync(list, JSON.stringify(SEARCH_LIST));
-      writeFileSync(secrets, JSON.stringify({ ...SECRETS, ...PAIR }));
-      const compiler = xcrun(kept, step === "engine" ? "hangs" : "ends");
-      const { script: app } = appBuild("hangs");
-      const script = join(kept, "release.mts");
-      const { staging, appDir, state } = place;
-      writeFileSync(
-        script,
-        [
-          `import { readFileSync, writeFileSync } from "node:fs";`,
-          `import { main, prepare, startBuild, SECURITY } from ${JSON.stringify(join(import.meta.dirname, "../packaging/release-beta.ts"))};`,
-          `import { compiledEngine } from ${JSON.stringify(join(import.meta.dirname, "fixtures/engine-stand-in.ts"))};`,
-          ...toolsProgram(secrets, list),
-          `const node = process.execPath;`,
-          `process.execPath = ${JSON.stringify(join(kept, "bin/node"))};`,
-          `const places = ${JSON.stringify({ staging, appDir, state })};`,
-          `const pack = compiledEngine(${JSON.stringify(TEAM)}, ${JSON.stringify(compiler)});`,
-          // The entry runs a stand-in for the app's build to its end, so a build to stop is given here.
-          `const build = (command, args, options) => args[0] === "notarytool" ? { done: Promise.resolve(ok()), stop: async () => {} } : startBuild(node, [${JSON.stringify(app)}], options);`,
-          step === "engine"
-            ? `await main([], runner, "darwin", places, pack);`
-            : `await prepare(runner, new Date(), places, build, pack);`,
-        ].join("\n"),
-      );
-      const release = spawn(process.execPath, [script], {
-        env: { ...process.env, [GROUPS]: "calendar" },
-      });
-      let said = "";
-      for (const stream of [release.stdout, release.stderr])
-        stream.setEncoding("utf8").on("data", (text: string) => (said += text));
-      const ended = new Promise<unknown[]>((resolve) =>
-        release.once("close", (...how) => resolve(how)),
-      );
-      let started: number[] = [];
-      onTestFinished(() => {
-        release.kill("SIGKILL");
-        for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
-      });
-      await vi.waitFor(() => expect(existsSync(join(kept, "pids")), said).toBe(true), 20_000);
-      started = readFileSync(join(kept, "pids"), "utf8").split(" ").map(Number);
-      // The compiler has read the client, and its pieces hold it.
-      await vi.waitFor(() => expect(holders()).not.toEqual([]), 10_000);
-      release.kill(signal);
-      expect(await ended, said).toEqual([130, null]);
+      const { program, ended, started, said } = await compiling(step);
+      program.kill(signal);
+      expect(await ended, said()).toEqual([130, null]);
       expect(holders()).toEqual([]);
       expect(readdirSync(temp)).toEqual([]);
-      expect(holdsValue(said)).toBe(false);
+      expect(holdsValue(said())).toBe(false);
       await vi.waitFor(() => expect(started.filter(alive)).toEqual([]));
       expect(lockFiles(place.state)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.each(["engine", "app"] as const)(
+    "#4941: killed outright while the %s's module compiles, a release leaves the vault's early client only in its signing folder, and the next one removes that",
+    async (step) => {
+      const { program, ended, started } = await compiling(step);
+      // All at once, as when the power goes: nothing gets to clean up.
+      program.kill("SIGKILL");
+      for (const pid of started) process.kill(pid, "SIGKILL");
+      expect(await ended).toEqual([null, "SIGKILL"]);
+      await vi.waitFor(() => expect(started.filter(alive)).toEqual([]));
+      expect(holders()).not.toEqual([]);
+      // It clears first, so also one that the vault then refuses does.
+      const next = await release({}, {});
+      expect(next.ended).toBe(1);
+      expect(output.join("\n")).toContain("which an interrupted release");
+      expect(holders()).toEqual([]);
+      expect(readdirSync(place.state)).toEqual([LOCKS_FOLDER]);
     },
     60_000,
   );
