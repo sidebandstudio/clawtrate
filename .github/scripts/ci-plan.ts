@@ -302,6 +302,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/update-words.ts",
   // The delete dialog says what goes and what stays in the words a bot's card for it uses.
   "packages/engine/src/bots/delete-words.ts",
+  // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
+  "packages/engine/src/computer-stop-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.

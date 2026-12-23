@@ -12,6 +12,7 @@
     "./calls": "./src/calls/on.ts",
     "./computer": "./src/computer.ts",
     "./computer-name": "./src/computer-name.ts",
+    "./computer-stop-words": "./src/computer-stop-words.ts",
     "./desktop-transfer": "./src/desktop-transfer.ts",
     "./update-keys": "./src/update-keys.ts",
     "./mac": "./src/mac/index.ts",

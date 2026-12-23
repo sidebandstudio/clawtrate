@@ -4,6 +4,13 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#3873: takes a yes or a no to the question a bot elsewhere brought up, for one question", () => {
+    const command = { type: "answerComputerAsk", askId: "ask-1", yes: true };
+    expect(parseBridgeCommand({ ...command, name: "pi" })).toEqual(command);
+    expect(() => parseBridgeCommand({ ...command, yes: "yes" })).toThrow("invalid answer");
+    expect(() => parseBridgeCommand({ ...command, askId: "" })).toThrow("invalid question id");
+  });
+
   it("#3889: the bridge rejects retired gateway setup commands", () => {
     for (const command of [
       { type: "connectDevGateway" },

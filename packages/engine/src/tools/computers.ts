@@ -3,7 +3,7 @@
 // its button calls (`computer-requests.ts`). The app decides what it does: these tools only ask and
 // word its answer. Only the owner's own words in a running turn let a call ask at all.
 import { z } from "zod";
-import { notAdded } from "../computer-adds.ts";
+import { notAdded } from "../computer-stop-words.ts";
 import {
   type ComputerAction,
   type ComputerAnswer,
@@ -80,9 +80,16 @@ export const COMPUTERS_WORDS = {
   notFoundThere: (mac: string | undefined) =>
     `That isn't one of the computers found on ${mac ?? YOUR_MAC}. Call list_computers for the ones ` +
     "that can be added.",
-  addElsewhere: (mac: string | undefined) =>
-    `A computer is added in ${on(mac)}, under Settings › Computers. A bot on another computer ` +
-    "can't add one yet.",
+  /** From an app on another computer, which asks the person itself (`askThere`). */
+  nothingToAdd: (name: string, mac: string | undefined) =>
+    `${on(mac)} finds no computer called ${name} that it can add. It may be on their list already.`,
+  nothingToRemove: (name: string, mac: string | undefined) =>
+    `${on(mac)} has no computer called ${name} to remove, or more than one.`,
+  asking: (mac: string | undefined) => `${on(mac)} is already asking about a computer.`,
+  oneAMinute: (mac: string | undefined) =>
+    `${on(mac)} takes one request a minute. Try again in a minute.`,
+  /** The person said no there, or nothing in time. They read it in the chat too. */
+  notAllowedThere: "This wasn't allowed. Nothing was done.",
   /**
    * What a yes to a removal does. Its own name stands first, where the person called it something
    * else, and then whether the app shows its bots now.
@@ -102,9 +109,6 @@ export const COMPUTERS_WORDS = {
   /** Its card would read the same as another's. */
   alike: (name: string) =>
     `Several of your computers are called ${name}. Remove the one you mean in Settings › Computers.`,
-  removeElsewhere: (mac: string | undefined) =>
-    `A computer is removed in ${on(mac)}, under Settings › Computers. A bot on another computer ` +
-    "can't remove one yet.",
   removed: (said: string) => `${said} The task shows a line saying so. It can't be undone.`,
   addNeedsPerson: (name: string, installed: boolean | undefined, mac: string | undefined) =>
     `${notAdded(name, installed)} It asks for something only the person can give, such as a password ` +
@@ -206,6 +210,7 @@ function refusalOf(answer: ComputerAnswer, mac: string | undefined): string | un
   if (answer.refused === "not-found") return COMPUTERS_WORDS.notFound;
   if (answer.refused === "busy") return COMPUTERS_WORDS.busy(mac);
   if (answer.refused === "too-soon") return COMPUTERS_WORDS.tooSoon(mac);
+  if (answer.refused === "asking") return COMPUTERS_WORDS.asking(mac);
   return COMPUTERS_WORDS.notAllowed(mac);
 }
 

@@ -132,6 +132,7 @@ import {
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
+import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -450,6 +451,8 @@ export type BridgeCommand =
   | { type: "moveAllow"; machineId: string; bots: number }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
+  /** A yes or a no to a change to the computers a bot elsewhere asks for (`computerAsks`). */
+  | { type: "answerComputerAsk"; askId: string; yes: boolean }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -2134,6 +2137,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   moveBots: MoveStart;
   moveAllow: MoveAllow;
   answerJoin: JoinAnswer;
+  answerComputerAsk: ComputerAskAnswer;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -5427,6 +5431,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "answerJoin",
         requestId: id(command.requestId, "request id"),
+        yes: command.yes,
+      };
+    case "answerComputerAsk":
+      if (typeof command.yes !== "boolean") throw new Error("invalid answer");
+      return {
+        type: "answerComputerAsk",
+        askId: id(command.askId, "question id"),
         yes: command.yes,
       };
     case "machineConnectAgain":
