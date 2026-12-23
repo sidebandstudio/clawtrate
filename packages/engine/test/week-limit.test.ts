@@ -195,6 +195,33 @@ const messages = async (e: Engine, from: Started, by: string, bot: string) => {
 };
 
 describe("a bot's week", () => {
+  it("#4832: the shell says when a bot's last counted run ended, so an app reads its week again though the next queued run follows at once", () => {
+    const e = engine();
+    const usedAt = (botId = "otto") =>
+      e
+        .record()
+        .shell()
+        .bots.find((bot) => bot.id === botId)?.usedAt;
+    const first = e.asked();
+    const queue = { taskId: first.taskId, text: "Then", queue: true };
+    const next = e.begun(e.commit("message.send", queue).events);
+    expect(e.record().shell().bots[0]).not.toHaveProperty("usedAt");
+    e.end(first.turnId, 700);
+    const once = usedAt();
+    expect(once).toBe(e.now());
+    e.begin(next);
+    expect(usedAt()).toBe(once);
+    e.end(next, 500);
+    expect(usedAt()).toBe(e.now());
+    expect(usedAt()).toBeGreaterThan(once!);
+    expect(e.week().used).toBe(1200);
+    // Another bot's stays as it was, and a restart keeps it.
+    expect(usedAt("fern")).toBeUndefined();
+    const last = usedAt();
+    e.reopen();
+    expect(usedAt()).toBe(last);
+  });
+
   it("#4659: a week runs from Monday's midnight to the next in its time zone, 167 hours as the clock goes forward and 169 as it goes back", () => {
     const newYork = (at: string) => weekOf(Date.parse(at), "America/New_York");
     const ordinary = { from: Date.parse("2026-06-08T04:00Z"), to: Date.parse("2026-06-15T04:00Z") };

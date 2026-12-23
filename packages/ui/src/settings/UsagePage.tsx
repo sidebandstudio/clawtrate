@@ -1149,6 +1149,7 @@ function ByBot({
   weeks,
   onLimit,
   history,
+  known,
   figure,
   accounts,
   bots,
@@ -1162,6 +1163,8 @@ function ByBot({
   weeks: ReadonlyMap<string, BotWeek>;
   onLimit: (botId: string) => void;
   history: UsageHistory;
+  /** Whether all the time shown was counted: if not, what a bot from before that used isn't known. */
+  known: boolean;
   figure: UsageFigureKind;
   accounts: readonly string[] | null;
   bots: readonly Bot[];
@@ -1179,6 +1182,8 @@ function ByBot({
       <WeekLimitButton bot={bot} week={weeks.get(bot.id) ?? null} row onOpen={onLimit} />
     );
   const may = canChangeBots(connection);
+  // Since when all was counted: a bot made later has used nothing, which is known.
+  const since = Math.max(history.countedFrom ?? 0, history.cut ?? 0);
   return (
     <SettingsGroup
       heading="By bot"
@@ -1229,6 +1234,8 @@ function ByBot({
         })}
         {idle.map(({ bot, account }) => {
           const where = account === null ? null : names.account(account);
+          const counted = known || (bot.createdAt ?? 0) >= since;
+          const none = valueText(figure, counted ? 0 : null);
           return (
             <div key={bot.id} className="u-bot-row">
               <button
@@ -1236,7 +1243,7 @@ function ByBot({
                 className="u-bot"
                 data-bot={bot.id}
                 data-testid="usage-bot"
-                aria-label={`${[bot.name, where, valueText(figure, 0)].filter(Boolean).join(", ")}. Open its usage.`}
+                aria-label={`${[bot.name, where, counted ? none : MISSING_WORDS.uncounted].filter(Boolean).join(", ")}. Open its usage.`}
                 onClick={() => onOpen(bot.id)}
               >
                 <Face bot={bot} className="u-bot-face" />
@@ -1250,7 +1257,13 @@ function ByBot({
                     </small>
                   )}
                 </span>
-                <b className="u-bot-total">{valueText(figure, 0)}</b>
+                <b
+                  className="u-bot-total"
+                  data-none={counted ? undefined : "uncounted"}
+                  title={counted ? undefined : MISSING_WORDS.uncounted}
+                >
+                  {none}
+                </b>
                 <ChevronIcon />
               </button>
               {limitOf(bot)}
@@ -1628,6 +1641,7 @@ export function useUsagePage({
       weeks={weeks}
       onLimit={weekLimit.open}
       history={history}
+      known={report.view.known.every(Boolean)}
       figure={figure}
       accounts={accounts}
       bots={bots}

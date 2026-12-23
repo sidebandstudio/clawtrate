@@ -172,8 +172,11 @@ export interface UpdateOptions {
   run: UpdateRun;
   /** Where the service's unit is, and how its programs are run (`service.ts`). */
   service: Pick<ServiceOptions, "unitFolder" | "uid" | "starter" | "stopWaitMs">;
-  /** Asks the engine on `home` for its status; rejects when none answers. */
-  ask: (home: string) => Promise<ControlAnswer>;
+  /**
+   * Asks the engine on `home` for its status; rejects when none answers. `waiting`, while it waits
+   * for the engine's turns before its restart.
+   */
+  ask: (home: string, waiting?: true) => Promise<ControlAnswer>;
   stdout: Writable;
   /** Shorter waits, for tests. */
   waits?: Partial<typeof UPDATE_WAITS>;
@@ -1638,6 +1641,7 @@ async function update(
  * would stop, so it does not cut a bot off in the middle of its turn. The wait is counted in asks,
  * not by the clock, so a computer asleep meanwhile has not waited. An engine that does not say, as
  * one from before `turnsRunning`, is not waited for, nor one that misses `TURNS_MISSED` in a row.
+ * Each ask says it is waiting: the engine tells its apps, and ends the wait when one asks for now.
  */
 async function turnsEnded(
   service: PackagedService,
@@ -1651,7 +1655,10 @@ async function turnsEnded(
   let missed = 0;
   let told = false;
   for (let asked = 0; ; asked += 1) {
-    const answer = await options.ask(service.home).catch(() => undefined);
+    let answer = await options.ask(service.home, true).catch(() => undefined);
+    // An engine from before the mark refuses it, and is asked as before.
+    if (answer?.ok === false && answer.reason === "unknown request")
+      answer = await options.ask(service.home).catch(() => undefined);
     if (answer?.ok !== true) {
       missed += 1;
       if (missed >= TURNS_MISSED) return;

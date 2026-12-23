@@ -1,7 +1,12 @@
 // The words of marking a device as the owner's own: what `pair --mine` says in the administrator's
-// Terminal, and the engine's refusals. All in one place, so each can change here alone.
+// Terminal, and the engine's refusals; the app's question takes its own from here too. All in one
+// place, so each can change here alone.
+
+/** What a mark does to every bot's Send, said before the yes while a bot may send. */
+const SENDING_OFF = "Sending email turns off for all your bots until you turn it on again.";
 
 export const MARK_WORDS = {
+  sendingOff: SENDING_OFF,
   /** `pair --mine`'s first question. */
   typeCode: "Type the code Clawtrate shows: ",
   /** A code no device waits with; also once too many were wrong. */
@@ -10,9 +15,7 @@ export const MARK_WORDS = {
   joined: (name: string, when: string) => `“${name}”\nJoined ${when}.`,
   /** The question, answered y or n. `sends`: a bot may send email now, which a mark turns off. */
   question: (name: string, sends: boolean) =>
-    `Mark “${name}” as yours?${
-      sends ? " Sending email turns off for all your bots until you turn it on again." : ""
-    } [y/N] `,
+    `Mark “${name}” as yours?${sends ? ` ${SENDING_OFF}` : ""} [y/N] `,
   marked: (name: string) => `“${name}” is now yours.`,
   /** Nothing came back after the yes: it may be marked. */
   unheard: (name: string) =>
@@ -39,4 +42,6 @@ export const MARK_WORDS = {
   notMarkable: "This device can't be marked as yours.",
   askNothing: "Nothing may be given.",
   wrongCode: "No device is waiting with that code. Nothing changed.",
+  /** A mark needs the code. */
+  needsCode: "Update Clawtrate on this computer, then type the code that device shows.",
 } as const;

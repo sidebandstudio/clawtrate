@@ -1,11 +1,15 @@
 // A bot hands work to T3 Code on the engine's computer (#49). Bots run on the scripted agent, and
 // T3 Code is a stand-in of the test's own (`t3-stand-in.mjs`) that reads its arguments and answers
 // as T3 Code's `t3 thread` command does. No T3 Code, computer or account here is real.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
+  ENGINE_TICKET,
   ScriptedAgent,
   type AgentAdapter,
   type AgentLook,
   type ScriptStep,
+  type ToolServer,
 } from "@clawtrate/agents";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -16,7 +20,10 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { errorLine, linkOf, saysNothingSent, t3Args } from "../src/t3code/answers.ts";
 import { findT3, type T3Found } from "../src/t3code/find.ts";
 import { runT3, T3_OUTPUT_BYTES, t3Env } from "../src/t3code/run.ts";
+import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
 import { T3_WORDS, type T3CodeReach } from "../src/tools/t3code.ts";
+import { T3_CARD_ELSEWHERE } from "../src/older-view.ts";
+import { T3_CODE_OWNER_ONLY } from "../src/settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -114,6 +121,9 @@ async function send(peer: Peer, t: "command" | "call", kind: string, payload: Fr
 }
 const madeBy = (result: Frame) => (result.made as string[])[0]!;
 
+/** The app on `peer` shows the engine's cards for T3 Code, as each app does that offers their yes. */
+const showsCards = (peer: Peer) => send(peer, "call", "connection.understands", { t3Code: true });
+
 async function snapshotWhen(peer: Peer, taskId: string, done: (shown: Frame) => boolean) {
   for (;;) {
     peer.send({ t: "follow", stream: "task", taskId });
@@ -149,44 +159,72 @@ const openCard = (shown: Frame) =>
  */
 async function engineWith(
   plays: Record<string, ScriptStep[]>,
-  options: { permissions?: string; t3?: Frame; switchOn?: boolean } = {},
+  options: {
+    permissions?: string;
+    t3?: Frame;
+    switchOn?: boolean;
+    gone?: boolean;
+    /** What the agent's calls bring: a ticket each, by default, a receipt it never gives, or nothing. */
+    proof?: "receipts" | "none";
+  } = {},
 ) {
   const clock = manualClock();
   const home = join(tempDir("t3code-"), "h");
   const t3 = standIn(join(home, "..", "person"), options.t3);
   const capabilities = { canSteer: true };
+  let session: ToolServer | undefined;
+  /** How many calls have looked for T3 Code: each does so right before it waits on its switch. */
+  let looks = 0;
   const adapter: AgentAdapter = {
     kind: "scripted",
-    capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
+    capabilities() {
+      const all = new ScriptedAgent({ turns: [], capabilities }).capabilities();
+      if (options.proof === undefined) return all;
+      const { engineTickets: _, ...rest } = all;
+      return options.proof === "receipts" ? { ...rest, engineReceipts: true } : rest;
+    },
     look: async () => SIGNED_IN,
     async openSession(input) {
       const turns: ScriptStep[][] = [];
-      const session = await new ScriptedAgent({ turns, capabilities }).openSession(input);
+      session = input.toolServer;
+      const { url, bearerToken } = input.toolServer!;
+      const given =
+        options.proof === undefined ? input : { ...input, toolServer: { url, bearerToken } };
+      const opened = await new ScriptedAgent({ turns, capabilities }).openSession(given);
       return {
-        subscribe: (listener) => session.subscribe(listener),
+        subscribe: (listener) => opened.subscribe(listener),
         startTurn(turn) {
           const played = Object.keys(plays).find((text) => turn.text.includes(text));
           turns.push(played === undefined ? [{ type: "say", pieces: ["Noted."] }] : plays[played]!);
-          return session.startTurn(turn);
+          return opened.startTurn(turn);
         },
-        steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
-        respond: (answer) => session.respond(answer),
-        close: () => session.close(),
+        steerTurn: (steer) => opened.steerTurn(steer),
+        interruptTurn: () => opened.interruptTurn(),
+        respond: (answer) => opened.respond(answer),
+        close: () => opened.close(),
       };
     },
   };
-  const engine = await startEngine({
-    home,
-    env: {},
-    ownerSecret: SECRET,
-    agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapter] as const)),
-    clock,
-    computer: { host: "Studio.local", os: "darwin", arch: "arm64" },
-    t3Code: t3.reach,
-  });
+  const start = () =>
+    startEngine({
+      home,
+      env: {},
+      ownerSecret: SECRET,
+      agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapter] as const)),
+      clock,
+      computer: { host: "Studio.local", os: "darwin", arch: "arm64" },
+      t3Code: {
+        ...t3.reach,
+        find: () => {
+          looks += 1;
+          return options.gone === true ? Promise.resolve(undefined) : t3.reach.find();
+        },
+      },
+    });
+  let engine = await start();
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
+  await showsCards(peer);
   const bot = {
     name: "Ada",
     job: "Plans.",
@@ -204,7 +242,7 @@ async function engineWith(
     });
   const say = (text: string, by: Peer = peer) =>
     send(by, "command", "message.send", { taskId, text });
-  const pairDevice = async () => {
+  const pairDevice = async (shows = true) => {
     const { value } = await send(peer, "call", "device.code.create", {});
     const device = await connect(engine.port);
     device.send({
@@ -213,10 +251,47 @@ async function engineWith(
       pair: { code: (value as Frame).code, name: "Laptop" },
     });
     const welcome = await device.next();
+    if (shows) await showsCards(device);
     return { device, id: String((welcome.device as Frame).id) };
   };
+  /** The owner marks the device as theirs, by the code it shows. */
+  const markDevice = async (device: Peer, deviceId: string) => {
+    const { value } = await send(device, "call", "device.owner.ask", {});
+    const { code } = value as Frame;
+    expect(
+      await send(peer, "call", "device.owner.set", { deviceId, ownerDevice: true, code }),
+    ).toMatchObject({ ok: true });
+  };
   return {
-    ...{ engine, home, peer, botId, taskId, say, pairDevice, t3, clock },
+    ...{ engine, home, peer, botId, taskId, say, pairDevice, markDevice, t3, clock },
+    looks: () => looks,
+    /** The engine ends, as it is, and starts again on what it kept; its owner's new connection. */
+    async restart() {
+      await engine.close();
+      engine = await start();
+      return owner(engine.port);
+    },
+    /** Calls the engine's tools as the running session's program would, several at once if asked. */
+    async program() {
+      const mcp = new Client({ name: "test", version: "1" });
+      await mcp.connect(
+        new StreamableHTTPClientTransport(new URL(session!.url), {
+          requestInit: { headers: { Authorization: `Bearer ${session!.bearerToken}` } },
+        }),
+      );
+      onTestFinished(() => mcp.close());
+      const call = async (name: string, args: Frame, of?: { turnId: string; itemId: string }) => {
+        const ticket = of && session!.ticket!(of.turnId, of.itemId);
+        const result = await mcp.callTool({
+          name,
+          arguments: args,
+          ...(ticket !== undefined && { _meta: { [ENGINE_TICKET]: ticket } }),
+        });
+        return (result.content as { text: string }[])[0]!.text;
+      };
+      const names = async () => (await mcp.listTools()).tools.map(({ name }) => name);
+      return Object.assign(call, { names });
+    },
     /** The card that is open now, once there is one. */
     card: async () =>
       openCard(await snapshotWhen(peer, taskId, (each) => openCard(each) !== undefined))!,
@@ -226,6 +301,7 @@ async function engineWith(
         requestId: card.id,
         answer: { optionId },
       }),
+    now: () => snapshotWhen(peer, taskId, () => true),
     ended: (count: number) => snapshotWhen(peer, taskId, turnsEnded(count)),
     /** The record's T3 Code rows, read once the engine is closed: it holds its record to itself. */
     rows: async () => {
@@ -382,8 +458,8 @@ describe("#49: a bot's tools for T3 Code", () => {
     expect(card).toMatchObject({
       kind: "approval",
       prompt:
-        "Let your bots use T3 Code on Studio?\nThey can read your threads there, write in them " +
-        "and start new ones. You can turn this off under Connections.",
+        "Let your bots use T3 Code on Studio?\nEvery bot can then read your threads there, write " +
+        "in them and start new ones. You can turn this off under Connections.",
       options: [
         { id: "allow_once", label: "Allow" },
         { id: "decline", label: "Not now" },
@@ -443,6 +519,96 @@ describe("#49: a bot's tools for T3 Code", () => {
     expect((await shellOf(e.peer)).settings).not.toHaveProperty("t3Code");
   });
 
+  it("#48: an open card for the owner alone tells each connection whether its own yes would be taken, anew once its device is marked, and the list says whose it is", async () => {
+    const LIST = "List the site's threads";
+    const e = await engineWith(
+      { [LIST]: [tool("list", "list_t3_threads", { project: PROJECT })] },
+      { switchOn: false },
+    );
+    const { device, id } = await e.pairDevice();
+    await e.say(LIST);
+    expect(await e.card()).toMatchObject({ you: { answer: true, decline: true } });
+    const theirs = async () =>
+      openCard(await snapshotWhen(device, e.taskId, (each) => openCard(each) !== undefined))!;
+    // It is nobody's device, so nobody is named: it may be the owner who holds it.
+    const card = await theirs();
+    expect(card).toMatchObject({ you: { answer: false, decline: true } });
+    expect(card).not.toHaveProperty("canAnswer");
+    const asking = ((await shellOf(device)).tasks as Frame[]).find((each) => each.id === e.taskId);
+    expect(asking).toMatchObject({ asking: { byOwner: true } });
+    // The chat is open on the device as it is marked: it is told with no question of its own.
+    device.send({ t: "follow", stream: "task", taskId: e.taskId });
+    await until(device, (each) => each.t === "task.snapshot");
+    await e.markDevice(device, id);
+    const again = await until(device, (each) => each.t === "task.snapshot");
+    expect(openCard(again)).toMatchObject({ you: { answer: true, decline: true } });
+    expect(
+      await send(device, "command", "request.answer", {
+        turnId: card.turnId,
+        requestId: card.id,
+        answer: { optionId: "allow_once" },
+      }),
+    ).toMatchObject({ ok: true });
+    await e.ended(1);
+    expect((await shellOf(e.peer)).settings).toMatchObject({ t3Code: true });
+  });
+
+  it("#48: calls that share one switch card wait as its first does, so five at once leave room for the bot's other tools, and one Allow answers them all", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [{ type: "ask", id: "hold", kind: "question", prompt: "Ready?" }] },
+      { switchOn: false },
+    );
+    await e.say(GO);
+    await e.card();
+    const call = await e.program();
+    const five = Array.from({ length: 5 }, () => call("list_t3_threads", { project: PROJECT }));
+    await vi.waitFor(() => expect(e.looks()).toBe(5));
+    expect(await call("list_routines", {})).not.toBe("");
+    const isSwitch = (each: Frame) => each.status === "open" && each.byOwner === true;
+    const shown = await snapshotWhen(e.peer, e.taskId, (each) =>
+      (each.requests as Frame[]).some(isSwitch),
+    );
+    const cards = (shown.requests as Frame[]).filter(isSwitch);
+    expect(cards).toHaveLength(1);
+    expect(await e.answer(cards[0]!, "allow_once")).toMatchObject({ ok: true });
+    const answered = await Promise.all(five);
+    for (const text of answered) expect(text).toContain("“Fix the header” (id thread-a)");
+  });
+
+  it.each(["mcp__clawtrate__send_to_t3_thread", "mcp__clawtrate"])(
+    "#48: a send that shared the switch card isn't sent once a rule against %s came while it was open",
+    async (rule) => {
+      const GO = "Go";
+      const e = await engineWith(
+        { [GO]: [{ type: "ask", id: "hold", kind: "question", prompt: "Ready?" }] },
+        { switchOn: false },
+      );
+      await e.say(GO);
+      const { turnId } = await e.card();
+      const call = await e.program();
+      const list = call("list_t3_threads", { project: PROJECT });
+      await vi.waitFor(() => expect(e.looks()).toBe(1));
+      const its = { turnId: String(turnId), itemId: "its-call" };
+      const sent = call("send_to_t3_thread", { thread: "thread-a", message: "Hi." }, its);
+      await vi.waitFor(() => expect(e.looks()).toBe(2));
+      const isSwitch = (each: Frame) => each.status === "open" && each.byOwner === true;
+      const shown = await snapshotWhen(e.peer, e.taskId, (each) =>
+        (each.requests as Frame[]).some(isSwitch),
+      );
+      const rules = { deny: [rule] };
+      expect(await send(e.peer, "command", "bot.update", { botId: e.botId, rules })).toMatchObject({
+        ok: true,
+      });
+      const card = (shown.requests as Frame[]).find(isSwitch)!;
+      expect(await e.answer(card, "allow_once")).toMatchObject({ ok: true });
+      expect(await list).toContain(T3_WORDS.fromT3);
+      expect(await sent).toBe(T3_WORDS.ruledOut);
+      expect(e.t3.runs().some(({ command }) => command === "send")).toBe(false);
+      expect(await e.rows()).toEqual([]);
+    },
+  );
+
   it("#49: only the owner's own words start any of the four; a paired device's message asks nothing", async () => {
     const ALL = "Do all four";
     const e = await engineWith({
@@ -456,7 +622,7 @@ describe("#49: a bot's tools for T3 Code", () => {
     const { device } = await e.pairDevice();
     await e.say(ALL, device);
     expect(replies(await e.ended(1))).toEqual(
-      Array(4).fill("Only the owner can ask for this, from a device marked as theirs."),
+      Array(4).fill(COMPUTERS_WORDS.notTheOwner("Studio", false)),
     );
     expect(() => e.t3.runs()).toThrow();
   });
@@ -600,9 +766,10 @@ describe("#49: a bot's tools for T3 Code", () => {
       prompt: T3_WORDS.startCard(PROJECT),
       text: "Fix the footer.",
       byOwner: true,
+      t3Code: "start",
     });
     expect(card.prompt).toBe(
-      "Start a T3 Code thread in /work/site. It runs with the access that project has in T3 Code.",
+      "Start a T3 Code thread in /work/site?\nIt runs with the access that project has in T3 Code.",
     );
     expect(e.t3.runs().map((run) => run.command)).toEqual(["list"]);
     const no = { turnId: card.turnId, requestId: card.id, answer: { optionId: "decline" } };
@@ -613,9 +780,9 @@ describe("#49: a bot's tools for T3 Code", () => {
 
   it("#49: a card names a project in the person's home from there on, and cuts only a very long name", () => {
     const start = (project: string) => T3_WORDS.startCard(project, "/work/ada");
-    expect(start("/work/ada/site")).toMatch(/^Start a T3 Code thread in ~\/site\. /);
-    expect(start("/work/adam/site")).toMatch(/ in \/work\/adam\/site\. /);
-    expect(start(`/${"a".repeat(200)}/site`)).toMatch(/ in …a{74}\/site\. /);
+    expect(start("/work/ada/site")).toMatch(/^Start a T3 Code thread in ~\/site\?\n/);
+    expect(start("/work/adam/site")).toMatch(/ in \/work\/adam\/site\?\n/);
+    expect(start(`/${"a".repeat(200)}/site`)).toMatch(/ in …a{74}\/site\?\n/);
     expect(T3_WORDS.sendCard(`Fix\n the ${"b".repeat(200)}`)).toMatch(/“Fix the b{71}…”/);
   });
 
@@ -668,10 +835,25 @@ describe("#49: a bot's tools for T3 Code", () => {
       kind === "t3.call.changed" && (payload as Frame).outcome === "unknown";
     await until(e.peer, ({ t, events }) => t === "task.events" && (events as Frame[]).some(isKept));
     expect(replies(await e.ended(1))).toEqual([
-      "T3 Code didn't answer in time. It isn't known whether that got there. Read the thread before you try again.",
+      "T3 Code didn't answer in time, so it may or may not have got this. Check the thread before you send it again.",
     ]);
     expect(await e.rows()).toMatchObject([
-      { tool: "send", thread_id: "thread-a", outcome: "unknown", reason: T3_WORDS.noAnswer },
+      { tool: "send", thread_id: "thread-a", outcome: "unknown", reason: T3_WORDS.noAnswerTo.send },
+    ]);
+  });
+
+  it("#49: a start that isn't answered in time says so once on its card, and the bot is told where to look", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [tool("start", "start_t3_thread", { project: PROJECT, message: "Hi." })] },
+      { t3: { hang: "start", ms: 1_500 } },
+    );
+    await e.say(GO);
+    expect(replies(await e.ended(1))).toEqual([
+      `T3 Code didn't answer in time, so the thread may or may not have started. Look in T3 Code before you try again. ${T3_WORDS.unsure.start}`,
+    ]);
+    expect(await e.rows()).toMatchObject([
+      { tool: "start", outcome: "unknown", reason: T3_WORDS.noAnswerTo.start },
     ]);
   });
 
@@ -696,10 +878,15 @@ describe("#49: a bot's tools for T3 Code", () => {
     e.t3.change({ failSend: refused });
     await e.say(GO);
     expect(replies(await e.ended(2))[2]).toBe(T3_WORDS.said(refused));
-    expect((await e.rows()).map(({ outcome }) => outcome).slice(0, 3)).toEqual([
-      "unknown",
-      "unknown",
-      "failed",
+    // The card says the same: why, then that it isn't known where it isn't.
+    const unknown = {
+      outcome: "unknown",
+      reason: `${T3_WORDS.said(line)} It isn't known whether T3 Code got this.`,
+    };
+    expect((await e.rows()).slice(0, 3)).toMatchObject([
+      unknown,
+      unknown,
+      { outcome: "failed", reason: T3_WORDS.said(refused) },
     ]);
     for (const said of [
       "No running T3 Code server uses …. Start T3 Code, then retry.",
@@ -723,7 +910,7 @@ describe("#49: a bot's tools for T3 Code", () => {
       await e.say(SEND);
       const card = await e.card();
       expect(card.prompt).toBe(
-        "Send a message to the T3 Code thread “Fix the header”. It runs with the access that thread has in T3 Code.",
+        "Send a message to the T3 Code thread “Fix the header”?\nIt runs with the access that thread has in T3 Code.",
       );
       const changed =
         what === "the switch"
@@ -810,5 +997,206 @@ describe("#49: a bot's tools for T3 Code", () => {
       ok: true,
     });
     expect(await e.rows()).toEqual([]);
+  });
+});
+
+const t3Item = (shown: Frame, id: string) =>
+  (shown.items as Frame[]).find((each) => each.id === id);
+const t3Items = (shown: Frame) => (shown.items as Frame[]).filter((each) => each.t3Call);
+const HI = { thread: "thread-a", message: "Hi." };
+const isKept = ({ t, events }: Frame) =>
+  t === "task.events" && (events as Frame[]).some(({ kind }) => kind === "t3.call.changed");
+
+describe("#48: nothing sent to T3 Code is left out of the chat", () => {
+  it("#48: an agent whose calls can't be told apart is offered neither tool, and one that calls them all the same is refused in one sentence", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      {
+        [GO]: [
+          tool("send", "send_to_t3_thread", HI),
+          tool("start", "start_t3_thread", { project: PROJECT, message: "Hi." }),
+          tool("list", "list_t3_threads", { project: PROJECT }),
+        ],
+      },
+      { proof: "none" },
+    );
+    await e.say(GO);
+    const [sent, started, listed] = replies(await e.ended(1)) as string[];
+    const refused =
+      "Clawtrate can't show what a bot on Claude Code sends to T3 Code, so nothing was sent.";
+    expect([sent, started]).toEqual([refused, refused]);
+    expect(listed).toContain(T3_WORDS.fromT3);
+    expect(e.t3.runs().map(({ command }) => command)).toEqual(["list"]);
+    const names = (await (await e.program()).names()).filter((name) => name.includes("_t3_"));
+    expect(names).toEqual(["list_t3_threads", "read_t3_thread"]);
+    expect(await e.rows()).toEqual([]);
+  });
+
+  it("#48: with an agent that takes receipts, a send whose call comes back with none is on that call's item, live and read again", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [tool("send", "send_to_t3_thread", HI)] },
+      { proof: "receipts" },
+    );
+    await e.say(GO);
+    const shown = await e.ended(1);
+    expect(t3Items(shown)).toEqual([t3Item(shown, "send")]);
+    expect(t3Item(shown, "send")).toMatchObject({ t3Call: { sent: "Hi.", outcome: "sent" } });
+    expect(await e.rows()).toMatchObject([{ item_id: "send", outcome: "sent" }]);
+  });
+
+  it("#48: a send whose run is stopped in the middle is on its call's item, not known to have got there", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [tool("send", "send_to_t3_thread", HI)] },
+      { proof: "receipts", t3: { hang: "send" } },
+    );
+    e.peer.send({ t: "follow", stream: "task", taskId: e.taskId });
+    await e.say(GO);
+    await until(e.peer, isKept);
+    e.peer.send({ t: "unfollow", stream: "task", taskId: e.taskId });
+    const turn = ((await e.now()).turns as Frame[])[0]!;
+    expect(t3Items(await e.now())).toEqual([]);
+    expect(await send(e.peer, "command", "turn.stop", { turnId: turn.id })).toMatchObject({
+      ok: true,
+    });
+    const shown = await e.ended(1);
+    expect(t3Items(shown)).toMatchObject([
+      { id: "send", t3Call: { sent: "Hi.", outcome: "unknown", threadId: "thread-a" } },
+    ]);
+    // Why it isn't known is that the call ended first, never that T3 Code was wrong.
+    await vi.waitFor(async () =>
+      expect(t3Item(await e.now(), "send")).toMatchObject({
+        t3Call: { outcome: "unknown", reason: `${T3_WORDS.endedFirst} ${T3_WORDS.notKnown}` },
+      }),
+    );
+  });
+
+  it("#48: a send in the middle as the engine ends is on its call's item once it starts again", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [tool("send", "send_to_t3_thread", HI)] },
+      { proof: "receipts", t3: { hang: "send" } },
+    );
+    e.peer.send({ t: "follow", stream: "task", taskId: e.taskId });
+    await e.say(GO);
+    await until(e.peer, isKept);
+    const again = await e.restart();
+    const shown = await snapshotWhen(again, e.taskId, turnsEnded(1));
+    expect(t3Items(shown)).toMatchObject([
+      { id: "send", t3Call: { sent: "Hi.", outcome: "unknown" } },
+    ]);
+  });
+
+  it("#48: sends that can't be told apart, or whose calls never showed, each get their own at the turn's end", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [{ type: "ask", id: "hold", kind: "question", prompt: "Ready?" }] },
+      { proof: "receipts" },
+    );
+    await e.say(GO);
+    const card = await e.card();
+    const call = await e.program();
+    for (const thread of ["thread-a", "thread-a"])
+      expect(await call("send_to_t3_thread", { thread, message: "Hi." })).toBe(
+        T3_WORDS.sent("thread-a"),
+      );
+    expect(t3Items(await e.now())).toEqual([]);
+    const answer = { turnId: card.turnId, requestId: card.id, answer: { text: "Yes" } };
+    expect(await send(e.peer, "command", "request.answer", answer)).toMatchObject({ ok: true });
+    const shown = await e.ended(1);
+    const said = {
+      engineTool: "send_to_t3_thread",
+      status: "completed",
+      t3Call: { sent: "Hi.", outcome: "sent", title: "Fix the header" },
+    };
+    expect(t3Items(shown)).toMatchObject([said, said]);
+    expect(new Set((await e.rows()).map((row) => row.item_id)).size).toBe(2);
+  });
+});
+
+describe("#50: a yes only from an app that shows what it allows", () => {
+  it("#50: an app that doesn't say it shows the card is offered the no alone and where the yes is, and its yes is refused in the same words", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [tool("send", "send_to_t3_thread", HI)] },
+      { permissions: "ask" },
+    );
+    // The owner's own connection of an app from before the card.
+    const before = await owner(e.engine.port);
+    await e.say(GO);
+    const card = await e.card();
+    expect(card).toMatchObject({
+      ...{ prompt: T3_WORDS.sendCard("Fix the header"), text: "Hi.", t3Code: "send" },
+    });
+    const older = openCard(
+      await snapshotWhen(before, e.taskId, (each) => openCard(each) !== undefined),
+    )!;
+    expect(older).toMatchObject({
+      prompt: `${T3_WORDS.sendCard("Fix the header")}\n${T3_CARD_ELSEWHERE}`,
+      options: [{ id: "decline", label: "Don't allow" }],
+      you: { answer: false, decline: true },
+    });
+    const answer = (optionId: string) =>
+      send(before, "command", "request.answer", {
+        ...{ turnId: card.turnId, requestId: card.id, answer: { optionId } },
+      });
+    expect(await answer("allow_once")).toMatchObject({ ok: false, reason: T3_CARD_ELSEWHERE });
+    expect(openCard(await e.now())).toBeDefined();
+    // A no is always taken.
+    expect(await answer("decline")).toMatchObject({ ok: true });
+    expect(replies(await e.ended(1))).toEqual([T3_WORDS.declined]);
+    expect(await e.rows()).toEqual([]);
+  });
+
+  it("#50: what waits for the owner is listed on two lines, the question and what a yes allows", async () => {
+    const GO = "Go";
+    const e = await engineWith(
+      { [GO]: [tool("send", "send_to_t3_thread", HI)] },
+      { permissions: "ask" },
+    );
+    await e.say(GO);
+    await e.card();
+    const task = ((await shellOf(e.peer)).tasks as Frame[]).find((each) => each.id === e.taskId)!;
+    expect(task.asking).toMatchObject({ prompt: T3_WORDS.sendCard("Fix the header") });
+  });
+});
+
+describe("#50: what Connections asks about T3 Code", () => {
+  const ask = async (peer: Peer) => {
+    const id = `r-${++ids}`;
+    peer.send({ t: "read", id, kind: "t3code.look", payload: {} });
+    return until(peer, (frame) => frame.id === id);
+  };
+
+  it("#50: whether T3 Code is on the engine's computer, and nothing of where, for any device that may read", async () => {
+    const e = await engineWith({}, { switchOn: false });
+    const { device, id } = await e.pairDevice();
+    expect(await ask(e.peer)).toMatchObject({ ok: true });
+    expect((await ask(e.peer)).value).toEqual({ found: true });
+    // The engine doesn't take the switch from that device, and says why.
+    expect((await ask(device)).value).toEqual({ found: true, why: T3_CODE_OWNER_ONLY });
+    // Its app is told when that changes, with its connection open.
+    device.send({ t: "follow", stream: "shell" });
+    expect(await until(device, (each) => each.t === "shell")).not.toHaveProperty("ownersDevice");
+    await e.markDevice(device, id);
+    expect(await until(device, (each) => each.t === "shell")).toMatchObject({ ownersDevice: true });
+    device.send({ t: "unfollow", stream: "shell" });
+    expect((await ask(device)).value).toEqual({ found: true });
+    expect(await send(device, "command", "settings.set", { t3Code: true })).toMatchObject({
+      ok: true,
+    });
+    expect((await shellOf(e.peer)).settings).toMatchObject({ t3Code: true });
+  });
+
+  it("#50: not there when the engine finds no T3 Code, and the switch is refused from another device with the reason the look gives", async () => {
+    const e = await engineWith({}, { switchOn: false, gone: true });
+    expect((await ask(e.peer)).value).toEqual({ found: false });
+    const { device } = await e.pairDevice();
+    expect(await send(device, "command", "settings.set", { t3Code: true })).toMatchObject({
+      ok: false,
+      reason: T3_CODE_OWNER_ONLY,
+    });
+    expect((await shellOf(e.peer)).settings).not.toHaveProperty("t3Code");
   });
 });

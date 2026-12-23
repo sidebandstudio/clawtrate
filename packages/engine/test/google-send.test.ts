@@ -40,7 +40,7 @@ import { MAIL_UNSEEN } from "../src/devices/people.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { createEngineClient, type EngineSocket } from "../../engine-client/src/index.ts";
 import { WebSocket } from "ws";
-import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 /** Words only the email holds. None may reach the access log. */
@@ -392,8 +392,7 @@ async function setup(
       .deviceRows()
       .all()
       .find((row) => !before.has(row.id))!.id;
-    const mark = (ownerDevice: boolean) =>
-      engine.call("device.owner.set", { deviceId, ownerDevice });
+    const mark = (ownerDevice: boolean) => markOwn(me, peer, deviceId, ownerDevice);
     const revoke = () => engine.call("device.revoke", { deviceId });
     const approve = (request: StoredEvent, more: Frame = {}, id?: string) =>
       answer(
@@ -788,16 +787,28 @@ async function app(s: Awaited<ReturnType<typeof setup>>) {
     .find((row) => row.name === "Laptop")!;
   /** Answered after everything the engine sent before it. */
   const heard = () => client.read("tasks.archived", { botId: "ada" }).then(() => undefined);
+  /** The code it is shown, asked for while it is connected. */
+  const askCode = async () =>
+    ((await client.call("device.owner.ask", {})) as { code: string }).code;
+  let shown: string | undefined;
   return {
     client,
     once,
     heard,
-    mark: (ownerDevice: boolean) => s.engine.call("device.owner.set", { deviceId, ownerDevice }),
+    mark: async (ownerDevice: boolean) =>
+      s.engine.call("device.owner.set", {
+        deviceId,
+        ownerDevice,
+        ...(ownerDevice && { code: shown ?? (await askCode()) }),
+      }),
     /** Loses its connection, runs `away`, then connects again and has what the engine sends. */
     async offline(away: () => Promise<unknown>) {
+      // None for a device marked already, which can't ask.
+      shown = await askCode().catch(() => undefined);
       sockets.at(-1)!.terminate();
       await once(() => !connected());
       await away();
+      shown = undefined;
       for (const run of [...timers]) {
         timers.delete(run);
         run();
@@ -1998,6 +2009,7 @@ it("#4108: an app that doesn't read emails is sent the request without the email
     files: true,
     progress: true,
     mailFiles: true,
+    t3Code: true,
   };
   const older = viewEvent(event, view).payload;
   expect(older).toEqual({

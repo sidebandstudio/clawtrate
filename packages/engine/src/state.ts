@@ -35,7 +35,7 @@ import {
   turnView,
 } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
-import { runLimitView } from "./turns/run-limit.ts";
+import { ROUTINE_SKIPPED_LINE, runLimitView } from "./turns/run-limit.ts";
 import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
 import {
   SEVERAL,
@@ -252,7 +252,10 @@ function keptLine(
         | Message["weekLine"]
         | Message["chatStopped"]
       >
-    | (ChatGiven & ChatNote);
+    | (ChatGiven & ChatNote)
+    | { kind: typeof ROUTINE_SKIPPED_LINE };
+  // The engine's own, to tell a one-time routine's line from the day's: an app has `runsUsed`.
+  if (line.kind === ROUTINE_SKIPPED_LINE) return { line: null };
   if (line.kind === "team-chat-given") {
     const { kind, messages, left, more } = line;
     return { line: null, chatGiven: { kind, messages, left, ...(more && { more }) } };
@@ -658,6 +661,14 @@ export function stateView(
         )
         .all()
         .map(toRequest),
+    ownersCards: () =>
+      db
+        .prepare(
+          `SELECT DISTINCT task_id FROM requests WHERE status = 'open'
+             AND json_extract(action_json, '$.byOwner') = 1`,
+        )
+        .all()
+        .map((row) => String(row.task_id)),
     ...retryView(db),
     ...runLimitView(db),
     ...weekLimitView(db),
@@ -762,6 +773,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.weekLowered ??
       event.payload.unfinished ??
       event.payload.chatStopped ??
+      event.payload.routineSkipped ??
       weekLine ??
       (chatGiven == null ? undefined : { ...(chatGiven as Payload), ...(chatNote as Payload) });
     const handed = keptHandedTo(event.payload.handedTo);

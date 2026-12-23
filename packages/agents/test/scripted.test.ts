@@ -118,6 +118,7 @@ describe("the scripted agent", () => {
       hasSpeedOption: false,
       asksEveryTime: true,
       ownFolderOnly: true,
+      engineTickets: true,
     });
     const session = await agent.openSession();
     await expect(session.steerTurn({ text: "faster" })).rejects.toThrow("cannot steer");

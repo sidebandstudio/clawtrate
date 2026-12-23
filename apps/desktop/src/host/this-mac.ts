@@ -1282,6 +1282,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       fileLimits: ENGINE_SEND_LIMITS,
       showsFiles: true,
       showsMailFiles: true,
+      showsT3Code: true,
       readsProgress: true,
       showsServiceWaits: true,
       liveness: true,

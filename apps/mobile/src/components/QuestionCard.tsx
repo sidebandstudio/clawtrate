@@ -426,7 +426,7 @@ function Pending({
     (source.kind === "late"
       ? !canOperate(connection) || source.sessionId === null
       : readsOnly(connection.status === "connected", connection.canAnswer));
-  const busy = submitting || entry.sending;
+  const busy = submitting || entry.sending || entry.sent;
   const line = defaulted
     ? `No answer in time. ${name} went with ${items[0]!.options[0]!.label}.`
     : late
@@ -475,7 +475,7 @@ function Pending({
     questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
     void send(command).then(
       () => {
-        questions.update(key, (now) => ({ ...now, sending: false }));
+        questions.update(key, (now) => ({ ...now, sending: false, sent: live !== null }));
         if (attempt.kind === "answer" || (attempt.kind === "late" && attempt.choice !== "skip"))
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       },

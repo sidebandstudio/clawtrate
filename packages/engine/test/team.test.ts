@@ -27,7 +27,7 @@ import {
 } from "../src/turns/speaker.ts";
 import type { MemoryEntry, Scope } from "../src/wire/frames.ts";
 import { addPerson, BEFORE_GIVEN_AT, BEFORE_PEOPLE, recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const OWNERS: From = { allowed: "owner", owner: true };
 const PHONES: From = { allowed: "manage", owner: false };
@@ -835,8 +835,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     expect(e.aboutOwner()).toBe(`- ${TEA}\n`);
 
     // The phone the owner marks as theirs shows it again.
-    const mark = { deviceId: phone.id, ownerDevice: true };
-    expect(await request(me, "call", "device.owner.set", mark)).toMatchObject({ ok: true });
+    await markOwn(me, phone.peer, phone.id!);
     expect(await shown(phone.peer)).toEqual([TEA]);
     expect(await add(phone.peer, "personal", "Likes coffee.")).toMatchObject({ ok: true });
   });
@@ -942,8 +941,7 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     expect((await e.list(e.me)).items).toHaveLength(1);
 
     // The phone the owner marks as theirs has all three again.
-    const mark = { deviceId: id, ownerDevice: true };
-    expect(await request(e.me, "call", "device.owner.set", mark)).toMatchObject({ ok: true });
+    await markOwn(e.me, peer, id!);
     expect((await e.list(peer)).items).toHaveLength(1);
     expect(
       await request(peer, "call", "profile.memory.add", { text: "Likes milk." }),

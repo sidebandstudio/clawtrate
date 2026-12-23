@@ -331,8 +331,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hash of the bot's instructions as the task's saved conversation was last given them, where
-   * the engine gives them for its program (`givenInstructions`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
+   * (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**
@@ -418,6 +418,8 @@ export interface StateView
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
    */
   unansweredMail(): AgentRequest[];
+  /** The tasks with an open card only the owner may allow (`AgentRequest.byOwner`). */
+  ownersCards(): string[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */

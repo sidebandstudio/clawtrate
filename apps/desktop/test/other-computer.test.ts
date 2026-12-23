@@ -327,7 +327,7 @@ describe("bots on another computer", () => {
         socket.send = (data: string) => {
           const { kind, payload } = JSON.parse(data);
           if (kind === "connection.understands")
-            said[index - 1] = [payload.files, payload.progress, payload.mailFiles];
+            said[index - 1] = [payload.files, payload.progress, payload.mailFiles, payload.t3Code];
           send(data);
         };
         return socket as unknown as EngineSocket;
@@ -337,8 +337,8 @@ describe("bots on another computer", () => {
     await connectedTo(runtime, "studio");
     expect(dialled).toHaveLength(2);
     expect(said).toEqual([
-      [true, true, true],
-      [true, true, true],
+      [true, true, true, true],
+      [true, true, true, true],
     ]);
   });
 

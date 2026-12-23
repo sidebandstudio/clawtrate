@@ -1934,10 +1934,13 @@ export interface AgentRequest {
   ownerOnly?: true;
   /**
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
-   * any that may answer it may decline. The engine's cards for T3 Code (#49). An app from before it
-   * offers the yes, and the engine refuses it from anyone else.
+   * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't
+   * say it shows them (`t3Code` in `connection.understands`) is offered no yes, and none is taken
+   * from it.
    */
   byOwner?: true;
+  /** On the engine's card for a message to T3 Code: whether a yes sends it or starts a thread with it. */
+  t3Code?: "send" | "start";
   /**
    * The engine's own card of a bot that asks to turn its Ask before changes off: `asked`, or
    * `changed` once a change to that setting made anywhere else closed it. Its `stop_asking` option
@@ -1952,12 +1955,13 @@ export interface AgentRequest {
    */
   files?: AskedFile[];
   /**
-   * On an open email: whether the engine takes its Send from this connection, and whether it takes
-   * a no or a skip. As it was when this was sent.
+   * On an open email, and on an open card only the owner may allow (`byOwner`): whether the engine
+   * takes its yes from this connection, and whether it takes a no or a skip. As it was when this
+   * was sent.
    */
   you?: { answer: boolean; decline: boolean };
   /**
-   * With `you.answer` false: who can send it, the owner. None on a device that is nobody's: that
+   * With `you.answer` false: who can allow it, the owner. None on a device that is nobody's: that
    * may be the person who can.
    */
   canAnswer?: PersonShown[];
@@ -2409,6 +2413,11 @@ export interface ShellBot {
    * and `bot.week` answers null. `bot.week` says how many it has used.
    */
   weekLimit?: WeekLimit | null;
+  /**
+   * When the last run that counts in its use ended: what `bot.week` answers is newer from then on.
+   * Absent before any did, and from an engine before it.
+   */
+  usedAt?: number;
   /**
    * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
    * clears them); there only when set. Its own agent can't change them.
@@ -2873,6 +2882,14 @@ export interface EngineSettings {
   t3Code?: true;
 }
 
+/** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */
+export interface T3CodeHere {
+  /** T3 Code's command is on the engine's computer now. */
+  found: boolean;
+  /** Why the engine doesn't take the switch (`settings.t3Code`) from this connection, in its words. */
+  why?: string;
+}
+
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
@@ -2970,7 +2987,10 @@ export interface ShellOpenRequest {
   turnId: string;
 }
 
-/** The longest request words a waiting task's `asking` carries, one line, cut at a word. */
+/**
+ * The longest request words a waiting task's `asking` carries, one line, cut at a word. A question
+ * to the owner alone (`byOwner`) keeps its two: what is asked, then what a yes allows.
+ */
 export const ASKING_PROMPT_MAX_CHARS = 240;
 /** The longest command, path or tool name an `asking` carries, one line, cut at a word. */
 export const ASKING_CALL_MAX_CHARS = 200;
@@ -2992,6 +3012,8 @@ export interface ShellAsking {
   action?: RequestAction;
   /** As on the request (`AgentRequest.ownerOnly`). An app from before it ignores it. */
   ownerOnly?: true;
+  /** As on the request (`AgentRequest.byOwner`). An app from before it ignores it. */
+  byOwner?: true;
   /**
    * Its turn still runs, held by the answer. Absent once that turn has ended: a question it left
    * open then outlives a restart of the engine.
@@ -3202,6 +3224,8 @@ export const BOT_TEAM_NAME_MAX_CHARS = 80;
 export const BOT_TEAM_GOAL_MAX_CHARS = 300;
 /** The most characters of what a bot does in a team. */
 export const BOT_TEAM_ROLE_MAX_CHARS = 128;
+/** The most bot teams an engine keeps: an app shows no more. */
+export const BOT_TEAMS_MAX = 100;
 
 /**
  * How a bot team talks: `lead`, through its lead, or `open`, where a bot asked from the team's chat
@@ -3474,6 +3498,17 @@ export interface Shell {
    * itself; absent while none waits. Any of them may say no.
    */
   joining?: { letIn: boolean; requests: JoinRequest[] };
+  /**
+   * While an update an app asked for waits for turns to end before it restarts the engine
+   * (`engine.update`); absent otherwise, and from an engine from before it. It goes once the wait
+   * ends, the restart next, or once the update ends.
+   */
+  updateWaits?: true;
+  /**
+   * To a device its owner marked as theirs, while it is marked: what only the owner may do, the
+   * engine takes from it. Absent on their own app, which holds `owner`.
+   */
+  ownersDevice?: true;
 }
 
 /** A device that gave a code and waits for a yes, as connected devices are shown it. */
@@ -4008,9 +4043,10 @@ export type ServerFrame =
   /**
    * A device was marked as the owner's own: to the connections of each other device marked as
    * theirs. One not connected then is sent it after its next `welcome`, for each device still
-   * marked, as far as the accounts' access log says; so it can come twice.
+   * marked, as far as the accounts' access log says; so it can come twice. `app`: the owner's app
+   * is connected on the engine's own computer, where a mark is taken back.
    */
-  | { t: "device.marked"; deviceId: string; name: string }
+  | { t: "device.marked"; deviceId: string; name: string; app: boolean }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
   | { t: "pong" }

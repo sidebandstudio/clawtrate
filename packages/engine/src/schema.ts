@@ -35,6 +35,8 @@ export const MAC_LEVEL_MIGRATION = 110;
 export const WORK_MIGRATION = 111;
 /** What became of a bot's email, in the access log (`connections/log.ts`). Its number is here alone. */
 export const MAIL_HISTORY_MIGRATION = 112;
+/** Which limit a one-time routine that didn't run came at (`checkins/state.ts`). Its number is here alone. */
+export const DAY_SKIPPED_MIGRATION = 113;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2217,6 +2219,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE UNIQUE INDEX connection_log_by_press ON connection_log (request_id, pressed_by)
         WHERE request_id IS NOT NULL AND pressed_by IS NOT NULL;
     `,
+  },
+  {
+    version: DAY_SKIPPED_MIGRATION,
+    // The time of a one-time routine that didn't run (`week_skipped_slot`) came at its bot's daily
+    // run limit, 1, rather than its weekly one. Null for one from before, which came at the weekly.
+    sql: "ALTER TABLE check_ins ADD COLUMN skipped_daily INTEGER;",
   },
 ];
 

@@ -580,13 +580,6 @@
   margin-top: 8px;
 }
 
-.card .exchange-continue {
-  margin: 6px 0 0;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  line-height: 1.5;
-}
-
 .card .chips {
   display: flex;
   flex-wrap: wrap;
@@ -599,8 +592,9 @@
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  height: 28px;
-  padding: 0 10px;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
   background: var(--bg-selected);
   font-size: var(--text-sm);
@@ -613,7 +607,10 @@
 }
 
 .card .chip span {
+  min-width: 0;
   color: var(--text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .messaged-body > .chips {
@@ -1984,6 +1981,11 @@ button.draft-head {
 /* The files that go with the email, under its text. */
 .card .mail-letter .mail-files {
   margin-top: 10px;
+}
+
+/* What is said of a message, under it. */
+.card .mail-letter .mail-body + .fields {
+  margin: 10px 0 0;
 }
 
 .card .mail-body {
