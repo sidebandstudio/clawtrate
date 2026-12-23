@@ -19,6 +19,8 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryChange,
+  type BotChange,
+  type BotChanger,
   type BotReferences,
   type BotRuns,
   type BotWeek,
@@ -475,6 +477,12 @@ export const BOT_COMMANDS = {
       name,
       ...(listed === undefined ? {} : { listed }),
     });
+  },
+  async readBotChanges({ botId }, { client }) {
+    return (await client.read("bot.changes", { botId })) as BotChange[];
+  },
+  async listBotChangers(_command, { client }) {
+    return (await client.read("bots.changers", {})) as BotChanger[];
   },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.

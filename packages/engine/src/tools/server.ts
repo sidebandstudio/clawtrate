@@ -71,6 +71,7 @@ import { readTask } from "./read-task.ts";
 import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { renameBot } from "./rename-bot.ts";
+import { keepChanges, lookAt } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacLevel } from "./mac-level.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
@@ -204,6 +205,15 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
   ...RUN_SETTING_TOOLS,
   setBotModel,
   setOwnModel,
+]);
+/** The tools that write the bot's own files, each at once: what one changed is its turn's alone. */
+const WRITES_OWN_FILES: ReadonlySet<Tool> = new Set([
+  setJob,
+  setInstructions,
+  rememberTool,
+  forgetTool,
+  replaceMemoryTool,
+  ...MEMORY_TOOLS_ELSEWHERE,
 ]);
 const NOT_MANAGING =
   "Someone whose words you were given can't change bot settings, so you can't make this change here.";
@@ -863,11 +873,15 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
               if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
             }
           }
+          const before = WRITES_OWN_FILES.has(tool)
+            ? lookAt(record, botsRoot, grant.botId)
+            : undefined;
           const result: ToolResult = await tool.run(input as never, {
             ...call,
             ...(approved !== undefined && { approved }),
             ...(unasked && { unasked }),
           });
+          keepChanges(record, botsRoot, before, { turnId });
           ({ text, startedTaskId, png, title, existed, placed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {

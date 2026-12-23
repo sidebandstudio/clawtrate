@@ -2079,6 +2079,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     leaveBotTeams(db, id);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
+    db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
     // A bot made later under its id gets none of its shared skills' switches, copies or credit.

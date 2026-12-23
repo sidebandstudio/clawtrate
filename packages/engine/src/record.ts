@@ -28,6 +28,7 @@ import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import { settingsChanged } from "./bots/changes.ts";
 import { accountsEnded, chatsStillUsing, stamped, untrueEnding } from "./turns/speaker.ts";
 import { withLastUse } from "./turns/week-limit.ts";
 import type {
@@ -402,6 +403,22 @@ export class EngineRecord {
     );
   }
 
+  /**
+   * Keeps the look at its bot's files a turn began with, or lets it go: on the turn's row alone, as
+   * an event would stay in the log.
+   */
+  keepLook(turnId: string, look: string | null): void {
+    this.#db.prepare("UPDATE turns SET files_before = ? WHERE id = ?").run(look, turnId);
+  }
+
+  /** The looks of turns a restart cut off, in the order they were sent. */
+  looksKept(): { turnId: string; look: string }[] {
+    return this.#db
+      .prepare("SELECT id, files_before FROM turns WHERE files_before IS NOT NULL ORDER BY rowid")
+      .all()
+      .map((row) => ({ turnId: String(row.id), look: String(row.files_before) }));
+  }
+
   /** Whether a turn of one of the bot's tasks is running. */
   turnRunningFor(botId: string): boolean {
     return (
@@ -774,8 +791,9 @@ export class EngineRecord {
       );
     }
     const using = chatsStillUsing(state, decision.events);
+    const changed = settingsChanged(state, command, decision.events);
     // Who sent a client's messages and routines is the server's word, never the payload's.
-    const events = decision.events.map((event) =>
+    const events = [...decision.events, ...changed].map((event) =>
       this.#append(command, stamped(command.kind, command.from, event)),
     );
     // A line about words taken back goes as a waiting message does, so every app drops it.

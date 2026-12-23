@@ -84,6 +84,7 @@ import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/s
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
+import type { lookAt } from "../bots/changes.ts";
 import {
   learnedSkills,
   skillMarks,
@@ -388,6 +389,11 @@ export interface TurnRunnerOptions {
    * pictures (`chat/limited.ts`). Without it such a turn fails.
    */
   onlyAnswers?(turn: LimitedTurn): LimitedInput;
+  /** Looks at a bot's own files as a turn begins, and keeps what the turn changed as it ends. */
+  changes?: {
+    look(botId: string, turnId: string): ReturnType<typeof lookAt>;
+    keep(before: ReturnType<typeof lookAt>, turnId: string, beside: string[]): void;
+  };
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
   machines?: Pick<MachineHub, "adapter" | "linked" | "dropped" | "canAskEveryTimeNow">;
   /** A machine's name now, which the line of a turn it was cut off from says. */
@@ -889,6 +895,10 @@ interface Running {
   skillLines: number;
   /** Its bot's own skills as it began, when they could be read. */
   skillsBefore?: { botId: string; skills: ReadonlyMap<string, SeenSkill | null> };
+  /** Its bot's own files as it began, with a team. */
+  filesBefore?: ReturnType<typeof lookAt>;
+  /** The bot's other turns that ran at some time while this one did. */
+  readonly beside: Set<string>;
   /** The program's warnings this turn: those said in a line, those only counted, and its agent. */
   warnings: { said: number; more: number; agent?: string };
   /** When each streaming message, and each thought, was last written to the record. */
@@ -967,6 +977,7 @@ function newRunning(id: string, taskId: string): Running {
     waits: new Set(),
     waited: 0,
     skillLines: 0,
+    beside: new Set(),
     warnings: { said: 0, more: 0 },
     written: new Map(),
     unwritten: new Map(),
@@ -1020,6 +1031,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     files,
     replyFiles,
     skills,
+    changes,
     machines,
     limitReads,
   } = options;
@@ -1203,6 +1215,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  /** Keeps what the turn changed in its bot's own files, with whose words it had. */
+  const keepChanged = (turn: Running): void => {
+    try {
+      changes?.keep(turn.filesBefore, turn.id, [...turn.beside]);
+    } catch {
+      // The record is closed: this process is ending.
+    }
+  };
+
   /** Makes the links the bot's skills need; the turn's task is told what was left as it was. */
   const linkFor = (turn: Running, botId: string): void => {
     let left: readonly LeftSkill[];
@@ -1367,6 +1388,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const here = session !== undefined && session.machine === undefined;
     if (here && session.ownFolder === undefined) linkFor(turn, session.botId);
     sayLearned(turn);
+    keepChanged(turn);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
     if (failure?.kind === "usage_limit" && here) {
@@ -2743,6 +2765,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const seen = onlyAnswers ? undefined : readSkills(task.botId);
     if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
+    // One that only answers has nothing to write to the bot's files with.
+    turn.filesBefore = onlyAnswers ? undefined : changes?.look(task.botId, turn.id);
+    for (const other of turn.filesBefore === undefined ? [] : active.values()) {
+      if (other === turn || other.filesBefore?.botId !== task.botId) continue;
+      other.beside.add(turn.id);
+      turn.beside.add(other.id);
+    }
     return give(turn, {
       task,
       messages,

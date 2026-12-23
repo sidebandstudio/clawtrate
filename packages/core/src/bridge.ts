@@ -159,6 +159,8 @@ import {
 import type {
   AgentAskEnd,
   AskableSubscriptions,
+  BotChange,
+  BotChanger,
   BotClosedTo,
   BotRuns,
   BotWeek,
@@ -1435,6 +1437,13 @@ export type BridgeCommand =
    * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
    */
   | { type: "undoRoutineChange"; messageId: string; stamp: GatewayStamp }
+  /**
+   * On the engine, to its owner: who last changed each part of what the bot goes by. Empty to
+   * anyone else and with no team; an engine from before refuses it.
+   */
+  | { type: "readBotChanges"; botId: string }
+  /** On the engine, to its owner: who else may change a bot. Empty or refused as that is. */
+  | { type: "listBotChangers" }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -2335,6 +2344,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoRunSetting: void;
   undoSetting: void;
   undoRoutineChange: void;
+  readBotChanges: BotChange[];
+  listBotChangers: BotChanger[];
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -4799,6 +4810,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readBotChanges":
+      return { type: command.type, botId: botId(command.botId) };
+    case "listBotChangers":
+      return { type: command.type };
     case "listBotSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
