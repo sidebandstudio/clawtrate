@@ -809,9 +809,13 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
+      // The line naming what was left out to fit can name the profile, so goes with it (`givenText`).
       const shown = sees
         ? seen.parts
-        : seen.parts.filter((part) => part.kind !== "memory" || part.scope !== "personal");
+        : seen.parts.filter(
+            (part) =>
+              part.kind !== "left-out" && (part.kind !== "memory" || part.scope !== "personal"),
+          );
       const value: TurnContext = {
         taskId: task.id,
         // A part past `CONTEXT_PART_MAX_CHARS` is shortened, so the answer fits a viewer's.
