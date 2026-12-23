@@ -222,6 +222,7 @@ export const TASK_COMMANDS = {
         replyToId,
         command.quotes,
         queue,
+        command.engineFiles,
       ),
     };
   },
@@ -268,7 +269,8 @@ export const TASK_COMMANDS = {
       ...(command.replyQuotes && { replyQuotes: true }),
     });
     for (const file of message.files) {
-      taken.set(file.id, { fileName: file.name, mimeType: file.type, sizeBytes: file.size });
+      const info = { fileName: file.name, mimeType: file.type, sizeBytes: file.size };
+      taken.set(file.id, { info, from: message.id });
     }
     return {
       text: wordsOf(message),

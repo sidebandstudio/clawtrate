@@ -38,6 +38,8 @@ import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
+import { createFileStore } from "../src/tools/files.ts";
+import { createUploads } from "../src/tools/uploads.ts";
 import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { manualClock, SECRET, serve } from "./socket.ts";
 
@@ -2323,6 +2325,63 @@ describe.each(CARDS)(
       expect(status()).toBe("closed");
       const { state } = (await older.ask("state")) as { state: Held };
       expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A released app knows nothing of how long the engine keeps the files of a message taken back
+// (#4791): it takes one back and sends it as it always did, and the file is there days later.
+describe.each(CARDS)(
+  "$tag, taking back a message with a file",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4791: sends it with its file days later, as it always sent one at once", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      // The engine's own uploads, on a clock this test moves: its look for files to remove runs then.
+      const home = tempDir("older-files-");
+      const files = createFileStore(home);
+      let ahead = 0;
+      const timers = new Set<() => void>();
+      const clock = {
+        now: () => Date.now() + ahead,
+        after(_ms: number, fn: () => void) {
+          timers.add(fn);
+          return () => void timers.delete(fn);
+        },
+      };
+      const record = e.record();
+      const uploads = createUploads({ record, files, sweep() {}, home, clock });
+      onTestFinished(() => uploads.close());
+      const { port } = await serve(record, { callers: uploads.callers });
+      const older = await app(dir, port, taskId);
+      await older.look((seen) => seen.status === "ready");
+      const attached = await older.ask("attach seeds.txt");
+      expect(attached).toEqual({ sent: { messageId: expect.any(String) }, thrown: [] });
+      const { sent } = attached as { sent: { messageId: string } };
+      expect(await older.ask(`takeback ${sent.messageId}`)).toEqual({
+        text: "Read it",
+        files: ["seeds.txt"],
+        thrown: [],
+      });
+      const rows = () => {
+        const db = new DatabaseSync(e.path);
+        try {
+          return db.prepare("SELECT name, message_id AS messageId FROM files").all();
+        } finally {
+          db.close();
+        }
+      };
+      expect(rows()).toEqual([{ name: "seeds.txt", messageId: null }]);
+
+      // Two days on.
+      ahead = 2 * 24 * 3_600_000;
+      for (const look of [...timers]) look();
+      const again = (await older.ask("resend")) as { sent: { messageId: string }; thrown: [] };
+      expect(again.thrown).toEqual([]);
+      expect(rows()).toEqual([{ name: "seeds.txt", messageId: again.sent.messageId }]);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },

@@ -21,6 +21,8 @@ export const WEEK_LIMIT_MIGRATION = 104;
  * here alone.
  */
 export const UNKNOWN_ACCOUNT_MIGRATION = 105;
+/** The migration that keeps a taken-back or refused message's files with it (`tools/put.ts`). */
+export const KEPT_FILES_MIGRATION = 106;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2074,6 +2076,18 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
         occurred_at INTEGER NOT NULL
       );
+    `,
+  },
+  {
+    version: KEPT_FILES_MIGRATION,
+    // Since when a file not sent is kept for its message, which was taken back or refused
+    // (`tools/put.ts`); null for one only put, and for one a message carries. One taken back
+    // before this has the time of its event, which its row was given then.
+    sql: `
+      ALTER TABLE files ADD COLUMN kept_at INTEGER;
+      UPDATE files SET kept_at = created_at WHERE message_id IS NULL AND EXISTS (
+        SELECT 1 FROM events WHERE events.task_id = files.task_id
+          AND kind = 'files.returned' AND occurred_at = files.created_at);
     `,
   },
 ];

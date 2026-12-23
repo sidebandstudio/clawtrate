@@ -41,6 +41,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
   type AttachmentStore,
+  validateAttachmentMeta,
 } from "./attachments.ts";
 import { MAX_MESSAGE_CHARS } from "./send-size.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
@@ -466,6 +467,12 @@ export type BridgeCommand =
       text: string;
       mode: "auto" | "queue";
       attachmentIds: string[];
+      /**
+       * On an engine, from a composer that keeps files with its draft: those of `attachmentIds` the
+       * engine holds, by its ids, and what each is. With it, none included, a refusal says what
+       * became of the files (`refusedFiles`).
+       */
+      engineFiles?: AttachmentInfo[];
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
       quotes?: ReplyQuote[];
@@ -2611,6 +2618,8 @@ export type BridgeServerMessage =
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
       taskMade?: true;
+      /** What became of a refused message's files (`refusedFiles`). */
+      files?: RefusedFiles;
     };
 
 /**
@@ -2710,10 +2719,44 @@ export function newTaskMade(error: unknown): boolean {
   return unansweredSend(error) && (error as { taskMade?: unknown }).taskMade === true;
 }
 
+/** What became of a refused message's files, for the draft they go back to. */
+export type RefusedFiles = {
+  /** The files the engine keeps with the draft now: the id the send named, and the file there. */
+  kept: { id: string; file: AttachmentInfo }[];
+  /** The files nothing is left of: `sent` when another message of the task took it. */
+  missing: { id: string; why: "gone" | "sent" }[];
+};
+
+/**
+ * What became of the files of a message that was refused, when the host says so (on an engine, for
+ * a composer that keeps files with its draft); null for any other error.
+ */
+export function refusedFiles(error: unknown): RefusedFiles | null {
+  const files =
+    typeof error === "object" && error !== null ? (error as { files?: unknown }).files : null;
+  if (typeof files !== "object" || files === null) return null;
+  const { kept, missing } = files as Partial<RefusedFiles>;
+  try {
+    return {
+      kept: attachmentList(kept, ({ id: named, file }) => ({
+        id: id(named, "attachment id"),
+        file: attachmentInfoOf(file),
+      })),
+      missing: attachmentList(missing, ({ id: named, why }) => ({
+        id: id(named, "attachment id"),
+        why: why === "sent" ? "sent" : "gone",
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A refusal's task and, with it, its link state, whether it is an archive refused for a working
- * task, an Undo something is in the way of or one that may work next time, and whether it is an
- * unanswered send (and of a task made), as fields to copy onto what crosses a host.
+ * task, an Undo something is in the way of or one that may work next time, whether it is an
+ * unanswered send (and of a task made), and what became of a refused message's files, as fields to
+ * copy onto what crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
@@ -2721,6 +2764,7 @@ export function refusalFields(error: unknown): {
   kind?: RefusedKind;
   unanswered?: true;
   taskMade?: true;
+  files?: RefusedFiles;
 } {
   const unanswered = !unansweredSend(error)
     ? {}
@@ -2736,7 +2780,12 @@ export function refusalFields(error: unknown): {
         : refusedOwnSkill(error)
           ? "own-skill"
           : null;
-  const others = kind === null ? unanswered : { kind, ...unanswered };
+  const files = refusedFiles(error);
+  const others = {
+    ...(kind !== null && { kind }),
+    ...unanswered,
+    ...(files !== null && { files }),
+  };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
   const linkState = refusedLinkState(error);
@@ -2756,12 +2805,14 @@ export type CrossedRefusal = {
     kind?: RefusedKind;
     unanswered?: true;
     taskMade?: true;
+    files?: RefusedFiles;
   };
 };
 
 /**
- * On such a host: a refusal that names its task, an archive refused for a working task, or an
- * unanswered send, as a value; any other error thrown as it is.
+ * On such a host: a refusal that names its task, an archive refused for a working task, an
+ * unanswered send, or one that says what became of its files, as a value; any other error thrown
+ * as it is.
  */
 export function crossedRefusal(error: unknown): CrossedRefusal {
   const fields = refusalFields(error);
@@ -2771,7 +2822,8 @@ export function crossedRefusal(error: unknown): CrossedRefusal {
 
 /**
  * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
- * it is an unanswered send (and of a task made), and what its refusal is about (`RefusedKind`).
+ * it is an unanswered send (and of a task made), what its refusal is about (`RefusedKind`), and
+ * what became of a message's files (`refusedFiles`).
  */
 export function bridgeError(
   error: string,
@@ -2780,8 +2832,9 @@ export function bridgeError(
   unanswered?: unknown,
   taskMade?: unknown,
   kind?: unknown,
+  files?: unknown,
 ): Error {
-  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind });
+  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind, files });
   return Object.keys(fields).length === 0
     ? new Error(error)
     : Object.assign(new Error(error), fields);
@@ -3429,6 +3482,23 @@ function sidebarChange(value: unknown): SidebarChange {
     default:
       throw new Error("invalid change");
   }
+}
+
+/** What a file is, as a window or a kept draft names it. Throws on anything else. */
+export function attachmentInfoOf(value: unknown): AttachmentInfo {
+  const file = record(value, "attachment");
+  return {
+    id: id(file.id, "attachment id"),
+    ...validateAttachmentMeta(file.fileName, file.mimeType),
+    sizeBytes: count(file.sizeBytes, Number.MAX_SAFE_INTEGER, "file size"),
+  };
+}
+
+/** Each of a message's files, as many as it may carry. */
+function attachmentList<T>(value: unknown, each: (file: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS_PER_MESSAGE)
+    throw new Error("invalid attachments");
+  return value.map((file: unknown) => each(record(file, "attachment")));
 }
 
 function replyQuotes(value: unknown): ReplyQuote[] {
@@ -5109,6 +5179,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         mode: command.mode === "queue" ? "queue" : "auto",
         attachmentIds: ids as string[],
+        ...(command.engineFiles !== undefined && {
+          engineFiles: attachmentList(command.engineFiles, attachmentInfoOf),
+        }),
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),

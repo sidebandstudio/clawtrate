@@ -67,6 +67,57 @@ test("Edit on a queued message puts it back above the draft, with its file and t
   await expect(page.getByRole("button", { name: "Stop Marjoram" })).toHaveCount(0);
 });
 
+test("#4791: a message taken back has its file again after the page is opened anew, and Send carries it", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Cicely");
+  const open = async () => {
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Cicely(,|$)/ })
+      .click();
+    await expect(field(page)).toBeVisible();
+  };
+  await page.goto(URL);
+  await open();
+  await field(page).fill("Please wait");
+  await field(page).press("Enter");
+  await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
+  await paste(page, "seeds.txt");
+  await field(page).fill("Then check the beds");
+  await field(page).press("Alt+Enter");
+  const row = page.getByTestId("shelf-row");
+  await row.getByRole("button", { name: "Edit" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(attached(page)).toContainText("seeds.txt");
+
+  // Opened anew, the page has nothing in its memory: the engine's record has the file.
+  await page.goto("about:blank");
+  await page.goto(URL);
+  await open();
+  await expect(field(page)).toHaveValue("Then check the beds");
+  await expect(attached(page)).toContainText("seeds.txt");
+  await field(page).press("Alt+Enter");
+  await expect(row).toContainText("Then check the beds");
+  await expect(attached(page)).toHaveCount(0);
+
+  // The engine holds it on that message, once.
+  const viewer = await openViewer(URL);
+  try {
+    const key = await openMain(viewer, botId);
+    const files = () =>
+      viewer
+        .state()
+        .transcripts[key]?.outbox.find((message) => message.text === "Then check the beds")
+        ?.attachments.map((file) => file.fileName);
+    await expect.poll(files).toEqual(["seeds.txt"]);
+  } finally {
+    viewer.close();
+  }
+  await page.getByRole("button", { name: "Stop Cicely" }).click();
+  await expect(page.getByRole("button", { name: "Stop Cicely" })).toHaveCount(0);
+});
+
 test("a reply in a thread queued from another window keeps the message it answers: its row offers no Edit", async ({
   page,
 }) => {

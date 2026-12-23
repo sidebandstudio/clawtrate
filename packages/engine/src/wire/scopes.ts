@@ -244,10 +244,12 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "agent.ask": "operate",
   "agent.ask.stop": "operate",
   "agent.ask.subscriptions": "operate",
-  // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
+  // A person's file, a piece at a time, for a message to carry; and one put and not sent, kept for
+  // its message or removed.
   "file.put.begin": "operate",
   "file.put.piece": "operate",
   "file.put.end": "operate",
+  "file.keep": "operate",
   "file.drop": "operate",
   "agents.look": "read",
   // Usage opened: each signed-in program whose plan's limits were last read a while ago is asked.
