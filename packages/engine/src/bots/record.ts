@@ -31,6 +31,7 @@ import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
+import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
   Command,
@@ -363,8 +364,7 @@ export function toolsReported(
 
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync, botsRoot?: string): BotRow[] {
-  return db
-    .prepare(`SELECT ${BOT_COLUMNS} FROM bots ORDER BY created_at, id`)
+  return stmt(db, `SELECT ${BOT_COLUMNS} FROM bots ORDER BY created_at, id`)
     .all()
     .map((row) => toBot(row, botsRoot));
 }

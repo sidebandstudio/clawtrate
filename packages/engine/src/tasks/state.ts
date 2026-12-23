@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
+import { stmt } from "../statements.ts";
 import type {
   Payload,
   Projector,
@@ -308,9 +309,9 @@ const ACTIVITY_AT = `COALESCE(
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const { asks, open } = openRequests(db);
   const routines = routineTasks(db);
-  return db
-    .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
+  return stmt(
+    db,
+    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
          last.missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
@@ -329,7 +330,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
        WHERE tasks.archived_at IS NULL
        ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
-    )
+  )
     .all()
     .map((row) => ({
       ...toTask(row),

@@ -1,5 +1,6 @@
-import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { ENGINE_ID, readMeta, writeMeta } from "./schema.ts";
+import { stmt } from "./statements.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { GOES_ON } from "./computer-adds.ts";
 import { REMOVE_GOES_ON } from "./computer-removals.ts";
@@ -94,23 +95,6 @@ type KeptLink = Omit<TaskLink, "state"> & { toldAt?: number };
 
 const keptLinks = (row: Row): KeptLink[] =>
   row.links_json == null ? [] : (JSON.parse(String(row.links_json)) as KeptLink[]);
-
-type PreparedCache = Map<string, StatementSync>;
-const preparedByDb = new WeakMap<DatabaseSync, PreparedCache>();
-
-function stmt(db: DatabaseSync, sql: string): StatementSync {
-  let cache = preparedByDb.get(db);
-  if (cache === undefined) {
-    cache = new Map();
-    preparedByDb.set(db, cache);
-  }
-  let prepared = cache.get(sql);
-  if (prepared === undefined) {
-    prepared = db.prepare(sql);
-    cache.set(sql, prepared);
-  }
-  return prepared;
-}
 
 const LINK_STATES_SQL = `SELECT tasks.id, tasks.archived_at FROM tasks
          JOIN bots ON bots.id = tasks.bot_id AND bots.status <> 'removed'
