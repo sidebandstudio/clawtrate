@@ -6,7 +6,13 @@
 // Runs on; a moved folder is confirmed on the computer. Where this person can't make the repair,
 // the engine client's sentence for who can, or where, stands in its place. Closing drops what it
 // found, as the Mac's does.
-import type { EngineAgentKind, HelpCheck, HelpFix, HelpSubject } from "@clawtrate/core";
+import type {
+  ClawtrateState,
+  EngineAgentKind,
+  HelpCheck,
+  HelpFix,
+  HelpSubject,
+} from "@clawtrate/core";
 import {
   Button,
   HStack,
@@ -83,13 +89,39 @@ const MARK_GAP = 12;
  */
 type Doing =
   | { key: string; step: "busy" | "said"; words: string | null }
-  | { key: string; step: "device"; url: string; code: string; expiresAt: number }
-  | { key: string; step: "paste"; url: string; expiresAt: number; sent: boolean };
+  | ({ key: string; step: "device"; url: string; code: string; expiresAt: number } & Mark)
+  | ({ key: string; step: "paste"; url: string; expiresAt: number; sent: boolean } & Mark);
+/** A sign-in's own mark (`id`); from an engine that gives none, whether it was seen running. */
+type Mark = { id?: string; running?: boolean };
 
 /** Whose sign-in a subscription's is: the agent's own, or a named subscription's. */
 const signInOf = (account: string) => {
   const agent = agentOf(account) as EngineAgentKind;
   return account === `${agent}:${agent}` ? { agent } : { agent, profileId: account };
+};
+
+/** Why a sign-in didn't finish, where the engine says no more, as first run says it. */
+const didntLine = (account: string) => {
+  const { agent, profileId } = signInOf(account);
+  const name = ENGINE_AGENT_NAMES[agent] ?? agent;
+  return profileId === undefined ? W.signInDidntLine(name) : W.signInDidntNamedLine;
+};
+
+/**
+ * The engine's record of a subscription's sign-in: the agent's row, or a named subscription's own
+ * marks on its account, as first run reads them.
+ */
+const signInRecord = (state: ClawtrateState, account: string) => {
+  const { agent, profileId } = signInOf(account);
+  if (profileId === undefined) return state.engineAgents?.find((each) => each.agent === agent);
+  const own = state.accounts.accounts.find((each) => each.id === profileId);
+  return own === undefined
+    ? undefined
+    : {
+        signingIn: own.ownSigningIn === true,
+        lastSignIn: own.ownLastSignIn ?? null,
+        lastSignInId: own.ownLastSignInId,
+      };
 };
 
 export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose: () => void }) {
@@ -141,6 +173,35 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doing]);
+  // The engine's record says how the sign-in ended, as first run reads it: by its own mark; from an
+  // engine that gives none, once it was seen running and is no longer. Signed in, the steps go and
+  // the engine looks again; otherwise the sheet says why, and Sign in is offered again.
+  const record =
+    doing !== null && "expiresAt" in doing ? signInRecord(state, doing.key) : undefined;
+  useEffect(() => {
+    if (doing === null || !("expiresAt" in doing) || record === undefined) return;
+    if (doing.id === undefined && !doing.running && record.signingIn)
+      return setDoing({ ...doing, running: true });
+    const ended =
+      doing.id === undefined
+        ? doing.running && !record.signingIn
+        : record.lastSignInId === doing.id;
+    if (!ended) return;
+    const end = record.lastSignIn;
+    if (end === "finished") {
+      setDoing(null);
+      return checkAgain();
+    }
+    said(
+      doing.key,
+      end === "code-refused"
+        ? W.codeRefused
+        : end === "expired"
+          ? W.expired
+          : `${W.signInDidnt} ${didntLine(doing.key)}`,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doing, record?.signingIn, record?.lastSignIn, record?.lastSignInId]);
   const close = () => {
     closing.current = true;
     // Closing leaves no sign-in waiting for a code that can't come.
@@ -153,7 +214,7 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
     if (fix === "reconnect") return void send({ type: "retry" }).catch(() => {});
     if (fix === "subscription") return setChoosing(true);
     if (key === undefined) return;
-    const { agent, profileId } = signInOf(key);
+    const { agent } = signInOf(key);
     const name = ENGINE_AGENT_NAMES[agent] ?? agent;
     const refused = (failure: unknown) => said(key, refusalWords(failure, redactExcerpt));
     if (fix === "install") {
@@ -173,12 +234,8 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
     void send({ type: "signInAgent", ...signInOf(key), away: true }).then((answer) => {
       // Answered once the sheet has gone: its page is never opened.
       if (closing.current) return answer.result === "started" ? stop(key) : undefined;
-      if (answer.result === "failed") {
-        const line =
-          answer.line ??
-          (profileId === undefined ? W.signInDidntLine(name) : W.signInDidntNamedLine);
-        return said(key, `${W.signInDidnt} ${line}`);
-      }
+      if (answer.result === "failed")
+        return said(key, `${W.signInDidnt} ${answer.line ?? didntLine(key)}`);
       if (!("way" in answer)) {
         setDoing(null);
         return checkAgain();
@@ -189,9 +246,10 @@ export function HelpSheet({ subject, onClose }: { subject: HelpSubject; onClose:
         return said(key, W.signInDidnt);
       }
       const { url, expiresAt } = answer;
+      const mark = answer.id === undefined ? {} : { id: answer.id };
       if (answer.way === "device")
-        return setDoing({ key, step: "device", url, code: answer.code, expiresAt });
-      setDoing({ key, step: "paste", url, expiresAt, sent: false });
+        return setDoing({ key, step: "device", url, code: answer.code, expiresAt, ...mark });
+      setDoing({ key, step: "paste", url, expiresAt, sent: false, ...mark });
       void Linking.openURL(url).catch(() => {});
     }, refused);
   };

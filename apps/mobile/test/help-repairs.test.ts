@@ -8,6 +8,7 @@ import {
   type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
+  type EngineAgent,
   type GatewayAccount,
   type HelpCheck,
   type HelpState,
@@ -184,6 +185,34 @@ const press = (testID: string) => act(async () => byId(testID).props.onPress({ n
 const sent = (type: BridgeCommand["type"]) =>
   send.mock.calls.map(([command]) => command).filter((command) => command.type === type);
 const off = (testID: string) => modifierOf(byId(testID).props, "disabled") === true;
+/** The engine's record of the bot's subscription's own sign-in, with what `change` gives. */
+const ownSignIn = (change: Partial<GatewayAccount>) =>
+  act(async () =>
+    store.update((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) =>
+          each.id === "codex:shed" ? { ...each, ...change } : each,
+        ),
+      },
+    })),
+  );
+const notSignedIn = () =>
+  answer({ agents: [{ agent: "codex", state: "not-signed-in", signInCommand: null }] });
+/** Sign in on the bot's subscription, by a code pasted back, which the test then sends. */
+async function pasteCode(id: string, expiresAt: number) {
+  send.mockImplementation(async (command) =>
+    command.type === "signInAgent"
+      ? { result: "started", id, way: "paste", url: "https://auth.example.invalid/", expiresAt }
+      : undefined,
+  );
+  await open(engineHelpChecks(notSignedIn(), PHONE));
+  await press("help-program-fix");
+  await act(async () => byId("help-sign-in-paste").props.onTextChange("code-4471"));
+  await press("help-sign-in-send");
+  expect(textOf(view!.root)).toContain(W.waitingFor("Codex"));
+}
 
 describe("#1649: Get help's repairs, on iPhone", () => {
   it("#1649: on iPhone, a check's sentence in place of a repair goes under its line and into the row's spoken label, with no button", async () => {
@@ -375,6 +404,76 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     started = { result: "failed", reason: "busy", line: "Codex is already signing in." };
     await press("help-program-fix");
     expect(textOf(view!.root)).toContain(`${W.signInDidnt} Codex is already signing in.`);
+  });
+
+  it("#1649: on iPhone, once the engine records a sign-in by a pasted code as finished, its steps go, the engine looks again, and its time running out says nothing", async () => {
+    await pasteCode("s-3", Date.now() + 150);
+    const checked = sent("helpCheck").length;
+    await ownSignIn({ ownLastSignIn: "finished", ownLastSignInId: "s-3" });
+    expect(textOf(view!.root)).not.toContain(W.waitingFor("Codex"));
+    expect(sent("helpCheck").slice(checked)).toEqual([{ type: "helpCheck" }]);
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+
+    await act(() => sleep(250));
+    expect(textOf(view!.root)).not.toContain(W.expired);
+    expect(native.announced).toEqual([]);
+    expect(sent("stopAgentSignIn")).toEqual([]);
+  });
+
+  it("#1649: on iPhone, once the engine records a sign-in by a code entered on the page as finished, the code goes, the engine looks again, and its time running out says nothing", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-4",
+            way: "device",
+            url: "https://auth.example.invalid/device",
+            code: "WXYZ-1234",
+            expiresAt: Date.now() + 150,
+          }
+        : undefined,
+    );
+    await open(
+      engineHelpChecks(
+        { ...notSignedIn(), bot: { id: "pip", folderMissing: false, subscription: null } },
+        PHONE,
+      ),
+    );
+    await press("help-program-fix");
+    const row = { agent: "codex", signingIn: true, lastSignIn: null } as EngineAgent;
+    await act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
+    expect(textOf(byId("help-sign-in-code"))).toBe("WXYZ-1234");
+    const checked = sent("helpCheck").length;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        engineAgents: [{ ...row, signingIn: false, lastSignIn: "finished", lastSignInId: "s-4" }],
+      })),
+    );
+    expect(all("help-sign-in-code")).toHaveLength(0);
+    expect(sent("helpCheck").slice(checked)).toEqual([{ type: "helpCheck" }]);
+
+    await act(() => sleep(250));
+    expect(textOf(view!.root)).not.toContain(W.expired);
+    expect(native.announced).toEqual([]);
+    expect(sent("stopAgentSignIn")).toEqual([]);
+  });
+
+  it("#1649: on iPhone, a pasted code the engine records as refused is said and spoken, and Sign in is offered again; an earlier sign-in's end is not taken for it", async () => {
+    await pasteCode("s-5", Date.now() + 600_000);
+    await ownSignIn({ ownLastSignIn: "code-refused", ownLastSignInId: "s-0" });
+    expect(textOf(view!.root)).toContain(W.waitingFor("Codex"));
+    expect(native.announced).toEqual([]);
+
+    const checked = sent("helpCheck").length;
+    await ownSignIn({ ownLastSignIn: "code-refused", ownLastSignInId: "s-5" });
+    expect(textOf(view!.root)).not.toContain(W.waitingFor("Codex"));
+    expect(textOf(view!.root)).toContain(W.codeRefused);
+    expect(native.announced).toEqual([W.codeRefused]);
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+    expect(off("help-program-fix")).toBe(false);
+    expect(sent("helpCheck").slice(checked)).toEqual([]);
+    expect(sent("stopAgentSignIn")).toEqual([]);
   });
 
   it("#1649: on iPhone, Change subscription opens the bot's Runs on, and the sheet checks again once it closes", async () => {
