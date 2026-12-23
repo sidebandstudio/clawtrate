@@ -84,7 +84,7 @@ import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
-import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
+import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE, TOOLS_RULES_WINDOWS } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
@@ -715,7 +715,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         at: clock.now(),
       });
     const live = new Live();
-    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    // On Windows with a computer host, the engine's own sentences name a PC (`ownComputer`).
+    const ownComputer =
+      options.control?.platform === "win32" && options.computerHost
+        ? ("windows" as const)
+        : undefined;
+    const rules = `${ENGINE_RULES}\n${ownComputer ? TOOLS_RULES_WINDOWS : TOOLS_RULES}`;
     const elsewhereRules = `${ENGINE_RULES}\n${TOOLS_RULES_ELSEWHERE}`;
     const profile = join(folder, PROFILE_FOLDER);
     const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
@@ -775,6 +780,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      ...(ownComputer && { ownComputer }),
       ...(t3Code && { t3Code }),
     });
     const held = record;
@@ -912,6 +918,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      ...(ownComputer && { ownComputer }),
       ...(options.calls === undefined ? {} : { calls: options.calls }),
       lowOnSpace: () => lowOnSpace(folder),
       google: accounts.offered,

@@ -44,6 +44,30 @@ export const MAC_LEVEL_WORDS = {
   notAnswered: "This call ended before the person answered. Nothing was changed.",
 } as const;
 
+/** The same words where the engine's own computer is a PC (`ownComputer`). */
+const PC_LEVEL_WORDS = {
+  ...MAC_LEVEL_WORDS,
+  prompt: (name: string) =>
+    `Let ${name} control this PC? ${name} could click and type on it, not only look. It asks ` +
+    "before it uses this PC again.",
+  cantHere: "This bot can't use this PC.",
+  onlyTheOwner:
+    "Only the owner can change what you may do on this PC, and this run has words in it that " +
+    "aren't known to be theirs. They can change it in Settings › Computer use. Nothing was " +
+    "changed.",
+  given:
+    "The person chose View and control for you. Your next use of the PC asks them once more " +
+    "before it starts.",
+} as const;
+
+/** The engine's words for its own computer: a PC's on Windows (`ownComputer`), else a Mac's. */
+export const macLevelWords = (own?: "windows") =>
+  own === "windows" ? PC_LEVEL_WORDS : MAC_LEVEL_WORDS;
+
+/** A refusal the record gave, which names a Mac, as the engine on `own` says it. */
+export const macLevelRefusal = (why: string, own?: "windows"): string =>
+  why === MAC_LEVEL_WORDS.cantHere ? macLevelWords(own).cantHere : why;
+
 export const macLevelOf = (bot: { macViewOnly: boolean }): MacLevel =>
   bot.macViewOnly ? "view" : "control";
 
@@ -94,12 +118,17 @@ export function macControlRefusal(state: StateView, turn: Turn): string | undefi
 }
 
 /** The card's request, for `turn.request`. */
-export const macControlRequest = (turnId: string, requestId: string, name: string) => ({
+export const macControlRequest = (
+  turnId: string,
+  requestId: string,
+  name: string,
+  own?: "windows",
+) => ({
   turnId,
   requestId,
   kind: "approval",
   action: { kind: "access", macControl: "asked" },
-  prompt: MAC_LEVEL_WORDS.prompt(name),
+  prompt: macLevelWords(own).prompt(name),
   options: [
     { id: GIVE_CONTROL, label: MAC_LEVEL_WORDS.allow },
     { id: DECLINE, label: MAC_LEVEL_WORDS.deny },

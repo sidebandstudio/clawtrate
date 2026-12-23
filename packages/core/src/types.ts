@@ -172,6 +172,11 @@ export type ConnectionState = {
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
+   * The engine's own computer is a PC (its welcome's `ownComputer`): the words say "this PC" where
+   * they would say "this Mac". Absent from any other engine, and said again by each welcome.
+   */
+  ownComputer?: "windows";
+  /**
    * The engine takes calls (its welcome's `calls`): one can be started and said in. False on a
    * gateway, on an engine from before calls and on one with calls off. No screen offers one there.
    */

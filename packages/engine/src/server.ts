@@ -226,6 +226,8 @@ export interface EngineServerOptions {
   /** An installed app can accept a bot grant without sharing a viewer. */
   macComputer?: true | "access";
   virtualScreen?: true;
+  /** Said in every `welcome`: an engine on Windows with a computer host. */
+  ownComputer?: "windows";
   /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
   calls?: boolean;
   /** Said in the local owner's `welcome` alone, with or without an account. */
@@ -2399,6 +2401,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(options.macComputer === "access" && { macAccessOnly: true as const }),
         }),
       ...(options.virtualScreen && usesMac && { virtualScreen: true as const }),
+      ...(options.ownComputer && { ownComputer: options.ownComputer }),
       ...(deviceId !== undefined &&
         !connection.deviceHost &&
         makesCodes && { phoneCodes: true as const }),

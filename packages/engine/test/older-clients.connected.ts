@@ -405,6 +405,23 @@ describe.each(RELEASES)(
       expect(e.written()).toBe(written);
       expect(once(ended.history, f.messageId)).toBe(1);
     });
+
+    it("#2880: is welcomed by a Windows engine that names its own computer, and reads its task as ever", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const f = e.failed();
+      const { port } = await serve(e.record(), {
+        ownComputer: "windows",
+        computer: { host: "studio", os: "Windows 11 Pro 24H2", arch: "x64" },
+      });
+      const older = await app(dir, port, f.taskId);
+      const seen = await older.look((each) => each.runs.length === 1);
+      expect(once(seen.history, f.messageId)).toBe(1);
+      expect(await older.ask("connection")).toMatchObject({
+        connection: { status: "connected" },
+        thrown: [],
+      });
+    });
   },
 );
 

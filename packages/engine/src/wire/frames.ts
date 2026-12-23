@@ -1947,6 +1947,11 @@ export interface ReferenceNow {
 /**
  * What a bot may do on the Mac its engine runs on: `control`, look at it, click and type, or `view`,
  * only look (`bots/mac-level.ts`). It is apart from the yes it has to use that Mac.
+ *
+ * The "mac" in this and every other wire name, column and command of computer use (`canUseMac`,
+ * `macLevel`, `macControl`, `macComputer`, `can_use_mac`, `set_mac_level` and the rest) means the
+ * engine's own computer, whatever it runs: a Windows engine says which in its welcome
+ * (`ownComputer`).
  */
 export type MacLevel = "control" | "view";
 
@@ -4124,6 +4129,11 @@ export type ServerFrame =
       macAccessOnly?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
+      /**
+       * Only from an engine on Windows that has a computer host: its own computer is a PC, and an
+       * app names it "this PC" where it would say "this Mac". Any other value is read as absent.
+       */
+      ownComputer?: "windows";
       /**
        * To a device on the engine's own computer, which has no host a phone could use:
        * `device.code.create` takes `phone: true`, and makes a code for a host that a phone can.

@@ -44,6 +44,8 @@ export interface ToolContext {
   readonly computers?: ComputerRequests;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
+  /** An engine on Windows with a computer host: its sentences name a PC, not a Mac. */
+  readonly ownComputer?: "windows";
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
   readonly t3Code?: T3CodeReach;
   /** Where the bots' folders are. */

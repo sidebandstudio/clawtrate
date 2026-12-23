@@ -1616,6 +1616,7 @@ const connection = object<ConnectionState>()({
   macComputer: FLAG,
   macAccessOnly: FLAG,
   virtualScreen: FLAG,
+  ownComputer: ENUM,
   googleAccounts: FLAG,
   phoneCodes: FLAG,
   calls: FLAG,

@@ -77,7 +77,7 @@ export function welcomed(
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   // Said again by each welcome: one that says nothing of it leaves none from before.
-  const { google: _before, ...held } = connection;
+  const { google: _before, ownComputer: _was, ...held } = connection;
   const google = googleOf(frame);
   return {
     ...held,
@@ -97,6 +97,7 @@ export function welcomed(
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
     virtualScreen: frame.virtualScreen === true && frame.scopes.includes("manage"),
+    ...(frame.ownComputer === "windows" && { ownComputer: "windows" as const }),
     googleAccounts: frame.connections === true,
     phoneCodes: frame.phoneCodes === true,
     calls: frame.calls === true,

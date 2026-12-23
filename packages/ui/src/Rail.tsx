@@ -66,6 +66,7 @@ import {
   engineMachine,
   gatewayLabel,
   machineName,
+  ownMac,
   rowTime,
   stampTime,
 } from "./format.ts";
@@ -3457,6 +3458,7 @@ export const Rail = memo(function Rail({
               tasksByBot={tasksByBot}
               place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
+              here={ownMac(connection)}
               asked={needsAsked}
               onOpen={openTask}
             />

@@ -36,11 +36,12 @@ export type NeedsYouRow = {
 const itsOwn = (on: string): string => (on === BOTS_COMPUTER ? "the computer it runs on" : on);
 
 /**
- * A bot's request to use its Mac, as this device reads it. The engine writes "this Mac": on a device
- * that isn't the owner's, that is the computer the bots live on, `on` (`allowedOn`).
+ * A bot's request to use its Mac, as this device reads it. The engine writes "this Mac", or "this
+ * PC" on Windows: on a device that isn't the owner's, that is the computer the bots live on, `on`
+ * (`allowedOn`).
  */
 export const macAsk = (title: string, on: string | undefined): string =>
-  on === undefined ? title : title.replace(/this Mac$/u, () => itsOwn(on));
+  on === undefined ? title : title.replace(/this (?:Mac|PC)$/u, () => itsOwn(on));
 
 /** What allowing an approval does, from what the engine says it asks to do. */
 function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
@@ -103,7 +104,13 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
  * device that isn't the owner's: the computer the bots live on, where what only the owner may
  * allow is allowed (`allowedOn`).
  */
-export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
+export function needsYouWords(
+  row: NeedsYouRow,
+  settled = false,
+  on?: string,
+  /** The engine's own computer to its owner (`ownMac`). */
+  here?: string,
+) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
   // The engine's own question to its owner: the question, then what a yes allows.
@@ -111,7 +118,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const prompt = asking.stopAsking
     ? stopAskingTitle(botName)
     : asking.action?.macControl
-      ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
+      ? macControlTitle(botName, on === undefined ? here : itsOwn(on))
       : oneLine(question ?? asksWords(asking, settled));
   const asked = asking.action?.computer === "consent" ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
