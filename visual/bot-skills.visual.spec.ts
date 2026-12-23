@@ -131,6 +131,41 @@ for (const size of skillSizes)
     });
 
 for (const size of skillSizes)
+  for (const theme of THEMES)
+    test.describe(`a shared skill that didn't reach the bot ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#4860: the bot's own page lists a shared skill that didn't reach it, and why", async ({
+        page,
+      }) => {
+        await openFixture(page, `${PANE}&skills=left`, theme);
+        await onEngine(page);
+        const row = skillsOf(page).locator(".b-row", { hasText: "tide-table" });
+        await expect(row).toContainText("The next run tries again.");
+        await expect(row).toContainText("Shared");
+        await expect(
+          skillsOf(page).getByRole("button", {
+            name: /^backup-check This bot has its own skill .* Otto's own$/,
+          }),
+        ).toBeVisible();
+        // Whole in its row: neither the sentence nor whose the skill is runs past the list's edge.
+        const past = await skillsOf(page)
+          .locator(".facts")
+          .evaluate((list) => {
+            const edge = list.getBoundingClientRect().right;
+            return [...list.querySelectorAll("*")].filter(
+              (each) => each.getBoundingClientRect().right > edge + 1,
+            ).length;
+          });
+        expect(past).toBe(0);
+        await skillsOf(page).scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(skillsOf(page)).toHaveScreenshot(`bot-skills-left-${theme}-${size.name}.png`);
+      });
+    });
+
+for (const size of skillSizes)
   test.describe(`new skill at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 

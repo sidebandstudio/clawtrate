@@ -75,6 +75,8 @@ export interface SkillStanding {
   current: boolean;
   /** It changed its copy, which it keeps: null when that isn't known. */
   changed: boolean | null;
+  /** Why the bot's last run didn't bring it, when it hasn't come since: one sentence. */
+  left?: string;
 }
 
 /** A file to keep: its path in the skill, its bytes and whether it runs. */
@@ -377,11 +379,13 @@ export function createLibrary(options: {
     readers: {
       // The skills, by name, with their files and how each stands with each bot; `deleted` lists the
       // deleted, with the bots each was on for: none to who may not bring one back, so that an app
-      // that reads all its lists at once still gets the others.
+      // that reads all its lists at once still gets the others. `botId` tells of that bot alone.
       "library.skills": looking(function* (payload, caller) {
         const deleted = payload.deleted === true;
         if (deleted && !bringsBack(caller)) return { skills: [] };
-        const bots = botsHere();
+        const botId = payload.botId === undefined ? undefined : text(payload, "botId");
+        const bots = botsHere(botId);
+        if (botId !== undefined && bots.length === 0) throw new LibraryRefusal(NO_SUCH_BOT);
         const [listed, switched] = [rows.list(deleted), rows.switchedOn()];
         const room = copies.lookRoom();
         const skills = [];
@@ -401,7 +405,11 @@ export function createLibrary(options: {
             const moves = givesWay(own, copy) || keepsName || (itsChanged && own!.had === false);
             const changed = itsChanged || (!moves && !none && copies.isChanged(botId, copy, room));
             const current = !moves && copy.has?.id === copy.now.id;
-            standing.push({ botId, on: copy.on, current, changed });
+            // On its way now, what kept it out before says nothing.
+            const comes = copy.placing?.id === copy.now.id;
+            const waits = copy.on && !current && !comes && changed !== true;
+            const left = waits ? copies.leftWhy(botId, copy) : undefined;
+            standing.push({ botId, on: copy.on, current, changed, ...(left && { left }) });
             yield;
           }
           skills.push({

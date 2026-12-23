@@ -5,6 +5,7 @@ import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { sharedSkills } from "./shared-skills.ts";
 
 /** A shared skill's `SKILL.md`: its current version's, or the one named; null once not kept. */
 const mainOf = async (client: EngineClient, skillId: string, versionId?: string) =>
@@ -22,12 +23,12 @@ const restOf = (text: string) =>
 
 export const SKILL_COMMANDS = {
   async listSharedSkills(_command, { client }) {
-    const [{ skills: shared }, { skills: own }, { skills: gone }] = (await Promise.all([
-      client.read("library.skills", {}),
+    const [shared, { skills: own }, { skills: gone }] = (await Promise.all([
+      sharedSkills(client),
       client.read("library.own", {}),
       client.read("library.skills", { deleted: true }),
     ])) as [
-      { skills: SharedSkill[] },
+      SharedSkill[],
       { skills: OwnSkill[] },
       { skills: (DeletedSkill & { files: unknown[] })[] },
     ];
