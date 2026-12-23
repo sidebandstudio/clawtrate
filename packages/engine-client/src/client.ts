@@ -195,6 +195,11 @@ export type EngineClientOptions = {
    */
   showsServiceWaits?: boolean;
   /**
+   * The app shows the code that marks this device as the owner's own (`device.owner.ask`). An app
+   * says so for itself, as `markCode`.
+   */
+  showsMarkCode?: boolean;
+  /**
    * A message asked to wait (`Shown.queue`) is held here until this client's messages to the task
    * still on their way have gone, and shows at once as waiting. Off, it goes to the engine at once,
    * which keeps it even if the app quits.
@@ -432,6 +437,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsT3Code = false,
     readsProgress = false,
     showsServiceWaits = false,
+    showsMarkCode = false,
     holdsQueued = false,
     liveness = false,
     here,
@@ -733,6 +739,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its email card shows an email's files: no other app is sent them.
         // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
+        // And whether it shows a code to be marked as the owner's own.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -748,6 +755,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             mailFiles: showsMailFiles,
             dailyNotRun: true,
             t3Code: showsT3Code,
+            markCode: showsMarkCode,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
