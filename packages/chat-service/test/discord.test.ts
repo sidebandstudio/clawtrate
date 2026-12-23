@@ -125,6 +125,28 @@ describe("Discord", () => {
     expect(world.host.everything()).not.toMatch(/bearer|Bea"/);
   });
 
+  it("#4187: the place of the first link command stays, and the engine hears once of a later one", async () => {
+    const engine = await world.engine();
+    const { request } = await signIn(engine);
+    const other = "600000000000000002";
+    const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+    const at = async (channel: string, user = BEA) =>
+      (await said(command(data, { channel_id: channel }, user))).value.data.content;
+    expect(await at("600000000000000001")).toBe(LINES.chosen());
+    expect(await at("600000000000000001")).toBe(LINES.chosen());
+    expect(await at(other, "800000000000000002")).toBe(LINES.notLinked());
+    expect(await at(other)).toBe(LINES.chosenElsewhere());
+    expect(await at(other)).toBe(LINES.chosenElsewhere());
+    // Refused, and its answer comes after every frame before it.
+    const given = { kind: "link", linkId: "link-1", request, face: FACE };
+    expect(await engine.call({ ...given, placeId: other })).toMatchObject({ ok: false });
+    const [first, ...more] = engine.frames.filter((frame) => frame.t === "place");
+    expect(first).toMatchObject({ request, place: { placeId: "600000000000000001" } });
+    expect(first).not.toHaveProperty("later");
+    expect(more).toEqual([{ ...first, later: true }]);
+    expect(JSON.stringify(engine.frames)).not.toContain(other);
+  });
+
   it("#4187: a request it didn't sign, or signed long ago, is refused", async () => {
     const engine = await world.engine({}, own);
     await link(engine);

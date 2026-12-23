@@ -42,7 +42,7 @@ export interface Hold {
   workspaceId: string;
   until: number;
   /** Where the person first mentioned the app while linking. */
-  shared?: { placeId: string; workspaceId: string };
+  shared?: { placeId: string; workspaceId: string; at: number };
 }
 
 const linkKey = (placeId: string, senderId: string) => `link:${placeId}:${senderId}`;
@@ -216,23 +216,27 @@ export abstract class InstallationRoom implements InstallationPort {
       .find(([, one]) => one.senderId === senderId && one.until > now);
     return found && [found[0].slice("hold:".length), found[1]];
   }
-  /** Fixes the shared place of a request, once. False when another one was first. */
+  /**
+   * Fixes the shared place of a request, once. False when another one was first: the engine hears
+   * that there was a later one, and not which.
+   */
   protected async choose(
     [request, hold]: [string, Hold],
     placeId: string,
     workspaceId: string,
     at: number,
   ): Promise<boolean> {
-    if (hold.shared) return hold.shared.placeId === placeId;
-    this.host.kept.put(`hold:${request}`, {
-      ...hold,
-      shared: { placeId, workspaceId },
-    } satisfies Hold);
+    const first = hold.shared ?? { placeId, workspaceId, at };
+    const later = first.placeId !== placeId;
+    if (!hold.shared)
+      this.host.kept.put(`hold:${request}`, { ...hold, shared: first } satisfies Hold);
+    else if (!later) return true;
+    const place = this.place(first.workspaceId, first.placeId, hold.senderId, "shared");
     await this.parts
       .engine(hold.engineId)
-      .placeSeen(request, this.place(workspaceId, placeId, hold.senderId, "shared"), at)
+      .placeSeen(request, place, first.at, later)
       .catch(() => {});
-    return true;
+    return !later;
   }
 
   // --- In --------------------------------------------------------------------------------------

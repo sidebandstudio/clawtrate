@@ -13,7 +13,7 @@ import {
 } from "../src/listener/protocol.ts";
 import { SOCKETS_A_MINUTE } from "../src/handler.ts";
 import { LINES } from "../src/words.ts";
-import type Service from "../src/worker.ts";
+import type startedWorker from "../src/worker.ts";
 import { EngineObject, InstallationObject, ListenerObject, type Env } from "../src/worker.ts";
 import {
   createDiscordStandIn,
@@ -118,7 +118,7 @@ function namespace(make: (state: ObjectState) => RoomObject) {
 
 let slack: ReturnType<typeof createSlackStandIn>;
 let env: Env;
-let worker: typeof Service;
+let worker: typeof startedWorker;
 let engines: ReturnType<typeof namespace>;
 let installations: ReturnType<typeof namespace>;
 let listeners: ReturnType<typeof namespace>;
