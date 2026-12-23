@@ -17,7 +17,7 @@ import type {
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { FilesRefused } from "../wire/frames.ts";
+import type { FilesRefused, MemoryScope } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { TurnReads } from "./turn-reads.ts";
 import type { T3CodeReach } from "./t3code.ts";
@@ -78,6 +78,8 @@ export interface ToolContext {
   readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
+  /** Runs a write of the bot's memory (`MemoryPlace.saving`); absent where none is told. */
+  saving?(file: string, scope: MemoryScope, save: () => void): void;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
   /**

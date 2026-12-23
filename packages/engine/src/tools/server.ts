@@ -279,6 +279,7 @@ interface Grant {
   /** The session runs on a machine bots work on, which can call this endpoint on its own. */
   readonly elsewhere: boolean;
   readonly waiting: GrantCalls["waiting"];
+  readonly saving: GrantCalls["saving"];
   /** The engine asks the person about this session's calls itself (`asking.ts`). */
   readonly asks: boolean;
   /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
@@ -531,6 +532,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     files,
     taskFiles: join(options.home, TASK_FILES_FOLDER, grant.taskId),
     ...(!grant.asks && !grant.elsewhere && { ownAsk: true }),
+    ...(grant.saving && { saving: grant.saving }),
     sweepFiles,
     signal,
     commit,
@@ -993,6 +995,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         ran: 0,
         elsewhere: calls.elsewhere === true,
         waiting: calls.waiting,
+        saving: calls.saving,
         asks: calls.asks === true,
         asksChanges: calls.asksChanges ?? false,
         work: calls.work === true,

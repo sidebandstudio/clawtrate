@@ -41,13 +41,13 @@ const NO_TURN = "This task has no turn running, so you may not change what is re
  * words to go by.
  */
 function placeFor(context: ToolContext, scope: MemoryScope): MemoryPlace {
-  const { record, botsRoot, botId, turnId, profile } = context;
+  const { record, botsRoot, botId, turnId, profile, saving } = context;
   if (turnId === undefined && record.view(wordsCount)) refuse(NO_TURN);
   const manages = record.view((state) => wordsMayManage(state, turnId));
   if (context.elsewhere) {
     if (scope === "personal") refuse("On another computer, a bot keeps only its own memory.");
     if (scope === "bot" && !manages) refuse(NOT_THEIR_MEMORY);
-    return { record, botsRoot };
+    return { record, botsRoot, ...(saving && { saving }) };
   }
   if (scope === "personal" && !record.view((state) => state.bot(botId)?.usesProfile === true)) {
     refuse("You don't use the person's profile: the person turned it off for you.");
@@ -55,7 +55,7 @@ function placeFor(context: ToolContext, scope: MemoryScope): MemoryPlace {
   const theirs = record.view((state) => wordsMayUseProfile(state, turnId));
   if (scope === "personal" && !theirs) refuse(NOT_THEIR_PROFILE);
   if (scope !== "task" && !manages) refuse(NOT_THEIR_MEMORY);
-  return { record, botsRoot, ...(theirs && { profile }) };
+  return { record, botsRoot, ...(theirs && { profile }), ...(saving && { saving }) };
 }
 
 const sourceOf = ({ botId, taskId, turnId }: ToolContext): MemorySource => ({

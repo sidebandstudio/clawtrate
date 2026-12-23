@@ -405,7 +405,7 @@ export interface BotResolver {
   /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
   missing?(botId: string): string | undefined;
   /** As it resolves for a turn of the task, with nothing recorded: no memory taken in. */
-  preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
+  preview?(botId: string, taskId: string): BotSetup | undefined;
 }
 
 /**
@@ -490,7 +490,7 @@ export function createBotResolver(options: {
   };
   const resolve = async (botId: string, taskId?: string): Promise<BotSetup | undefined> =>
     setupOf(botId, taskId, true);
-  const preview = async (botId: string, taskId: string) => setupOf(botId, taskId, false);
+  const preview = (botId: string, taskId: string) => setupOf(botId, taskId, false);
   const missing = (botId: string) => {
     const row = record.view((state) => state.bot(botId));
     const folder = join(botsRoot, botId);
