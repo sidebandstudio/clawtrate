@@ -1837,6 +1837,7 @@ const task = flagged<Task>()({
     deleted: FLAG,
     named: FLAG,
   }),
+  personAtMac: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);

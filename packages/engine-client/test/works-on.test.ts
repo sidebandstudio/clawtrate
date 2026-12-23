@@ -215,6 +215,16 @@ describe("where a bot works", () => {
     });
   });
 
+  it("#4626: a task whose bot waits while someone uses its Mac says so only as long as the shell does", () => {
+    const waits = shell();
+    const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };
+    waits.tasks = [{ ...task, personAtMac: true }] as never;
+    const held = foldShell(initialState, waits, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", personAtMac: true });
+    waits.tasks = [task] as never;
+    expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("personAtMac");
+  });
+
   it("F-046: a task whose next run waits for a machine says which, from the shell", () => {
     const waits = shell();
     waits.tasks = [

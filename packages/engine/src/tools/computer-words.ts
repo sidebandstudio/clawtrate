@@ -35,6 +35,11 @@ export function computerWords(host?: string) {
     "capture-failed": `Clawtrate couldn't capture the screen on ${it}.`,
     confirmation: `Screen capture needs confirmation on ${it}.`,
     dialog: `A person needs to answer the dialog on ${it}.`,
+    // The person used the keyboard or mouse there: before it, or with a part of a text typed.
+    meanwhile: `The person used ${it} meanwhile, so this wasn't sent.`,
+    meanwhileRest: `The person used ${it} meanwhile, so the rest wasn't sent.`,
+    /** They went on for too long. The bot passes it on to them. */
+    busy: `You're using ${it}. Tell me when I can go on.`,
     // Of a bot that works on another computer, whose own this one isn't.
     otherBot: `This bot can't use ${name ?? "that Mac"}.`,
     otherTask: `This task isn't on ${name ?? "that computer"}.`,

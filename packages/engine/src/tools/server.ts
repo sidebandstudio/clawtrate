@@ -202,6 +202,11 @@ export interface ToolEndpointOptions {
 
 export interface ToolEndpoint extends ToolGrants {
   readonly computer?: Record<string, DirectRequest | DirectCall>;
+  /** The task whose bot waits while someone uses the engine's Mac, and each change of it. */
+  readonly personAtMac?: {
+    task(): string | undefined;
+    subscribe(listener: () => void): () => void;
+  };
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
@@ -937,7 +942,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiter?.resolve(answer);
       return waiter !== undefined;
     },
-    ...(computer && options.computerHost && { computer: computer.callers(commit, record) }),
+    ...(computer &&
+      options.computerHost && {
+        computer: computer.callers(commit, record),
+        personAtMac: computer.person,
+      }),
     readers: () => ({ "task.file": taskFileReader(record, files) }),
     listening(address) {
       url = address;

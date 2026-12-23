@@ -249,6 +249,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
+    ...(task.personAtMac === true && { personAtMac: true as const }),
   };
 }
 

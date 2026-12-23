@@ -596,13 +596,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const managing = seesMachines(connection);
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
+    const personAt = tools?.personAtMac?.task();
+    const rows =
+      personAt === undefined
+        ? tasks
+        : tasks.map((task) =>
+            task.id === personAt ? { ...task, personAtMac: true as const } : task,
+          );
     return shellForKinds(
       {
         t: "shell" as const,
         ...shared,
         // Which machine a bot works on, or a run waits for, goes with the machines alone.
         bots: managing ? bots : bots.map(({ worksOn: _, ...bot }) => bot),
-        tasks: tasks.map(({ waitsFor, teamChat, ...task }) => ({
+        tasks: rows.map(({ waitsFor, teamChat, ...task }) => ({
           ...task,
           ...(managing && waitsFor !== undefined && { waitsFor }),
           ...(connection.botTeams && teamChat && { teamChat }),
@@ -2229,6 +2236,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeWork = ownWork?.subscribe(queueShell);
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
+  const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -2243,6 +2251,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeWork?.();
     unsubscribeLinks?.();
     unsubscribeMachines?.();
+    unsubscribePerson?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
