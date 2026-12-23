@@ -3374,7 +3374,15 @@ export interface BotAccess {
   capability: ConnectionCapability | "bot.remove";
   /** Only for a removal. The owner's own app or the id of the paired device. */
   removedBy?: string;
+  /**
+   * Only for a `send`: this was no try of the bot's but someone's press on its email's Send, which
+   * was refused. The owner's own app (`owner`) or the id of the paired device. Absent from an engine
+   * from before, which gave such a press as the bot's.
+   */
+  pressedBy?: string;
   outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
+  /** Only with `failed`, for a `send`: Gmail never confirmed it, so the email may have gone. */
+  unconfirmed?: true;
   count: number;
   itemIds: readonly string[];
 }

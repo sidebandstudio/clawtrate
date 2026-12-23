@@ -2505,8 +2505,17 @@ export interface GoogleActivity {
   outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
 }
 
-/** One attempt by a bot to send an email from an account, with the outcome the engine recorded. */
-export type GoogleSendActivity = Omit<GoogleActivity, "ability"> & { ability: "send" };
+/**
+ * One attempt by a bot to send an email from an account, with the outcome the engine recorded; or
+ * with `pressedBy`, someone's press on such an email's Send, which was refused.
+ */
+export type GoogleSendActivity = Omit<GoogleActivity, "ability"> & {
+  ability: "send";
+  /** With `failed`: Gmail never confirmed it, so the email may have gone. */
+  unconfirmed?: true;
+  /** Who pressed: the owner's own app, or a paired device by its name, null once it was removed. */
+  pressedBy?: "owner" | { device: string | null };
+};
 
 /**
  * Slack and Discord in Settings, as the engine says (#4187): what it offers to link, the links it

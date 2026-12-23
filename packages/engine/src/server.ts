@@ -474,27 +474,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const { calls: callsOn = CALLS } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
-  /** Each email and device whose refused Send is in the account's access log: one entry each. */
-  const refusedSends = new Set<string>();
   /**
    * A Send refused because the caller is not the person who connected the account: kept in the
-   * account's access log, with nothing of the email, once for each email and device, so pressing it
-   * again pushes no older entry out of the log. The account is the one the email's call names, by
+   * account's access log as that device's press, never the bot's own try, with nothing of the email,
+   * once for each email and device (`logRefusedPress`), so pressing it again pushes no older entry
+   * out of the log. The account is the one the email's call names, by
    * its own id, never one found by the address, which another account may have taken since. A card
    * whose call is gone names no account, so nothing is kept for it.
    */
   const refusedSend = (request: AgentRequest, deviceId: string | undefined) => {
-    const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
-    if (refusedSends.has(key)) return;
     const target = record.view((state) => {
       const connectionId = record.pendingMail.get(request.id)?.connectionId;
       const botId = state.task(request.taskId)?.botId;
       return connectionId && botId ? { connectionId, botId } : undefined;
     });
     if (target === undefined) return;
-    refusedSends.add(key);
-    const finish = record.beginConnectionAccess({ ...target, capability: "send" });
-    finish({ outcome: "blocked", count: 0, itemIds: [] });
+    const pressedBy = deviceId ?? "owner";
+    record.logRefusedPress({ ...target, requestId: request.id, pressedBy });
   };
   // The record's own reads, then the caller's.
   /** The sockets of the sessions given, or of every device, are told and closed after what is being answered. */
