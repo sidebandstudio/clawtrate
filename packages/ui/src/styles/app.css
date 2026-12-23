@@ -3793,40 +3793,6 @@ button.thread-link:hover {
   container-type: inline-size;
 }
 
-/* General's, Notifications' and Voice's cards: a row's name is its title, with its grey line under
-   it; a field's error and the quiet hours' times sit inside the card under their row. */
-:is(.settings-general, .settings-notifications, .settings-voice)
-  .settings-card
-  > .b-row
-  > span:first-child,
-:is(.settings-general, .settings-notifications, .settings-voice)
-  .settings-card
-  button.b-open
-  > span:first-child {
-  font-size: var(--text-base);
-  font-weight: var(--weight-strong);
-  line-height: 1.3;
-}
-
-:is(.settings-general, .settings-notifications, .settings-voice) .settings-card small {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-regular);
-  line-height: 1.4;
-  color: var(--text-muted);
-}
-
-/* As an "i"'s card in a card is inset. */
-:is(.settings-general, .settings-notifications, .settings-voice) .settings-card > .form-error {
-  display: block;
-  padding: 10px 12px;
-}
-
-:is(.settings-general, .settings-notifications, .settings-voice)
-  .settings-card
-  > .quiet-hours-times {
-  gap: 8px 20px;
-}
-
 /* "Details ›" and "Open ›": a quiet word with its chevron, never a pill. */
 .settings-card-open {
   display: inline-flex;
