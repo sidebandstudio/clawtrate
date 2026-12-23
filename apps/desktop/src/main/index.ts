@@ -78,6 +78,7 @@ import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
 import { requestsWith } from "./speech-request.ts";
 import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
+import { callSounds } from "./call-sound.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
 import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
@@ -535,6 +536,13 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
         else if (awake !== undefined) powerSaveBlocker.stop(awake);
       },
       () => dictation?.on() ?? false,
+      // Only the installed app, whose microphone is real, makes a sound.
+      realMac
+        ? callSounds(() =>
+            systemPreferences.getUserDefault("com.apple.sound.uiaudio.enabled", "string"),
+          )
+        : () => {},
+      process.env.CLAWTRATE_CALL_TIMES ? (line) => console.log(line) : undefined,
     );
   }
   rememberWindowBounds(win, boundsPath);
