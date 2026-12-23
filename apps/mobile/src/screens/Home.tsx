@@ -879,6 +879,10 @@ export function Home({
   if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
   // The task row swiped open, apart from the bots': its entry's id.
   const [swipedTask, setSwipedTask] = useState<string | null>(null);
+  const closeSwipes = () => {
+    setSwiped(null);
+    setSwipedTask(null);
+  };
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const settledNeeds = useSettledNeeds(state);
   const [needsOpen, setNeedsOpen] = useState(false);
@@ -1440,10 +1444,9 @@ export function Home({
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           list.current?.scrollToOffset({ offset: index * averageItemLength })
         }
-        onScrollBeginDrag={() => {
-          setSwiped(null);
-          setSwipedTask(null);
-        }}
+        onScrollBeginDrag={closeSwipes}
+        // A tap on the status bar scrolls with no drag.
+        onScrollToTop={closeSwipes}
         contentContainerStyle={{
           paddingHorizontal: embedded ? 0 : S["space-2"],
           paddingBottom: multiple ? S["space-4"] : S["space-8"],

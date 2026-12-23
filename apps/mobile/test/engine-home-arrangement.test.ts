@@ -349,6 +349,16 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
+  it("#1810: a tap on the status bar that scrolls Home to the top closes an open swipe, as a drag does", async () => {
+    const drawn = await home(await engineWithBots());
+    for (const scroll of ["onScrollBeginDrag", "onScrollToTop"]) {
+      await swipeRow(drawn.renderer, "bot-otto");
+      expect(has(drawn, "swipe-hide-otto"), scroll).toBe(true);
+      await act(async () => one(drawn, "home").props[scroll]());
+      expect(has(drawn, "swipe-hide-otto"), scroll).toBe(false);
+    }
+  });
+
   it("F-027 F-399: Hide moves the bot into a Hidden bots section at the foot, folded, where it keeps its row; Unhide brings it back", async () => {
     const drawn = await home(await engineWithBots());
     await choose(await hold(drawn, "bot-otto"), "Hide from sidebar");

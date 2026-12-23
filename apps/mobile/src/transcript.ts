@@ -364,9 +364,10 @@ export function chatFaceState(
 ): AvatarState {
   // A message on its way says nothing of the bot (`label`): its face waits for the run.
   if (line && line.label === undefined) return line.state;
+  // A question or approval can keep its task's row older than an earlier run's end.
+  if (task.status === "waiting") return "waiting";
   if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
   switch (task.status) {
-    case "waiting":
     case "blocked":
     case "failed":
       return task.status;
@@ -382,13 +383,19 @@ export function chatReplyIdentity(
 ): string | null {
   const latest = rows.findLast((row) => row.kind === "bot" || row.kind === "files");
   if (!latest) return null;
-  if (latest.kind !== "bot" || latest.id.startsWith("live:") || !transcript) return latest.id;
-  const itemId = latest.id.slice(0, latest.id.lastIndexOf(":t"));
+  if (latest.id.startsWith("live:") || !transcript) return latest.id;
+  // A files row (`files:<item>:<place>`) goes with the reply of the item that handed them over.
+  const files = latest.kind === "files";
+  const itemId = files
+    ? latest.id.slice("files:".length, latest.id.lastIndexOf(":"))
+    : latest.id.slice(0, latest.id.lastIndexOf(":t"));
   const item = transcript.items.findLast((item) => item.id === itemId);
   if (item?.runId) return `live:${item.runId}`;
   const run = transcript.runs.findLast((run) => {
     const place = replyRow(run, transcript.items);
-    return place && messageBubbleKey(place.itemId, place.block) === latest.id;
+    return files
+      ? place?.itemId === itemId
+      : place && messageBubbleKey(place.itemId, place.block) === latest.id;
   });
   return run ? `live:${run.id}` : latest.id;
 }
