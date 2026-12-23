@@ -1820,6 +1820,46 @@ test.describe("keyboard", () => {
     await expect(page.getByRole("button", { name: "Dismiss this error" })).toBeFocused();
   });
 
+  test("#531: a dialog gives focus back to what opened it as the chat redraws, though a control used in the chat before has gone", async ({
+    page,
+  }) => {
+    await open(page, "main", "&commands=show&engine=on&access=admin");
+    const card = page.getByTestId("transcript").locator("[data-call] > summary:visible").first();
+    await card.focus();
+    await expect(card).toBeFocused();
+    const plus = page.getByTestId("plus");
+    await plus.focus();
+    // The chat's next snapshot, down to its first message. With a dialog open, it comes in the
+    // same task as Escape closes it.
+    const redraw = () =>
+      page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+        };
+        document
+          .querySelector("dialog[open]")
+          ?.dispatchEvent(new Event("cancel", { cancelable: true }));
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const transcript = state.transcripts[key]!;
+          const items = transcript.items.slice(0, 1);
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...transcript, items } },
+          };
+        });
+      });
+    await redraw();
+    await expect(card).toHaveCount(0);
+    await expect(plus).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("new-bot")).toBeVisible();
+    await redraw();
+    await expect(page.getByTestId("new-bot")).toHaveCount(0);
+    await settle(page);
+    await expect(plus).toBeFocused();
+  });
+
   test("F-075 F-089 #4730: focus moves to the field when a failed message's Delete or Resend goes, and from the working line to the line its run ends with", async ({
     page,
   }) => {

@@ -49,7 +49,6 @@ import {
   memo,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   type ComponentProps,
@@ -1172,7 +1171,7 @@ function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
     document.addEventListener("focusin", onFocus);
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const active = document.activeElement;
     const line = working.current;
     if (line && !line.element.isConnected) {

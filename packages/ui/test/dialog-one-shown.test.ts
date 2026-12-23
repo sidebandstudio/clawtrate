@@ -75,7 +75,8 @@ const inSight = () =>
   );
 
 /** The control that had the keyboard before each dialog opened, and whether it got it back. */
-const opener = { isConnected: true, closest: () => null, focus: vi.fn() };
+const takes = (element: object) => void Object.assign(document, { activeElement: element });
+const opener = { isConnected: true, closest: () => null, focus: vi.fn(() => takes(opener)) };
 
 beforeEach(async () => {
   dialogs = {};
@@ -98,7 +99,10 @@ it("#4446: a sheet opened over another is the only one in sight; closing it brin
   expect(inSight()).toEqual(["second"]);
   expect(dialogs.first).toMatchObject({ open: true, opens: 1 });
   // The first is in sight by the time the keyboard goes back to it.
-  opener.focus.mockImplementationOnce(() => expect(inSight()).toEqual(["first"]));
+  opener.focus.mockImplementationOnce(() => {
+    expect(inSight()).toEqual(["first"]);
+    takes(opener);
+  });
   await draw(["first"]);
   expect(inSight()).toEqual(["first"]);
   expect(dialogs.first).toMatchObject({ open: true, opens: 1 });
@@ -152,35 +156,39 @@ it("#4187: a sheet opened in a pane that shows just after it takes the keyboard 
   expect(asks.focus).toHaveBeenCalledOnce();
 });
 
-it("#531: a closed sheet gives the keyboard back a frame later only if it is still on the page, over another sheet or alone", async () => {
+it("#531: a closed sheet gives the keyboard back at once, and a frame later only if it is still on the page, over another sheet or alone", async () => {
   const frames: (() => void)[] = [];
   vi.stubGlobal("requestAnimationFrame", (work: () => void) => frames.push(work));
   const nextFrame = () => frames.splice(0).forEach((work) => work());
   // Something put the keyboard elsewhere before the frame, as a link that opens a request does.
   const row = {};
   await draw(["first", "second"]);
-  await draw(["first"]);
-  Object.assign(document, { activeElement: row });
-  nextFrame();
-  await draw([]);
-  Object.assign(document, { activeElement: row });
-  nextFrame();
-  expect(opener.focus).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(row);
+  for (const left of [["first"], []]) {
+    opener.focus.mockClear();
+    await draw(left);
+    expect(opener.focus).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(opener);
+    takes(row);
+    nextFrame();
+    expect(opener.focus).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(row);
+  }
 
-  // Its control going dropped the keyboard to the page: it goes back to the opener.
-  Object.assign(document, { activeElement: opener });
+  // The opener can't take it yet: it does on the next frame.
+  takes(opener);
   await draw(["first"]);
+  opener.focus.mockImplementationOnce(() => {});
   await draw([]);
+  expect(document.activeElement).toBe(document.body);
   nextFrame();
-  expect(opener.focus).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(opener);
 });
 
-it("#531: with its opener gone or inert, a closed sheet gives the keyboard to its fallback only if it is still on the page", async () => {
+it("#531: with its opener gone or inert, a closed sheet gives the keyboard to its fallback at once, and leaves it where it moved after", async () => {
   const frames: (() => void)[] = [];
   vi.stubGlobal("requestAnimationFrame", (work: () => void) => frames.push(work));
   const nextFrame = () => frames.splice(0).forEach((work) => work());
-  const fallback = { isConnected: true, focus: vi.fn() };
+  const fallback = { isConnected: true, focus: vi.fn(() => takes(fallback)) };
   const one = (on: boolean) =>
     act(() =>
       tree.update(
@@ -197,15 +205,17 @@ it("#531: with its opener gone or inert, a closed sheet gives the keyboard to it
     );
   const gone = { isConnected: false, closest: () => null, focus: vi.fn() };
   const inert = { isConnected: true, closest: () => ({}), focus: vi.fn() };
-  for (const away of [gone, inert])
-    for (const moved of [true, false]) {
-      fallback.focus.mockClear();
-      Object.assign(document, { activeElement: away });
-      await one(true);
-      await one(false);
-      if (moved) Object.assign(document, { activeElement: {} });
-      nextFrame();
-      expect(fallback.focus).toHaveBeenCalledTimes(moved ? 0 : 1);
-      expect(away.focus).not.toHaveBeenCalled();
-    }
+  for (const away of [gone, inert]) {
+    fallback.focus.mockClear();
+    takes(away);
+    await one(true);
+    await one(false);
+    expect(document.activeElement).toBe(fallback);
+    const row = {};
+    takes(row);
+    nextFrame();
+    expect(document.activeElement).toBe(row);
+    expect(fallback.focus).toHaveBeenCalledOnce();
+    expect(away.focus).not.toHaveBeenCalled();
+  }
 });
