@@ -3,7 +3,9 @@
 // only read, in a file, on a page or in another bot's message, names what someone else chose, so the
 // owner is asked first, whatever the bot's settings. So is one a bot that asks before changes adds.
 // The card says what a yes does, with the computer's name and address from the app's own list, and
-// the yes is for that computer alone. The bot is never told the address. Never a program's own card: it can't say the address.
+// the yes is for that computer alone. An app on another computer asks the owner itself instead
+// (`askThere`). The bot is never told the address. Never a program's own card: it can't say the
+// address.
 import { z } from "zod";
 import { cleanText } from "@clawtrate/agents";
 import { addEnded, COMPUTER_ADD_WORDS } from "../computer-adds.ts";
@@ -16,12 +18,12 @@ import {
 } from "../computer-requests.ts";
 import { turnAsks } from "../turns/speaker.ts";
 import { CHANGED } from "./asking.ts";
-import { askOwner, carriedThrough, mayAskApp } from "./computer-changes.ts";
+import { askOwner, askThere, carriedThrough, mayAskApp } from "./computer-changes.ts";
 import { answerOf, COMPUTERS_WORDS, whileAsked } from "./computers.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
-/** The name a call gives of a computer found, when it is one a list could have given. */
-const foundName = (computer: string): string | undefined => {
+/** The name a call gives of a computer, when it is one a list could have given. */
+export const foundName = (computer: string): string | undefined => {
   const name = computer.trim();
   return name !== "" && cleanText(name, COMPUTER_NAME_CHARS) === name ? name : undefined;
 };
@@ -52,7 +54,6 @@ function addRefusal(outcome: ComputerOutcome): string | undefined {
       : COMPUTER_NAME_WORDS.noApp(outcome.mac);
   if (outcome.kind !== "answered" || !("refused" in outcome.answer)) return undefined;
   const { refused } = outcome.answer;
-  if (refused === "elsewhere") return COMPUTERS_WORDS.addElsewhere(outcome.mac);
   if (refused === "changed") return CHANGED;
   return refused === "not-found" ? COMPUTERS_WORDS.notFoundThere(outcome.mac) : undefined;
 }
@@ -85,8 +86,10 @@ export const addComputer = defineTool({
     "computer in Settings › Computers does: it puts Clawtrate there and connects to it. Name it as " +
     "list_computers does. Call it only when the person asks for it; when their own message doesn't " +
     "name it, they are asked first. It can take minutes, and waits until that has ended. The person " +
-    "stays in the chat they are in, and the task shows a line once it is added. Returns whether it " +
-    "is connected and how many bots it has, or why it wasn't added.",
+    "stays in the chat they are in, and the task shows a line once it is added. When their Mac is " +
+    "another computer than yours, name it as they do: Clawtrate on that Mac asks them there, so " +
+    "tell them that before you call it. Returns whether it is connected and how many bots it has, " +
+    "or why it wasn't added.",
   input: {
     computer: z
       .string()
@@ -97,10 +100,12 @@ export const addComputer = defineTool({
     const words = mayAskApp(context);
     const { botId, computers } = context;
     if (computers === undefined) return refuse(COMPUTER_NAME_WORDS.noApp(undefined));
+    const name = foundName(computer);
+    if (name !== undefined && computers.isElsewhere(words))
+      return askThere(context, "add", name, words);
     const cant = computers.cantAdd(words);
     const refusedNow = cant && addRefusal(cant);
     if (refusedNow !== undefined) return refuse(refusedNow);
-    const name = foundName(computer);
     if (name === undefined) return refuse(COMPUTERS_WORDS.notFoundThere(context.computerName?.()));
 
     let address: string | undefined;

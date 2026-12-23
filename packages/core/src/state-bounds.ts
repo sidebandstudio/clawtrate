@@ -6,6 +6,7 @@
 // characters (`bounds.ts`).
 
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
+import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
@@ -25,6 +26,7 @@ import {
 import {
   MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
+  MAX_SSH_NAME_CHARS,
   type KeptMachineEntry,
   type KeptMachineState,
   type MachineCheck,
@@ -2645,6 +2647,11 @@ export const HELP: Bound = object<HelpState>()({
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
+/** The fields of each kind of a type that has several. */
+type AnyOf<T> = { [K in T extends unknown ? keyof T : never]: unknown };
+/** A computer's name as this app shows it: at its longest, an SSH name. */
+const COMPUTER_NAME = text(MAX_SSH_NAME_CHARS + 2);
+
 /** Where a Slack or Discord link answers (`ServiceLinkPlace`). */
 const SERVICE_LINK_PLACE = {
   service: ENUM,
@@ -2869,6 +2876,31 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       }),
     ),
     answered: object<NonNullable<Joining["answered"]>>()({ id: ID, yes: FLAG }),
+  }),
+  computerAsks: object<ComputerAsks>()({
+    ask: object<AnyOf<ComputerAsk>>()({
+      id: ID,
+      from: COMPUTER_NAME,
+      askedAt: NUMBER,
+      expiresAt: NUMBER,
+      quiet: FLAG,
+      chosen: FLAG,
+      name: COMPUTER_NAME,
+      what: ENUM,
+      address: text(302),
+      kind: ENUM,
+      ownName: COMPUTER_NAME,
+      shown: FLAG,
+      asker: FLAG,
+    }),
+    notDone: object<AnyOf<NonNullable<ComputerAsks["notDone"]>>>()({
+      id: ID,
+      name: COMPUTER_NAME,
+      what: ENUM,
+      why: ENUM,
+      installed: FLAG,
+      kind: ENUM,
+    }),
   }),
   engineWork: object<EngineWork>()({
     joined: FLAG,

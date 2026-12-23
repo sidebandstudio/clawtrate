@@ -13,6 +13,7 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
+import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
 
 /**
  * Set while the dialogs inside wait out of sight: each stays as it was, closed, and opens again
@@ -20,9 +21,6 @@ import {
  * shown, so Settings comes first and the first run is never dismissed by it.
  */
 export const DialogsWait = createContext(false);
-
-/** The open dialogs, in the order they opened: the last is the one in use. */
-const opened: HTMLDialogElement[] = [];
 
 /**
  * Only the dialog in use shows: one it opened over stays open, as it was, out of sight, until it is
@@ -33,6 +31,7 @@ function markUnder() {
     if (dialog === opened.at(-1)) delete dialog.dataset.under;
     else dialog.dataset.under = "";
   }
+  noteTop();
 }
 
 function show(dialog: HTMLDialogElement) {
@@ -84,6 +83,7 @@ export function Dialog({
   });
   // The control that opened it, as it was when the dialog first rendered.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const [since] = useState(() => () => onTopSince(ref.current));
   const waits = useContext(DialogsWait);
   const waitsNow = useRef(waits);
   useEffect(() => {
@@ -165,7 +165,7 @@ export function Dialog({
         }
       }}
     >
-      {children}
+      <OnTopSince.Provider value={since}>{children}</OnTopSince.Provider>
     </dialog>
   );
 }

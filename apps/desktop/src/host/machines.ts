@@ -318,6 +318,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
   tries(homeId: string): MachineTries | null;
   /** Removes the phone that joined the machine in use with a code made there, and no other device. */
   phoneRemove(deviceId: string): Promise<PhoneRemoval>;
+  /** Shows every window what a bot on another computer asks for; undefined for nothing. */
+  showComputerAsks(asks: ClawtrateState["computerAsks"]): void;
   /** Set once `close` is called: after it every machine command is refused. */
   readonly closed: boolean;
   /** Ends what runs on each machine and closes its forward, for good: before the app quits. */
@@ -930,7 +932,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       saying = { id: mark.id, name: mark.name, computer, app: mark.app };
     return { ...state, deviceMarked: saying };
   };
-  const snapshot = () => withMarked(withHomes(withShownWork(shown())));
+  /** What a bot on another computer asks of the person (`computerAsking`), whichever is shown. */
+  let computerAsks: ClawtrateState["computerAsks"];
+  const snapshot = (): ClawtrateState => {
+    const state = withMarked(withHomes(withShownWork(shown())));
+    return computerAsks === undefined ? state : { ...state, computerAsks };
+  };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
     if (sidebars.size) {
@@ -2663,6 +2670,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     local: computers.local,
     homeClients,
+    showComputerAsks(asks) {
+      computerAsks = asks;
+      store.set(snapshot());
+    },
     get closed() {
       return closed;
     },

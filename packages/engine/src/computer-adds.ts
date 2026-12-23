@@ -5,6 +5,7 @@
 // has nothing to wait for, so it says that this isn't known.
 import type { ComputerAdded, ComputerOutcome, NotAddedStep } from "./computer-requests.ts";
 import { COMPUTER_REMOVE_WORDS, REMOVE_GOES_ON, STILL_REMOVED } from "./computer-removals.ts";
+import { addNeedsYou, addStopped, notAdded } from "./computer-stop-words.ts";
 import type { Decider, NewEvent, StateView } from "./types.ts";
 
 /** What the id of a line that says an add goes on starts with: a start finds those left by it. */
@@ -12,40 +13,26 @@ export const GOES_ON = "computer-add:";
 /** What follows the computer's name on that line. */
 const STILL = " is still being added. How it ends will show here.";
 
-/** Why a computer wasn't added, by the step it stopped at. */
-const STOPPED_AT: Record<NotAddedStep, string> = {
-  reach: "Connecting to it over SSH didn't work.",
-  look: "It doesn't have what Clawtrate needs, or that couldn't be checked.",
-  install: "Clawtrate couldn't be installed there.",
-  "keep-running": "Clawtrate was installed there, but it couldn't be started.",
-  connect: "Clawtrate is installed there, but the app couldn't connect to it.",
-  time: "It took too long.",
-  app: "Something went wrong in Clawtrate.",
-};
-
 const has = ({ connected, bots }: ComputerAdded): string => {
   if (!connected) return "It isn't connected right now.";
   if (bots === undefined) return "It's connected.";
   return `It's connected and has ${bots === 0 ? "no bots yet" : bots === 1 ? "1 bot" : `${bots} bots`}.`;
 };
 
-/** `installed`: Clawtrate was put there before the add stopped, and stays there. */
-export const notAdded = (name: string, installed = false): string =>
-  installed ? `Clawtrate is installed there, but ${name} wasn't added.` : `${name} wasn't added.`;
-
 /** What is said of an add, by its line and to the bot. */
 export const COMPUTER_ADD_WORDS = {
   said: (bot: string, added: ComputerAdded) => `${bot} added ${added.name}. ${has(added)}`,
   already: (name: string) => `${name} is in Computers already. Nothing was changed.`,
   /** `step` is left out where the app gave none. */
-  notAdded: (name: string, step?: NotAddedStep) =>
-    `${notAdded(name)}${step === undefined ? "" : ` ${STOPPED_AT[step]}`}`,
+  notAdded: (name: string, step?: NotAddedStep) => addStopped(name, step),
+  /** Asked and made by an app on another computer, which says no more of it than this. */
+  saidThere: (bot: string, name: string) => `${bot} added ${name}.`,
+  notDoneThere: (name: string, mac: string | undefined) =>
+    `${notAdded(name)} Clawtrate on ${mac ?? "your Mac"} said why.`,
   /** The call ended first. */
   goesOn: (name: string) => `${name}${STILL}`,
   /** Read by the person, on the line. */
-  needsYou: (name: string, installed?: boolean) =>
-    `${notAdded(name, installed)} It asks for something only you can give, such as a password or a ` +
-    "check of its key. Add it in Settings › Computers.",
+  needsYou: addNeedsYou,
   /** The app's connection went first. */
   notKnown: (name: string, mac: string | undefined) =>
     `Clawtrate on ${mac ?? "your Mac"} didn't say whether ${name} was added. ` +

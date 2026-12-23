@@ -51,7 +51,7 @@ function keep(kept: Set<string>, value: string): void {
 const answerKey = (id: string, yes: boolean) => `${id} ${yes}`;
 
 /** Whether the person is typing or dictating, or has a press, a menu or a dialog under way, as asked. */
-function useBusy(): () => boolean {
+export function useBusy(): () => boolean {
   const typedAt = useRef(-Infinity);
   const pressed = useRef(false);
   useEffect(() => {
@@ -332,16 +332,29 @@ function Answers({
 /** Why a question went by itself, in the rail until it is put away; the announcer has said it. */
 export function JoinNotice() {
   const { notice, dismiss } = useJoinQuestion();
-  if (notice === null) return null;
+  return <RailNotice line={notice} onDismiss={dismiss} testId="join-notice" />;
+}
+
+/** A line about a question, in the rail; nothing while there is none. */
+export function RailNotice({
+  line,
+  onDismiss,
+  testId,
+}: {
+  line: string | null;
+  onDismiss: () => void;
+  testId: string;
+}) {
+  if (line === null) return null;
   return (
-    <div className="rail-notice" data-tone="info" data-testid="join-notice">
-      <span>{notice}</span>
+    <div className="rail-notice" data-tone="info" data-testid={testId}>
+      <span>{line}</span>
       <button
         type="button"
         className="icon-button"
         data-variant="quiet"
         aria-label="Dismiss"
-        onClick={dismiss}
+        onClick={onDismiss}
       >
         <CloseIcon />
       </button>
