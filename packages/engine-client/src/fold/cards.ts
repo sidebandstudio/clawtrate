@@ -1,6 +1,7 @@
 // An agent's open requests as the cards a task shows: a question card, or an approval card.
 import {
   allowedActionOf,
+  type ApprovalAction,
   type ApprovalCard,
   type ApprovalDecision,
   type ApprovalStatus,
@@ -11,7 +12,7 @@ import {
   type QuestionCard,
   type QuestionStatus,
 } from "@clawtrate/core";
-import type { AgentRequest, AskedFile } from "@clawtrate/engine/wire";
+import type { AgentRequest, AskedFile, RequestAction } from "@clawtrate/engine/wire";
 
 /** A question card's one question: what its answer is sent under. */
 export const ANSWER = "answer";
@@ -130,7 +131,8 @@ export function optionFor(request: AgentRequest, decision: ApprovalDecision): st
     return request.options.find((option) => option.id === id)?.id;
   }
   const engines = decision === "allow-always" && !request.action?.computer;
-  if (engines && !allowedActionOf(request.action)) return undefined;
+  if (engines && !allowedActionOf(request.action && shownAction(request, request.action)))
+    return undefined;
   const wanted = engines ? "allow-once" : decision;
   return request.options.find((option) => decisionOf(option.id) === wanted)?.id;
 }
@@ -177,6 +179,40 @@ export const sentFilesOf = (files: readonly AskedFile[] | undefined): { files?: 
         })),
       };
 
+/** The type of a bot's interactive page, which runs where it is drawn. */
+const PAGE_TYPE = "application/vnd.clawtrate.page";
+
+/**
+ * Whether the engine keeps the copies of an email's files: while its card waits, from the Send that
+ * answers it, and once the email was sent or may have been.
+ */
+export function mailCopiesKept({ status, answer, action }: AgentRequest): boolean {
+  const state = action?.mail?.state;
+  if (state === "sending" || state === "sent" || state === "unconfirmed") return true;
+  const send = (answer as { optionId?: unknown } | null)?.optionId === "send";
+  return state === "waiting" && (status === "open" || (status === "answered" && send));
+}
+
+/**
+ * What a request asks to do, as its card shows it. An email's files are listed each by its whole
+ * name, never cut, and its size, with its id only while the engine keeps the copy: while the card
+ * waits or the email goes, and once it was sent or may have been.
+ */
+function shownAction(request: AgentRequest, action: RequestAction): ApprovalAction {
+  const { mail, ...rest } = action;
+  if (mail === undefined) return rest;
+  const { files, ...words } = mail;
+  const kept = mailCopiesKept(request);
+  const shown = files?.map(({ id, name, type, size }) => ({
+    artifactId: kept ? id : null,
+    name: shownExactly(name),
+    // Its type is from its bytes, never one that runs in the card (`interactivePage`).
+    mimeType: type === PAGE_TYPE ? "application/octet-stream" : type,
+    sizeBytes: size,
+  }));
+  return { ...rest, mail: { ...words, ...(shown && { files: shown }) } };
+}
+
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
   return {
     id: cardId(request),
@@ -214,9 +250,11 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       pluginId: null,
       toolName: null,
     },
-    ...(request.action === undefined ? {} : { action: request.action }),
+    ...(request.action === undefined ? {} : { action: shownAction(request, request.action) }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
     ...(request.stopAsking !== undefined && { stopAsking: request.stopAsking }),
+    ...(request.you !== undefined && { you: request.you }),
+    ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
     systemAgent: null,
     scope: null,
     decisionDigest: "",

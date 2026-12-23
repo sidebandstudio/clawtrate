@@ -92,6 +92,19 @@ describe("open requests", () => {
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("stopAsking");
   });
 
+  it("#4731: a question sent as its words keeps the engine's mark, and one without it has none", () => {
+    const asking = {
+      requestId: "q0",
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Which?",
+      createdAt: 1,
+    };
+    const marked = row({ asking: { ...asking, inWords: true } });
+    expect(taskOf(marked, undefined).asking).toMatchObject({ inWords: true });
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("inWords");
+  });
+
   it("#3923: leaves out a list it can't take whole: absent, too long or of another shape", () => {
     expect(taskOf(row({}), undefined)).not.toHaveProperty("openRequests");
     const full = taskOf(row({ openRequests: open(MAX_OPEN_REQUEST_IDS) }), undefined);

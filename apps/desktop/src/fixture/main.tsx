@@ -25,13 +25,24 @@
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 //   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
-//   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
+//   &calls=history, &calls=on, &calls=none         past calls with the task's bot, or none (call-scene.ts)
 //   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
-//   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
-//   &connections=on, &connections=granted …         Settings' App access on the engine (connections.ts)
+//   &speech=words, &languages=several …             Dictate on the scripted speech source (speech.ts)
+//   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
+//   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
+//   &services=linked, &services=confirm …           Slack and Discord in Connections (service-links.ts)
+//   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
+//   &teams=one, &teams=lead-gone …                  Settings' Bot teams on the engine (bot-teams.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import {
+  App,
+  BridgeProvider,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+  SendAskOffered,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -45,6 +56,7 @@ import { accountParams } from "./accounts.ts";
 import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
+import { skillsParam } from "./skills.ts";
 import { settingsParam } from "./gateway-settings.ts";
 import { FIXTURE_SHORT_BETA, fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
@@ -57,7 +69,9 @@ import { withThemeDesigner } from "./theme-designer.ts";
 import { callScene } from "./call-scene.ts";
 import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
+import { botTeamsScene, isBotTeamsScene } from "./bot-teams.ts";
 import { connectionsScene, isConnectionsScene } from "./connections.ts";
+import { isServicesScene, servicesSay, servicesScene, servicesStep } from "./service-links.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
@@ -190,6 +204,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
+  skills: skillsParam(params),
   settings: settingsParam(params),
   machines: machineParams(params),
   botDelete: botDeleteParams(params),
@@ -203,12 +218,14 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   background: params.get("background"),
   backgroundAnswer: params.get("backgroundanswer"),
   engine: params.get("engine") === "on",
+  platform: params.get("platform"),
   gateway: params.get("gateway") === "on",
   briefs: params.get("briefs") === "on",
   briefTurnOn: params.get("briefon"),
   wifi: params.get("wifi"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
+  paired: params.get("paired"),
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
   desktopHanded: params.get("handed") === "desktop",
@@ -306,11 +323,19 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 const engineScene = params.get("engineupdate");
 if (isEngineUpdateScene(engineScene))
   bridge.setState((state) => engineUpdateScene(engineScene, state));
-// The engine owner's Google accounts in Settings' App access (`connections=`).
+// The engine owner's Google accounts in Settings' Connections (`connections=`).
 const connectionsName = params.get("connections");
 if (isConnectionsScene(connectionsName))
-  bridge.setState((state) => connectionsScene(connectionsName, state));
-// Past calls with the open task's bot (`calls=`), on an engine that keeps them.
+  bridge.setState((state) => connectionsScene(connectionsName, state, params));
+// Slack and Discord there (`services=`), offered by the fixture's engine, which answers as
+// `servicesay=` says.
+servicesSay(params.get("servicesay"));
+const servicesName = params.get("services");
+if (isServicesScene(servicesName)) bridge.setState((state) => servicesScene(servicesName, state));
+// The engine's bot teams in Settings (`teams=`).
+const teamsName = params.get("teams");
+if (isBotTeamsScene(teamsName)) bridge.setState((state) => botTeamsScene(teamsName, state));
+// Past calls with the open task's bot (`calls=`), on an engine that keeps them; `none` offers none.
 if (params.has("calls"))
   bridge.setState((state) =>
     callScene(params.get("calls"), state, params.get("task") ?? OPEN_TASK, Date.now()),
@@ -321,6 +346,9 @@ if (params.get("uview") === "usage")
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
+  // The next step of the engine that links Slack and Discord (service-links.ts).
+  clawtrateServices: (step: Parameters<typeof servicesStep>[0]) =>
+    bridge.setState((state) => servicesStep(step, state)),
   // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
   clawtrateBudgetEdits: (answer: BudgetAnswer) =>
     bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),
@@ -348,11 +376,13 @@ createRoot(document.getElementById("root")!).render(
       {params.get("sheet") === "avatars" ? (
         <AvatarSheet />
       ) : (
-        <App
-          info={bridge.info}
-          onUnreadCount={(count) => (bridge.badge = count)}
-          windowMenu={onWindows ? windowMenu : undefined}
-        />
+        <SendAskOffered value={params.has("sendchoice")}>
+          <App
+            info={bridge.info}
+            onUnreadCount={(count) => (bridge.badge = count)}
+            windowMenu={onWindows ? windowMenu : undefined}
+          />
+        </SendAskOffered>
       )}
     </BridgeProvider>
   </StrictMode>,

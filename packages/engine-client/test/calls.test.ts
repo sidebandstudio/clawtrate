@@ -1,7 +1,7 @@
 // A call through the session, against a real engine in this process with a scripted agent (#3340):
 // each of the five commands sends the engine's own command and nothing else, and what it did comes
 // back into the task's state, also for a second viewer and after the connection comes back. An
-// engine whose welcome doesn't say it keeps calls is sent nothing of one. No speech is heard or made.
+// engine whose welcome doesn't say it takes calls is sent no start. No speech is heard or made.
 import type { Socket } from "node:net";
 import { callSubjectFloor, callSettleIdOf, isCallStartId } from "@clawtrate/engine/wire";
 import type { ClawtrateState } from "@clawtrate/core";
@@ -151,23 +151,20 @@ describe("#3340: a call through the session on an engine that keeps calls", () =
   });
 });
 
-describe("#3340: an engine whose welcome doesn't say it keeps calls", () => {
+describe("#3340: an engine whose welcome doesn't say it takes calls", () => {
   /** As an engine from before calls sends them: no `calls` in its welcome or its snapshots. */
   const older = (frame: Record<string, unknown>) => {
     if (frame.t === "welcome" || frame.t === "task.snapshot") delete frame.calls;
   };
 
-  it("#3340: answers each call command NotAvailable, sends it nothing, and the task holds no calls", async () => {
+  it("#3340: answers a start and spoken words NotAvailable, sends it nothing, and the task holds no calls", async () => {
     const { me, key } = await setUp({ reshape: older });
     expect(me.client.state.connection.calls).toBe(false);
     const before = me.sockets.flatMap((socket) => socket.sent).length;
 
     const refused = await Promise.allSettled([
       me.apply({ type: "startCall", key }),
-      me.apply({ type: "endCall", key, callId: "call-1" }),
       me.apply({ type: "sendSpoken", key, callId: "call-1", text: "Hello" }),
-      me.apply({ type: "heard", key, callId: "call-1", messageId: "m", upTo: 1 }),
-      me.apply({ type: "callFeedback", key, callId: "call-1", feedback: "bad" }),
     ]);
 
     for (const each of refused) {
@@ -178,6 +175,26 @@ describe("#3340: an engine whose welcome doesn't say it keeps calls", () => {
     const shown = transcript(me.client.state, key)!;
     expect(shown.calls).toBeUndefined();
     expect(shown.outbox).toEqual([]);
+  });
+
+  it("#4658: once calls are off, hangs up the call that was on, keeps and rates it, and starts no other", async () => {
+    let off = false;
+    const { me, key, address } = await setUp({
+      reconnect: false,
+      reshape(frame) {
+        if (off && frame.t === "welcome") delete frame.calls;
+      },
+    });
+    const { callId } = await me.apply({ type: "startCall", key });
+    me.client.suspend();
+    off = true;
+    await me.client.connect({ url: address });
+    await until(me.client, (state) => callOf(state, key, callId)?.ended === "hung-up");
+    expect(me.client.state.connection.calls).toBe(false);
+    await me.apply({ type: "callFeedback", key, callId, feedback: "good" });
+    await until(me.client, (state) => callOf(state, key, callId)?.feedback === "good");
+    await expect(me.apply({ type: "startCall", key })).rejects.toBeInstanceOf(NotAvailable);
+    expect(commands(me).filter(({ kind }) => kind === "call.start")).toHaveLength(1);
   });
 });
 

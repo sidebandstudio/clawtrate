@@ -163,6 +163,18 @@ export type EngineClientOptions = {
    */
   showsFiles?: boolean;
   /**
+   * The app's email card lists the files that go with an email (`ApprovalMail.files`), and opens
+   * each. An app says so for itself: without it the engine sends an email with files as to an app
+   * that doesn't read emails, and takes no Send of it from here.
+   */
+  showsMailFiles?: boolean;
+  /**
+   * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
+   * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
+   * the engine marks none.
+   */
+  readsProgress?: boolean;
+  /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
@@ -379,6 +391,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     fileLimits = null,
     shownComputer,
     showsFiles = false,
+    showsMailFiles = false,
+    readsProgress = false,
     liveness = false,
     here,
     waits,
@@ -502,19 +516,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     });
   };
 
-  // The Google accounts belong to one connection: any change that takes the client out of
-  // `connected` (a drop and its redial, a reattach, another engine) takes them too, so none is
-  // drawn, or guards a write, before the next connection's own first shell says them.
+  // The Google accounts and the links to Slack and Discord belong to one connection: any change
+  // that takes the client out of `connected` (a drop and its redial, a reattach, another engine)
+  // takes them too, so none is drawn, or guards a write, before the next connection's own first
+  // shell says them.
   const update = (change: (state: ClawtrateState) => ClawtrateState) =>
     store.update((state) => {
       const next = change(state);
       if (
         state.connection.status !== "connected" ||
         next.connection.status === "connected" ||
-        next.connections === undefined
+        (next.connections === undefined && next.serviceLinks === undefined)
       )
         return next;
-      const { connections: _leftConnection, ...rest } = next;
+      const { connections: _leftAccounts, serviceLinks: _leftLinks, ...rest } = next;
       return rest;
     });
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
@@ -669,6 +684,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads a message's quotes: an app that doesn't is sent them as text.
         // And that it shows an email a bot asks to send: an app that doesn't is never offered Send.
         // And whether it lists the files a yes would send: an app that doesn't is sent them as text.
+        // And whether it reads the mark on words on the way to an answer: no other app is sent it.
+        // And whether its email card shows an email's files: no other app is sent them.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -680,12 +697,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             quotes: true,
             mail: true,
             files: showsFiles,
+            progress: readsProgress,
+            mailFiles: showsMailFiles,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
         joinWaiting = false;
         sayCarries();
-        send({ t: "follow", stream: "shell" });
+        send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type {
   AgentAdapter,
   AgentCapabilities,
+  AgentLimits,
   AgentLook,
   AgentModel,
   AgentSession,
@@ -19,6 +20,7 @@ import { COULD_NOT_LOOK } from "../adapter.ts";
 import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
+import { CantAnswerOnlyError } from "../find.ts";
 import { MODELS_READ_MS } from "../models.ts";
 import {
   nameOf,
@@ -29,7 +31,7 @@ import {
   type ProgramResult,
   type StartProgram,
 } from "../name.ts";
-import { readClaudeStatus } from "./status.ts";
+import { readClaudeStatus, versionIn } from "./status.ts";
 import {
   CLAUDE_PERMISSION_MODES,
   CLAUDE_SIGN_IN,
@@ -46,10 +48,13 @@ import {
   NO_SESSION_PERSISTENCE_REFUSED,
   refusedOption,
   SIGN_IN_BROWSER,
+  type QueryLike,
   type RunQuery,
 } from "./launch.ts";
+import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
 import { ClaudeSession } from "./session.ts";
+import { answersOnlyOn, stampOf, VERSION_READ_MS } from "./version.ts";
 
 export interface ClaudeAdapterOptions {
   /** Claude Code's program, when not the `claude` on the session's PATH. */
@@ -89,12 +94,14 @@ const CAPABILITIES: AgentCapabilities = {
   canResumeAfterRestart: true,
   permissionModes: CLAUDE_PERMISSION_MODES,
   hasSpeedOption: true,
+  answersOnly: true,
 };
 
 export class ClaudeAdapter implements AgentAdapter {
   readonly kind = "claude";
   readonly reportsFirstOutput = true;
   readonly acceptsAskImages = true;
+  readonly readsLimits = true;
   readonly #options: ClaudeAdapterOptions;
 
   constructor(options: ClaudeAdapterOptions = {}) {
@@ -105,9 +112,35 @@ export class ClaudeAdapter implements AgentAdapter {
     return CAPABILITIES;
   }
 
-  /** Fails when there is no `claude` to start. */
+  /** Asks `executable` its version now; none when it says none, or its file changed meanwhile. */
+  async #readVersion(executable: string, input: OpenSessionInput): Promise<string | undefined> {
+    const cut = new AbortController();
+    const stop = (): void => cut.abort();
+    void (this.#options.clock ?? SYSTEM_CLOCK).sleep(VERSION_READ_MS).then(stop);
+    const stamp = stampOf(executable);
+    const call = {
+      command: executable,
+      args: ["--version"],
+      cwd: input.cwd,
+      env: claudeEnv(input.env, input.home),
+      stdin: "",
+    };
+    const start = this.#options.startProgram ?? spawnProgram;
+    const said = await runProgram(start, call, "Claude Code", cut.signal).catch(() => undefined);
+    const version = said?.code === 0 ? versionIn(said.stdout) : undefined;
+    return stamp !== undefined && stamp === stampOf(executable) ? version : undefined;
+  }
+
+  /** Fails when there is no `claude` to start, or none that can be held to `answersOnly`. */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     const executable = await findClaude(input.env, this.#options.claudePath);
+    if (input.answersOnly === true) {
+      input.beforeActing?.();
+      // An administrator's tool servers start in every session, whatever it is started with.
+      const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
+      if (managed || !answersOnlyOn(await this.#readVersion(executable, input)))
+        throw new CantAnswerOnlyError();
+    }
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
@@ -126,7 +159,8 @@ export class ClaudeAdapter implements AgentAdapter {
   /**
    * `claude --version` and `claude auth status --json` of the `claude` a session would start, then,
    * once signed in and when `readModels` says so, its models, from a query opened only to ask for
-   * them: a program the look would not otherwise start. Signed out on macOS, the keychain list too.
+   * them: a program the look would not otherwise start. The same query is asked for the plan's
+   * limits when `readLimits` says so. Signed out on macOS, the keychain list too.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
@@ -160,7 +194,7 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(status.plan === undefined ? {} : { plan: status.plan }),
     };
     const wanted = input.readModels?.(seen) ?? true;
-    const models =
+    const read =
       wanted && status.signedIn && !input.signal.aborted
         ? await this.#models(input, executable)
         : undefined;
@@ -171,24 +205,33 @@ export class ClaudeAdapter implements AgentAdapter {
         ? {}
         : { signedOutBecause: status.signedOutBecause }),
       ...(status.plan === undefined ? {} : { plan: status.plan }),
-      ...(models === undefined ? {} : { models }),
+      ...(read === undefined ? {} : { models: read.models }),
+      ...(read?.limits === undefined ? {} : { limits: read.limits }),
     };
   }
 
   /**
    * The models a query of `executable` reports; none when it gives none, or none within
-   * `MODELS_READ_MS`, when its query is closed.
+   * `MODELS_READ_MS`, when its query is closed. With them, the plan's limits when they are asked for.
    */
-  async #models(input: LookInput, executable: string): Promise<AgentModel[] | undefined> {
+  async #models(
+    input: LookInput,
+    executable: string,
+  ): Promise<{ models: AgentModel[]; limits: AgentLimits | undefined } | undefined> {
+    const clock = this.#options.clock ?? SYSTEM_CLOCK;
     const limit = new AbortController();
     const stop = () => limit.abort();
     input.signal.addEventListener("abort", stop, { once: true });
-    void (this.#options.clock ?? SYSTEM_CLOCK).sleep(MODELS_READ_MS).then(stop);
+    void clock.sleep(MODELS_READ_MS).then(stop);
     try {
       const run = this.#options.run ?? (await loadQuery());
       const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
       const options = modelsQueryOptions(input, executable, managed);
-      return await readClaudeModels(run, options, limit.signal);
+      const readLimits =
+        !limit.signal.aborted && input.readLimits?.() === true
+          ? (query: QueryLike) => readClaudeLimits(query, clock)
+          : undefined;
+      return await readClaudeModels(run, options, limit.signal, readLimits);
     } catch {
       return undefined;
     } finally {

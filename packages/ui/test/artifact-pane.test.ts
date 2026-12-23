@@ -366,6 +366,23 @@ describe("F-307: highlighting never changes the text", () => {
 });
 
 describe("F-115: the row opens the file in the pane", () => {
+  it("#4176: a row offers Preview only for a file the reader draws, and Details for an archive, which opens to its facts", () => {
+    const links = { openArtifact: () => {} } as unknown as WorkLinks;
+    const zip = file("Rack photos.zip", "application/zip");
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => ({ connection: SHOWN }) } as unknown as ClawtrateBridge,
+        children: createElement(WorkLinksContext.Provider, {
+          value: links,
+          children: createElement(BotFiles, { taskKey: KEY, files: [pdf, zip], sentAt: 5 }),
+        }),
+      }),
+    );
+    expect(
+      [...html.matchAll(/class="bot-file-view"[^>]*>([A-Za-z]+)</g)].map((match) => match[1]),
+    ).toEqual(["Preview", "Details"]);
+  });
+
   it("F-115: the row is one button, named with the file, its type and size, that asks the pane to open it", () => {
     expect(openName(pdf)).toBe("reviews-draft.pdf, PDF, 861 B. Open in the Work pane.");
     const opened: unknown[] = [];

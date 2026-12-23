@@ -39,9 +39,9 @@
   - radiogroup "Subscription":
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
+        - radio "Codex" [checked]
       - listitem:
-        - radio "Your Claude plan, Through Claude Code on this Mac": Your Claude plan Through Claude Code on this Mac.
+        - radio "Claude Code"
   - text: First request
   - button "Fill in an example"
   - textbox "First request":

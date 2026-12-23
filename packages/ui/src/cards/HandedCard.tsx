@@ -2,23 +2,21 @@
 // Messaged card in the person's place, drawn from the engine's record of the message, of what has
 // become of the task it opened, and of the answer that came back, an item of the conversation that
 // has no row of its own there (`withoutCardAnswers`). While that bot works, its task's
-// row in the list says whether it waits on the person: its question is answered here, read through
-// the task held open to look at, as a brief answers one; an approval opens that task. The card opens
-// by itself for a question and folds once it is answered, unless the person opened or folded it.
-import type { Bot, ClawtrateState, HandedTo, Task, TranscriptItem } from "@clawtrate/core";
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
-import { useView } from "../actions/view-state.ts";
+// row in the list says whether it waits on the person: its questions and approvals are answered
+// here (BotRequests.tsx).
+import type { ClawtrateState, HandedTo, Task, TranscriptItem } from "@clawtrate/core";
+import { Fragment, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
-import { useHeldTask } from "../brief/BriefReply.tsx";
 import { linkPieces } from "../hand-to.ts";
+import { Markdown } from "../Markdown.tsx";
 import { itemText } from "../message-words.ts";
 import { SentLinksContext, ThreadLinkChip } from "../ThreadLink.tsx";
-import { CardEnvContext, useCardEnv, type CardEnv } from "./context.tsx";
+import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
+import { useCardEnv, type CardEnv } from "./context.tsx";
 import { LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
 import { botFor, clockOf as clock, conversationLine, firstLineOf, spokenLine } from "./model.ts";
 import { Glyph } from "./parts.tsx";
-import { QuestionCardView } from "./QuestionCard.tsx";
 
 /** What the card says has become of the message. */
 type HandedKey =
@@ -33,8 +31,8 @@ type HandedKey =
 
 const WORDS: Record<HandedKey, [string, "accent" | "warn" | "danger" | null]> = {
   working: ["Working", "accent"],
-  question: ["Waiting for you", "warn"],
-  approval: ["Waiting for you", "warn"],
+  question: [WAITING_WORD, "warn"],
+  approval: [WAITING_WORD, "warn"],
   replied: ["Replied", "accent"],
   failed: ["Failed", "danger"],
   stopped: ["Stopped", null],
@@ -48,7 +46,6 @@ export const HANDED_WORDS = {
   you: "You",
   sent: "sent",
   replied: "replied",
-  approval: (bot: string) => `${bot} needs your approval.`,
   failed: (bot: string) => `${bot} received it, and its run for this message then failed.`,
   stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
   noReply: (bot: string) => `${bot}'s run finished without a reply.`,
@@ -90,19 +87,8 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const titles = pieces.flatMap((piece) => (typeof piece === "string" ? [] : [piece.title]));
   const first = firstLineOf(words) || titles.join(" ");
   const domId = `card-handed-${item.id.replace(/[^\w-]/g, "_")}`;
-  // Open while the other bot waits for the person, until they open or fold it: that then stays, also
-  // over a switch to another task and back.
-  const waiting = key === "question";
-  const [left, setLeft] = useView<"open" | "folded" | "">(env.taskKey, `handed:${item.id}`, "");
-  const open = left === "" ? waiting : left === "open";
-  const card = useRef<HTMLDetailsElement>(null);
-  // Folded with the focus on what it hid, such as "Open in …": the line has it.
-  useLayoutEffect(() => {
-    const line = card.current?.querySelector<HTMLElement>(":scope > summary");
-    const focused = document.activeElement;
-    if (!open && line && focused !== line && card.current!.contains(focused))
-      line.focus({ preventScroll: true });
-  }, [open]);
+  const waiting = key === "question" || key === "approval";
+  const { ref, open, onToggle } = useOpenWhile(waiting, env.taskKey, `handed:${item.id}`);
   // Only a task the list here holds is opened: one this person may not use is never offered.
   const canOpen = task !== undefined && env.openTask !== null;
   const openTheirs = (from: Element) => {
@@ -122,7 +108,11 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
             <span>{HANDED_WORDS.replied}</span>
             <time>{clock(handed.answer!.at)}</time>
           </div>
-          {answer && <div className="exchange-text">{itemText(answer)}</div>}
+          {answer && (
+            <div className="exchange-text">
+              <Markdown text={itemText(answer)} reply />
+            </div>
+          )}
         </div>
       </li>
     );
@@ -144,23 +134,21 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
         </div>
       </li>
     );
-  } else if (key === "question") {
+  } else if (waiting) {
     cameBack = (
       <NoteItem lead={<Avatar bot={to} state="waiting" />} who={to.name}>
-        {open && <HandedQuestion taskKey={handed.taskKey} bot={to} env={env} />}
+        {open && <BotRequests taskKey={handed.taskKey} bot={to} env={env} />}
       </NoteItem>
     );
   } else {
     const note =
-      key === "approval"
-        ? HANDED_WORDS.approval(to.name)
-        : key === "failed"
-          ? HANDED_WORDS.failed(to.name)
-          : key === "stopped"
-            ? HANDED_WORDS.stopped(to.name)
-            : key === "no-reply"
-              ? HANDED_WORDS.noReply(to.name)
-              : conversationLine(to.name, handed.state === "open" ? undefined : handed.state);
+      key === "failed"
+        ? HANDED_WORDS.failed(to.name)
+        : key === "stopped"
+          ? HANDED_WORDS.stopped(to.name)
+          : key === "no-reply"
+            ? HANDED_WORDS.noReply(to.name)
+            : conversationLine(to.name, handed.state === "open" ? undefined : handed.state);
     cameBack = (
       <NoteItem lead={<Avatar bot={to} />} who={to.name}>
         <p className="exchange-note">{note}</p>
@@ -170,7 +158,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
 
   return (
     <details
-      ref={card}
+      ref={ref}
       className="peer-line"
       open={open}
       data-target="bot"
@@ -180,15 +168,11 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
       data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="handed-card"
-      onToggle={(event) => {
-        // Fires for the card's own opening too: only a state that isn't ours is the person's.
-        const now = event.currentTarget.open;
-        if (now !== open) setLeft(now ? "open" : "folded");
-      }}
+      onToggle={onToggle}
     >
       <LineSummary
         bot={to}
-        face={live ? "working" : key === "question" || key === "approval" ? "waiting" : "idle"}
+        face={live ? "working" : waiting ? "waiting" : "idle"}
         verb={HANDED_WORDS.messaged}
         who={to.name}
         first={first}
@@ -252,47 +236,4 @@ function livePhrase(env: CardEnv, taskKey: string): string | null {
   );
   if (!run) return null;
   return [...run.steps].reverse().find((step) => step.status === "running")?.title ?? "Thinking";
-}
-
-/**
- * The other bot's open question, as its own task draws it: read through that task held open to
- * look at, answered with the question card's own write to that task. A task that can't be read here
- * leaves "Open in …" to it.
- */
-function HandedQuestion({ taskKey, bot, env }: { taskKey: string; bot: Bot; env: CardEnv }) {
-  const transcript = useClawtrateSelector((state) => state.transcripts[taskKey]);
-  const error = useHeldTask(taskKey, transcript === undefined);
-  if (error !== null || transcript?.status === "error")
-    return <p className="exchange-note">{HANDED_WORDS.approval(bot.name)}</p>;
-  const card = transcript?.questions.find((each) => each.status === "pending");
-  if (!transcript || transcript.status === "loading" || !card)
-    return <p className="exchange-note">Loading…</p>;
-  const asking: CardEnv = {
-    ...env,
-    taskKey,
-    bot,
-    transcript,
-    runOf: (runId) => transcript.runs.find((run) => run.id === runId),
-  };
-  return (
-    <CardEnvContext.Provider value={asking}>
-      <HandedRequest key={card.id}>
-        <QuestionCardView card={card} domId={`handed-q-${taskKey}`} answerOnly />
-      </HandedRequest>
-    </CardEnvContext.Provider>
-  );
-}
-
-/** One request: when it goes with focus inside it, focus goes to the line of the card it was in. */
-function HandedRequest({ children }: { children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = box.current;
-    // Still on the page here: layout cleanups run before it goes.
-    return () => {
-      if (element?.contains(document.activeElement))
-        element.closest("details")?.querySelector("summary")?.focus({ preventScroll: true });
-    };
-  }, []);
-  return <div ref={box}>{children}</div>;
 }

@@ -34,7 +34,7 @@ export const SIGN_IN_WORDS = {
     `Only the person can sign in to ${name}, from Terminal on the bot's computer.`,
   /** The approval card of a bot that asks before changes: a named one's says which it is for. */
   card: (program: string, name = program) =>
-    `Open ${program}'s sign-in page${name === program ? "" : ` for ${name}`} on the bot's computer`,
+    `Open ${name === program ? `${program}'s sign-in page` : `the sign-in page for ${name}`} on the bot's computer`,
   noAgent: "That agent isn't listed. Call list_subscriptions for the ids.",
   notSetUp: "This engine can't open a sign-in. Use Settings.",
 } as const;
@@ -42,8 +42,8 @@ export const SIGN_IN_WORDS = {
 /**
  * The subscription a call for `agent` signs in, by its id, and what the card and the words call it
  * and its sign-in: the agent's own by its `program` ("Codex", "Codex sign-in") without
- * `subscription` or with the agent's id; else the named one of that agent with that id as Settings
- * does ("your ChatGPT plan · Work"). Undefined when the record has no such named one of `agent`.
+ * `subscription` or with the agent's id; else the named one of that agent with that id ("Codex ·
+ * Work"). Undefined when the record has no such named one of `agent`.
  */
 export function signInFor(
   state: StateView,
@@ -56,7 +56,7 @@ export function signInFor(
   if (typeof subscription !== "string") return undefined;
   const named = state.subscription(subscription);
   if (named === undefined || named.agent !== agent || named.isDefault) return undefined;
-  const name = subscriptionName(state, named, "inside");
+  const name = subscriptionName(named);
   return { subscription: named.id, program, name, signIn: `sign-in for ${name}` };
 }
 
@@ -206,10 +206,10 @@ export const signInAgent = defineTool({
     if (typeof outcome === "object") return refuse(outcome.line);
     const signIns = context.signInsOf(turnId);
     if (ENDED.includes(outcome)) signIns.set(subscription, "ended");
-    // Signed in, it is the subscription that is named, as Settings does; until then, the agent's own is its program's.
+    // Named again: the person may have renamed it while its page was open.
     const called = context.record.view((state) => {
       const found = state.subscription(subscription);
-      return found === undefined ? name : subscriptionName(state, found, "start");
+      return found === undefined ? name : subscriptionName(found);
     });
     if (outcome === "already") return SIGN_IN_WORDS.already(called);
     if (outcome !== "signed-in") return refuse(FAILED[outcome](signIn, program));

@@ -271,6 +271,9 @@ import type {
   ConnectionsState,
   GoogleAccount,
   GoogleOffer,
+  ServiceLink,
+  ServiceLinking,
+  ServiceLinksState,
   EngineUpdateState,
   EngineLine,
   ProposalReceipt,
@@ -288,6 +291,7 @@ import type {
   TaskAsking,
   TaskAskingAction,
   TaskContext,
+  TaskRoutine,
   TaskStarter,
   TaskCreation,
   ToolResult,
@@ -309,7 +313,20 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  WeekLimit,
 } from "./types.ts";
+import {
+  BOT_TEAM_GOAL_MAX_CHARS,
+  BOT_TEAM_MAX_BOTS,
+  BOT_TEAM_NAME_MAX_CHARS,
+  BOT_TEAM_ROLE_MAX_CHARS,
+  MAX_BOT_TEAMS,
+  type BotTeam,
+  type BotTeamMember,
+  type BotTeamReceipt,
+  type ProposedBotTeam,
+  type TeamChat,
+} from "./bot-teams.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
 
@@ -559,6 +576,8 @@ export const MAX_QUEUE_ALIAS_COUNT = 16;
 export const MAX_BOTS = 32;
 /** Google accounts the owner's Settings lists. */
 export const MAX_GOOGLE_ACCOUNTS = 32;
+/** Slack and Discord links Settings lists, everyone's together. */
+export const MAX_SERVICE_LINKS = 64;
 export const MAX_LISTED_TASKS = 500;
 /** Approvals no followed task shows (also `MAX_UNROUTED_APPROVALS`). */
 export const MAX_UNROUTED = 16;
@@ -927,6 +946,8 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
   stopAsking: ENUM,
+  you: json(MAX_RECORD_CHARS),
+  canAnswer: json(MAX_RECORD_CHARS),
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,
@@ -1125,6 +1146,32 @@ const engineLine = union<EngineLine, "kind">("kind")({
       days: PROPOSED_DAYS,
       time: PROPOSED_TIME,
       timeZone: PROPOSED_ZONE,
+    }),
+  }),
+  "bot-team-proposed": object<Extract<EngineLine, { kind: "bot-team-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    teamId: BRIEF_ID,
+    revision: NUMBER,
+    team: object<ProposedBotTeam>()({
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      example: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      leadBotId: BRIEF_ID,
+      members: list(
+        BOT_TEAM_MAX_BOTS,
+        object<ProposedBotTeam["members"][number]>()({
+          botId: BRIEF_ID,
+          name: LINE_NAME,
+          role: text(BOT_TEAM_ROLE_MAX_CHARS * 2 + 2),
+        }),
+      ),
+    }),
+    receipt: object<BotTeamReceipt>()({
+      did: ENUM,
+      teamId: BRIEF_ID,
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
     }),
   }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
@@ -1460,20 +1507,27 @@ const connection = object<ConnectionState>()({
   canOperate: FLAG,
   replyQuotes: FLAG,
   pushKinds: FLAG,
+  botTeams: FLAG,
+  botTeamProposals: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
   virtualScreen: FLAG,
+  googleAccounts: FLAG,
+  phoneCodes: FLAG,
   calls: FLAG,
   briefs: FLAG,
   briefRoutines: FLAG,
   proposalReceipts: FLAG,
   google: object<GoogleOffer>()({ groups: list(2, ENUM), disconnect: FLAG }),
+  unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
   queueSends: FLAG,
   handTo: FLAG,
+  library: FLAG,
+  libraryOwn: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
@@ -1539,6 +1593,7 @@ const connection = object<ConnectionState>()({
     files: NUMBER,
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
+  tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: object<JoinWait>()({
     expiresAt: NUMBER,
@@ -1603,6 +1658,7 @@ const bot = flagged<Bot>()({
   keptAlways: list(8, ENUM),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   runsADay: NUMBER,
+  weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
@@ -1748,6 +1804,7 @@ const task = flagged<Task>()({
     ownerOnly: FLAG,
     live: FLAG,
     stopAsking: FLAG,
+    inWords: FLAG,
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
@@ -1766,6 +1823,21 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   cutOff: FLAG,
   waitsFor: ID,
+  activityAt: NUMBER,
+  teamChat: object<TeamChat>()({
+    teamId: ID,
+    route: ENUM,
+    botIds: list(BOT_TEAM_MAX_BOTS, ID),
+    atWork: FLAG,
+  }),
+  routine: object<TaskRoutine>()({
+    id: ID,
+    name: text(MAX_TASK_LINE_CHARS),
+    at: NUMBER,
+    deleted: FLAG,
+    named: FLAG,
+  }),
+  personAtMac: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -1828,6 +1900,8 @@ const providerLimit = object<ProviderLimit>()({
   windows: list(MAX_LIMIT_WINDOWS, limitWindow),
   error: limitText,
   account: ID,
+  none: FLAG,
+  endedAt: NUMBER,
 });
 /** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
 const settingText = text(MAX_SETTING_PATH_CHARS + 2);
@@ -2380,6 +2454,7 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,
+  notRun: ENUM,
   lastFailure: ENUM,
   lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
@@ -2445,6 +2520,17 @@ export const HELP: Bound = object<HelpState>()({
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
+/** Where a Slack or Discord link answers (`ServiceLinkPlace`). */
+const SERVICE_LINK_PLACE = {
+  service: ENUM,
+  workspaceId: ID,
+  workspace: NAME,
+  placeId: ID,
+  place: NAME,
+  direct: FLAG,
+  audience: ENUM,
+};
+
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
   botHomeId: ID,
@@ -2524,6 +2610,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         state: ENUM,
         confirmed: FLAG,
         offered: list(3, ENUM),
+        held: list(3, ENUM),
         grantsKnown: FLAG,
         bots: list(
           MAX_BOTS,
@@ -2536,6 +2623,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           }),
         ),
         revokePending: FLAG,
+        readsAsk: FLAG,
         scopeLoss: list(
           3,
           object<NonNullable<GoogleAccount["scopeLoss"]>[number]>()({
@@ -2546,6 +2634,83 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       }),
     ),
   }),
+  serviceLinks: object<ServiceLinksState>()({
+    reviewed: NUMBER,
+    offered: list(2, ENUM),
+    reachable: FLAG,
+    links: list(
+      MAX_SERVICE_LINKS,
+      object<ServiceLink>()({
+        id: ID,
+        ...SERVICE_LINK_PLACE,
+        botId: ID,
+        by: NAME,
+        linkedAt: NUMBER,
+        use: ENUM,
+        read: ENUM,
+        trouble: ENUM,
+      }),
+    ),
+    cannotLink: list(
+      MAX_BOTS,
+      object<ServiceLinksState["cannotLink"][number]>()({ botId: ID, why: ENUM }),
+    ),
+    linking: union<ServiceLinking, "step">("step")({
+      browser: object<Extract<ServiceLinking, { step: "browser" }>>()({
+        step: ENUM,
+        service: ENUM,
+      }),
+      command: object<Extract<ServiceLinking, { step: "command" }>>()({
+        step: ENUM,
+        service: ENUM,
+        person: NAME,
+      }),
+      confirm: object<Extract<ServiceLinking, { step: "confirm" }>>()({
+        step: ENUM,
+        request: ID,
+        ...SERVICE_LINK_PLACE,
+        chosenAt: NUMBER,
+        laterIgnored: FLAG,
+      }),
+      linking: object<Extract<ServiceLinking, { step: "linking" }>>()({
+        step: ENUM,
+        service: ENUM,
+        botId: ID,
+      }),
+      linked: object<Extract<ServiceLinking, { step: "linked" }>>()({
+        step: ENUM,
+        service: ENUM,
+        linkId: ID,
+      }),
+      ended: object<Extract<ServiceLinking, { step: "ended" }>>()({
+        step: ENUM,
+        service: ENUM,
+        why: ENUM,
+      }),
+    }),
+  }),
+  botTeams: list(
+    MAX_BOT_TEAMS,
+    object<BotTeam>()({
+      id: ID,
+      // As JSON, where each character may take six, with its quotes: what the engine takes stays whole.
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 6 + 2),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS * 6 + 2),
+      leadBotId: ID,
+      example: text(BOT_TEAM_GOAL_MAX_CHARS * 6 + 2),
+      revision: NUMBER,
+      chatKey: ID,
+      members: list(
+        BOT_TEAM_MAX_BOTS,
+        object<BotTeamMember>()({
+          botId: ID,
+          role: text(BOT_TEAM_ROLE_MAX_CHARS * 6 + 2),
+          removed: NAME,
+          unreachable: ENUM,
+        }),
+      ),
+    }),
+  ),
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,

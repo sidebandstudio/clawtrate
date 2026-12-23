@@ -125,6 +125,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
+  "packages/core/src/bridge.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
   "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
@@ -176,6 +177,10 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
+  "apps/desktop/src/main/dictate-record.ts:record>recording.samples":
+    "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
+  "apps/desktop/src/main/speech-request.ts:TOO_FAST":
+    "static, the services' codes for a pace that is too fast",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
@@ -393,6 +398,8 @@ const ALLOWED: Record<string, string> = {
   // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
   "packages/core/src/call-speech.ts:scriptedVoice>spoken":
     "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:scriptedVoice>given":
+    "a check's record; the voice and speed each of those replies was asked for in, dropped with it",
   "packages/core/src/call-speech.ts:listen>mine.timers":
     "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };

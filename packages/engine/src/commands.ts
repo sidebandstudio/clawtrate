@@ -4,9 +4,12 @@ import { MAKE_DECIDERS } from "./bots/make.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
+import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
+import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
 import { CALL_DECIDERS, finishedCut } from "./calls/record.ts";
+import { CHAT_DECIDERS } from "./chat/commands.ts";
 import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
@@ -22,6 +25,7 @@ import { TOOL_DECIDERS } from "./tools/record.ts";
 import { HAND_TO_DECIDERS } from "./turns/hand-to.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
 import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
+import { personPastWeek, weekLines } from "./turns/week-limit.ts";
 import {
   FIRST_MESSAGE_FILES,
   firstMessage,
@@ -78,8 +82,9 @@ function withEndedCuts(state: StateView, events: readonly NewEvent[]): NewEvent[
 }
 
 /**
- * `decide`, with what its turns' ends make of replies spoken on a call (`withEndedCuts`), and the
- * end of a handed message's run it leaves with no retry to come (`withHandedEnds`).
+ * `decide`, with what its turns' ends make of replies spoken on a call (`withEndedCuts`), the end
+ * of a handed message's run it leaves with no retry to come (`withHandedEnds`), and the lines a
+ * bot's weekly limit has its main chat say as runs end (`weekLines`).
  */
 const cuttingEnds =
   (decide: Decider): Decider =>
@@ -89,7 +94,8 @@ const cuttingEnds =
     const events = withHandedEnds(state, decision.events, command.at);
     if (!events.some((event) => event.kind === "turn.ended"))
       return events === decision.events ? decision : { ...decision, events: [...events] };
-    return { ...decision, events: withEndedCuts(state, events) };
+    const cut = withEndedCuts(state, events);
+    return { ...decision, events: [...cut, ...weekLines(state, cut, command.at, newId)] };
   };
 
 /** Built-in deciders, one a command kind. */
@@ -120,6 +126,9 @@ const BUILT_IN: Record<string, Decider> = {
     if (unsendable !== undefined) return { refused: unsendable };
     const sent = firstMessage(state, botId, taskId, title, payload, newId);
     if ("refused" in sent) return sent;
+    // New work: refused at the bot's weekly limit, last, so another refusal says its own.
+    const pastWeek = personPastWeek(state, bot, command);
+    if (pastWeek !== undefined) return pastWeek;
     return { events: [created, ...sent.events], effects: sent.effects };
   },
 
@@ -147,6 +156,8 @@ const BUILT_IN: Record<string, Decider> = {
   ...OWN_SETTING_DECIDERS,
   ...RUN_SETTING_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
+  ...BOT_TEAM_DECIDERS,
+  ...BOT_TEAM_CHAT_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
   ...IMPORT_SETTLE_DECIDERS,
@@ -155,6 +166,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...BRIEF_DECIDERS,
   ...PROPOSE_DECIDERS,
   ...PUT_DECIDERS,
+  ...CHAT_DECIDERS,
   ...CHECKIN_DECIDERS,
   ...BOT_CHANGE_DECIDERS,
   ...LINE_UNDO_DECIDERS,

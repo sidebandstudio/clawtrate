@@ -500,7 +500,15 @@ describe("what a run used", () => {
     const { used, ...rest } = end.payload;
     expect(used).toBeDefined();
     for (const reads of [true, false]) {
-      const view = { retries: reads, recovery: reads, quotes: reads, mail: reads, files: reads };
+      const view = {
+        retries: reads,
+        recovery: reads,
+        quotes: reads,
+        mail: reads,
+        files: reads,
+        progress: reads,
+        mailFiles: reads,
+      };
       expect(viewEvent(end, view)).toEqual({ ...end, payload: rest });
     }
   });
@@ -667,6 +675,25 @@ describe("what runs used, by hour or by day", () => {
         tokens: { read: 100, reread: 900, written: 12 },
       },
     ]);
+  });
+
+  it("#4654: says whether any run was kept before the first one, after it, and in a span without one", async () => {
+    const e = engine(program());
+    const ran = (payload: Record<string, unknown> = {}) =>
+      (e.buckets(payload) as { value: { ran: boolean; rows: unknown[] } }).value;
+    expect(ran()).toMatchObject({ ran: false, rows: [] });
+    await e.run((turn) => turn.end("finished"));
+    expect(ran()).toMatchObject({ ran: true, rows: [expect.anything()] });
+    // A day read a month on has no run in it.
+    expect(ran({ now: 30 * 24 * 3_600_000 })).toMatchObject({ ran: true, rows: [] });
+  });
+
+  it("#4654: a run from before the engine counted what runs use still says that something ran", async () => {
+    const e = engine(program());
+    await e.run((turn) => turn.end("finished"));
+    // As after an update from an engine that kept no use: the run is there, its use isn't.
+    e.write("DELETE FROM run_use");
+    expect(e.buckets()).toMatchObject({ value: { ran: true, rows: [] } });
   });
 
   it("#4655: a deleted task's use stays, and a bot deleted for good leaves its numbers alone", async () => {

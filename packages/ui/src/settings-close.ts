@@ -1,12 +1,18 @@
 // Settings' own way back to the chat the person came from, for what a section shows that leads
 // there; null outside Settings. And the window's way into Settings on a section, for what a chat
-// offers that leads there; null where there is none. And where focus goes as Settings closes.
+// offers that leads there; null where there is none. The bot whose chat Settings covers. And where
+// focus goes as Settings closes.
 import { createContext } from "react";
 import type { SettingsSection } from "./Settings.tsx";
 
 export const CloseSettings = createContext<(() => void) | null>(null);
 
-export const OpenSettings = createContext<((section?: SettingsSection) => void) | null>(null);
+/** The bot whose chat is open under Settings, or was open last; null where there is none. */
+export const CoveredBot = createContext<string | null>(null);
+
+export const OpenSettings = createContext<
+  ((section?: SettingsSection, openClaw?: boolean, row?: string | null) => void) | null
+>(null);
 
 /** Whether focus can go to an element: still in the page, drawn, and not behind a cover. */
 const canTake = (element: HTMLElement | null): boolean =>

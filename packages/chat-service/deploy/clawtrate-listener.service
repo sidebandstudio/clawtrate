@@ -1,0 +1,51 @@
+# The listener for Discord's mentions and direct messages: docs/development/chat-service.md.
+[Unit]
+Description=Clawtrate's listener for Discord
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=clawtrate-listener
+Group=clawtrate-listener
+EnvironmentFile=/etc/clawtrate-listener/settings
+Environment=CHAT_LISTENER_LOGIN_FILE=/etc/clawtrate-listener/discord-login
+Environment=CHAT_LISTENER_KEY_FILE=/etc/clawtrate-listener/key.pem
+ExecStart=/usr/bin/node --max-old-space-size=48 /opt/clawtrate-listener/listener.mjs
+Restart=always
+RestartSec=10
+# Discord refused the app or a setting is wrong: starting again would only use up its sessions.
+RestartPreventExitStatus=78
+# In memory, and kept from one start to the next, so that an update loses no message.
+RuntimeDirectory=clawtrate-listener
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+
+MemoryMax=120M
+MemorySwapMax=0
+TasksMax=32
+# No crash dump: it would hold messages and the login.
+LimitCORE=0
+UMask=0077
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

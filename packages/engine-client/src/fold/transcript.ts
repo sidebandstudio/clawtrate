@@ -173,6 +173,20 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
           : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
       return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
     }
+    case "bot-team-proposed": {
+      const { kind, botId, proposalId, teamId, revision, team, receipt } = line;
+      const { name, goal, example, leadBotId } = team;
+      const members = team.members.map((each) => ({
+        botId: each.botId,
+        name: each.name,
+        role: each.role,
+      }));
+      return {
+        ...{ kind, botId, proposalId, teamId, revision },
+        team: { name, goal, example, leadBotId, members },
+        receipt: receipt && { did: receipt.did, teamId: receipt.teamId, name: receipt.name },
+      };
+    }
     case "runs-on-changed": {
       const { botId, changeId, bot, from, to, undone } = line;
       return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
@@ -919,6 +933,18 @@ function staticReplyOf(
       break;
     }
   }
+  // Words with a message or a card after them while the turn goes on stay where they were said: as
+  // the turn's reply they would be drawn at its end, under what came after them (#4730).
+  if (
+    turn.endedAt === null &&
+    (record.messages
+      .slice(at + 1)
+      .some((each) => drawn.has(each.id) && (each.turnId === turn.id || each.turnId === null)) ||
+      (turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS).some(
+        (request) => request.createdAt >= last.createdAt,
+      ))
+  )
+    return null;
   return first ? { messageId: last.id, text: last.text, whole: true, first } : null;
 }
 
@@ -1138,7 +1164,9 @@ function staticFoldOf(
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
-    if (message.fromTask !== undefined) repliedFrom.add(message.fromTask);
+    // The engine's word that the bot's run didn't finish is no reply of the bot's.
+    if (message.fromTask !== undefined && message.unfinished === undefined)
+      repliedFrom.add(message.fromTask);
     if (message.turnId !== null) {
       if (message.role === "bot") {
         lastBotByTurn.set(message.turnId, { message, index: i });

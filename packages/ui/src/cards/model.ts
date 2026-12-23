@@ -18,6 +18,7 @@ import type {
   StartedTaskState,
   StepRaw,
   Task,
+  Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
 import {
@@ -32,6 +33,7 @@ import {
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
+import { titleWords } from "./question-draft.ts";
 import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
@@ -575,7 +577,7 @@ export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undef
 /** The card's accessible name. */
 export function questionName(card: QuestionCard, botName: string): string {
   const first = card.questions[0];
-  return `${botName} asks: ${first?.question || first?.header || "a question"}`;
+  return `${botName} asks: ${(first && titleWords(card, first)) || "a question"}`;
 }
 
 // Messaged cards --------------------------------------------------------------------
@@ -1093,6 +1095,27 @@ export function recipientTask(card: BotMessageCard): { botId: string; key: strin
   return card.recipient.source === "result" && card.recipient.sessionKey !== null && id !== null
     ? { botId: id, key: card.recipient.sessionKey }
     : null;
+}
+
+/**
+ * Whether the run an engine's Messaged card's message went to waits on the person now, as the
+ * recipient's row in the list says: what else that task asks, from a run of its own, is not this
+ * message's. Where a later message joined the same run, only the later card has it.
+ */
+export function waitsHere(
+  card: BotMessageCard,
+  theirs: Task | undefined,
+  transcript: Pick<Transcript, "runs"> | undefined,
+): boolean {
+  const runId = card.recipientRunId;
+  if (!card.engine || runId === null || theirs?.waitingFor === undefined) return false;
+  // A request's id begins with its run's (`cardId` in the engine client).
+  const open = theirs.openRequests ?? [theirs.asking?.requestId ?? ""];
+  if (!open.some((id) => id.startsWith(`${runId}:`))) return false;
+  const last = transcript?.runs
+    .flatMap((run) => run.steps)
+    .findLast((step) => step.messaged?.turnId === runId);
+  return last === undefined || last.id === card.stepId;
 }
 
 /** What a card says of a task the list here doesn't hold, which it can't open. */

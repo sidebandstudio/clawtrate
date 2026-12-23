@@ -4,7 +4,7 @@
 import { ScriptedAgent } from "@clawtrate/agents";
 import type { BackgroundEngineDrawn, BridgeCommand, ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { JOIN_WAIT_MS, startEngine, UNCLAIMED_SESSION_MS } from "@clawtrate/engine";
+import { JOIN_WAIT_MS, startEngine, UNCLAIMED_SESSION_MS, type LanSetUp } from "@clawtrate/engine";
 import { askControlWithin, controlPath } from "@clawtrate/engine/control";
 import {
   createEngineClient,
@@ -428,7 +428,7 @@ describe("joining this Mac's background engine", () => {
     expect((await devices())[0]).not.toHaveProperty("ownerDevice");
   });
 
-  it("#4325: the joined app tells the engine it lists the files a bot asks to send", async () => {
+  it("#4325 #4730 #4176: the joined app tells the engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files", async () => {
     const at = mac();
     await background(at.home);
     const said: unknown[] = [];
@@ -438,14 +438,15 @@ describe("joining this Mac's background engine", () => {
         const send = socket.send.bind(socket);
         socket.send = (data) => {
           const { kind, payload } = JSON.parse(String(data));
-          if (kind === "connection.understands") said.push(payload.files);
+          if (kind === "connection.understands")
+            said.push([payload.files, payload.progress, payload.mailFiles]);
           send(data);
         };
         return socket;
       },
     });
     await connected(client!);
-    expect(said.at(-1)).toBe(true);
+    expect(said.at(-1)).toEqual([true, true, true]);
   });
 
   it("#4124: ten starts leave one device", async () => {
@@ -1653,14 +1654,65 @@ describe("each state the background engine can be in", () => {
     rmSync(launcher);
     symlinkSync(join(at.person, "nowhere"), launcher);
     expect(await facts()).toEqual({ service: false, launcher: false });
-    // Told only while it is stopped.
+    // The service is told only while it is stopped; the link while it runs too, once it is there.
     const open = await background(at.home);
-    const opened = await start(at);
-    await connected(opened.client!);
-    expect(opened.here.shown()).not.toHaveProperty("service");
-    expect(opened.here.shown()).not.toHaveProperty("launcher");
-    await opened.quit();
+    const opened = async () => {
+      const app = await start(at);
+      await connected(app.client!);
+      const shown = app.here.shown();
+      await app.quit();
+      return shown;
+    };
+    expect(await opened()).toMatchObject({ state: "open", app: "on" });
+    expect(await opened()).not.toHaveProperty("launcher");
+    rmSync(launcher);
+    writeFileSync(launcher, "", { mode: 0o000 });
+    expect(await opened()).toMatchObject({ state: "open", launcher: true });
+    expect(await opened()).not.toHaveProperty("service");
     await open.close();
+  });
+
+  it("#4124: a phone's code from this Mac's background bots is for the Wi-Fi once a phone can get in, alone and beside the app's own", async () => {
+    const at = mac();
+    // Nothing is published, and the Wi-Fi is this computer alone.
+    const lan: LanSetUp = {
+      bonjour: {
+        publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
+        close: async () => {},
+      },
+      addresses: () => ["127.0.0.1"],
+      bindHost: "127.0.0.1",
+      firstPort: 0,
+    };
+    const { owner, port } = await background(at.home, { lan });
+    /** The app with only those bots: they are its one client, and no computer is in use beside. */
+    const alone = await start(at);
+    await connected(alone.client!);
+    const { runtime } = await withOwn(at, alone, {
+      local: {
+        client: alone.client!,
+        joined: { engineId: alone.here.engineId, device: () => null },
+      } as unknown as Parameters<typeof withOtherComputer>[0]["local"],
+    });
+    expect(alone.client!.state.connection).toMatchObject({ phoneCodes: true });
+    // Beside bots of the app's own, those are the ones in use.
+    const other = { ...mac(), home: at.home };
+    await ownWithABot(other);
+    const started = await start(other);
+    const beside = await withOwn(other, started, { background: started.here });
+    await connected(listedClient(beside));
+    await beside.runtime.use("other");
+    // No way in: no code, rather than one for an address only this Mac reaches.
+    for (const each of [runtime, beside.runtime])
+      expect(await each.phoneCode()).toEqual({ kind: "failed" });
+    const on = (await owner.call("lan.on", {})) as { port: number; pin: string };
+    expect(on.port).not.toBe(port);
+    for (const each of [runtime, beside.runtime]) {
+      const made = await each.phoneCode();
+      if (made.kind !== "made") throw new Error("no code");
+      expect(new URL(made.link).searchParams.get("host")).toBe(`127.0.0.1:${on.port}`);
+      expect(made.link).toContain(on.pin);
+    }
   });
 
   it("#4124: a start never waits longer than its limit, whatever the engine does", async () => {

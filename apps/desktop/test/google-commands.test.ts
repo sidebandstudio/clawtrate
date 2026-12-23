@@ -7,10 +7,22 @@ import type { ClawtrateState, GoogleSignInAsk, HelloStamp } from "@clawtrate/cor
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { googleHost, type DisconnectQuestion } from "../src/host/google.ts";
 import { googleCommands, type GoogleCommand } from "../src/main/google-commands.ts";
-import { engine, peer, until, type Peer } from "../../../packages/engine-client/test/engine.ts";
+import {
+  bot,
+  engine,
+  peer,
+  until,
+  type Peer,
+} from "../../../packages/engine-client/test/engine.ts";
 import { googleServer } from "../../../packages/engine/test/google-server.ts";
 
 afterEach(() => vi.restoreAllMocks());
+
+/**
+ * A sign-in starts with the engine making an RSA key, which takes anything from a few milliseconds
+ * to more than a second. So a wait for what comes after it is longer than vitest's own.
+ */
+const AFTER_KEY = { timeout: 10_000 };
 
 const BOTH: GoogleSignInAsk = { kind: "connect", groups: ["mail", "calendar"] };
 
@@ -102,7 +114,7 @@ async function app(
   /** A connected account, signed in with Google's stand-in. */
   const connect = async (ask: GoogleSignInAsk = BOTH) => {
     const going = signIn(ask);
-    await vi.waitFor(() => expect(browser.opened.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(browser.opened.length).toBeGreaterThan(0), AFTER_KEY);
     await browser.finish();
     const result = await going;
     browser.opened.length = 0;
@@ -119,7 +131,7 @@ async function app(
     for (const each of answers)
       expect(
         Object.keys(each as object).every((key) =>
-          ["kind", "connectionId", "id", "waiting", "email"].includes(key),
+          ["kind", "connectionId", "reviewed", "id", "waiting", "email"].includes(key),
         ),
       ).toBe(true);
   };
@@ -147,7 +159,7 @@ async function app(
 
 /** Until the browser was sent to Google's stand-in. */
 const opened = (a: Awaited<ReturnType<typeof app>>) =>
-  vi.waitFor(() => expect(a.browser.opened.length).toBeGreaterThan(0));
+  vi.waitFor(() => expect(a.browser.opened.length).toBeGreaterThan(0), AFTER_KEY);
 
 describe("#4249: a Google sign-in from the app's own page", () => {
   it("#4249: connects a new account with Gmail and Calendar, and then finds it already connected", async () => {
@@ -161,7 +173,11 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     const again = a.signIn();
     await opened(a);
     await a.browser.finish();
-    expect(await again).toEqual({ kind: "already-connected", connectionId: first });
+    expect(await again).toEqual({
+      kind: "already-connected",
+      connectionId: first,
+      reviewed: a.reviewed(),
+    });
     expect(a.accounts()).toHaveLength(1);
     a.nothingLeaked();
   });
@@ -178,6 +194,39 @@ describe("#4249: a Google sign-in from the app's own page", () => {
       await a.signIn({ kind: "reconnect", connectionId: "not-listed", groups: ["mail"] }),
     ).toEqual({ kind: "failed" });
     expect(a.called().filter((kind) => kind === "connection.reconnect")).toHaveLength(1);
+    a.nothingLeaked();
+  });
+
+  it("#4249: with an account, says which list has it as the sign-in left it, whatever else the engine recorded meanwhile", async () => {
+    const a = await app();
+    const id = await a.connect({ kind: "connect", groups: ["mail"] });
+    /** Each list the window could draw, and what it had of the account. */
+    const lists: { reviewed: number; offered: string[] }[] = [];
+    onTestFinished(
+      a.me.client.store.subscribe(({ connections }) => {
+        const account = connections?.accounts.find((each) => each.id === id);
+        if (connections && account && lists.at(-1)?.reviewed !== connections.reviewed)
+          lists.push({ reviewed: connections.reviewed, offered: account.offered });
+      }),
+    );
+    const pressed = a.reviewed();
+    const going = a.signIn({ kind: "add", connectionId: id, group: "calendar" });
+    await opened(a);
+    // A bot is made while the browser is open: the list moves on with the account as it was.
+    await bot(a.me, "Ada");
+    await vi.waitFor(() => expect(a.reviewed()).toBeGreaterThan(pressed));
+    await a.browser.finish();
+    const result = await going;
+    if (result.kind !== "connected") throw new Error(result.kind);
+    const reached = lists.filter(({ reviewed }) => reviewed >= result.reviewed);
+    expect(reached.length).toBeGreaterThan(0);
+    for (const { offered } of reached) expect(offered).toContain("calendar-read");
+    // A list that only moved on since the press isn't one of them.
+    const moved = lists.filter(
+      ({ reviewed, offered }) => reviewed > pressed && !offered.includes("calendar-read"),
+    );
+    expect(moved.length).toBeGreaterThan(0);
+    for (const { reviewed } of moved) expect(reviewed).toBeLessThan(result.reviewed);
     a.nothingLeaked();
   });
 
@@ -253,7 +302,7 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     a.me.hold.when = null;
     for (const frame of a.me.hold.frames.splice(0)) frame.deliver();
     // The attempt that answered late is ended by its own id, and the browser never opened.
-    await vi.waitFor(() => expect(a.called()).toContain("connection.cancel"));
+    await vi.waitFor(() => expect(a.called()).toContain("connection.cancel"), AFTER_KEY);
     expect(a.browser.opened).toEqual([]);
 
     // While the browser is open: its return after that is taken by nothing.
@@ -342,8 +391,9 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     a.page.other = true;
     expect(await a.signIn()).toEqual({ kind: "failed" });
     a.page.other = false;
+    // The same engine on another connection: said apart, as a press on the next one is taken.
     expect(await a.signIn(BOTH, { ...a.stamp(), hello: a.stamp().hello - 1 })).toEqual({
-      kind: "failed",
+      kind: "moved",
     });
     expect(await a.signIn(BOTH, { ...a.stamp(), gatewayId: "another-engine" })).toEqual({
       kind: "failed",
@@ -617,6 +667,14 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
   const page = () => true;
 
   it("#4249: reaches Google's operations only while every condition holds, each on its own", async () => {
+    /** Those a press on the connection drawn next can still be taken after. */
+    const moved = [
+      "not connected",
+      "another target",
+      "another welcome",
+      "another target shown",
+      "another welcome shown",
+    ];
     const refused: [string, { own?: ClawtrateState | null; shown?: ClawtrateState | null }][] = [
       ["no engine of its own", { own: null }],
       ["no state shown", { shown: null }],
@@ -632,7 +690,9 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     for (const [why, change] of refused) {
       const a = held();
       Object.assign(a.side, change);
-      expect(await a.commands.answer(SIGN_IN, page), why).toEqual({ kind: "failed" });
+      expect(await a.commands.answer(SIGN_IN, page), why).toEqual({
+        kind: moved.includes(why) ? "moved" : "failed",
+      });
       expect(await a.commands.answer(ASK, page), why).toEqual({ kind: "failed" });
       expect(a.reached, why).toEqual([]);
     }
@@ -730,7 +790,7 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     ).toEqual({ kind: "failed" });
   });
 
-  it("#4249: only a result's kind and its account reach the window, and an error's words never do", async () => {
+  it("#4249: only a result's kind, its account and the list's number reach the window, and an error's words never do", async () => {
     const secret = "https://accounts.google.com/?code=never-shown";
     const more = held({
       signIn: async () =>
@@ -742,6 +802,7 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
     expect(await more.commands.answer(SIGN_IN, page)).toEqual({
       kind: "connected",
       connectionId: "desk",
+      reviewed: 7,
     });
     const fails = held({
       signIn: async () => {

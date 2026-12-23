@@ -73,7 +73,7 @@ import {
   type Place,
   type Swipe,
 } from "./history.ts";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { useShowCommands } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
@@ -180,7 +180,9 @@ import {
   type WayBack,
 } from "./return-place.ts";
 import { onComposerSent } from "./Composer.tsx";
+import { addLinkWords } from "./link-words.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
+import { CoveredBot } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -227,6 +229,9 @@ function canFocus(element: HTMLElement | null): element is HTMLElement {
 /** How long "Access granted" stays on the strip. */
 export const GRANTED_FOR_MS = 4000;
 
+/** Opens a bot's conversation, or one of its tasks with `words` for its message box. */
+export type OpenBot = (botId: string, task?: { key: string; words?: string | undefined }) => void;
+
 export function Shell({
   state: read,
   info,
@@ -259,7 +264,7 @@ export function Shell({
   /** Set to what opens a bot's routines, for Settings. */
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
   /** Set to what opens a bot's own conversation, for Settings. */
-  botLinkRef?: RefObject<((botId: string) => void) | null>;
+  botLinkRef?: RefObject<OpenBot | null>;
   /**
    * What stands where a chat would be while there are no bots to show (another computer that
    * can't be reached, or let this one go); in one pane, under the rail's top. The app's frame
@@ -700,7 +705,7 @@ export function Shell({
       ).catch(() => {}),
     [send],
   );
-  const askSetup = (key: string, { ask, bot, away }: HeldAsk) => {
+  const askSetup = (key: string, { ask, bot, away }: HeldAsk, past = false) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Only to the bot it was made for, on its engine, as that engine made it.
     if (madeBotNow(bot, setupBridge.getState()) !== "here") return;
@@ -722,6 +727,7 @@ export function Shell({
       gatewayStamp(state.connection),
       (command) => setupBridge.invoke(command),
       state.connection.engine,
+      past,
     ).then((next) => {
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
@@ -1556,12 +1562,25 @@ export function Shell({
   useEffect(() => {
     if (!botLinkRef) return;
     // Settings' "Message <Bot>" (#1657): that bot's conversation, with the cursor in its message
-    // field, as after first-run setup, once Settings is closed and the conversation is shown.
-    botLinkRef.current = (botId) => {
+    // field, as after first-run setup, once Settings is closed and the conversation is shown. Or
+    // one of its tasks, with words for its message box: nothing is sent.
+    botLinkRef.current = (botId, task) => {
+      // As a drawer Work closes, so the chat asked for shows and takes focus. Beside it, Work stays.
+      if (panelOpen && overlay) {
+        keepFocus.current = true;
+        setPanel(false);
+      }
       setRoutines(null);
       focusCreatedComposer.current = { botId, target: firstTarget };
       setComposerAsks((n) => n + 1);
-      selection.selectBot(botId);
+      if (task) selection.selectTask(botId, task.key);
+      else selection.selectBot(botId);
+      if (task?.words && state.connection.gatewayId !== null)
+        addLinkWords({
+          gatewayId: state.connection.gatewayId,
+          taskKey: task.key,
+          text: task.words,
+        });
       if (onePane) setView("detail");
     };
     return () => {
@@ -1752,11 +1771,7 @@ export function Shell({
     ],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
-  // A finished run's progress notes are drawn only with either switch on; a hit on one that isn't
-  // lands on its run's reply (#4453).
   const [commandsShown] = useShowCommands();
-  const [thinkingShown] = useShowThinking();
-  const notesDrawn = commandsShown || thinkingShown;
   /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
   const shownTranscript = useRef(transcript);
   useEffect(() => {
@@ -1773,8 +1788,7 @@ export function Shell({
       if (!still()) return;
       // The hit's item, by its id: the message's own element, or the item's row (`foundElement`).
       const main = mainRef.current;
-      const unit =
-        main && foundElement(main, shownTranscript.current, reveal.messageId, notesDrawn);
+      const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
       const scroller = main?.querySelector(".transcript");
       if (unit && scroller) {
         // One item at a time: what an earlier result landed on in this chat keeps no ring.
@@ -1831,7 +1845,7 @@ export function Shell({
     };
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
-  }, [revealReady, reveal, stillOnMachine, notesDrawn, sayInChat]);
+  }, [revealReady, reveal, stillOnMachine, sayInChat]);
 
   // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
   // opened after it ends it, and coming back shows none.
@@ -1869,7 +1883,7 @@ export function Shell({
     const frame = requestAnimationFrame(() => {
       const main = mainRef.current;
       const scroller = main?.querySelector(".transcript");
-      const found = main && foundElement(main, shownTranscript.current, ringed, notesDrawn);
+      const found = main && foundElement(main, shownTranscript.current, ringed);
       setMention(
         scroller && found
           ? newerMention(scroller, shownTranscript.current, found, foundTerm)
@@ -1877,7 +1891,7 @@ export function Shell({
       );
     });
     return () => cancelAnimationFrame(frame);
-  }, [ringed, foundTerm, revealing, messagesKept, notesDrawn]);
+  }, [ringed, foundTerm, revealing, messagesKept]);
   const newer = useMemo<Newer | null>(
     () =>
       mention &&
@@ -2615,6 +2629,15 @@ export function Shell({
                                 ask: () => askSetup(task.key, heldAsk),
                                 drop: () => setSetupAsks((held) => askBecame(held, setupAsk, null)),
                                 refused: setupAsk.refused,
+                                ...(setupAsk.week && {
+                                  week: setupAsk.week,
+                                  askPast: () => askSetup(task.key, heldAsk, true),
+                                  over: () =>
+                                    setSetupAsks((held) => {
+                                      const { refused: _why, week: _limit, ...ask } = setupAsk;
+                                      return askBecame(held, setupAsk, ask);
+                                    }),
+                                }),
                                 ...(state.connection.engine && setupAsk.job !== undefined
                                   ? { job: setupAsk.job }
                                   : {}),
@@ -2943,7 +2966,9 @@ export function Shell({
         </p>
         {settingsShown && settingsNav && settingsPane && (
           <SettingsSlotsContext.Provider value={settingsSlots}>
-            <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+            <CoveredBot.Provider value={bot?.id ?? null}>
+              <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+            </CoveredBot.Provider>
           </SettingsSlotsContext.Provider>
         )}
       </div>

@@ -138,8 +138,8 @@ const STARTS_NEXT = new Set(["not-running", "no-session", "port-in-use", "keep-r
 const CONNECT_FAILED: ConnectResult = { state: "connect-failed", at: "pair" };
 
 /** A phone's link to the engine at `phone`, its host written as the engine's tunnel writes it. */
-const phoneLink = ({ host, port }: PhoneAddress, code: string) =>
-  engineLink(port === 443 ? host : `${host}:${port}`, code);
+const phoneLink = ({ host, port }: PhoneAddress, code: string, key?: string) =>
+  engineLink(port === 443 ? host : `${host}:${port}`, code, undefined, key);
 
 /**
  * What is kept of each machine: its names, this device's session on its engine, and its id. Nothing
@@ -1060,6 +1060,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     policy: BridgePolicy;
     recovery: StartRecovery;
     reading: string | null;
+    /** The window is put away: the session it is given next is told too (#4760). */
+    away: boolean;
   };
   const sessions = new Set<WindowView>();
   const sessionOf = (policy: BridgePolicy, recovery: StartRecovery): BridgeSession => {
@@ -1085,6 +1087,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!reopen) held.reading = null;
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
+      if (held.away) held.inner.away?.(true);
       // Only the task the window shows is its own; the rest stay previews, read by no one (#4268).
       for (const key of open) {
         const preview = key !== held.reading && { preview: true as const };
@@ -1239,6 +1242,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      showsMailFiles: true,
+      readsProgress: true,
     });
 
   /**
@@ -1418,6 +1423,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
+        showsMailFiles: true,
+        readsProgress: true,
       });
       const outcome = await joined(pairing, url, engineId, signal);
       if (outcome === "in" && paired !== null) {
@@ -1897,12 +1904,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (codeId !== undefined) keepLatest(machine.phoneCodes, codeId);
       return {
         kind: "made",
-        link: phoneLink(made.phone, made.code),
+        link: phoneLink(made.phone, made.code, made.key),
         expiresAtMs: Date.parse(made.expiresAt),
         host: made.phone.host,
         ...(codeId === undefined ? {} : { codeId }),
       };
     }
+    if (made.state === "no-key") return { kind: "no-key", why: made.why };
     return made.state === "phone-code-failed"
       ? { kind: "refused", state: made.state, at: made.at }
       : { kind: "refused", state: made.state };
@@ -2217,6 +2225,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         policy,
         recovery,
         reading: null,
+        away: false,
       };
       sessions.add(held);
       return {
@@ -2253,6 +2262,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         },
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,
+        away(on) {
+          held.away = on;
+          held.inner.away?.(on);
+        },
         dispose() {
           sessions.delete(held);
           held.inner.dispose();

@@ -16,6 +16,8 @@ import {
   type Scope,
 } from "../src/index.ts";
 import {
+  addDevice,
+  addPerson,
   BEFORE_MESSAGE_FILES,
   createTask,
   recordAt,
@@ -28,7 +30,7 @@ import {
 import { computerView } from "../src/tools/computer-view.ts";
 import { virtualScreen } from "../src/tools/virtual-screen.ts";
 import { ConnectionItem } from "../src/connections/log.ts";
-import { createDevices } from "../src/devices/devices.ts";
+import { createDevices, MAX_LIVE_CODES } from "../src/devices/devices.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -632,7 +634,14 @@ describe("device sessions", () => {
     await ask(me, "call", "device.rename", { deviceId: phone.id, name: "Tablet" });
     const { value } = (await ask(me, "read", "devices.list")) as { value: Frame[] };
     expect(value).toEqual([
-      { id: phone.id, name: "Tablet", createdAt: 0, lastSeenAt: 0, connected: true },
+      {
+        id: phone.id,
+        name: "Tablet",
+        createdAt: 0,
+        lastSeenAt: 0,
+        connected: true,
+        mayMark: "alone",
+      },
     ]);
   });
 });
@@ -747,7 +756,16 @@ describe("the owner's devices", () => {
     const { port, me, record } = await setUp(testRecord(path));
     expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: false }]);
     expect(await ask(me, "read", "devices.list")).toEqual({
-      value: [{ id, name: "read operate", createdAt: 0, lastSeenAt: 0, connected: false }],
+      value: [
+        {
+          id,
+          name: "read operate",
+          createdAt: 0,
+          lastSeenAt: 0,
+          connected: false,
+          mayMark: "alone",
+        },
+      ],
     });
     const { peer, frame } = await hello(port, token);
     expect(frame).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
@@ -755,6 +773,44 @@ describe("the owner's devices", () => {
     expect(await ask(peer, "read", "devices.list")).toEqual({ refused: "not allowed" });
     expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
     expect((await hello(port, token)).frame).toMatchObject({ scopes: ["read", "operate"] });
+  });
+
+  it("#4146: only the owner on the engine's computer is told which devices they may say are theirs, and whether there is a team", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const phone = addDevice(record, db, null, ["read", "operate", "manage"]);
+    addDevice(record, db, "sam", ["read", "operate"]);
+    const { port } = await serve(record);
+    const me = await owner(port);
+    const { peer } = await hello(port, phone);
+    const marks = async (from: Peer) => {
+      const { value } = (await ask(from, "read", "devices.list")) as { value: Frame[] };
+      return value.map((each) => each.mayMark).toSorted();
+    };
+    // Never one that belongs to someone else.
+    expect(await marks(me)).toEqual(["alone", undefined]);
+    expect(await marks(peer)).toEqual([undefined, undefined]);
+    addPerson(db);
+    expect(await marks(me)).toEqual(["team", undefined]);
+  });
+
+  it("#4146: an iPhone nobody marked is told apart by the name its app gives, or by its address for notifications", async () => {
+    const { port, me } = await setUp();
+    const pair = async (name: string) => paired(port, (await makeCode(me)).code, { name });
+    const iphone = await pair("iPhone 17 Pro");
+    const renamed = await pair("iPhone Air");
+    await pair("Studio");
+    const { peer } = await hello(port, renamed.token);
+    await ask(peer, "call", "device.push.set", { address: "address-1" });
+    await ask(me, "call", "device.rename", { deviceId: renamed.id, name: "Pocket" });
+    const iphones = async (from: Peer) =>
+      ((await ask(from, "read", "devices.list")) as { value: Frame[] }).value
+        .filter((device) => device.iphone)
+        .map((device) => device.name);
+    expect(await iphones(me)).toEqual(["iPhone 17 Pro", "Pocket"]);
+    expect(await iphones((await hello(port, iphone.token)).peer)).toEqual([]);
   });
 
   it("#3617: only the local owner can see or change the mark, even after a rename and restart", async () => {
@@ -802,7 +858,9 @@ describe("the owner's devices", () => {
     });
     expect(await markDevice(again, phone.id, false)).toEqual({ value: null });
     expect(record.deviceRows().all()).toMatchObject([{ id: phone.id, ownerDevice: false }]);
-    expect(await ask(again, "read", "devices.list")).toEqual({ value: [shown] });
+    expect(await ask(again, "read", "devices.list")).toEqual({
+      value: [{ ...shown, mayMark: "alone" }],
+    });
     expect((await hello(next.port, phone.token)).frame).toMatchObject({ scopes: DEVICE_SCOPES });
   });
 
@@ -925,8 +983,9 @@ describe("migration 13", () => {
       Object.fromEntries(
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
       );
-    // A record from before the client's mark has none: the column comes back at its default.
-    db.exec("UPDATE messages SET by_client = 0, command_id = NULL");
+    // A record from before the client's mark has none: the column comes back at its default. Nor
+    // was it kept then whether carried words are known to be one person's.
+    db.exec("UPDATE messages SET by_client = 0, command_id = NULL, unproven = NULL");
     const before = read(db);
     // The later migrations' columns of the devices' table go with it.
     db.exec(`${BEFORE_MESSAGE_FILES} DROP TABLE devices;`);
@@ -1041,6 +1100,92 @@ describe("a session's end", () => {
     await hello(port, token);
     clock.advance(DEVICE_SESSION_TTL_MS + 1);
     expect(await untilPong(watcher)).toEqual([{ on: true, devices: 0 }]);
+  });
+});
+
+/** An engine served with a tunnel whose host is `host()`, looked up as each code is made. */
+async function withTunnel(host: () => string | undefined | Promise<string | undefined>) {
+  const record = testRecord();
+  const shell = { on: false, available: true, looking: false, working: false, command: "" };
+  const server = await serve(record, {
+    clock: manualClock(),
+    tunnel: {
+      shell: () => shell,
+      subscribe: () => () => {},
+      followed() {},
+      host: () => "engine.tailnet.example",
+      freshHost: async () => host(),
+    },
+  });
+  return { port: server.port, me: await owner(server.port) };
+}
+
+describe("a phone's code asked for on the engine's own computer", () => {
+  const NONE = "No phone can reach this computer yet.";
+
+  it("#4124: names the tunnel's host once it serves the engine, and is refused before", async () => {
+    let host: string | undefined;
+    const { port, me } = await withTunnel(() => host);
+    const app = await paired(port, (await makeCode(me)).code, { name: "Studio Mac" });
+    const { peer, frame } = await hello(port, app.token);
+    expect(frame).toMatchObject({ t: "welcome", phoneCodes: true });
+    const phone = { phone: true };
+    expect(await ask(peer, "call", "device.code.create", phone)).toEqual({ refused: NONE });
+    host = "engine.tailnet.example";
+    expect(await ask(peer, "call", "device.code.create", phone)).toMatchObject({ value: { host } });
+    // Asked for without it, a code is for the host the device came in by, as ever.
+    expect(await makeCode(peer)).toMatchObject({ host: `127.0.0.1:${port}` });
+    // It goes with nothing else, and makes no work code.
+    for (const [kind, payload] of [
+      ["device.code.create", { phone: true, host }],
+      ["device.code.create", { phone: "yes" }],
+      ["machine.code.create", phone],
+    ] as const)
+      expect(await ask(peer, "call", kind, payload)).toEqual({
+        refused: "Only a host may be given.",
+      });
+  });
+
+  it("#4124: a device in by another host is told of no such codes, and gets one for its own host alone", async () => {
+    const host = "engine.tailnet.example";
+    const { port, me } = await withTunnel(() => "other.tailnet.example");
+    const far = await paired(port, (await makeCode(me, { host })).code, { host });
+    const { peer, frame } = await hello(port, far.token, host);
+    expect(frame).toMatchObject({ t: "welcome" });
+    expect(frame).not.toHaveProperty("phoneCodes");
+    expect(await ask(peer, "call", "device.code.create", { phone: true })).toMatchObject({
+      value: { host },
+    });
+  });
+
+  it("#4124: the owner and a device that may not manage are told of no such codes", async () => {
+    const record = testRecord();
+    const reader = narrowSession(record, ["read"]);
+    const { port } = await setUp(record);
+    expect((await hello(port, reader)).frame).not.toHaveProperty("phoneCodes");
+    expect((await hello(port, SECRET)).frame).not.toHaveProperty("phoneCodes");
+  });
+
+  it("#4124: a device removed while the host was looked up gets no code, and none is made", async () => {
+    let looked!: () => void;
+    let found!: (host: string) => void;
+    const looking = new Promise<void>((resolve) => (looked = resolve));
+    const answer = new Promise<string>((resolve) => (found = resolve));
+    const { port, me } = await withTunnel(() => (looked(), answer));
+    const app = await paired(port, (await makeCode(me, { host: null })).code);
+    const { peer } = await hello(port, app.token);
+    peer.send({ t: "call", id: "late", kind: "device.code.create", payload: { phone: true } });
+    await looking;
+    await ask(me, "call", "device.revoke", { deviceId: app.id });
+    // As many codes as may be alive: one more would push out the oldest.
+    const oldest = await makeCode(me, { host: null });
+    for (let more = 1; more < MAX_LIVE_CODES; more++) await makeCode(me, { host: null });
+    found("engine.tailnet.example");
+    await peer.closed;
+    // The late ask is over by the time the engine answers another.
+    await ask(me, "read", "devices.list");
+    expect(peer.texts.join("\n")).not.toContain('"code"');
+    await paired(port, oldest.code);
   });
 });
 

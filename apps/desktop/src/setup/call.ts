@@ -33,6 +33,7 @@ export function sandboxCalls(
           '{"locale":"en","onDevice":true,"input":true,"microphone":"authorized","speech":"authorized"}\n',
         );
       if (mode === "--voice") stdout.end('{"available":true}\n');
+      if (mode === "--voices") stdout.end('{"voices":["Ava","Samantha"]}\n');
       child.emit("close", 0);
     });
     return child;

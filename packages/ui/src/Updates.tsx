@@ -29,6 +29,7 @@ import {
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
+import logoUrl from "./assets/logo-mark.png";
 import "./styles/updates.css";
 
 // In the composer's units (`file-limits.ts`), but nothing arrived reads 0.0 MB, never 1 KB. What
@@ -42,7 +43,7 @@ const capabilities = {
   "development-build": "A development build. It doesn't update itself.",
   "not-configured": "This copy can't check for updates: no update source is set up for it.",
   "no-updater": "This copy can't check for updates: no update source is set up for it.",
-  "invalid-version": "This build's version couldn't be read. It can't check for updates.",
+  "invalid-version": "This build can't check for updates.",
   "unsupported-system": "This build can't check for updates on this system.",
 };
 function capabilityLine(s: DesktopUpdateSnapshot) {
@@ -81,7 +82,7 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
   }
 }
 
-type UpdateAction = "Check for Updates" | "Try again" | "Download" | "Restart to Update";
+type UpdateAction = "Check for updates" | "Try again" | "Download" | "Restart to Update";
 
 /** The app's own update action as the card shows it: none without a track to act on. */
 export function shownUpdateAction(
@@ -119,7 +120,7 @@ function updateRow(
   if (pending) return { line: "Not checked yet." };
   switch (state.kind) {
     case "not-checked":
-      return { line: "Not checked yet.", action: "Check for Updates" };
+      return { line: "Not checked yet.", action: "Check for updates" };
     case "checking":
       return { line: `Checking ${source}…` };
     case "nothing-newer": {
@@ -137,13 +138,13 @@ function updateRow(
           s.selectedTrack !== s.runningTrack
             ? `No newer ${names[s.selectedTrack]} build was offered. Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)} is still running.`
             : "Up to date." + (time ? ` Checked at ${time}.` : ""),
-        action: "Check for Updates",
+        action: "Check for updates",
       };
     }
     case "offered":
       return {
         line: `Clawtrate ${offered(state.version)} is available.`,
-        action: downloadBlocked(s.install) ? "Check for Updates" : "Download",
+        action: downloadBlocked(s.install) ? "Check for updates" : "Download",
       };
     case "downloading":
       if (state.received >= state.expected)
@@ -166,11 +167,11 @@ function updateRow(
     case "handoff-failed":
       return {
         line: refusalLine(state.reason),
-        action: "Check for Updates",
+        action: "Check for updates",
       };
     case "verified":
       if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "artifact-changed")
-        return { line: refusalLine(s.install.reason), action: "Check for Updates" };
+        return { line: refusalLine(s.install.reason), action: "Check for updates" };
       if (restartCapability(s))
         return {
           line: `Clawtrate ${offered(state.version)} is downloaded and checked. Ready to install.`,
@@ -181,7 +182,7 @@ function updateRow(
       };
     case "failed":
       if (state.stage === "preferences")
-        return { line: "Couldn't read or save the update settings.", action: "Check for Updates" };
+        return { line: "Couldn't read or save the update settings.", action: "Check for updates" };
       if (state.stage === "download") {
         let line = "Couldn't download the update.";
         if (state.reason === "hash-mismatch" || state.reason === "size-mismatch")
@@ -189,12 +190,12 @@ function updateRow(
         else if (state.reason === "artifact-changed")
           line = "Couldn't verify the saved update again.";
         else if (state.reason === "write-failed") line = "Couldn't save the update on this device.";
-        return { line, action: "Check for Updates" };
+        return { line, action: "Check for updates" };
       }
       if (state.reason === "no-file-for-this-system")
         return {
           line: "The update source has no file for this system.",
-          action: "Check for Updates",
+          action: "Check for updates",
         };
       return { line: "Couldn't check for updates.", action: "Try again", checkFailed: true };
   }
@@ -308,9 +309,12 @@ function WhatsNew({
 function BuildDetails({
   build,
   facts,
+  value,
 }: {
   build: DesktopUpdateSnapshot["build"];
   facts: ReadonlyArray<{ id?: string; text: string }>;
+  /** At the row's right end: the device and the track this build runs on, those known. */
+  value: string;
 }) {
   if (!build && facts.length === 0) return null;
   return (
@@ -318,6 +322,7 @@ function BuildDetails({
       <summary>
         <ChevronIcon />
         Build details
+        {value && <span className="build-details-value">{value}</span>}
       </summary>
       {facts.map((fact) => (
         <p key={fact.text} id={fact.id} className="build-fact">
@@ -509,7 +514,6 @@ export function EngineUpdatedNotice() {
 }
 
 export function Updates({
-  engine,
   snapshot: s,
   pending,
   message,
@@ -523,34 +527,39 @@ export function Updates({
   setIdleInstall,
   waitingMessages = "",
   version,
+  device,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages?: string;
-  /** This copy's version as Settings' list shows it: said here too, in every state. */
+  /** This copy's version, said until a reading says it. */
   version?: string | undefined;
+  /** What this device is, in a word: "Mac". Absent where the host doesn't say. */
+  device?: string | undefined;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const engineResult = useEngineResult(true);
   const result = useRef<HTMLDivElement>(null);
   if (!s)
     return (
       <div className="updates-section">
         {/* The card and its status row are keyed: they stay the same nodes when the settings are
             read, so focus on either survives. */}
-        <div key="card" className="facts settings-card updates-card">
+        <div key="card" className="sp-card updates-card">
           <div
             key="result"
-            className="update-result settings-card-row"
+            className="update-result sp-row"
             tabIndex={-1}
             role="group"
             aria-label="Update status"
           >
-            <span className="settings-card-text">
-              {version && (
-                <span className="settings-card-title" data-testid="update-version">
-                  Clawtrate {version}
-                </span>
-              )}
-              <small role="status">{message}</small>
+            <span className="sp-icon" data-tile="" aria-hidden="true">
+              <img className="update-app-mark" src={logoUrl} alt="" width={33} height={33} />
+            </span>
+            <span className="sp-words">
+              <span className="sp-title">Clawtrate</span>
+              <small className="sp-line update-status-line">
+                {version && <span data-testid="update-version">{`Version ${version}`}</span>}
+                {version && message && " · "}
+                <span role="status">{message}</span>
+              </small>
             </span>
             {message && (
               <button
@@ -569,6 +578,7 @@ export function Updates({
     );
 
   const { line, action, checkFailed } = updateRow(s, pending);
+  const running = s.runningVersion ?? version;
   const source = sourceFor(s);
   const state = s.state;
   const downloading = !pending && state.kind === "downloading" && state.received < state.expected;
@@ -630,11 +640,7 @@ export function Updates({
   // Standing facts, one level down in Build details: what this copy is, where it looks, and that
   // a ready download matched the source.
   const runningTrackFact =
-    s.runningVersion &&
-    s.runningTrack &&
-    versionLabel(s.runningVersion, s.runningTrack) === s.runningVersion
-      ? `This copy is a ${names[s.runningTrack]} build.`
-      : null;
+    s.runningVersion && s.runningTrack ? `This copy is a ${names[s.runningTrack]} build.` : null;
   // Where it checks, in the states that said so on the first row: never beside a Download, whose
   // file comes from elsewhere, nor while a track is being chosen.
   const sourceFact =
@@ -656,7 +662,6 @@ export function Updates({
   const describedBy = sourceFact ? "update-source-fact" : undefined;
   return (
     <div className="updates-section">
-      {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
       {installNotice && !plainNotice && (
         <div className="b-note" data-tone="warn">
           <WarnIcon />
@@ -670,29 +675,35 @@ export function Updates({
           )}
         </div>
       )}
-      <div key="card" className="facts settings-card updates-card">
+      <div key="card" className="sp-card updates-card">
         {/* This build, where its updates stand, and the one thing to do about it. */}
         <div
           key="result"
           ref={result}
-          className="update-result settings-card-row"
+          className="update-result sp-row"
           tabIndex={-1}
           role="group"
           aria-label="Update status"
         >
-          <div className="settings-card-text">
-            <span className="settings-card-title" data-testid="update-version">
-              {s.runningVersion
-                ? `Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)}`
-                : version
-                  ? `Clawtrate ${version}`
-                  : "Clawtrate"}
-            </span>
-            <small className="update-status-line" data-testid="update-line">
-              {/* A check that failed: a small triangle before its sentence, never tinted, on a
-                  signed and an unsigned build alike. */}
-              {checkFailed && <WarnIcon className="update-failed-mark" aria-hidden="true" />}
-              {line}
+          <span className="sp-icon" data-tile="" aria-hidden="true">
+            <img className="update-app-mark" src={logoUrl} alt="" width={33} height={33} />
+          </span>
+          <div className="sp-words">
+            <span className="sp-title">Clawtrate</span>
+            {/* The version, then what the check says, on one quiet line. */}
+            <small className="sp-line update-status-line">
+              {running && (
+                <>
+                  <span data-testid="update-version">{`Version ${running}`}</span>
+                  {" · "}
+                </>
+              )}
+              <span data-testid="update-line">
+                {/* A check that failed: a small triangle before its sentence, never tinted, on a
+                    signed and an unsigned build alike. */}
+                {checkFailed && <WarnIcon className="update-failed-mark" aria-hidden="true" />}
+                {line}
+              </span>
             </small>
             {downloading && (
               <progress
@@ -702,10 +713,10 @@ export function Updates({
               />
             )}
             {!failureInNotice && failureDetails}
-            {cleanupLine(s) && <small>{cleanupLine(s)}</small>}
-            {notice && !pending && <small>{notice}</small>}
-            {attempt && <small>{attempt}</small>}
-            {message && <small>{message}</small>}
+            {cleanupLine(s) && <small className="sp-line">{cleanupLine(s)}</small>}
+            {notice && !pending && <small className="sp-line">{notice}</small>}
+            {attempt && <small className="sp-line">{attempt}</small>}
+            {message && <small className="sp-line">{message}</small>}
           </div>
           {shownAction && (
             <button
@@ -728,21 +739,24 @@ export function Updates({
             </button>
           )}
         </div>
-        <EngineUpdate engine={engine} quiet={filled} result={engineResult} />
         {(tracks || saving || nextSource) && (
-          <div className="settings-card-row update-track">
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="update-track-title">
+          <div className="sp-row update-track">
+            <span className="sp-words">
+              <span className="sp-title" id="update-track-title">
                 Update track
               </span>
-              {saving && <small>{saving}</small>}
-              {nextSource && <small>{nextSource}</small>}
+              {saving && <small className="sp-line">{saving}</small>}
+              {nextSource && <small className="sp-line">{nextSource}</small>}
+              {tracks && !saving && !nextSource && (
+                <small className="sp-line">Use this track for the next check.</small>
+              )}
             </span>
             {tracks && (
               <fieldset
                 disabled={locked || !!confirm}
                 role="radiogroup"
                 aria-labelledby="update-track-title"
+                className="update-track-choices"
               >
                 {s.tracks.map(({ track }) => (
                   <label key={track}>
@@ -774,12 +788,12 @@ export function Updates({
         )}
         {/* Not where Download itself is withheld: nothing would install what it fetched. */}
         {backgroundSwitch && (
-          <div className="settings-card-row background-download">
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="background-download-label">
+          <div className="sp-row background-download">
+            <span className="sp-words">
+              <span className="sp-title" id="background-download-label">
                 Download updates in the background
               </span>
-              <small id="background-download-line">
+              <small className="sp-line" id="background-download-line">
                 Downloads each newer build as soon as it's found.
               </small>
             </span>
@@ -796,12 +810,12 @@ export function Updates({
         )}
         {/* A Mac's alone, and only while it has updates to install. */}
         {backgroundSwitch && s.backgroundDownload && s.idleInstall !== undefined && (
-          <div className="settings-card-row idle-install">
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="idle-install-label">
+          <div className="sp-row idle-install">
+            <span className="sp-words">
+              <span className="sp-title" id="idle-install-label">
                 Install while this Mac is idle
               </span>
-              <small id="idle-install-line">
+              <small className="sp-line" id="idle-install-line">
                 Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
                 working or waiting for you.
               </small>
@@ -826,11 +840,16 @@ export function Updates({
             open={index === 0}
           />
         ))}
-        <BuildDetails build={s.build} facts={facts} />
+        <BuildDetails
+          build={s.build}
+          facts={facts}
+          value={[device, s.runningTrack && names[s.runningTrack]].filter(Boolean).join(" · ")}
+        />
         {s.whatsNew?.running && (
           <WhatsNew title="What's new in this build" lines={s.whatsNew.running} />
         )}
       </div>
+      {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
       {confirm && state.kind === "verified" && (
         <Confirm
           fallbackFocus={result}

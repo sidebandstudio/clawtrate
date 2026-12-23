@@ -3,7 +3,7 @@
 // A bot's own lines (one it made, its own rename, a change it made to Settings or to a routine) are
 // notes with their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `AddedLine`,
 // `SubscriptionLine`, `SettingLine`, `AskingOffLine`, `RoutineLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief
-// it proposed is a card to turn on (`BriefProposal`).
+// it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`).
 import type { EngineLine as Line, MissedRun } from "@clawtrate/core";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
@@ -15,6 +15,7 @@ import {
   SubscriptionLine,
 } from "./bots/SettingLine.tsx";
 import { SkillLine } from "./bots/SkillLine.tsx";
+import { TeamProposal } from "./bots/TeamProposal.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
 import { computerLabel } from "./format.ts";
@@ -55,6 +56,8 @@ export function EngineLine({
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
   if (line.kind === "brief-proposed")
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
+  if (line.kind === "bot-team-proposed")
+    return <TeamProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "runs-on-changed")
     return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
   if (line.kind === "subscription-added") return <AddedLine line={line} bot={bot} />;

@@ -33,7 +33,8 @@ import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Shell } from "./Shell.tsx";
+import { Shell, type OpenBot } from "./Shell.tsx";
+import type { OpenTask } from "./settings/BotTeams.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
@@ -87,7 +88,7 @@ function ShellContexts({
   children,
 }: {
   openClaw: () => void;
-  openSettings: (section?: SettingsSection) => void;
+  openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
   children: ReactNode;
 }) {
   return (
@@ -283,10 +284,15 @@ export function App({
     [updated, windowMenu, waitingMessages, openUpdates],
   );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
-  const botLink = useRef<((botId: string) => void) | null>(null);
+  const botLink = useRef<OpenBot | null>(null);
   const openBot = useCallback((botId: string) => {
     setSettingsOpen(false);
     botLink.current?.(botId);
+  }, []);
+  // A bot team's chat, from its page: that task of its lead.
+  const openTask = useCallback<OpenTask>((botId, key, words) => {
+    setSettingsOpen(false);
+    botLink.current?.(botId, { key, words });
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
@@ -315,6 +321,7 @@ export function App({
       atOpenClaw={atOpenClaw}
       onClose={closeSettings}
       onOpenBot={screen === "shell" ? openBot : null}
+      onOpenTask={screen === "shell" ? openTask : null}
     />
   );
   return (

@@ -1,0 +1,52 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Bot teams"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Bot teams":
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - heading "No bot teams" [level=4]
+  - paragraph: Choose two or more bots and give each a part of the job.
+  - dialog "Set roles":
+    - heading "Set roles" [level=2]
+    - button "Close"
+    - paragraph: The lead coordinates the work and replies to you.
+    - 'button "Lead bot: Otto"': Lead bot Otto
+    - text: Otto
+    - textbox "Otto":
+      - /placeholder: Give Otto a job
+      - text: Decide, and say why.
+    - text: Marlow
+    - textbox "Marlow":
+      - /placeholder: Give Marlow a job
+    - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+    - button "Back"
+    - button "Create team"
+  - status
+- status

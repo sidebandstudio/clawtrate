@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./control": "./src/control-client.ts",
+    "./calls": "./src/calls/on.ts",
     "./computer": "./src/computer.ts",
     "./computer-name": "./src/computer-name.ts",
     "./desktop-transfer": "./src/desktop-transfer.ts",
@@ -16,8 +17,10 @@
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
     "./subscription-name": "./src/wire/subscription-name.ts",
+    "./key-words": "./src/key-words.ts",
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
+    "./question-words": "./src/question-words.ts",
     "./memory-items": "./src/memory/items.ts",
     "./skill-file": "./src/bots/skill-file.ts",
     "./file-not-removed": "./src/tools/file-not-removed.ts",
@@ -29,6 +32,7 @@
   },
   "dependencies": {
     "@clawtrate/agents": "workspace:*",
+    "@clawtrate/core": "workspace:*",
     "@clawtrate/import": "workspace:*",
     "@homebridge/ciao": "1.3.12",
     "@modelcontextprotocol/sdk": "1.32.2",

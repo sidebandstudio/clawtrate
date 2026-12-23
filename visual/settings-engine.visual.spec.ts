@@ -7,6 +7,7 @@ import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
   type Bot,
+  type BotBinding,
   type ClawtrateState,
   type GatewayAccount,
 } from "../packages/core/src/index.ts";
@@ -119,6 +120,42 @@ async function onEngine(page: Page, bound = false, listed = false) {
       },
     }));
   }, shown);
+}
+
+/** Every bot runs on Codex's own, as each bot the engine has runs on one. */
+async function allOnCodex(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        bindings: state.bots.map((bot) => ({
+          botId: bot.id,
+          primary: "codex/default@codex:codex",
+          provider: "codex",
+          model: "default",
+          account: "codex:codex",
+          mode: "account" as const,
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: {
+            status: "none",
+            error: null,
+            checkedAt: null,
+            lastMatchAt: null,
+            lostAt: null,
+          } as BotBinding["evidence"],
+          fallbacksUnwritten: false,
+        })),
+      },
+    }));
+  });
 }
 
 /** Otto's record says `permissions`; a write the fixture takes is the record's from then on. */
@@ -243,6 +280,7 @@ const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark",
 async function inSettings(page: Page, theme: Theme, path: string[], more = "") {
   await openFixture(page, `${ADMIN}${more}`, theme);
   await onEngine(page);
+  if (path.includes("Providers")) await allOnCodex(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
@@ -582,11 +620,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const tab = page.getByTestId("bot-settings");
       const row = tab.locator('[data-bs="subscription"]');
       const name = row.locator(".b-open-value > span:not(.agent-tile)");
-      // The agent's own, with no plan reported: Default.
-      await expect(name).toHaveText("Your ChatGPT plan · Default");
+      // The agent's own: its program's name alone.
+      await expect(name).toHaveText("Codex");
       // Beside it, its agent's logo; the row's name is its own.
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row).toHaveAccessibleName("Runs on, Your ChatGPT plan · Default. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Codex. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -613,7 +651,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       }, long);
-      await expect(name).toHaveText(`Your ChatGPT plan · ${long}`);
+      await expect(name).toHaveText(`Codex · ${long}`);
       expect(
         await name.evaluate((each) => {
           const box = each.getBoundingClientRect();
@@ -685,7 +723,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const settings = await inSettings(page, "light", ["Providers"]);
-      await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
+      await expect(settings.locator('.b-choice [data-logo="codex"] img')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);
     });
@@ -697,9 +735,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, true);
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
-        "Your ChatGPT plan · Default",
-      );
+      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText("Codex");
       await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });
   });

@@ -32,9 +32,9 @@
   - group "Add a subscription":
     - radiogroup "Agent":
       - listitem:
-        - radio "Claude plan Claude Code"
+        - radio "Claude Code Claude plan"
       - listitem:
-        - radio "ChatGPT plan Codex" [checked]
+        - radio "Codex ChatGPT plan" [checked]
     - term: Name
     - definition:
       - textbox "Name":

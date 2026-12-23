@@ -25,7 +25,7 @@ type RowChange = { [K in keyof GatewayAccount]?: GatewayAccount[K] | undefined }
 
 /**
  * Otto on Claude Code's own (Max), Marlow on an added Claude Code "Work" (Team), Pip on Codex's
- * own (Plus); an added Codex "Side project" with no bot. `rows` changes each account by id.
+ * own (Plus), every other bot on Claude Code's own; an added Codex "Side project" with no bot. `rows` changes each account by id.
  */
 async function providers(page: Page, rows: Record<string, RowChange>) {
   await page.evaluate((rows) => {
@@ -93,6 +93,10 @@ async function providers(page: Page, rows: Record<string, RowChange>) {
             bound("otto", "claude:claude"),
             bound("marlow", "claude:work"),
             bound("pip", "codex:codex"),
+            // Every bot the engine has runs on one.
+            ...state.bots
+              .filter((bot) => !["otto", "marlow", "pip"].includes(bot.id))
+              .map((bot) => bound(bot.id, "claude:claude")),
           ],
         },
       };
@@ -133,8 +137,34 @@ async function keepCommands(page: Page) {
     };
   });
 }
+/** The commands kept, but the bots' job reads, which `jobReads` counts. */
 const commands = (page: Page) =>
-  page.evaluate(() => (window as unknown as { commands: { type: string }[] }).commands);
+  page.evaluate(() =>
+    (window as unknown as { commands: { type: string }[] }).commands.filter(
+      (each) => each.type !== "readBotJob",
+    ),
+  );
+/** How many times each bot's job was read since the commands were kept, by bot id. */
+const jobReads = (page: Page) =>
+  page.evaluate(() => {
+    const reads: Record<string, number> = {};
+    for (const each of (window as unknown as { commands: { type: string; botId?: string }[] })
+      .commands)
+      if (each.type === "readBotJob") reads[each.botId!] = (reads[each.botId!] ?? 0) + 1;
+    return reads;
+  });
+/** Each bot on Providers' list, `times` times: what `jobReads` says once each was read so often. */
+const eachBot = async (page: Page, times: number) =>
+  Object.fromEntries(
+    (
+      await settingsPage(page)
+        .getByTestId("providers-bots")
+        .locator('[data-testid^="providers-bot-"]')
+        .evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute("data-testid")!.slice("providers-bot-".length)),
+        )
+    ).map((id) => [id, times]),
+  );
 
 /** How many times the added subscriptions' own looks were asked for. */
 const namedLooks = async (page: Page) =>
@@ -187,10 +217,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(line(page, "codex:side").locator("[data-tone]")).toHaveCount(0);
       await expect(row(page, "codex:side")).toHaveAttribute("data-sign-in", "unchecked");
       // Their agents' own rows are as their agents say.
-      await expect(line(page, "claude:claude")).toHaveText(
-        "Claude Code · 1 bot · New bots start here",
-      );
-      await expect(line(page, "codex:codex")).toHaveText("Codex · 1 bot");
+      await expect(line(page, "claude:claude")).toHaveText("Claude Max");
+      await expect(line(page, "codex:codex")).toHaveText("ChatGPT Plus");
       // Signing a named one in is not offered here.
       await expect(settings.locator("[data-bs=sign-in]")).toHaveCount(0);
       await picture(page, `providers-rows-sign-in-dark-${size.name}.png`);
@@ -207,7 +235,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "unreachable");
       await expect(row(page, "claude:work")).toHaveAttribute(
         "aria-label",
-        /^Your Claude plan\s·\sWork, Clawtrate can’t reach this sign-in\. Open\.$/,
+        /^Claude Code\s·\sWork, Clawtrate can’t reach this sign-in\. Open\.$/,
       );
       await expect(line(page, "codex:side")).toHaveText("Sign-in status unknown");
       await expect(row(page, "codex:side")).toHaveAttribute("data-sign-in", "unknown");
@@ -227,12 +255,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         "claude:work": { ownSignIn: undefined, status: "missing" },
       });
       const work = settings.locator("li", { has: row(page, "claude:work") });
-      await expect(line(page, "claude:work")).toHaveText("Claude Code · Team · 1 bot");
+      await expect(line(page, "claude:work")).toHaveText("Claude Team");
       await expect(row(page, "claude:work")).not.toHaveAttribute("data-sign-in", /.*/);
       await expect(work.locator("[data-tone]")).toHaveCount(0);
       await expect(work.getByRole("button")).toHaveCount(1);
       // Its agent's own row says what its agent's says.
-      await expect(line(page, "claude:claude")).toHaveText("Signed out. Its bot waits.");
+      await expect(line(page, "claude:claude")).toHaveText("Signed out. Its bots wait.");
       await expect(row(page, "claude:claude")).toHaveAttribute("data-sign-in", "missing");
 
       // Its program positively missing from this Mac is said, still with no sign-in hook or action.
@@ -254,8 +282,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       });
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       expect(await namedLooks(page)).toBe(0);
+      // No bot's job is read while away; each once the connection is back.
+      expect(await jobReads(page)).toEqual({});
       await connection(page, "welcomed");
       await expect.poll(() => namedLooks(page)).toBe(1);
+      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
     });
 
     test("closed before the connection is back, it asks nothing, then or after", async ({
@@ -268,6 +299,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await escapeSettings(page);
       await connection(page, "welcomed");
       expect(await namedLooks(page)).toBe(0);
+      expect(await jobReads(page)).toEqual({});
     });
 
     test("once it has asked, a reconnect while it stays shown asks nothing more", async ({
@@ -275,12 +307,16 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     }) => {
       await openProviders(page, {}, () => keepCommands(page));
       await expect.poll(() => namedLooks(page)).toBe(1);
+      // Each bot's job, read once as it opens.
+      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
       // Away and back on the same welcome, then on a new one: still the one.
       await connection(page, "away");
       await connection(page, "back");
       await connection(page, "away");
       await connection(page, "welcomed");
       expect(await namedLooks(page)).toBe(1);
+      // Each bot's job, read once more on each return of the connection.
+      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 3));
     });
 
     test("only Subscriptions asks for the added subscriptions' own looks, once as it opens", async ({
@@ -321,9 +357,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(row(page, "claude:claude")).toHaveAttribute("data-used-up", "until");
       await expect(line(page, "codex:side")).toHaveText("Used up for now");
       await expect(row(page, "codex:side")).toHaveAttribute("data-used-up", "for-now");
-      await expect(line(page, "claude:work")).toHaveText("Claude Code · Team · 1 bot");
+      await expect(line(page, "claude:work")).toHaveText("Claude Team");
       await expect(row(page, "claude:work")).not.toHaveAttribute("data-used-up", /.*/);
-      await expect(line(page, "codex:codex")).toHaveText("Codex · 1 bot");
+      await expect(line(page, "codex:codex")).toHaveText("ChatGPT Plus");
       await picture(page, `providers-rows-used-up-dark-${size.name}.png`);
     });
 
@@ -340,11 +376,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(line(page, "claude:claude")).toHaveText("Used up until 6:40 PM");
       // At it: the row says what it said before.
       await page.clock.runFor(10_000);
-      await expect(line(page, "claude:claude")).toHaveText(
-        "Claude Code · 1 bot · New bots start here",
-      );
+      await expect(line(page, "claude:claude")).toHaveText("Claude Max");
       await expect(row(page, "claude:claude")).not.toHaveAttribute("data-used-up", /.*/);
       expect(await commands(page)).toEqual([]);
+      // The list, open all along, reads no bot's job again.
+      expect(await jobReads(page)).toEqual({});
     });
 
     test("a reset on another day says its date", async ({ page }) => {

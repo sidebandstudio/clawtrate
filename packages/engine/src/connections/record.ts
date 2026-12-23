@@ -127,8 +127,17 @@ export interface ConnectionView {
    * `reviewed`, and `reviewed` no later than the record. Other tasks' events change nothing.
    */
   connectionCurrent(connectionId: string, reviewed: number): boolean;
-  /** Read at the moment of use. A sign-in alone is never a grant. */
-  grantUse(connectionId: string, botId: string, capability: ConnectionCapability): GrantUse;
+  /**
+   * Read at the moment of use. A sign-in alone is never a grant. With no grant it is "off" and says
+   * nothing of the account; `began`, for a call that began under one, says what became of the
+   * account, as its grants go with it.
+   */
+  grantUse(
+    connectionId: string,
+    botId: string,
+    capability: ConnectionCapability,
+    began?: boolean,
+  ): GrantUse;
   /**
    * Which grant this is: the sequence that set it, or null with none. A grant turned off and on
    * again, or set again after the account was reconnected, is another grant.
@@ -160,6 +169,8 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
     });
   }
   if (accounts.size === 0) return [];
+  if (db.prepare("SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1").get())
+    for (const account of accounts.values()) account.readsAsk = true;
   const filter = id === undefined ? "" : " WHERE g.connection_id = ?";
   // As `grantUse` judges it: a grant set before the bot's last relevant change no longer applies.
   for (const row of db
@@ -205,7 +216,13 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       .get(connectionId, reviewed) !== undefined,
   // The bot's half of the owner's window: a grant set before the bot's last relevant change is
   // stale. The account's revision moves with every grant edit on it, so it cannot judge one grant.
-  grantUse: (connectionId, botId, capability) => {
+  grantUse: (connectionId, botId, capability, began = false) => {
+    const grant = db
+      .prepare(`SELECT g.mode, g.since >= MAX(b.bot_sequence, b.grant_since) AS current
+      FROM connection_grants g JOIN bots b ON b.id = g.bot_id
+      WHERE g.connection_id = ? AND g.bot_id = ? AND g.capability = ?`)
+      .get(connectionId, botId, capability);
+    if (!grant && !began) return "off";
     const account = db
       .prepare("SELECT state, scopes_json, subject_key FROM connections WHERE id = ?")
       .get(connectionId);
@@ -213,11 +230,6 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     if (account.subject_key === null) return "unconfirmed";
     const scopes = JSON.parse(String(account.scopes_json)) as ConnectionScope[];
     if (!scopes.includes(required[capability])) return "missing-scope";
-    const grant = db
-      .prepare(`SELECT g.mode, g.since >= MAX(b.bot_sequence, b.grant_since) AS current
-      FROM connection_grants g JOIN bots b ON b.id = g.bot_id
-      WHERE g.connection_id = ? AND g.bot_id = ? AND g.capability = ?`)
-      .get(connectionId, botId, capability);
     if (!grant) return "off";
     if (grant.current !== 1) return "stale";
     return grant.mode === "allow" ? "allow" : "ask";

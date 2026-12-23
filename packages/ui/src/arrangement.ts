@@ -1,6 +1,6 @@
 // The gateway's arrangement: pinned bots, the list, sections and hidden bots.
 
-import type { Bot, SidebarPrefs, Task } from "@clawtrate/core";
+import { activityOf, type Bot, type SidebarPrefs, type Task } from "@clawtrate/core";
 
 export type SortOrder = "recent" | "name" | "manual";
 
@@ -32,13 +32,12 @@ export function fromSidebar(prefs: SidebarPrefs, sort: SortOrder): RosterPrefs {
   };
 }
 
-/** A bot's latest activity across its tasks, or null when it has none. */
+/** A bot's latest activity across its tasks, a routine's runs left out, or null when it has none. */
 export function latestActivity(tasks: Task[] | undefined): number | null {
   let latest: number | null = null;
   for (const task of tasks ?? []) {
-    if (task.updatedAt !== null && (latest === null || task.updatedAt > latest)) {
-      latest = task.updatedAt;
-    }
+    const at = activityOf(task);
+    if (at !== null && (latest === null || at > latest)) latest = at;
   }
   return latest;
 }
@@ -53,8 +52,9 @@ export type Arrangement = {
 
 /**
  * Pinned bots first, in their pinned order; then the list in the chosen order;
- * then each section; hidden bots apart. Ties keep the gateway's order, so the
- * order is stable.
+ * then each section; hidden bots apart. By activity or name, the bots waiting on the person come
+ * first; pinned bots and the person's own order stay as placed. Ties keep the gateway's order, so
+ * the order is stable.
  */
 export function arrange(
   bots: Bot[],
@@ -71,6 +71,11 @@ export function arrange(
     const index = prefs.manual.indexOf(id);
     return index === -1 ? prefs.manual.length + gateway.get(id)! : index;
   };
+  const waits = new Set(
+    prefs.sort === "manual"
+      ? []
+      : rest.filter((bot) => tasksByBot[bot.id]?.some((task) => task.status === "waiting")),
+  );
   const compare = {
     recent: (a: Bot, b: Bot) =>
       (latestActivity(tasksByBot[b.id]) ?? -Infinity) -
@@ -78,7 +83,12 @@ export function arrange(
     name: (a: Bot, b: Bot) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
     manual: (a: Bot, b: Bot) => position(a.id) - position(b.id),
   }[prefs.sort];
-  const sorted = [...rest].sort((a, b) => compare(a, b) || gateway.get(a.id)! - gateway.get(b.id)!);
+  const sorted = [...rest].sort(
+    (a, b) =>
+      Number(waits.has(b)) - Number(waits.has(a)) ||
+      compare(a, b) ||
+      gateway.get(a.id)! - gateway.get(b.id)!,
+  );
   const sectionOf = new Map<string, string>();
   for (const section of prefs.sections)
     for (const id of section.bots) if (!sectionOf.has(id)) sectionOf.set(id, section.name);

@@ -1,0 +1,43 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Slack":
+  - button "Back to Connections": Connections
+  - heading "Slack" [level=3]
+  - button "Manage Slack"
+  - text: Harbour Press Slack workspace
+  - group "Links":
+    - heading "Links" [level=4]
+    - text: Your direct messages with Clawtrate Clawtrate's sign-in to Slack ended, so Otto no longer answers there. Slack will ask to let Clawtrate view your direct messages with it. Clawtrate gets each new one as you send it, and never looks back at older ones.
+    - button "Sign in again, Your direct messages with Clawtrate": Sign in again
+    - button "Unlink, Your direct messages with Clawtrate": Unlink
+    - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
+  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - status
+- status

@@ -10,7 +10,7 @@ import {
   menuBarOf,
   quitAsk,
   quitAsker,
-  staysOnLastClose,
+  worksWithoutWindow,
   type Background,
   type QuitDialog,
 } from "../src/main/menu-bar.ts";
@@ -52,7 +52,7 @@ const words = (state: Engine) => menuBarOf("darwin", state);
 describe("bots on this Mac keep working with the window closed", () => {
   it("F-737: stays in the menu bar when the last window closes, with the design's words", () => {
     const none = engine({ a: ["idle", "done"], b: ["idle"] });
-    expect(staysOnLastClose("darwin", none)).toBe(true);
+    expect(worksWithoutWindow("darwin", none)).toBe(true);
     expect(words(none)).toEqual({
       count: "",
       lines: [
@@ -108,19 +108,19 @@ describe("bots on this Mac keep working with the window closed", () => {
     expect(words(engine({ a: ["failed", "stopped"], b: ["running"] }))?.count).toBe("1");
   });
 
-  it("quits with no menu bar item while bots are on another computer", () => {
+  it("has no menu bar item while bots are on another computer", () => {
     const elsewhere = engine({ a: ["running"] }, true);
-    expect(staysOnLastClose("darwin", elsewhere)).toBe(false);
+    expect(worksWithoutWindow("darwin", elsewhere)).toBe(false);
     expect(menuBarOf("darwin", elsewhere)).toBeNull();
   });
 
-  it("#3348: only a Mac can stay for a session without the usual menu", () => {
+  it("#3348: only a Mac keeps a session going without the usual menu", () => {
     const elsewhere = engine({}, true);
     for (const state of [null, elsewhere]) {
-      expect(staysOnLastClose("darwin", state, true)).toBe(true);
-      expect(staysOnLastClose("darwin", state, false)).toBe(false);
-      expect(staysOnLastClose("linux", state, true)).toBe(false);
-      expect(staysOnLastClose("win32", state, true)).toBe(false);
+      expect(worksWithoutWindow("darwin", state, true)).toBe(true);
+      expect(worksWithoutWindow("darwin", state, false)).toBe(false);
+      expect(worksWithoutWindow("linux", state, true)).toBe(false);
+      expect(worksWithoutWindow("win32", state, true)).toBe(false);
     }
   });
 
@@ -128,24 +128,16 @@ describe("bots on this Mac keep working with the window closed", () => {
     expect(menuBarOf("darwin", engine({}, false))).not.toBeNull();
     expect(menuBarOf("darwin", engine({}, true))).toBeNull();
     expect(menuBarOf("darwin", engine({}, false))).not.toBeNull();
-    expect(staysOnLastClose("darwin", engine({}, false))).toBe(true);
+    expect(worksWithoutWindow("darwin", engine({}, false))).toBe(true);
   });
 
-  it("quits when the last window closes on Windows and Linux, and off the engine", () => {
+  it("has nothing to keep going on Windows and Linux, and off the engine", () => {
     for (const platform of ["win32", "linux"]) {
-      expect(staysOnLastClose(platform, engine({ a: ["running"] }))).toBe(false);
+      expect(worksWithoutWindow(platform, engine({ a: ["running"] }))).toBe(false);
       expect(menuBarOf(platform, engine({ a: ["running"] }))).toBeNull();
     }
-    expect(staysOnLastClose("darwin", null)).toBe(false);
+    expect(worksWithoutWindow("darwin", null)).toBe(false);
     expect(menuBarOf("darwin", null)).toBeNull();
-  });
-
-  it("leaves the main process quitting whenever the app does not stay", () => {
-    const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
-    const closed = main.slice(main.indexOf('app.on("window-all-closed"'));
-    expect(closed.slice(0, closed.indexOf("\n});"))).toMatch(
-      /const stays = staysOnLastClose\(process\.platform, [^\n]+\n\s+if \(stays && [^\n]+\n\s+else app\.quit\(\);$/,
-    );
   });
 
   it("opens a window for a second launch with no link, since only the menu bar item may be up", () => {
@@ -470,7 +462,7 @@ describe("the menu bar while bots also run in the background on this Mac", () =>
 
   it("#4124: with only background bots the app stays in the menu bar, and shows their work", () => {
     const background = behind({ Pip: ["running"], Ada: ["waiting"] });
-    expect(staysOnLastClose("darwin", background.client.state)).toBe(true);
+    expect(worksWithoutWindow("darwin", background.client.state)).toBe(true);
     const bar = menuBarOf("darwin", null, background);
     expect(bar?.count).toBe("1");
     expect(bar?.lines.slice(0, 2)).toMatchObject([
@@ -523,9 +515,24 @@ describe("the main process's own part of a quit", () => {
     expect(part("const askQuit", "\n});")).toContain('if (choice === "keep") window?.close();');
   });
 
+  it("#4760: after an update that installed with no window, an app that was in the Dock stays there, with or without bots here", () => {
+    expect(part("const next = afterLoginStart(", ");\n")).toMatch(
+      /^const next = afterLoginStart\(\s+openAsked,\s+cameBack === "dock" \|\| /,
+    );
+  });
+
   it("#4124: the app opened on the background bots stays for them, at login too", () => {
     expect(part("function menuState()", "\n}")).toContain("inBackground()?.client.state");
     expect(part("const next = afterLoginStart(", ");\n")).toContain("menuState()");
     expect(main).toContain("if (thisMac || backgroundEngine?.engine) {");
   });
+});
+
+it("#4626: while a bot waits for the person, the Mac's menu says so and keeps Stop", () => {
+  const stop = vi.fn();
+  const waiting = { kind: "bot", name: "Otto", waiting: true, stop } as const;
+  expect(computerMenuTemplate(waiting, [])).toEqual([
+    { label: "Waiting while you use the Mac", enabled: false },
+    { label: "Stop computer use", click: stop },
+  ]);
 });

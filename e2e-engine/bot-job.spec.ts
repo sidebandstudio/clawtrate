@@ -77,7 +77,7 @@ test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first con
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
     .getByRole("radiogroup", { name: "Subscriptions" })
-    .getByRole("radio", { name: /^Your ChatGPT plan/ })
+    .getByRole("radio", { name: /^Codex/ })
     .click();
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -234,7 +234,7 @@ test("#3631: a ready-made job can be edited and is saved only when I create the 
   await expect(job).toHaveValue("Draft replies to yesterday’s invitations in chat.");
   expect(botNamed("Tamarack")).toBeNull();
   await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await dialog.getByRole("radio", { name: /^Codex/ }).click();
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(botRow(page, "Tamarack")).toHaveAttribute("aria-current", "true");
   await expect(
@@ -261,7 +261,7 @@ test("#3631: a bot without a typed name takes the selected job’s name", async 
     await picker.selectOption("Meeting prep");
     await expect(name).toHaveAttribute("placeholder", "Meeting prep");
     await dialog.getByRole("button", { name: "Next" }).click();
-    await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+    await dialog.getByRole("radio", { name: /^Codex/ }).click();
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
     await expect(botRow(page, "Meeting prep")).toHaveAttribute("aria-current", "true");
     const id = botNamed("Meeting prep", record.run)!;

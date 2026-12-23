@@ -862,9 +862,9 @@ describe("the look at the agents' programs", () => {
     const calls = claude.state.calls.length;
     const refused = {
       refused:
-        "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
+        "Claude Code\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
     };
-    expect(refused.refused).toBe(homeChangedLine("Your Claude plan\u00a0·\u00a0Work"));
+    expect(refused.refused).toBe(homeChangedLine("Claude Code\u00a0·\u00a0Work"));
     expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual(refused);
     expect(claude.state.calls).toHaveLength(calls);
@@ -1308,8 +1308,7 @@ describe("a sign-in", () => {
     const work = addSubscription("claude");
     // Held from the press, before its look is in.
     const first = call("agent.sign-in", { subscription: work.id });
-    const named =
-      "Claude Code is already signing in for your Claude plan\u00a0·\u00a0Work. Finish that first.";
+    const named = "Claude Code\u00a0·\u00a0Work is already signing in. Finish that first.";
     for (const kind of ["agent.sign-in", "agent.sign-in.away"])
       expect(await call(kind, { agent: "claude" })).toEqual(refused(named, work.id));
     expect(await first).toEqual(started);
@@ -1322,10 +1321,7 @@ describe("a sign-in", () => {
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual(started);
     // The agent's own, beside Work, as Settings names it.
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual(
-      refused(
-        "Claude Code is already signing in for your Claude plan\u00a0·\u00a0Default. Finish that first.",
-        "claude",
-      ),
+      refused("Claude Code is already signing in. Finish that first.", "claude"),
     );
     expect(stand.launches).toHaveLength(3);
   });
@@ -1338,7 +1334,7 @@ describe("a sign-in", () => {
     renameSync(moved.home, join(tempDir("before-"), "home"));
     mkdirSync(moved.home);
     expect(await work.signInUntilEnded(moved.id, signal)).toEqual({
-      line: "Your Claude plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
+      line: "Claude Code\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.",
     });
     // Removed since the bot was told of it: the engine's own sentence, not "can't open a sign-in".
     const { receipt } = record.commit({
@@ -1498,7 +1494,7 @@ describe("a sign-in", () => {
     await settle();
     e.clock.advance(SIGN_IN_END_WAIT_MS);
     expect(await asked).toEqual({
-      line: "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Work. Finish that first.",
+      line: "Codex\u00a0·\u00a0Work is already signing in. Finish that first.",
     });
     // A call gets what a second sign-in gets, and either may be asked for again.
     const called = e.signIn();

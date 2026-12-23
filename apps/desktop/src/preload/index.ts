@@ -27,6 +27,7 @@ import type {
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
+import { desktopServices } from "./speech-services.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
@@ -207,7 +208,17 @@ const callPress = () => {
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
-    ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
+    ? {
+        speech: {
+          ...desktopSpeech(
+            ipcRenderer,
+            dictatePress(),
+            dictatePress("dictate-switch"),
+            dictatePress("dictate-again"),
+          ),
+          services: desktopServices(ipcRenderer, dictatePress("speech-use")),
+        },
+      }
     : {}),
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-call-ready")
     ? { call: desktopCall(ipcRenderer, callPress()) }

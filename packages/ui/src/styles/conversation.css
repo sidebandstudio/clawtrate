@@ -1147,7 +1147,9 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--text-muted);
 }
 
+/* Its buttons stand apart from each other, and one on a new line starts at the edge. */
 .dictation-line .link-button {
+  margin-inline-end: 12px;
   font-size: inherit;
 }
 

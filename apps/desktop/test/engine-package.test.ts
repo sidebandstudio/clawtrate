@@ -3,6 +3,7 @@
 // the script does with their answers and what reaches the output folder. The Node.js binaries,
 // libatomic and the Ubuntu packages are small hand-built stand-ins with the real layouts.
 import { spawnSync } from "node:child_process";
+import type * as ChildProcess from "node:child_process";
 import {
   createHash,
   generateKeyPairSync,
@@ -25,7 +26,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { zstdCompressSync } from "node:zlib";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { releaseConnections } from "../packaging/connections.ts";
 import { buildEnvironment } from "../packaging/release-beta.ts";
 import { LINK_FILE, LINK_IDENTIFIER } from "../packaging/computer-link.ts";
@@ -104,6 +105,17 @@ import {
   type Run,
   type RunResult,
 } from "../packaging/release-beta.ts";
+import type * as Haptics from "../packaging/haptics.ts";
+import { answered, holdsValue, SETTINGS } from "./fixtures/launches.ts";
+
+// Every program is the real one, but in a test that answers them (`answered`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./fixtures/launches.ts")).watched(await original<typeof ChildProcess>()),
+);
+vi.mock("../packaging/haptics.ts", async (original) => ({
+  ...(await original<typeof Haptics>()),
+  nodeHeaders: () => "/headers",
+}));
 
 const VERSION = "0.1.1-beta.20261209.1";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -504,7 +516,7 @@ function world(options: WorldOptions = {}) {
     return NODES.get(target)!;
   };
   const deps: Deps = {
-    buildConnections: (file) => writeFileSync(file, "native\n", { mode: 0o755 }),
+    buildConnections: async (file) => writeFileSync(file, "native\n", { mode: 0o755 }),
     runner,
     buildLink: vi.fn((file: string, target: EngineTarget, team: string | null, digest: string) => {
       const binary = machO(12, 0, `${target} ${team} ${digest}\n`);
@@ -515,6 +527,7 @@ function world(options: WorldOptions = {}) {
     platform: options.platform ?? "darwin",
     now: () => new Date("2026-12-09T12:00:00Z"),
     env: { SOURCE_DATE_EPOCH: "1765280000" },
+    connections: {},
     root,
     state,
     feedPublicKeys: [String(feedKeys.publicKey.export({ format: "pem", type: "spki" }))],
@@ -1356,13 +1369,15 @@ describe("a signed package", () => {
       const install = vi.spyOn(stopping, "install");
       const out = outOf(w.root);
       const submit = vi.fn(async (args: string[]) => w.deps.runner(XCRUN, args));
-      expect(
-        await packEngine(w.deps.runner, VERSION, out, { signing, folder, submit, stopping }),
-      ).toEqual({ team: TEAM });
+      const session = { signing, folder, submit, stopping };
+      expect(await packEngine(w.deps.runner, VERSION, out, session, SETTINGS)).toEqual({
+        team: TEAM,
+      });
       expect(install).toHaveBeenCalledOnce();
       expect(submit).toHaveBeenCalledOnce();
       expect(readdirSync(out).sort()).toEqual(engineFiles(VERSION).sort());
-      expect(deps).toHaveBeenCalledOnce();
+      // With the sign-in settings the release took out of its environment.
+      expect(deps.mock.calls).toEqual([[SETTINGS]]);
     } finally {
       release();
     }
@@ -1516,7 +1531,7 @@ describe("a signed package", () => {
           new Error(refusal),
         );
         const w = world();
-        w.deps.env = { ...w.deps.env, [given]: "made-up-value" };
+        w.deps.connections = { [given]: "made-up-value" };
         await expect(
           packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
         ).rejects.toThrow(new Error(refusal));
@@ -1530,8 +1545,7 @@ describe("a signed package", () => {
       for (const groups of [undefined, "gmail"]) {
         const name = `CLAWTRATE_RELEASE_GOOGLE_${early}`;
         const w = world();
-        w.deps.env = {
-          ...w.deps.env,
+        w.deps.connections = {
           [`${name}CLIENT_ID`]: "made-up-value",
           [`${name}CLIENT_SECRET`]: "made-up-value",
           [`${name}GROUPS`]: groups,
@@ -1559,12 +1573,16 @@ describe("a signed package", () => {
     };
     const w = world();
     let engineEnv: NodeJS.ProcessEnv | undefined;
-    w.deps.env = { ...w.deps.env, ...settings };
-    w.deps.buildConnections = (file, env) => {
+    w.deps.connections = settings;
+    w.deps.buildConnections = async (file, env) => {
       engineEnv = env;
       writeFileSync(file, "native\n", { mode: 0o755 });
     };
     await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
+    // The engine's bundler gets none of them.
+    const bundler = w.calls.find((call) => call.args[0] === "engine:build");
+    expect(bundler?.env).toBeDefined();
+    expect(Object.keys(bundler!.env!).filter((name) => name in settings)).toEqual([]);
     const engine = releaseConnections(engineEnv!);
     expect(JSON.parse(engine)).toEqual({
       clientId: "test-desktop-client",
@@ -1579,6 +1597,49 @@ describe("a signed package", () => {
     );
     expect(releaseConnections(app)).toBe(engine);
   });
+
+  it.each([
+    ["is written", 0],
+    ["fails in the compiler", 1],
+  ])(
+    "#4249: no program the engine's packaging starts sees the sign-in settings, when the package %s",
+    async (_, code) => {
+      for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
+      vi.stubEnv("SOURCE_DATE_EPOCH", "1765280000");
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const printed: string[] = [];
+      for (const stream of ["log", "error"] as const) {
+        const spy = vi.spyOn(console, stream);
+        spy.mockImplementation((text) => void printed.push(String(text)));
+        onTestFinished(() => spy.mockRestore());
+      }
+      const w = world();
+      // The real tools' own steps, as the command has them, each program answered below.
+      const { runner, buildLink, buildConnections, env, connections } = enginePackaging.DEPS();
+      const deps = { ...w.deps, runner, buildLink, buildConnections, env, connections };
+      const seen = answered((command, args, options) => {
+        // The run reads its own start time, for the lock.
+        if (command === "ps") return undefined;
+        if (command === "/usr/bin/nm") return ok("_SecCodeCheckValidity (from Security)\n");
+        if (command !== XCRUN || (args[0] !== "clang" && args[0] !== "lipo"))
+          return w.deps.runner(command, args, options);
+        const file = args.at(-1)!;
+        const digest = /-DENGINE_DIGEST="(\w+)"/.exec(args.join(" "))?.[1];
+        const target = args.includes("arm64") ? "darwin-arm64" : "darwin-x64";
+        if (digest) w.deps.buildLink(file, target, TEAM, digest);
+        else if (code !== 0) return failed("no");
+        else writeFileSync(file, "native\n", { mode: 0o755 });
+        return ok();
+      });
+      const ended = await enginePackaging.main(["--version", VERSION], deps);
+      expect(ended, printed.join("\n")).toBe(code);
+      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([]);
+      const tools = ["git status", "pnpm engine:build", "xcrun clang", "nm -arch"];
+      if (code === 0) tools.push("ps -o", "xcrun lipo", "xcrun notarytool", "codesign --force");
+      expect(seen.map(({ tool }) => tool)).toEqual(expect.arrayContaining(tools));
+      expect(holdsValue(printed.join("\n"))).toBe(false);
+    },
+  );
 
   it("#3633: ships the signed keychain module in both Mac engines alone", async () => {
     const w = world();

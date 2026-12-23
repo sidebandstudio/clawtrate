@@ -18,6 +18,7 @@ import {
   type HandoffStop,
   type Message,
   type Payload,
+  type PersonShown,
   type RequestAction,
   type StoredEvent,
   type TaskChange,
@@ -322,6 +323,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.limitLowered != null && {
         limitLowered: payload.limitLowered as NonNullable<Message["limitLowered"]>,
       }),
+      ...(payload.unfinished != null && {
+        unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -516,6 +520,24 @@ export const PROJECT: Record<string, Projector> = {
           message.line?.kind === "brief-proposed" &&
           (message.line.receipt ?? null) === null,
         (message) => ({ ...message, line: { ...message.line!, receipt } as Message["line"] }),
+      ),
+    };
+  },
+  // The same for a proposed bot team's card, once the team was saved from it.
+  "botTeam.proposal.receipt": (record, event) => {
+    const messageId = text(event.payload, "messageId");
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) =>
+          message.id === messageId &&
+          message.line?.kind === "bot-team-proposed" &&
+          message.line.receipt === null,
+        (message) => ({
+          ...message,
+          line: { ...message.line!, receipt: event.payload.receipt } as Message["line"],
+        }),
       ),
     };
   },
@@ -924,6 +946,12 @@ export const PROJECT: Record<string, Projector> = {
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.you === undefined
+          ? {}
+          : { you: payload.you as NonNullable<AgentRequest["you"]> }),
+        ...(Array.isArray(payload.canAnswer)
+          ? { canAnswer: payload.canAnswer as PersonShown[] }
+          : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

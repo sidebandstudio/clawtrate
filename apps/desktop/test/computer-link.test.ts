@@ -261,6 +261,32 @@ it.runIf(process.platform === "darwin")(
 );
 
 it.runIf(process.platform === "darwin")(
+  "#4626: the helper says how much the keyboard and mouse were used in counts and seconds alone",
+  () => {
+    const test = join(tempDir("input-use-"), "use");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      // The header's other answers aren't asked for here.
+      "-Wno-unused-function",
+      "-mmacosx-version-min=12.0",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "ApplicationServices",
+      join(fixture, "input-use.m"),
+      "-o",
+      test,
+    ]);
+    const said = execFileSync(test, [], { encoding: "utf8", input: "u", timeout: 8000 });
+    expect(said).toBe("31 7 2 1 480 1.250\n");
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
   "#3348: the paired permission checks and preview compile on both Mac architectures",
   () => {
     // Exercise the code omitted from ordinary builds without creating a capture program.

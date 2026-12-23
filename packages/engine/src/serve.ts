@@ -8,12 +8,14 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { ChatServiceConfig } from "./chat/service-config.ts";
 import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { defaultServeHome, launcherFile } from "./control-client.ts";
-import { writeProof } from "./administrator.ts";
+import { openCodeSocket, type CodeSocket } from "./administrator.ts";
 import { hostName } from "./devices/devices.ts";
+import { LAN_NO_ADDRESS, type LanSetUp } from "./lan/lan.ts";
 import { Refusal } from "./refusal.ts";
 import {
   CURRENT_LINK,
@@ -25,9 +27,9 @@ import {
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
-import type { LanSetUp } from "./lan/lan.ts";
+import { KEY_GONE, KEY_UNREADABLE } from "./key-words.ts";
 import type { ComputerHost } from "./computer.ts";
-import { logTo, startEngine, type Engine } from "./start.ts";
+import { logTo, startEngine, SYSTEM_CLOCK, type Engine } from "./start.ts";
 import type { StartUpdate } from "./update-calls.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
@@ -39,9 +41,12 @@ export const DEFAULT_SERVE_PORT = 4790;
 /** What `pair` keeps in the home: the address a device is given. The port is in the record. */
 export const SERVE_FILE = "serve.json";
 
-/** The link a phone opens to pair; with `pin`, the engine's key a phone pins on the local network. */
-export const pairLink = (host: string, code: string, pin?: string): string =>
-  `clawtrate://pair?${new URLSearchParams({ host, code, ...(pin === undefined ? {} : { pin }) }).toString()}`;
+/**
+ * The link a phone opens to pair, with the engine's key: `pin` where the phone finds it on the
+ * connection itself, on the local network alone, and `key` for a device that checks it on any other.
+ */
+export const pairLink = (host: string, code: string, pin?: string, key?: string): string =>
+  `clawtrate://pair?${new URLSearchParams({ host, code, ...(pin === undefined ? {} : { pin }), ...(key === undefined ? {} : { key }) }).toString()}`;
 
 interface Kept {
   host?: string;
@@ -177,6 +182,8 @@ export interface RunServeOptions {
   pushUrl?: string;
   /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: said once, at the start. */
   pushUnusable?: true;
+  /** The service for Slack and Discord; none offers neither. */
+  chat?: ChatServiceConfig;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
   trash?: TrashPlace;
   stdout: Writable;
@@ -269,6 +276,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.computerHost && { computerHost: options.computerHost }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(options.pushUnusable && { pushUnusable: true }),
+    ...(options.chat && { chat: options.chat }),
     ...(options.trash && { trash: options.trash }),
     ...(options.update && { update: options.update }),
     stop: options.stop,
@@ -312,8 +320,8 @@ export interface ControlCommandOptions {
   stdout: Writable;
   /** Root, for `pair`: the computer's administrator, whose code never waits for a yes. */
   euid?: number;
-  /** Where `pair` run as root writes its proof; root's /tmp, but for tests. */
-  proofFolder?: string;
+  /** Where `pair` run as root opens its socket; /tmp, but for tests. */
+  terminalFolder?: string;
 }
 
 /** The arguments of a command that reaches the engine; `json` only where the command takes it. */
@@ -327,6 +335,7 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
         tailscale: { type: "boolean" },
         here: { type: "boolean" },
         lan: { type: "boolean" },
+        "new-key": { type: "boolean" },
       }),
       ...(json && { json: { type: "boolean" } }),
     },
@@ -338,6 +347,7 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
     tailscale?: boolean;
     here?: boolean;
     lan?: boolean;
+    "new-key"?: boolean;
     json?: boolean;
   };
 
@@ -365,6 +375,23 @@ const tunnelOf = (status: Record<string, unknown>) =>
 
 const homeFlag = (given: string | undefined): string =>
   given === undefined ? "" : ` --home ${given}`;
+
+/**
+ * The engine's key is gone or can't be read, in words for the Terminal: `command` with `--new-key`
+ * makes a new one. Undefined for any other refusal.
+ */
+const noKey = (command: string, reason: string): Refusal | undefined =>
+  reason === KEY_GONE
+    ? new Refusal(
+        `The engine's key is gone. Make a new one with \`clawtrate-engine ${command} --new-key\`. Devices that check the old one must then pair again.`,
+        "key-gone",
+      )
+    : reason === KEY_UNREADABLE
+      ? new Refusal(
+          `The engine's key can't be read. Restart this computer first. If that doesn't help, make a new one with \`clawtrate-engine ${command} --new-key\`; every device must then pair again.`,
+          "key-unreadable",
+        )
+      : undefined;
 
 async function ask(
   { home, given, platform }: { home: string; given: string | undefined; platform: NodeJS.Platform },
@@ -395,64 +422,127 @@ async function ask(
 /** What ends `pair` before it is done, as Ctrl-C does. */
 const ENDS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
+type ControlPlace = { home: string; given: string | undefined; platform: NodeJS.Platform };
+type CodeRequest = Extract<ControlRequest, { request: "code" }>;
+
+/** The refusals of the control socket that `pair`, run as root, repeats or puts into words. */
+const ROOT_REASONS = new Set([
+  "starting",
+  "failed",
+  "no-address",
+  "slow",
+  LAN_NO_ADDRESS,
+  KEY_GONE,
+  KEY_UNREADABLE,
+]);
+
+/** `refused` for `pair` run as root: no other text of the control socket's reaches the Terminal. */
+const forRoot =
+  (refused: (reason: string) => Error | undefined = () => undefined) =>
+  (reason: string): Error | undefined =>
+    ROOT_REASONS.has(reason) ? refused(reason) : new Error("The engine said no. No code was made.");
+
 /**
- * Asks for a code. Run as root, it first shows the engine that the administrator asks
- * (`administrator.ts`), and the code never waits for a yes. An engine from before that makes no
- * device wait: it is asked as ever.
+ * Asks for a code. Run as root, it asks as the computer's administrator, whose code never waits for
+ * a yes.
  */
 async function askCode(
-  where: { home: string; given: string | undefined; platform: NodeJS.Platform },
-  request: ControlRequest & { request: "code" },
+  where: ControlPlace,
+  request: CodeRequest,
   options: ControlCommandOptions,
   refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
-  if (options.euid !== 0) return ask(where, request, refused);
-  const before = new Error("This engine makes no challenge.");
-  let challenge: string;
-  try {
-    const answer = await ask(where, { request: "challenge" }, (reason) =>
-      reason === "unknown request" ? before : undefined,
-    );
-    challenge = answer.challenge as string;
-  } catch (error) {
-    if (error === before) return ask(where, request, refused);
-    throw error;
-  }
-  const unconfirmed = () =>
-    new Refusal(
-      "The engine couldn't confirm that the computer's administrator ran this. No code was made.",
-      "not-administrator",
-    );
-  // The person can't remove a file root left in /tmp, so none stays when `pair` is ended.
-  let remove: (() => void) | undefined;
+  return options.euid === 0
+    ? askAsAdministrator(where, request, options, refused)
+    : ask(where, request, refused);
+}
+
+/**
+ * The administrator's code, which comes with all about it to this program's own socket
+ * (`administrator.ts`), for exactly what was asked here. The control socket says only yes or no.
+ */
+async function askAsAdministrator(
+  where: ControlPlace,
+  request: CodeRequest,
+  options: ControlCommandOptions,
+  refused: (reason: string) => Error | undefined,
+): Promise<ControlAnswer & { ok: true }> {
+  const UNCONFIRMED = "The engine couldn't confirm that the computer's administrator ran this.";
+  const unconfirmed = () => new Refusal(`${UNCONFIRMED} No code was made.`, "not-administrator");
+  const no = (reason: string) => {
+    if (reason === "not-administrator") return unconfirmed();
+    // An engine started before an update of its program.
+    if (reason === "unknown request") {
+      return new Refusal(
+        "The engine that's running is another version. Restart it, then run this again. No code was made.",
+        "not-administrator",
+      );
+    }
+    return forRoot(refused)(reason);
+  };
+  // The person can't remove a socket root left in /tmp, so none stays when `pair` is ended.
+  let socket: CodeSocket | undefined;
+  // It stays set until the socket is gone: `sudo` passes a signal on, so one can come twice.
   const ended = (signal: NodeJS.Signals) => {
-    remove?.();
+    socket?.close();
+    for (const each of ENDS) process.off(each, ended);
     process.kill(process.pid, signal);
   };
-  for (const signal of ENDS) process.once(signal, ended);
+  const { challenge } = await ask(where, { request: "administrator-challenge" }, no);
+  for (const signal of ENDS) process.on(signal, ended);
   try {
-    remove = writeProof(challenge, options.proofFolder);
-    if (remove === undefined) throw unconfirmed();
-    return await ask(where, { ...request, admin: challenge }, (reason) =>
-      reason === "not-administrator" ? unconfirmed() : refused(reason),
-    );
+    socket = openCodeSocket(challenge, SYSTEM_CLOCK, options.terminalFolder);
+    if (socket === undefined) throw unconfirmed();
+    const { request: _, ...asked } = request;
+    const administrators = {
+      request: "administrator-code",
+      challenge: challenge as string,
+    } as const;
+    const { ok: _yes, ...more } = await ask(where, { ...administrators, ...asked }, no);
+    // The engine says yes and nothing else: an answer with more in it isn't its own.
+    const made = Object.keys(more).length === 0 ? socket.take(asked) : undefined;
+    // The engine may have made one: only that it came here alone, for what was asked, isn't sure.
+    if (made === undefined) throw new Refusal(UNCONFIRMED, "not-administrator");
+    return { ok: true, ...made };
   } finally {
-    remove?.();
+    socket?.close();
     for (const signal of ENDS) process.off(signal, ended);
   }
 }
 
 /**
+ * `--new-key`: a new key for the engine, where its last one is gone or can't be read. Run as root,
+ * the command to move the old one by hand isn't printed: it comes from the control socket.
+ */
+async function renewKey(where: ControlPlace, root = false): Promise<void> {
+  const made = await ask(
+    where,
+    { request: "key-renew" },
+    root ? forRoot() : (reason) => new Refusal(reason, "failed"),
+  );
+  if (typeof made.byHand !== "string") return;
+  throw new Refusal(
+    root
+      ? "The engine can't move the old key. Run the same command without sudo to see how to move it by hand. No code was made."
+      : `The engine can't move the old key. Move it by hand, then try again: ${made.byHand}`,
+    "key-unreadable",
+  );
+}
+
+/**
  * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
- * object: `{ code, codeId, host, expiresAt }`, `host` null for a code for this computer itself, and
- * `pin` for a code for the local network. With no `--host`, `--tailscale` or kept host, the code
- * carries the host the engine's tunnel serves it at, else it is for the local network while the
- * engine listens there; `--lan` asks for one for the local network on purpose. Its link carries the
- * engine's pin. `--here` makes a code for this computer itself: for a client that reaches the
- * engine on its own loopback (through a forward from another computer, say). It prints only the
- * code and when it ends, with `--json` `{ code, codeId, expiresAt, port, engineId }` (the port and
- * id of the engine that made the code, from the same answer), and writes nothing to the engine's
- * settings.
+ * object: `{ code, codeId, host, expiresAt, key }`, `host` null for a code for this computer itself,
+ * `key` the engine's, and `pin` for a code for the local network. With no `--host`, `--tailscale` or
+ * kept host, the code carries the host the engine's tunnel serves it at, else it is for the local
+ * network while the engine listens there; `--lan` asks for one for the local network on purpose.
+ * Its link carries the engine's pin. `--here` makes a code for this computer itself: for a client
+ * that reaches the engine on its own loopback (through a forward from another computer, say). It
+ * prints only the code and when it ends, with `--json` `{ code, codeId, expiresAt, port, engineId,
+ * key }` (the port, id and key of the engine that made the code, from the same answer), and writes
+ * nothing to the engine's settings. `--new-key` has the engine make a new key first, where its last
+ * one is gone or can't be read; a code for this computer itself needs none. Run as root, it neither
+ * reads nor writes those settings, and gives no address but one typed with `--host` or the engine's
+ * own.
  */
 export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true, true);
@@ -462,14 +552,18 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     throw new Refusal("--tailscale and --host can't be given together.", "usage");
   }
   if (values.lan === true) {
-    if (values.host !== undefined || values.tailscale === true || values.here === true) {
-      throw new Refusal("--lan can't be given with --host, --tailscale or --here.", "usage");
+    const { host, tailscale, here, "new-key": newKey } = values;
+    if (host !== undefined || tailscale === true || here === true || newKey === true) {
+      throw new Refusal(
+        "--lan can't be given with --host, --tailscale, --here or --new-key.",
+        "usage",
+      );
     }
     return pairLan(home, values, options);
   }
   if (values.here === true) {
-    if (values.host !== undefined || values.tailscale === true) {
-      throw new Refusal("--here can't be given with --host or --tailscale.", "usage");
+    if (values.host !== undefined || values.tailscale === true || values["new-key"] === true) {
+      throw new Refusal("--here can't be given with --host, --tailscale or --new-key.", "usage");
     }
     return pairHere(home, values, options);
   }
@@ -479,36 +573,38 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     if (given === undefined)
       throw new Refusal("--host takes a name, with a port when it is not 443.", "usage");
   }
-  const status = await ask(
-    { home, given: values.home, platform: options.platform },
-    { request: "status" },
-  );
-  const port = status.port as number;
-  let host = given ?? (values.tailscale === true ? undefined : readKept(home).host);
+  const root = options.euid === 0;
+  const where = { home, given: values.home, platform };
+  // As root, nothing a device could be given comes from the home or the control socket.
+  const status = root ? undefined : await ask(where, { request: "status" });
+  if (values["new-key"] === true) await renewKey(where, root);
+  let host = given ?? (values.tailscale === true || root ? undefined : readKept(home).host);
   if (values.tailscale === true) {
-    const on = await ask({ home, given: values.home, platform }, { request: "tunnel-on" });
+    const on = await ask(where, { request: "tunnel-on" }, root ? forRoot() : undefined);
     if (on.result !== "on") {
-      const again = await ask({ home, given: values.home, platform }, { request: "status" });
-      const command = tunnelOf(again)?.command;
+      const again = root ? undefined : await ask(where, { request: "status" });
+      const command = again && tunnelOf(again)?.command;
       const byHand = command === undefined ? "" : ` To serve the engine by hand: ${command}`;
       throw new Refusal(`${tunnelReason(on.reason)}${byHand}`, "tunnel");
     }
-    host = on.host as string;
+    if (!root) host = on.host as string;
   }
   // Root writes nothing in the person's home.
-  if (given !== undefined && options.euid !== 0) keep(home, { host: given });
+  if (given !== undefined && !root) keep(home, { host: given });
   // With no host, the engine gives the one its tunnel serves it at, and makes no code without one.
   const noAddress = (reason: string) =>
     reason === "no-address"
       ? new Refusal(
-          `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair${homeFlag(values.home)} --tailscale`,
+          root
+            ? "This engine has no address of its own. Run the same command again with --host <name>, the address you reach it at, or with --tailscale, which adds one on Tailscale."
+            : `This engine can only be reached from this computer. Give the address a tunnel serves port ${status?.port as number} at, with: clawtrate-engine pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair${homeFlag(values.home)} --tailscale`,
           "no-address",
         )
       : reason === "slow"
         ? new Refusal(`${tunnelReason(reason)} No code was made.`, "slow")
-        : undefined;
+        : noKey(`pair${homeFlag(values.home)}`, reason);
   const answer = await askCode(
-    { home, given: values.home, platform },
+    where,
     host === undefined ? { request: "code" } : { request: "code", host },
     options,
     noAddress,
@@ -519,11 +615,14 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
 /** A code made, as `pair` prints it: the code, when it ends, the address and the link. */
 function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: Writable): void {
   const code = answer.code as string;
-  const pin = typeof answer.pin === "string" ? answer.pin : undefined;
+  const [pin, key] = [answer.pin, answer.key].map((each) =>
+    typeof each === "string" ? each : undefined,
+  );
   if (json) {
     const expiresAt = new Date(answer.expiresAt as number).toISOString();
     const { codeId } = answer;
-    const made = { code, codeId, host: answer.host ?? null, expiresAt, ...(pin && { pin }) };
+    const keys = { ...(pin && { pin }), ...(key && { key }) };
+    const made = { code, codeId, host: answer.host ?? null, expiresAt, ...keys };
     stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
@@ -537,7 +636,7 @@ function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: 
       `Code: ${code}`,
       `Good once, until ${expires}.`,
       `Address: ${host}`,
-      `Link: ${pairLink(host, code, pin)}`,
+      `Link: ${pairLink(host, code, pin, key)}`,
       "",
     ].join("\n"),
   );
@@ -554,14 +653,14 @@ async function pairLan(
     where,
     { request: "code", lan: true },
     options,
-    (reason) => new Refusal(reason, "lan"),
+    (reason) => noKey(`pair${homeFlag(values.home)}`, reason) ?? new Refusal(reason, "lan"),
   );
   printCode(answer, values.json === true, options.stdout);
 }
 
 /**
  * `pair --here`: a code for this computer itself, and when it ends; nothing kept. With `--json`,
- * also the port and id of the engine that made it, from the same answer of its control socket.
+ * also the port, id and key of the engine that made it, from the same answer of its control socket.
  */
 async function pairHere(
   home: string,
@@ -573,8 +672,8 @@ async function pairHere(
   const code = answer.code as string;
   const expiresAt = new Date(answer.expiresAt as number);
   if (values.json === true) {
-    const { codeId, port, engineId } = answer;
-    const made = { code, codeId, expiresAt: expiresAt.toISOString(), port, engineId };
+    const { codeId, port, engineId, key } = answer;
+    const made = { code, codeId, expiresAt: expiresAt.toISOString(), port, engineId, key };
     options.stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
@@ -748,14 +847,14 @@ export async function runTunnelOff(options: ControlCommandOptions): Promise<void
 }
 
 /**
- * Turns the engine's listener on the local network on, making its key and certificate the first
- * time, and says where it listens. `--port <n>` listens on that port and keeps it in place of the
- * kept one (4791 the first time).
+ * Turns the engine's listener on the local network on, and says where it listens. `--port <n>`
+ * listens on that port and keeps it in place of the kept one (4791 the first time). `--new-key`, as
+ * for `pair`.
  */
 export async function runLanOn(options: ControlCommandOptions): Promise<void> {
   const { values } = parseArgs({
     args: [...options.argv],
-    options: { home: { type: "string" }, port: { type: "string" } },
+    options: { home: { type: "string" }, port: { type: "string" }, "new-key": { type: "boolean" } },
     strict: true,
     allowPositionals: false,
   });
@@ -763,7 +862,12 @@ export async function runLanOn(options: ControlCommandOptions): Promise<void> {
   const given = parsePort(values.port);
   const where = { home, given: values.home, platform: options.platform };
   const request = { request: "lan-on" as const, ...(given === undefined ? {} : { port: given }) };
-  const on = await ask(where, request, (reason) => new Refusal(reason, "lan"));
+  if (values["new-key"] === true) await renewKey(where);
+  const on = await ask(
+    where,
+    request,
+    (reason) => noKey(`lan on${homeFlag(values.home)}`, reason) ?? new Refusal(reason, "lan"),
+  );
   const port = Number(on.port);
   const first = Array.isArray(on.addresses) ? (on.addresses[0] as string | undefined) : undefined;
   options.stdout.write(

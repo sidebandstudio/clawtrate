@@ -12,6 +12,7 @@ import type {
   TaskCall,
   Transcript,
   TranscriptItem,
+  WeekLimitRefused,
 } from "@clawtrate/core";
 import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
@@ -75,6 +76,7 @@ import {
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
+import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
@@ -96,6 +98,7 @@ import {
   sendRequestWords,
   type UnsentDraft,
 } from "./bots/first-request.ts";
+import { TeamHeading } from "./TeamChat.tsx";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
@@ -124,7 +127,6 @@ import {
 } from "./Composer.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
-  messageDrawn,
   callsClawtrateTool,
   callsWithoutRow,
   currentRun,
@@ -154,7 +156,6 @@ import {
 } from "./LiveTurn.tsx";
 import {
   ActionScope,
-  ReplyUpdates,
   ItemFeed,
   LiveActions,
   RunFeed,
@@ -712,20 +713,6 @@ const TranscriptView = memo(function TranscriptView({
       ]),
     );
   }, [recorded, transcript.runs, task.key, task.botId, task.sessionId, connection]);
-  // An update someone answered or reacted to stays in view. Index these once per
-  // transcript instead of rebuilding the reply thread for each candidate message.
-  const responded = useMemo(() => {
-    const ids = new Set<string>();
-    for (const item of transcript.items) {
-      if (item.replyTo) ids.add(item.replyTo.id);
-      for (const block of item.blocks)
-        if (block.kind === "text" && block.replyToId) ids.add(block.replyToId);
-    }
-    for (const pending of transcript.outbox) if (pending.replyToId) ids.add(pending.replyToId);
-    for (const [id, reactions] of Object.entries(transcript.reactions ?? {}))
-      if (reactions.length) ids.add(id);
-    return ids;
-  }, [transcript.items, transcript.outbox, transcript.reactions]);
   // The thread open over the transcript, and what opened it, for focus to go back to.
   const [thread, setThread] = useState<{ messageId: string; from: HTMLElement | null } | null>(
     null,
@@ -764,23 +751,33 @@ const TranscriptView = memo(function TranscriptView({
     currentRun(transcript),
     transcript,
   );
+  // The run whose status line was drawn here last: only that line leaves with a fade. A run that
+  // ended before the chat was opened has none here, and drawing one just to take it away would
+  // move the messages above it under a press (#4789).
+  const activeId = currentRun(transcript)?.id;
+  const [watched, setWatched] = useState(activeId);
+  if (activeId !== undefined && activeId !== watched) setWatched(activeId);
+  const leaving = liveOptions.leaving?.run.id === watched ? liveOptions.leaving : null;
   // Drawing another batch of history or moving the scroll controls does not
   // change any runs. Keep their feeds and the messages that read them intact.
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
         ...liveOptions,
+        leaving,
         engine: connection.engine === true,
         reading,
         quiet: !commandsShown,
         thinking: thinkingShown,
         nothingNewFor,
+        personAtMac: task.personAtMac,
       }),
     [
       bot,
       task,
       transcript,
       liveOptions,
+      leaving,
       connection.engine,
       reading,
       commandsShown,
@@ -1189,19 +1186,17 @@ const TranscriptView = memo(function TranscriptView({
   // as words do.
   const documents = useContext(ChatDocumentsContext);
   const opens = useContext(WorkLinksContext)?.openArtifact !== undefined;
-  const notesHidden = !commandsShown && !thinkingShown;
   const echoed = [...live.echoes].join("\n");
   const restarted = [...live.resumedBefore.keys()].join("\n");
   const withFiles = useMemo(() => {
     const { folded } = foldCalls({ items, calls: heldCalls, hasMore });
     const hidden = new Set([...echoed.split("\n"), ...folded.keys()]);
-    if (notesHidden) for (const item of items) if (item.progress) hidden.add(item.id);
     return messageFiles(items, {
       documents: opens ? documents : null,
       hidden,
       restarts: new Set(restarted.split("\n")),
     });
-  }, [items, heldCalls, hasMore, documents, opens, notesHidden, echoed, restarted]);
+  }, [items, heldCalls, hasMore, documents, opens, echoed, restarted]);
 
   // Drawing more history moves just the start of the window. Keep the previous rows
   // intact so a prepend does not rebuild and reconcile every message already shown.
@@ -1227,15 +1222,6 @@ const TranscriptView = memo(function TranscriptView({
         );
       }
     };
-    // A completed run may have several progress messages before the answer. Only adjacent
-    // rows in the same time block can join. A steer, a timestamp or a model change breaks it.
-    const finished = new Set(
-      commandsShown || thinkingShown
-        ? []
-        : transcript.runs
-            .filter((run) => run.state === "completed" && run.textComplete && !run.error)
-            .map((run) => run.id),
-    );
     // Keep a command and its eventual reply together when more messages arrive.
     const byPosition = exchangePositions(items, exchanges);
     const addExchanges = (index: number) => {
@@ -1244,7 +1230,6 @@ const TranscriptView = memo(function TranscriptView({
         for (const turn of group)
           rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
     };
-    let earlier: TranscriptItem[] = [];
     // A held call is one row at its start; the messages said in it fold under that row.
     const calls = foldCalls({ items, calls: heldCalls, hasMore });
     const callRows = (list: readonly TaskCall[] | undefined) => {
@@ -1282,8 +1267,7 @@ const TranscriptView = memo(function TranscriptView({
     );
     const answers = new Map<string, string>();
     for (const item of items)
-      if (item.role === "assistant" && item.runId && !item.progress)
-        answers.set(item.runId, item.id);
+      if (item.role === "assistant" && item.runId) answers.set(item.runId, item.id);
     /** The person's last message so far, with the files handed over before it. */
     let question: { text: string; before: Handed[] } | null = null;
     const handed: Handed[] = [];
@@ -1321,7 +1305,6 @@ const TranscriptView = memo(function TranscriptView({
         }
         if (at !== null) previous = at;
         callRows(opens);
-        earlier = [];
         continue;
       }
       // A call with nothing said shown sits before what came after it began.
@@ -1329,12 +1312,7 @@ const TranscriptView = memo(function TranscriptView({
       const resumed = live.resumedBefore.get(item.id);
       if (resumed) rows.push(resumed);
       // A skill note that follows a run is drawn with that run's line, as a line of its own (F-560).
-      if (live.folded.has(item.id)) {
-        earlier = [];
-        continue;
-      }
-      // A progress note is drawn in its run's list, beside its actions, unless thinking is shown.
-      if (!messageDrawn(item, { commands: commandsShown, thinking: thinkingShown })) continue;
+      if (live.folded.has(item.id)) continue;
       if (item.role === "user") {
         // What ended the turn before this message sits under that turn: above the time
         // that introduces this message, which is not when that turn's work happened.
@@ -1358,40 +1336,6 @@ const TranscriptView = memo(function TranscriptView({
         );
       }
       if (at !== null) previous = at;
-      if (start !== rows.length || earlier.at(-1)?.runId !== item.runId) earlier = [];
-      if (
-        item.role === "assistant" &&
-        item.runId &&
-        finished.has(item.runId) &&
-        !live.echoes.has(item.id) &&
-        !live.incomplete.has(item.id)
-      ) {
-        const next = items[index + 1];
-        if (next?.role === "assistant" && next.runId === item.runId) earlier.push(item);
-        else {
-          // One that carried a file never folds (`ReplyUpdates`), and its row may be a message's
-          // with others.
-          if (
-            earlier.length >= 2 &&
-            !earlier.some((each) => each.files?.length || each.pictures?.length)
-          ) {
-            const messages = rows.splice(-earlier.length);
-            rows.push(
-              <ReplyUpdates
-                key={`updates-${item.id}`}
-                earlier={earlier}
-                final={item}
-                responded={responded}
-              >
-                {messages}
-              </ReplyUpdates>,
-            );
-            for (const member of [...earlier, item])
-              starts.set(member.id, Math.min(starts.get(member.id)!, rows.length - 1));
-          }
-          earlier = [];
-        }
-      } else earlier = [];
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
       rows.push(
         <CardSlot key={item.id} item={item}>
@@ -1488,12 +1432,9 @@ const TranscriptView = memo(function TranscriptView({
     items,
     changes,
     live,
-    commandsShown,
-    thinkingShown,
     transcript.runs,
     exchanges,
     now,
-    responded,
     task.key,
     noticeScope,
     bot.name,
@@ -1529,12 +1470,7 @@ const TranscriptView = memo(function TranscriptView({
 
   return (
     <>
-      <CardScope
-        taskKey={task.key}
-        transcript={transcript}
-        notesShown={commandsShown || thinkingShown}
-        onTarget={drawWhole}
-      >
+      <CardScope taskKey={task.key} transcript={transcript} onTarget={drawWhole}>
         <ActionScope
           taskKey={task.key}
           transcript={transcript}
@@ -1720,7 +1656,7 @@ function EmptyState({
   /** A bot's whole job, as written, above its action: "What it's for". */
   job?: string | undefined;
   /** What became of its action, under it. */
-  note?: string | undefined;
+  note?: ReactNode;
 }) {
   const empty = (
     <div className="empty" aria-busy={busy || undefined}>
@@ -1736,7 +1672,7 @@ function EmptyState({
           </section>
         )}
         {children && <div className="empty-actions">{children}</div>}
-        {note && <p role="alert">{note}</p>}
+        {typeof note === "string" ? <p role="alert">{note}</p> : note}
       </div>
     </div>
   );
@@ -1812,6 +1748,8 @@ type LiveOptions = {
   thinking?: boolean;
   /** Whole minutes the open run has sent nothing, once that is long enough to say (F-642). */
   nothingNewFor?: number | null;
+  /** The bot waits while someone uses its Mac. */
+  personAtMac?: boolean | undefined;
   connected: boolean;
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
@@ -2289,6 +2227,11 @@ export function Conversation({
     state: SetupAsk["state"];
     ask: () => void;
     refused?: string | undefined;
+    /** With `refused`, at the bot's weekly limit: `askPast` sends it once anyway. */
+    week?: WeekLimitRefused;
+    askPast?: () => void;
+    /** That limit refuses it no more. */
+    over?: () => void;
     job?: string;
     /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
     request?: string;
@@ -2573,6 +2516,9 @@ export function Conversation({
   const homeName = useClawtrateSelector(
     (state) => state.botHomes?.find((home) => home.current)?.name,
   );
+  // The team of a team's chat: absent for any other task, and once the team is removed.
+  const botTeams = useClawtrateSelector((state) => state.botTeams);
+  const team = botTeams?.find((each) => each.id === task?.teamChat?.teamId);
   const [measureName, nameClipped] = useClippedText(bot?.name);
   const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
   const pillName = bot
@@ -2714,6 +2660,18 @@ export function Conversation({
       if (stillOn()) say(text);
     },
     [stillOn, say],
+  );
+  const setupAtLimit = setupAsk?.week && (
+    <WeekLimitRefusal
+      at={{ refused: setupAsk.week, reason: setupAsk.refused ?? "" }}
+      disabled={!interactive}
+      announce={onAnnounce}
+      onSend={() => {
+        if (task) setAskedAbove(task.key);
+        setupAsk.askPast?.();
+      }}
+      onOver={() => setupAsk.over?.()}
+    />
   );
   const heard = [
     lifecycle,
@@ -3000,7 +2958,7 @@ export function Conversation({
         }
         body={setupAsk.request ?? null}
         job={connection.engine ? setupAsk.job : undefined}
-        note={connection.engine ? setupAsk.refused : undefined}
+        note={connection.engine ? (setupAtLimit ?? setupAsk.refused) : undefined}
       >
         <button
           type="button"
@@ -3091,7 +3049,12 @@ export function Conversation({
           <FirstRequestLine
             bot={bot.name}
             request={setupAsk.request}
-            refused={connection.engine && askedAbove === task.key ? setupAsk.refused : undefined}
+            refused={
+              connection.engine && askedAbove === task.key && !setupAtLimit
+                ? setupAsk.refused
+                : undefined
+            }
+            atLimit={askedAbove === task.key ? setupAtLimit : null}
             disabled={!interactive}
             onAsk={() => {
               setAskedAbove(task.key);
@@ -3158,6 +3121,15 @@ export function Conversation({
         </div>
         {finding && canFind ? (
           <FindBar scope={sectionRef} onClose={closeFind} />
+        ) : bot && team && !firstRun ? (
+          <TeamHeading
+            key={task!.key}
+            team={team}
+            chat={task!.teamChat!}
+            lead={bot}
+            machine={homeName}
+            savedAt={saved?.at ?? null}
+          />
         ) : bot ? (
           <button
             type="button"
@@ -3272,6 +3244,7 @@ export function Conversation({
               // offline too, and the held Send says why itself (`holding`).
               connected={online && held === null}
               canAnswer={connection.canAnswer}
+              team={team ? { name: team.name, atWork: task.teamChat!.atWork } : null}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({

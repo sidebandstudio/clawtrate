@@ -3,6 +3,7 @@
 // words and what the engine says it would do: nothing is guessed.
 
 import { fileName, toolUse, type TaskAsking } from "@clawtrate/core";
+import { questionStart } from "@clawtrate/engine/question-words";
 import { BOTS_COMPUTER } from "../bots-computer.ts";
 import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 
@@ -57,6 +58,10 @@ function allowing(asking: TaskAsking, bot: string, on: string | undefined): stri
   }
 }
 
+/** What it asks, in words. An engine from before `inWords` sends a question's Markdown. */
+const asksWords = ({ kind, prompt, inWords }: TaskAsking): string =>
+  kind === "question" && !inWords ? questionStart(prompt) : prompt;
+
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 
 /**
@@ -67,7 +72,7 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
-  const prompt = asking.stopAsking ? stopAskingTitle(botName) : oneLine(asking.prompt);
+  const prompt = asking.stopAsking ? stopAskingTitle(botName) : oneLine(asksWords(asking));
   const asked = asking.action?.computer === "consent" ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change =

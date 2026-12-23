@@ -154,6 +154,15 @@ const bucketRow = (row: Row): UsageBucketRow => ({
   }),
 });
 
+/**
+ * Whether anything ever ran here. The runs' own rows count too: `run_use` begins when this record
+ * began to keep what runs use, and a run from before that is in none of it.
+ */
+const everRan = (db: DatabaseSync): boolean =>
+  ["SELECT 1 FROM run_use LIMIT 1", "SELECT 1 FROM turns WHERE ended_at IS NOT NULL LIMIT 1"].some(
+    (sql) => db.prepare(sql).get() !== undefined,
+  );
+
 export const USE_READERS: Record<string, Reader> = {
   /**
    * What runs used in each hour of the last 24, or each day of the last 7, 30 or 90, in `zone`:
@@ -177,6 +186,7 @@ export const USE_READERS: Record<string, Reader> = {
       zone,
       starts,
       countedFrom: Number.isFinite(from) ? from : null,
+      ran: rows.length > 0 || everRan(db),
       rows: partial === undefined ? rows : rows.filter((row) => row.bucket > partial),
       ...(partial !== undefined && { cut: starts[partial + 1]! }),
     };

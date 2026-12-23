@@ -43,7 +43,8 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
 
 /**
  * A message to a task, shown in it at once while it goes; with `replyTo`, a reply to that one; with
- * `queue`, it waits for the running turn even where that turn would take it.
+ * `queue`, it waits for the running turn even where that turn would take it; with `past`, it goes
+ * once though its bot has used its tokens for the week.
  */
 function send(
   client: EngineClient,
@@ -54,6 +55,7 @@ function send(
   quotes?: ReplyQuote[],
   sendId?: string,
   queue = false,
+  past?: true,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -74,6 +76,7 @@ function send(
       ...reply,
       ...(quotes?.length && { quotes }),
       ...(queue && !outgoing.now && { queue: true as const }),
+      ...(past && { pastWeekLimit: true as const }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -105,6 +108,7 @@ function handOff(
       ...(replyToId !== undefined && { replyTo: replyToId }),
       ...(quotes?.length && { quotes }),
       ...(ids.length > 0 && { files: ids }),
+      ...(command.pastWeekLimit && { pastWeekLimit: true as const }),
     };
     const { made } = await client.command("task.handTo", payload, outgoing);
     return made[0]!;
@@ -162,14 +166,17 @@ export const TASK_COMMANDS = {
   },
 
   // Followed before its first message, so nothing of the reply is missed. A message that links
-  // threads is made with its task in one write instead, so a link refused makes nothing; one that
-  // went and whose answer was lost is never given back, as any send's isn't: it may be in its task.
+  // threads, or is to a bot with a weekly limit, is made with its task in one write instead, so a
+  // link or a limit that refuses it makes nothing; one that went and whose answer was lost is never
+  // given back, as any send's isn't: it may be in its task.
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
     const links = await checkedLinks(client, botId, command.linkKeys);
-    if (text !== "" && links.links !== undefined) {
+    const limited = Boolean(client.bot(botId)?.weekLimit) || command.pastWeekLimit;
+    if (text !== "" && (limited || links.links !== undefined)) {
       return created(async () => {
-        const payload = { botId, title: label ?? "", text, ...links };
+        const past = command.pastWeekLimit && { pastWeekLimit: true as const };
+        const payload = { botId, title: label ?? "", text, ...links, ...past };
         return (await client.sendingNew("task.create", payload)).made[0]!;
       });
     }
@@ -212,6 +219,7 @@ export const TASK_COMMANDS = {
           command.quotes,
           command.sendId,
           queue,
+          command.pastWeekLimit,
         ),
       };
     }
@@ -225,6 +233,8 @@ export const TASK_COMMANDS = {
         replyToId,
         command.quotes,
         queue,
+        command.engineFiles,
+        command.pastWeekLimit,
       ),
     };
   },
@@ -233,8 +243,20 @@ export const TASK_COMMANDS = {
   async sendSetupMessage(command, { client, mine }) {
     const key = mine(command.key);
     heldTo(client, command.stamp);
-    const go = () => send(client, key, command.text).then((messageId) => ({ messageId }));
-    const { id } = command;
+    const { id, text, pastWeekLimit: past } = command;
+    const go = async () => ({
+      messageId: await send(
+        client,
+        key,
+        text,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        past,
+      ),
+    });
     if (id === undefined) return go();
     const byId = setups.get(client) ?? new Map<string, Promise<{ messageId: string }>>();
     setups.set(client, byId);
@@ -279,7 +301,8 @@ export const TASK_COMMANDS = {
       ...(command.replyQuotes && { replyQuotes: true }),
     });
     for (const file of message.files) {
-      taken.set(file.id, { fileName: file.name, mimeType: file.type, sizeBytes: file.size });
+      const info = { fileName: file.name, mimeType: file.type, sizeBytes: file.size };
+      taken.set(file.id, { info, from: message.id });
     }
     return {
       text: wordsOf(message),

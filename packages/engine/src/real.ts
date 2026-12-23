@@ -11,6 +11,7 @@ import {
   type AgentAdapter,
 } from "@clawtrate/agents";
 import { withInstallerFolders } from "./agents/installers.ts";
+import { ENGINE_CHAT, type ChatServiceConfig } from "./chat/service-config.ts";
 import { pushUrlFrom } from "./devices/push.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -71,6 +72,8 @@ export interface RealEngineOptions {
   pushUrl?: string;
   /** `CLAWTRATE_ENGINE_PUSH_URL` is set but can't be used: notifications are off. */
   pushUnusable?: true;
+  /** The service for Slack and Discord the build was given; none offers neither. */
+  chat?: ChatServiceConfig;
   /** The person's Trash on this computer, where a bot deleted for good goes. */
   trash: TrashPlace;
 }
@@ -91,5 +94,6 @@ export function realEngineOptions(env: NodeJS.ProcessEnv): RealEngineOptions {
     trash: { platform: process.platform, home, env: { ...env } },
     ...(push.url === undefined ? {} : { pushUrl: push.url }),
     ...(push.unusable && { pushUnusable: true }),
+    ...(ENGINE_CHAT && { chat: ENGINE_CHAT }),
   };
 }

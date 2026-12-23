@@ -18,9 +18,13 @@ import {
   type RequestAction,
   type ShellAsking,
   type ShellOpenRequest,
+  type ShellRoutine,
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
+import { readMadeOn } from "../turns/made-on.ts";
+import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
+import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 import { drawnWords } from "./words.ts";
 
@@ -56,7 +60,8 @@ export const toTask = (row: Row): Task => ({
   status: String(row.status),
   waitingFor: row.waiting_for === null ? null : String(row.waiting_for),
   agentSessionId: row.agent_session_id === null ? null : String(row.agent_session_id),
-  agentSubscription: row.agent_subscription == null ? null : String(row.agent_subscription),
+  agentSubscription:
+    row.agent_subscription == null ? null : readMadeOn(String(row.agent_subscription)).subscription,
   titleSource: row.title_source === null ? null : String(row.title_source),
   pinned: row.pinned === 1,
   unread: row.unread === 1,
@@ -176,11 +181,15 @@ function openRequests(db: DatabaseSync): {
             stopAsking?: string;
           });
     const action = askedAction(kept);
+    const approval = row.kind === "approval";
+    const prompt = String(row.prompt);
     asks.set(taskId, {
       requestId: String(row.id),
       turnId: String(row.turn_id),
-      kind: row.kind === "approval" ? "approval" : "question",
-      prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
+      kind: approval ? "approval" : "question",
+      // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
+      prompt: cutLine(approval ? prompt : questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+      ...(!approval && { inWords: true }),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
       ...(kept?.ownerOnly === true && { ownerOnly: true }),
@@ -191,9 +200,66 @@ function openRequests(db: DatabaseSync): {
   return { asks, open };
 }
 
+/**
+ * How far back a task's messages are read for one that is no routine's run's. A task a routine has
+ * run in for a year holds thousands, and each change reads them again.
+ */
+export const ACTIVITY_SCAN_ROWS = 400;
+
+/** The first message of the task `tasks`, as SQL joined to it: a run's own names its routine. */
+const FIRST = `CROSS JOIN messages AS first ON first.task_id = tasks.id
+  AND first.ordinal = (SELECT MIN(ordinal) FROM messages WHERE task_id = tasks.id)`;
+
+/**
+ * Each task a routine's run made, with that routine, told by the message the task began with: it
+ * stays when the routine and its runs are deleted. A task the routine keeps its runs in is left
+ * out: the one it names, and any with a second run in it.
+ */
+function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
+  const rows = db
+    .prepare(
+      `SELECT tasks.id, first.check_in_id, first.created_at, check_ins.name, tasks.title,
+         check_ins.id IS NULL OR check_ins.removed_at IS NOT NULL AS deleted
+       FROM tasks ${FIRST}
+         LEFT JOIN check_ins ON check_ins.id = first.check_in_id
+       WHERE tasks.archived_at IS NULL AND first.check_in_id IS NOT NULL
+         AND NOT (check_ins.target IS 'one-task' AND check_ins.task_id IS tasks.id)
+         AND NOT EXISTS (SELECT 1 FROM messages AS later WHERE later.task_id = tasks.id
+           AND later.ordinal > first.ordinal AND later.role = 'person'
+           AND later.check_in_id IS NOT NULL)`,
+    )
+    .all();
+  return new Map(
+    rows.map((row) => [
+      String(row.id),
+      {
+        id: String(row.check_in_id),
+        name: String(row.name ?? row.title),
+        at: Number(row.created_at),
+        ...(row.deleted === 1 && { deleted: true as const }),
+      },
+    ]),
+  );
+}
+
+/**
+ * When the task's last message came that is no routine's run's, as SQL on the tasks row. Past
+ * `ACTIVITY_SCAN_ROWS`, when the task was made; null for one a routine made that holds no other.
+ */
+const ACTIVITY_AT = `COALESCE(
+  (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
+      WHERE task_id = tasks.id ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
+    WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
+      JOIN messages AS asked ON asked.id = turns.message_id
+      WHERE turns.id = recent.turn_id AND asked.check_in_id IS NOT NULL)
+    ORDER BY recent.ordinal DESC LIMIT 1),
+  CASE WHEN (SELECT check_in_id FROM messages WHERE task_id = tasks.id
+    ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
+
 /** The tasks not archived, pinned first, then by their last message (or creation), newest first. */
 export function shellTasks(db: DatabaseSync): ShellTask[] {
   const { asks, open } = openRequests(db);
+  const routines = routineTasks(db);
   return db
     .prepare(
       `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
@@ -206,7 +272,8 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
            ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure,
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
-           ORDER BY turns.rowid LIMIT 1) AS waits_for
+           ORDER BY turns.rowid LIMIT 1) AS waits_for,
+         ${ACTIVITY_AT} AS activity_at
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -238,6 +305,8 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
+      activityAt: row.activity_at === null ? null : Number(row.activity_at),
+      ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
     }));
 }
 
@@ -293,10 +362,15 @@ function setTask(db: DatabaseSync, event: StoredEvent, columns: Record<string, u
 
 export const TASK_PROJECTORS: Record<string, Projector> = {
   "task.titled"(db, event) {
-    const { title, source } = event.payload as { title: string; source: string };
+    const { title, source, titledBy } = event.payload as {
+      title: string;
+      source: string;
+      titledBy?: unknown;
+    };
     // A person's name is the person's doing: the task is read.
     const read = source === "person" ? { unread: 0 } : {};
-    setTask(db, event, { title, title_source: source, ...read });
+    const title_person = titlePerson(db, titledBy);
+    setTask(db, event, { title, title_source: source, title_person, ...read });
   },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0, unread: 0 });
@@ -342,6 +416,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     for (const table of [
       "files",
       "task_changes",
+      "bot_team_chats",
       "items",
       "requests",
       "turns",

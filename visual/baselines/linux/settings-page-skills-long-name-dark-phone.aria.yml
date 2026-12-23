@@ -1,0 +1,24 @@
+- status
+- region "Skills":
+  - button "Back to settings"
+  - heading "Skills" [level=3]
+  - button "New skill"
+  - searchbox "Find a skill"
+  - group "Shared":
+    - heading "Shared" [level=4]
+    - button "trip-costs": trip-costs On Juniper and Marlow · Marlow changed its own
+    - button "tide-table": tide-table On Otto and Quartermaster of the Family Calendar and the Errands
+  - group "Each bot's own":
+    - heading "Each bot's own" [level=4]
+    - button "packing-list Juniper and Pip have the same one, every file alike."
+    - button "Join packing-list on Juniper and Pip": Join them
+    - button "weekly-note Marlow's own": weekly-note Not the same as Quartermaster of the Family Calendar and the Errands's own. Marlow's own
+    - button "weekly-note Quartermaster of the Family Calendar and the Errands's own": weekly-note Not the same as Marlow's own. Quartermaster of the Family Calendar and the Errands's own
+    - button "proofread Marlow's own"
+    - button "backup-check Otto's own"
+    - button "disk-report Otto's own"
+    - button "seat-map Pip's own"
+    - button "trip-costs Pip's own": trip-costs Not the same as the shared one. Pip's own
+    - button "birthday-list Quartermaster of the Family Calendar and the Errands's own"
+  - status
+- status

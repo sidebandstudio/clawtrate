@@ -273,6 +273,40 @@ describe("a chat held open out of sight", () => {
     expect(kept.unread).toBe(true);
   });
 
+  it("#4760: a reply while the window is put away is unread on another device, and read once the window is back and reads it", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);
+    const me = await peer(address);
+    const phone = await peer(address);
+    const botId = await bot(me);
+    const { key } = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+    );
+    await me.apply({ type: "openSession", key });
+    me.session.away!(true);
+    await me.apply({
+      type: "sendMessage",
+      key,
+      text: "Plan my week.",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const away = await until(phone.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.status === "done"),
+    );
+    expect(away.unread).toBe(true);
+    // This window has heard so too: its page marks only a chat it holds as unread.
+    await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.unread === true),
+    );
+    // Back, the window reads its open chat again, as its page does once it shows.
+    me.session.away!(false);
+    await me.apply({ type: "markTask", key, unread: false, opened: true });
+    const back = await until(phone.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.unread !== true),
+    );
+    expect(back.unread).not.toBe(true);
+  });
+
   it("#4268: a held chat the window opens as its own counts as read, as an open one does (the control)", async () => {
     const shown = await answered(async (me, key) => {
       await me.apply({ type: "openSession", key, preview: true });

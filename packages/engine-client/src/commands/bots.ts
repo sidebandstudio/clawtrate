@@ -21,8 +21,10 @@ import {
   type MemoryChange,
   type BotReferences,
   type BotRuns,
+  type BotWeek,
   type ReferenceNow,
   type MemoryEntry,
+  type MemoryItems,
   type MemoryUnread,
   type MemoryFile,
   type TurnContext,
@@ -308,6 +310,15 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     return (await client.read("bot.runs", { botId: command.botId })) as BotRuns;
   },
+  async setBotWeekLimit(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, limit: weekLimit } = command;
+    await client.command("bot.update", { botId, weekLimit });
+  },
+  async readBotWeek(command, { client }) {
+    heldTo(client, command.stamp);
+    return (await client.read("bot.week", { botId: command.botId })) as BotWeek;
+  },
   async setBotClosedTo(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, closedTo, seen } = command;
@@ -414,6 +425,18 @@ export const BOT_COMMANDS = {
       ...(taskId === undefined ? {} : { taskId }),
       ...(from === undefined ? {} : { from }),
     });
+  },
+  async listProfileItems(_command, { client }) {
+    return (await client.read("profile.memory", {})) as MemoryItems;
+  },
+  async changeProfileItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { id, text } = command;
+    await client.call("profile.memory.item", { id, text });
+  },
+  async addProfileItem(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.call("profile.memory.add", { text: command.text });
   },
   // What a person gave the bot (#3857): its `references/` files, and what it remembers or follows
   // from one.

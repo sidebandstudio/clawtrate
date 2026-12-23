@@ -548,26 +548,31 @@ test("F-017 F-020: a turn started on the engine shows its bot working, then not 
   }
 });
 
-test("#3704 #3888: a reply shows the answer, the live line says the latest progress note, and the notes leave with the actions, with no run line, also when the task is opened again", async ({
+test("#4730 #3888: what a bot says while it works are messages of their own, the live line names the work, and none of them fold into updates when the run ends, with no run line, also when the task is opened again", async ({
   page,
 }) => {
   await botWithTask(page, "Sandpiper", "Folder updates");
   await send(page, "Narrate as you go");
   const bubbles = transcript(page).locator('.msg[data-role="assistant"] .bubble');
-  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
-  await expect(bubbles).toHaveCount(0);
+  await expect(bubbles).toHaveText([SAID.narrationFirst]);
+  await expect(page.getByTestId("status-phrase")).toHaveText("Using the computer");
+  await expect(page.getByTestId("status-line")).not.toContainText(SAID.narrationFirst);
   own.release();
   await expect(page.getByTestId("status-line")).toHaveCount(0);
-  const answerOnly = async () => {
-    await expect(bubbles).toHaveText([SAID.narrationLast]);
+  const everyWord = async () => {
+    await expect(bubbles).toHaveText([
+      SAID.narrationFirst,
+      SAID.narrationMiddle,
+      SAID.narrationLast,
+    ]);
+    for (let n = 0; n < 3; n++) await expect(bubbles.nth(n)).toBeVisible();
+    await expect(transcript(page).getByText(/^\d+ updates$/)).toHaveCount(0);
     await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
-    await expect(transcript(page).locator(".run-note")).toHaveCount(0);
-    await expect(transcript(page).getByText(SAID.narrationMiddle, { exact: true })).toHaveCount(0);
   };
-  await answerOnly();
-  // Opened again in a new page load: the engine's record says which words were notes.
+  await everyWord();
+  // Opened again in a new page load, from the engine's record.
   await openTask(page, "Sandpiper", "Folder updates");
-  await answerOnly();
+  await everyWord();
 });
 
 test("#3704: with Show thinking on, progress notes show in place as the bot's words", async ({
@@ -865,8 +870,6 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
 }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const { key } = await botWithTask(page, "Treecreeper", "React and copy");
-  // A progress note is a bubble of its own while thinking is shown (#3704).
-  await turnOn(page, "Show thinking");
   await send(page, "Two bubbles please");
   await expect(said(page, SAID.final)).toBeVisible();
   const viewer = await openViewer(own.url);
@@ -1582,8 +1585,8 @@ test("F-587: a task owns the work and returns the full result and file to Main o
   await whole();
   await card.getByRole("button", { name: `Open ${REPORT.title}` }).click();
   await expect(transcript(page).getByTestId("task-brief")).toContainText(REPORT.brief);
-  // With commands hidden its progress note leaves with its actions: no run line holds it (#3888).
-  await expect(said(page, REPORT.progress)).toHaveCount(0);
+  // What it said on the way stays in its own task (#4730).
+  await expect(said(page, REPORT.progress)).toHaveCount(1);
   await main();
   await whole();
   const [download] = await Promise.all([
@@ -1698,6 +1701,38 @@ test.describe("on an agent that steers", () => {
     ).toBeVisible();
     return key;
   }
+
+  test("#4730: the bot's answer stands between the person's two messages after its next command, while it works, after the run and when the task is opened again", async ({
+    page,
+  }) => {
+    const first = "Narrate as you go";
+    const second = "Only the short ones, please.";
+    await steeringTask(page, "Fieldfare", "Words stay");
+    await send(page, first);
+    const bubbles = transcript(page).locator(".msg .bubble");
+    await expect(bubbles).toHaveText([first, SAID.narrationFirst]);
+    await send(page, second);
+    await expect.poll(() => steering.steers.at(-1)).toBe(second);
+    await expect(bubbles).toHaveText([first, SAID.narrationFirst, second]);
+    // The working line is last, and says the work.
+    const status = page.getByTestId("status-line");
+    await expect(status.getByTestId("status-phrase")).toHaveText("Using the computer");
+    // Asked again until both can be measured: the sent message is drawn anew once it is recorded.
+    await expect
+      .poll(async () => {
+        const [line, last] = [await status.boundingBox(), await bubbles.last().boundingBox()];
+        return line !== null && last !== null && line.y > last.y;
+      })
+      .toBe(true);
+    steering.release();
+    await expect(status).toHaveCount(0);
+    const every = [first, SAID.narrationFirst, second, SAID.narrationMiddle, SAID.narrationLast];
+    await expect(bubbles).toHaveText(every);
+    await page.reload();
+    await botRow(page, "Fieldfare").click();
+    await taskRow(page, "Fieldfare", "Words stay").click();
+    await expect(bubbles).toHaveText(every);
+  });
 
   test("F-096: a steer answered: the reply under it, no caption, and no line", async ({ page }) => {
     await steeringTask(page, "Shoveler", "Steer answered");

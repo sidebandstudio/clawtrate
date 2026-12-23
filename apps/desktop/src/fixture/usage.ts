@@ -11,10 +11,14 @@
 //   &usage=routinesfail                                       the first read of the routines fails
 //   &usage=firstweek|countsonly                               on the engine, what used the plans is
 //                                                             kept for two days, or not at all
-//   &usage=nohistory|historyfail|historyempty                 on the engine, Usage's chart: an older
+//   &usage=nohistory|historyfail|historyempty|historynone     on the engine, Usage's chart: an older
 //                                                             engine without it, a failed read, no runs
+//                                                             in the range, no run ever
 //   &usage=historygaps|historywait                            the same, with work that reported nothing
 //                                                             or has no price, or 7d never answered
+//   &week=uncounted|unreported                                on the engine, this week for a bot's
+//                                                             limit: some runs said nothing of
+//                                                             what they used, or none ever do
 //   &budget=none|warn|reached|daily|invalid                   Otto's budget
 //   &budget=elsewhere                                         Otto's budget was saved in another time zone
 //   &budget=recountfailed                                     Otto's budget's recount failed; its earlier count is kept
@@ -24,8 +28,10 @@
 //   &uview=usage                                              open Otto's Usage page
 
 import {
+  bridgeError,
   initialUsage,
   rangeFor,
+  type BotWeek,
   type BridgeCommand,
   type Budget,
   type BudgetCount,
@@ -60,14 +66,16 @@ export type UsageParams = {
     | "nohistory"
     | "historyfail"
     | "historyempty"
+    | "historynone"
     | "historygaps"
     | "historywait"
     | null;
   budget: "none" | "warn" | "reached" | "daily" | "invalid" | "elsewhere" | "recountfailed" | null;
   plimit: "near" | "reached" | "words" | null;
+  week: "uncounted" | "unreported" | null;
 };
 
-export const NO_USAGE_PARAMS: UsageParams = { usage: null, budget: null, plimit: null };
+export const NO_USAGE_PARAMS: UsageParams = { usage: null, budget: null, plimit: null, week: null };
 
 export function usageParams(params: URLSearchParams): UsageParams {
   const pick = <T extends string>(name: string, values: readonly T[]): T | null => {
@@ -93,6 +101,7 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "nohistory",
       "historyfail",
       "historyempty",
+      "historynone",
       "historygaps",
       "historywait",
     ]),
@@ -106,6 +115,7 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "recountfailed",
     ]),
     plimit: pick("plimit", ["near", "reached", "words"]),
+    week: pick("week", ["uncounted", "unreported"]),
   };
 }
 
@@ -402,6 +412,96 @@ function workCounts(since: number, params: UsageParams, now: number): WorkCounts
   };
 }
 
+/** What each bot used since Monday, as the engine counts it for a weekly limit. */
+const THIS_WEEK: Record<string, number> = {
+  otto: 1_640_000,
+  "clawtrate-main-bot": 2_239_000,
+  marlow: 562_000,
+};
+
+function botWeek(botId: string, state: ClawtrateState, params: UsageParams, now: number): BotWeek {
+  const monday = (weeks: number) => {
+    const at = new Date(now);
+    at.setHours(0, 0, 0, 0);
+    at.setDate(at.getDate() - ((at.getDay() + 6) % 7) + 7 * weeks);
+    return +at;
+  };
+  const limit = state.bots.find((bot) => bot.id === botId)?.weekLimit ?? null;
+  const reports = params.week !== "unreported";
+  const used = reports ? (THIS_WEEK[botId] ?? 0) : 0;
+  return {
+    limit,
+    used,
+    reached: limit !== null && used >= limit.tokens,
+    counted: used === 0 ? 0 : 14,
+    unreported: params.week === "uncounted" ? 2 : 0,
+    partly: 0,
+    going: 0,
+    from: monday(0),
+    resetsAt: monday(1),
+    countedFrom: null,
+    reports,
+  };
+}
+
+/** The bot new work goes to, by the command that starts it; null for any other command. */
+function startsWorkOf(command: BridgeCommand, state: ClawtrateState): string | null {
+  switch (command.type) {
+    case "createTask":
+      return command.text === "" ? null : command.botId;
+    // A call's fixture starts the turn itself, before this answers (call-speech.ts).
+    case "sendSpoken":
+      return command.key.split(":")[1] ?? null;
+    case "runRoutineNow":
+      return state.routines.routines.find((each) => each.id === command.id)?.botId ?? null;
+    case "sendMessage":
+    case "sendAgain":
+    case "retryNotRun":
+    case "sendSetupMessage": {
+      if (command.type === "sendMessage" && command.handTo !== undefined) return command.handTo;
+      const runs = state.transcripts[command.key]?.runs ?? [];
+      // It joins, or waits behind, work already taken.
+      if (runs.some((run) => ["running", "waiting", "stopping"].includes(run.state))) return null;
+      return command.key.split(":")[1] ?? null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * New work refused as the engine refuses it at its bot's weekly limit: undefined for a bot with no
+ * limit, below it or only warned, and for work sent once anyway by someone who may.
+ */
+export function atWeekLimit(
+  command: BridgeCommand,
+  state: ClawtrateState,
+  params: UsageParams,
+  now: number,
+): Promise<unknown> | undefined {
+  const bot = state.bots.find((each) => each.id === startsWorkOf(command, state));
+  if (!bot?.weekLimit) return undefined;
+  const { limit, reached, resetsAt } = botWeek(bot.id, state, params, now);
+  if (!limit?.pause || !limit.held || !reached) return undefined;
+  const mayChange = state.connection.canManage;
+  if (mayChange && "pastWeekLimit" in command && command.pastWeekLimit) return undefined;
+  const tokens = limit.tokens.toLocaleString("en-US");
+  const error =
+    `${bot.name} has used its ${tokens} tokens this week. New work can start on Monday.` +
+    (mayChange ? "" : " Only an Owner or a Manager can change its limit.");
+  const weekLimit = {
+    botId: bot.id,
+    botName: bot.name,
+    tokens: limit.tokens,
+    resetsAt,
+    mayChange,
+  };
+  if (command.type === "runRoutineNow")
+    return Promise.resolve({ status: "refused", error, weekLimit });
+  const none = undefined;
+  return Promise.reject(bridgeError(error, none, none, none, none, none, none, weekLimit));
+}
+
 /**
  * The usage commands, answered on the fixture's state. Returns undefined for
  * a command that is not one of them.
@@ -448,6 +548,25 @@ export function usageCommand(
         return Promise.reject(new Error("usage.buckets timed out after 60 seconds."));
       if (params.usage === "historywait" && command.range === "7d") return new Promise(() => {});
       return Promise.resolve(usageHistory(command.range, params, now));
+    // On an engine that holds a weekly limit, what the bot used this week, and the limit itself.
+    case "readBotWeek":
+      return Promise.resolve(botWeek(command.botId, get(), params, now));
+    case "setBotWeekLimit": {
+      const { botId, limit } = command;
+      const until = botWeek(botId, get(), params, now).resetsAt;
+      const weekLimit = limit && {
+        tokens: limit.tokens,
+        pause: limit.pause,
+        ...(limit.once && { until }),
+        held: true,
+      };
+      const state = get();
+      set({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, weekLimit } : bot)),
+      });
+      return Promise.resolve();
+    }
     case "listRoutines":
       routineReads += 1;
       if (params.usage === "routinesfail" && routineReads === 1)
@@ -526,7 +645,8 @@ function usageHistory(range: UsageRange, params: UsageParams, now: number): Usag
   }
   const countedFrom = now - 60 * 86_400_000;
   const rows: UsageHistoryRow[] = [];
-  if (params.usage === "historyempty") return { range, starts, countedFrom, rows };
+  if (params.usage === "historyempty") return { range, starts, countedFrom, ran: true, rows };
+  if (params.usage === "historynone") return { range, starts, countedFrom, ran: false, rows };
   const gaps = params.usage === "historygaps";
   const who: (readonly [string | null, "codex" | "claude", string | null, number])[] = [
     ["pip", "codex", "gpt-6.2-sol", 0.41],

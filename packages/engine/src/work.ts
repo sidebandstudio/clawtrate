@@ -953,6 +953,8 @@ export function startWork(options: WorkOptions): Work {
         served: Served;
         /** The home said in its welcome that it takes a move of this computer's bots. */
         moves: boolean;
+        /** The home said there too that a bot moved to it keeps its weekly limit. */
+        movesWeekLimit: boolean;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1427,6 +1429,7 @@ export function startWork(options: WorkOptions): Work {
           leaving: false,
           served: serving,
           moves: frame.moves === true,
+          movesWeekLimit: frame.movesWeekLimit === true,
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         const offered = [...agents]
@@ -1519,6 +1522,7 @@ export function startWork(options: WorkOptions): Work {
         joinKey(joined),
         botIds,
         linked.version,
+        linked.movesWeekLimit,
       );
     },
     async open(asked, own = {}, link) {

@@ -5,6 +5,7 @@ import {
   followUnsent,
   leaveUndoKeyToMenu,
   runUndoOnOffer,
+  SendAskOffered,
 } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -59,10 +60,16 @@ async function boot() {
       : import.meta.env.MODE === "engine-test"
         ? (window as Window & { clawtrateTestBadge?: (count: number) => void }).clawtrateTestBadge
         : undefined;
+    const app = <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />;
+    // An end-to-end check that opens its page with `clawtrateTestSendAsk` true gets the choice of
+    // whether a bot may ask to send email. Only that build reads it: every other keeps its own.
+    const sendAsk =
+      import.meta.env.MODE === "engine-test" &&
+      (window as Window & { clawtrateTestSendAsk?: boolean }).clawtrateTestSendAsk === true;
     root.render(
       <StrictMode>
         <BridgeProvider bridge={bridge}>
-          <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />
+          {sendAsk ? <SendAskOffered value={true}>{app}</SendAskOffered> : app}
         </BridgeProvider>
       </StrictMode>,
     );

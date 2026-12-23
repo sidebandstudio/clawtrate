@@ -1,0 +1,49 @@
+- status
+- region "What's different":
+  - button "Back to trip-costs": trip-costs
+  - heading "What's different" [level=3]
+  - paragraph: − The shared one + Marlow's own
+  - group "When to use it":
+    - heading "When to use it" [level=4]
+    - list:
+      - listitem:
+        - text: "The shared one: Adds up what a trip cost, from"
+        - deletion: its
+        - text: receipts
+      - listitem: "Marlow's own: Adds up what a trip cost, from receipts"
+  - group "Instructions":
+    - heading "Instructions" [level=4]
+    - list:
+      - listitem: "# Trip costs"
+      - listitem: 1. Read every receipt in the trip's folder.
+      - listitem: "Marlow's own: 2. Ask about a receipt you can't read. Never guess."
+      - listitem: 3. Put each cost in the table below, in the currency it was paid in.
+      - listitem: "4. Run `scripts/convert.py` for the totals."
+      - listitem: "| Kind | Goes under |"
+      - listitem: "| --- | --- |"
+      - listitem: "| Train, bus, ferry | Getting there |"
+      - listitem: "| Room | Staying |"
+      - listitem: "The shared one: Say what you left out, and why."
+      - listitem:
+        - text: "Marlow's own: Say what you left out, and why"
+        - insertion: ", in one line each"
+        - text: .
+    - paragraph: List numbers and spacing differ too.
+  - group "scripts/convert.py, a script it can run":
+    - heading "scripts/convert.py, a script it can run" [level=4]
+    - list:
+      - listitem: import csv
+      - listitem
+      - listitem: "The shared one: RATES = {\"EUR\": 1.0, \"GBP\": 1.17}"
+      - listitem:
+        - text: "Marlow's own: RATES = {\"EUR\": 1.0, \"GBP\": 1.17"
+        - insertion: ", \"CHF\": 1.06"
+        - text: "}"
+      - listitem
+      - listitem: "for row in csv.reader(open(\"costs.csv\")):"
+      - listitem: print(row[0], float(row[1]) * RATES[row[2]])
+  - paragraph: Use it for every bot, and Juniper follows Marlow's from its next run, with the changed script.
+  - button "Use the shared one"
+  - button "Use for every bot"
+  - status
+- status

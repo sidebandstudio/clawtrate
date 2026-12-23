@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
+import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
@@ -23,6 +24,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
+import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
 import {
@@ -53,6 +55,14 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
     'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
     WHERE handoffs.source_turn_id = turns.id AND stop IS NOT NULL ORDER BY rowid))`;
+
+/**
+ * The latest attempt at what the handoff `h` asked for: its first turn, or the last retry of it
+ * after a plan's limit (`askedInTeam`).
+ */
+export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS first
+    JOIN turns AS latest ON latest.task_id = first.task_id AND latest.message_id = first.message_id
+    WHERE first.id = ${h}.turn_id ORDER BY latest.rowid DESC LIMIT 1)`;
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
@@ -312,6 +322,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 type TurnView = Pick<
   StateView,
   | "agentHome"
+  | "agentGiven"
   | "conversationUsage"
   | "turn"
   | "runningTurn"
@@ -356,6 +367,12 @@ export function turnView(db: DatabaseSync): TurnView {
     agentHome(taskId) {
       const row = db.prepare("SELECT agent_home FROM tasks WHERE id = ?").get(taskId);
       return row?.agent_home == null ? null : String(row.agent_home);
+    },
+    agentGiven(taskId) {
+      const row = db.prepare("SELECT agent_subscription FROM tasks WHERE id = ?").get(taskId);
+      return row?.agent_subscription == null
+        ? null
+        : readMadeOn(String(row.agent_subscription)).given;
     },
     conversationUsage: (taskId, conversation) => conversationUsage(db, taskId, conversation),
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
@@ -770,6 +787,14 @@ export function queueTurn(
   ).run(messageId);
 }
 
+/** The event's task keeps no conversation of its agent to go on with. */
+function forgetConversation(db: DatabaseSync, { taskId }: StoredEvent): void {
+  db.prepare(
+    `UPDATE tasks SET agent_session_id = NULL, agent_subscription = NULL, agent_home = NULL
+     WHERE id = ?`,
+  ).run(taskId);
+}
+
 /** Each changes its rows, then the task's status. */
 const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
   "turn.queued"(db, event) {
@@ -816,6 +841,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.fastUnavailable === true ? 1 : 0,
       event.taskId,
     );
+    if (event.payload.apart === true) forgetConversation(db, event);
     beginAttempt(db, event);
   },
   /** What a restart did to a turn, told on its own: a put-back turn its agent took again. */
@@ -853,10 +879,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
    */
   "turn.afresh"(db, event) {
     const turnId = value(event, "turnId");
-    db.prepare(
-      `UPDATE tasks SET agent_session_id = NULL, agent_subscription = NULL, agent_home = NULL
-       WHERE id = ?`,
-    ).run(event.taskId);
+    forgetConversation(db, event);
     attemptTo(db, turnId, "ended", event.occurredAt);
     db.prepare(
       `INSERT INTO turn_attempts (turn_id, generation, phase, started_at, subscription_id, model,
@@ -883,6 +906,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          AND subscriptions.home_changed = 0
          AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)`,
     ).run(value(event, "turnId"));
+    // Its bot is told the task's name here, which stays in what it was given when it changes later.
+    db.prepare(
+      `UPDATE turns SET read_unproven = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
+         WHERE tasks.id = turns.task_id AND title_person IS NOT NULL AND title_person IS NOT ?)`,
+    ).run(value(event, "turnId"), localPerson(db));
     // Given again, in a new conversation that holds them too: what was given late with the turn's
     // own message keeps the mark they share.
     db.prepare(
@@ -1055,13 +1083,21 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // following, reopening and pruning project nothing). Were events ever projected again later,
     // the folder read here would be the one confirmed then: the folder the session was opened in
     // would have to be carried to this write instead.
-    const { subscription, inFolder } = event.payload;
+    const { subscription, inFolder, givenHash } = event.payload;
     const named = typeof subscription === "string" ? subscription : null;
     db.prepare(
       `UPDATE tasks SET agent_session_id = ?, agent_subscription = ?,
          agent_home = CASE WHEN ? THEN (SELECT home_identity FROM subscriptions WHERE id = ?) END
        WHERE id = ?`,
-    ).run(value(event, "agentSessionId"), named, inFolder === true ? 1 : 0, named, event.taskId);
+    ).run(
+      value(event, "agentSessionId"),
+      named === null
+        ? null
+        : keptMadeOn(named, typeof givenHash === "string" ? givenHash : undefined),
+      inFolder === true ? 1 : 0,
+      named,
+      event.taskId,
+    );
     if (event.payload.begun === true)
       keepBegun(db, String(event.taskId), value(event, "agentSessionId"));
   },
@@ -1226,7 +1262,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "handoff.target"(db, { payload, occurredAt }) {
     if (payload.targetEnd !== "replied") return;
     db.prepare(
-      `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, given_at = ?
+      `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, unproven = ?, given_at = ?
        WHERE task_id = ?`,
     ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), occurredAt, String(payload.taskId));
   },
@@ -1246,9 +1282,18 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
 };
 
 /**
+ * In SQL, whether the message is the line that says its task's bot is given what was said in a bot
+ * team's open chat (`chat-note.ts`).
+ */
+export const isChatNote = (message: string) => `(${message}.role = 'system'
+             AND ${message}.from_task IS NOT NULL AND ${message}.line_json IS NOT NULL
+             AND json_extract(${message}.line_json, '$.kind') = 'team-chat-given')`;
+
+/**
  * What a turn is given late, as a condition on the message `late`: a reply that came back, a
- * person's message handed straight to another bot, or an answer an archive set aside, never one a
- * turn began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
+ * person's message handed straight to another bot, an answer an archive set aside, or what was
+ * said in a bot team's open chat (`isChatNote`, which has a `from_task` too), never one a turn
+ * began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
  */
 export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
                OR ${late}.handed_to_json IS NOT NULL

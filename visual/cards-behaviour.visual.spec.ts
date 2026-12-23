@@ -1078,7 +1078,11 @@ test.describe("question cards", () => {
     await recordCommands(page);
     const card = questionCard(page);
     await expect(card.getByRole("heading", { name: "Otto has 3 questions" })).toBeVisible();
-    await expect(card.locator(".question-title span")).toHaveText(["1 of 3", "2 of 3", "3 of 3"]);
+    await expect(card.locator(".question-title > span:first-child")).toHaveText([
+      "1 of 3",
+      "2 of 3",
+      "3 of 3",
+    ]);
     const send = card.getByRole("button", { name: "Send answers" });
     await card.locator(".question").nth(0).getByRole("radio").first().click();
     await card.locator(".question").nth(1).getByRole("checkbox").first().click();

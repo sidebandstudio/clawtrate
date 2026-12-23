@@ -48,20 +48,29 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
   if (Buffer.byteLength(path) >= limit) throw new ControlPathTooLongError();
 }
 
+/** What a code is asked for. */
+export type CodeFor = { host?: string | null; lan?: true };
+
 export type ControlRequest =
   /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
   /** With `lan` true, a code for the local network, refused when the engine does not listen there. */
-  /** With `admin`, a challenge whose proof `pair` wrote as root: a code that never waits for a yes. */
-  | { request: "code"; host?: string | null; lan?: true; admin?: string }
-  /** A challenge for that proof, good once for `CHALLENGE_MS`. */
-  | { request: "challenge" }
+  | ({ request: "code" } & CodeFor)
+  /**
+   * A code that never waits for a yes, written with all about it to the socket `pair`, run as root,
+   * opened for `challenge`, and there alone: the answer says only yes or no (`administrator.ts`).
+   */
+  | ({ request: "administrator-code"; challenge: string } & CodeFor)
+  /** A challenge for that, good once for `CHALLENGE_MS`. */
+  | { request: "administrator-challenge" }
   | { request: "status" }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }
   | { request: "tunnel-off" }
   /** `port`, a port to listen on and keep, in place of the kept one. */
   | { request: "lan-on"; port?: number }
-  | { request: "lan-off" };
+  | { request: "lan-off" }
+  /** A new key for the engine, where its last one is gone or can't be read. */
+  | { request: "key-renew" };
 
 export type ControlAnswer =
   | ({ ok: true } & Record<string, unknown>)

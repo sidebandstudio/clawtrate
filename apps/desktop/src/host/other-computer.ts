@@ -32,6 +32,7 @@ import {
   ENGINE_SEND_LIMITS,
   engineLink,
   EngineRefusal,
+  keyMissing,
   engineUrl,
   handedForSave,
   isLoopback,
@@ -793,6 +794,8 @@ export function pairByCode(options: {
       },
       reconnect: false,
       showsFiles: true,
+      showsMailFiles: true,
+      readsProgress: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1108,6 +1111,8 @@ export async function withOtherComputer(
     inner: BridgeSession;
     policy: BridgePolicy;
     recovery: StartRecovery;
+    /** The window is put away: the session it is given next is told too (#4760). */
+    away: boolean;
   }>();
   const sessionOf = (policy: BridgePolicy, recovery: StartRecovery) => {
     const remote = focused;
@@ -1125,6 +1130,7 @@ export async function withOtherComputer(
       const open = again ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
+      if (held.away) held.inner.away?.(true);
       for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     refresh();
@@ -1177,6 +1183,8 @@ export async function withOtherComputer(
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      showsMailFiles: true,
+      readsProgress: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -1518,12 +1526,16 @@ export async function withOtherComputer(
     info: local.info,
     policy: local.policy,
     session(policy, recovery = createStartRecovery()) {
-      const held = { inner: sessionOf(policy, recovery), policy, recovery };
+      const held = { inner: sessionOf(policy, recovery), policy, recovery, away: false };
       sessions.add(held);
       return {
         apply: (command) => held.inner.apply(command),
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,
+        away(on) {
+          held.away = on;
+          held.inner.away?.(on);
+        },
         dispose() {
           sessions.delete(held);
           held.inner.dispose();
@@ -1670,21 +1682,28 @@ export async function withOtherComputer(
         ? null
         : { client: current(), self: focused?.kept.device.id ?? local.joined?.device() ?? null },
     async phoneCode() {
-      const remote = focused?.client;
+      // The app open on this Mac's background engine has no computer in use beside it.
+      const own = focused === null && local.joined ? localClient : null;
+      const remote = focused?.client ?? own;
       if (remote?.state.connection.status !== "connected") return { kind: "failed" };
+      // This app reaches that engine at an address no phone can use: it asks for one that a phone can.
+      const here = own !== null || (focused !== null && isHere(focused.kept));
+      const phone = here && remote.state.connection.phoneCodes === true;
       try {
-        const made = (await remote.call("device.code.create", {})) as {
+        const made = (await remote.call("device.code.create", phone ? { phone } : {})) as {
           code: string;
           host: string;
           expiresAt: number;
+          pin?: string;
+          key?: string;
         };
         return {
           kind: "made",
-          link: engineLink(made.host, made.code),
+          link: engineLink(made.host, made.code, made.pin, made.key),
           expiresAtMs: made.expiresAt,
         };
-      } catch {
-        return { kind: "failed" };
+      } catch (error) {
+        return keyMissing(error) ?? { kind: "failed" };
       }
     },
   };

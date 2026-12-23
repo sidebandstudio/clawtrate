@@ -17,6 +17,7 @@ import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
+import { refusedAccess } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
@@ -97,7 +98,7 @@ function cardWords(
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
-    ...(subscription && { subscriptionName: subscriptionName(state, subscription, "inside") }),
+    ...(subscription && { subscriptionName: subscriptionName(subscription) }),
     ...(task?.botId === botId && { taskTitle: task.title }),
   });
 }
@@ -132,15 +133,25 @@ export async function askPerson(
   held: () => void,
 ): Promise<readonly OutgoingFile[] | undefined> {
   const { record, botId, signal } = context;
-  const turnId = runningTurn(context);
+  /** A call that ran nothing and had no card: a try on an account all the same. */
+  const notRun = (error: unknown): never => {
+    refusedAccess(record, botId, tool.name, input);
+    throw error;
+  };
+  let turnId: string;
+  try {
+    turnId = runningTurn(context);
+  } catch (error) {
+    return notRun(error);
+  }
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
   const checked = () => {
-    if (signal.aborted || !goesOn(context)) return notAllowed(STOPPED);
+    if (signal.aborted || !goesOn(context)) return notRun(new NotAllowed(STOPPED));
     held();
     const refused = tool.refusal?.(input, asked);
-    if (refused !== undefined) return refuse(refused);
+    if (refused !== undefined) return notRun(new ToolRefusal(refused));
     return record.view((state) => ({
       prompt: cardWords(state, botId, tool.name, input, context.computers),
       meant: standsFor(state, botId, tool.name, input),

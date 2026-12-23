@@ -12,14 +12,16 @@ import {
   type LateChoice,
   type LateQuestion,
 } from "@clawtrate/core";
+import { severalSentences } from "@clawtrate/engine/question-words";
 import { useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
+import { QuestionText } from "../Markdown.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useCardEnv } from "./context.tsx";
 import { LETTERS } from "./model.ts";
 import { ArrowUpIcon, CloseIcon, focusField, Glyph } from "./parts.tsx";
-import { QUESTION_WORDS } from "./question-draft.ts";
+import { QUESTION_WORDS, wordsShown } from "./question-draft.ts";
 
 type Given = { option: number } | { text: string };
 type Answers = { given: Record<number, Given>; own: Record<number, string> };
@@ -63,7 +65,7 @@ export function LateQuestionCard({
       <p className="late-closed" id={domId} data-testid="late-question-card" data-late="closed">
         <b>{who}</b>
         <span aria-hidden="true">·</span>
-        <span>{question}</span>
+        <span>{wordsShown(question)}</span>
       </p>
     );
   }
@@ -110,16 +112,19 @@ export function LateQuestionCard({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${name} asks: ${card.questions[0]!.question}`}
+      aria-label={`${name} asks: ${wordsShown(card.questions[0]!.question)}`}
       aria-busy={sending || undefined}
       data-testid="late-question-card"
     >
       {card.questions.map((item, number) => {
         const chosen = given[number];
+        const title = wordsShown(item.question);
         return (
           <div className="question" key={number}>
             <header className="request-head">
-              <h2 className="request-title">{item.question}</h2>
+              <h2 className="request-title" data-prose={severalSentences(title) || undefined}>
+                <QuestionText text={item.question} />
+              </h2>
               {number === 0 && writable && (
                 <button
                   type="button"
@@ -134,7 +139,7 @@ export function LateQuestionCard({
                 </button>
               )}
             </header>
-            <ul className="options" role="radiogroup" aria-label={item.question}>
+            <ul className="options" role="radiogroup" aria-label={title}>
               {item.options.map((label, index) => {
                 const checked =
                   chosen !== undefined && "option" in chosen && chosen.option === index;

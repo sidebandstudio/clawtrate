@@ -108,6 +108,7 @@ function Pane({ phoneAsk, active }: { phoneAsk: number; active: boolean }) {
     toNav: null,
     onClose: () => {},
     phoneAsk,
+    onPhone: () => {},
   });
   return createElement("main", null, view.body);
 }
@@ -195,5 +196,40 @@ describe("#3737: Your iPhone's press belongs to the computer current at the pres
     await press(1, onBox(), false);
     await press(1, onBox(), true);
     expect(codes()).toHaveLength(0);
+  });
+});
+
+describe("#4124: a phone's code on this Mac's background bots", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("#4124: a code that expired is no longer offered, and Make a code takes its place", async () => {
+    vi.useFakeTimers();
+    await mount({
+      ...base,
+      scopes: ["read", "operate", "manage"],
+      phoneCodes: true,
+      tunnel: { on: true, available: true },
+      lan: { on: false, listening: false },
+      backgroundEngine: { state: "open", launcher: true, app: "on" },
+    });
+    await press(1);
+    const made = async (link: string) => {
+      const { answer } = codes().at(-1)!;
+      const expiresAtMs = Date.now() + 5 * 60_000;
+      await act(async () => answer({ kind: "made", link, expiresAtMs }));
+    };
+    const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+    await made("first-code");
+    await wait(5 * 60_000 - 1);
+    expect(text()).toContain("first-code");
+    expect(button("Make a code")).toBeUndefined();
+    await wait(1);
+    expect(text()).not.toContain("first-code");
+    expect(text()).toContain("This code has expired.");
+    await act(() => (button("Make a code").props.onClick as () => void)());
+    await made("second-code");
+    expect(codes()).toHaveLength(2);
+    expect(text()).toContain("second-code");
+    expect(text()).not.toContain("This code has expired.");
   });
 });

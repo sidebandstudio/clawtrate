@@ -283,9 +283,9 @@ test.describe("settings sections, how they move and where they open", () => {
     const settings = await open(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText(["Conversation"]);
+    await expect(body.locator("h4")).toHaveText(["Conversation"]);
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
-    const cards = body.locator(".settings-card");
+    const cards = body.locator(".sp-card");
     await expect(cards).toHaveCount(1);
     const controls = body.locator("button, input");
     const inCards = cards.locator("button, input");
@@ -301,7 +301,7 @@ test.describe("settings sections, how they move and where they open", () => {
       await expect(rows).toHaveCount(lines.length);
       for (const [i, [name, line]] of lines.entries()) {
         await expect(rows.nth(i)).toContainText(name);
-        await expect(rows.nth(i).locator("small")).toHaveText(line);
+        await expect(rows.nth(i).locator("small, .sp-line")).toHaveText(line);
         await expect(body.getByText(line, { exact: true })).toHaveCount(1);
       }
     };
@@ -310,45 +310,43 @@ test.describe("settings sections, how they move and where they open", () => {
     ]);
     await expect(body.getByRole("switch", { name: /^Show (thinking|commands)$/ })).toHaveCount(0);
 
-    // #4654: the notification rows are a page of their own, Notifications, as they were.
+    // #4654: the notification rows are a page of their own, Notifications: this Mac's, then each bot's.
     await settings.getByRole("button", { name: "Notifications", exact: true }).click();
     await expect(heading(page)).toHaveText("Notifications");
-    await expect(body.locator("h4.b-group")).toHaveCount(0);
-    const notifications = body.locator(".settings-card");
-    await expect(notifications).toHaveCount(1);
+    await expect(body.locator(".sp-group-head h4")).toHaveText(["This Mac", "Bots"]);
+    const notifications = body.locator(".sp-card").first();
     await expect(
       notifications.getByRole("switch", { name: "Notifications on this Mac" }),
     ).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     await check(notifications, [
-      ["Notifications on this Mac", "System alerts for every bot and task."],
-      ["Quiet hours", "No notifications on this device between two times."],
+      ["Notifications on this Mac", "Get an alert when a bot needs you or finishes."],
+      ["Quiet hours", "Pause notifications during these hours."],
     ]);
 
-    // Advanced: one card, the two switches, then Credits and licenses, as its last row.
+    // Advanced: the two switches in Inside a run, then Credits and licenses in About Clawtrate
+    // (#4658).
     await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await expect(heading(page)).toHaveText("Advanced");
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
-    const advanced = body.locator(".settings-card");
-    await expect(advanced).toHaveCount(1);
+    await expect(body.locator("h4")).toHaveText(["Inside a run", "About Clawtrate"]);
+    const advanced = body.locator(".sp-card");
+    await expect(advanced).toHaveCount(2);
     await expect(body.locator("button, input")).toHaveCount(
       await advanced.locator("button, input").count(),
     );
     await expect(advanced.nth(0).getByRole("switch")).toHaveCount(2);
-    const switchRows = advanced.locator(":scope > div.b-row");
+    const switchRows = advanced.locator(":scope > .sp-row:has(.b-switch)");
     await expect(switchRows).toHaveCount(2);
     const switchLines: Array<[string, string]> = [
       ["Show thinking", "A bot's reasoning, when its model shares it."],
-      [
-        "Show commands",
-        "Each action a bot takes, in the chat. Off, you see only what it says and asks.",
-      ],
+      ["Show commands", "See the commands behind a bot's actions."],
     ];
     for (const [i, [name, line]] of switchLines.entries()) {
       await expect(switchRows.nth(i)).toContainText(name);
-      await expect(switchRows.nth(i).locator("small")).toHaveText(line);
+      await expect(switchRows.nth(i).locator(".sp-line")).toHaveText(line);
     }
-    const credits = advanced.getByTestId("credits-open");
+    const credits = advanced.nth(1).getByTestId("credits-open");
     await expect(credits).toHaveText(/Credits and licenses/);
     expect((await credits.boundingBox())!.y).toBeGreaterThan(
       (await switchRows.nth(1).boundingBox())!.y,

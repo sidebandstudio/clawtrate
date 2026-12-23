@@ -1,0 +1,215 @@
+/* Settings › Providers' list (ProvidersPage.tsx), on the shared parts (parts.css). The
+   subscriptions' card is its own, in the shared card's measures: each row keeps the button under
+   it. Colours are the theme's own. */
+
+.providers-card {
+  container-type: inline-size;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.providers-card > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.providers-card .providers-row {
+  gap: 14px;
+  min-height: 57px;
+  padding: 17px 22px;
+  font-size: var(--text-base);
+  line-height: 1.36;
+}
+
+.providers-card .providers-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius-sm);
+}
+
+.providers-row .b-choice-text {
+  gap: 2px;
+}
+
+.providers-row .b-choice-title {
+  display: flex;
+  align-items: center;
+  gap: 2px 9px;
+  min-width: 0;
+  font-size: var(--text-base);
+  line-height: 1.33;
+}
+
+.providers-row .b-choice-title > .b-choice-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 520;
+  /* Whole, on two lines where it must: its own name comes last, and tells two of one agent apart. */
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.providers-row .b-choice-sub {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+/* Where its agent's new bots start: a small grey tag after its name, which gives way first. */
+.providers-row .b-choice-title > .providers-tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* The faces of the bots on it, each on a round of the inset colour, overlapping. */
+.providers-faces {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding-left: 2px;
+}
+
+.providers-face {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: -4px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--bg-inset);
+  box-shadow: 0 0 0 1.6px var(--bg-bubble);
+}
+
+.providers-face:first-child {
+  margin-left: 0;
+}
+
+.providers-face > .avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.providers-more {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.providers-none {
+  flex: none;
+  font-size: var(--text-md);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.providers-row > .icon:last-child {
+  width: 16px;
+  height: 16px;
+}
+
+/* A button under a row (Check again, Confirm, Sign in): level with the row's words. */
+.providers-card > li > .button {
+  margin: -6px 0 12px 78px;
+}
+
+/* A bot's face, in the shared row's mark. */
+.sp-icon:has(> .providers-bot-face) {
+  width: 33px;
+}
+
+.providers-bot-face {
+  width: 33px;
+  height: 33px;
+}
+
+.providers-actions {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+
+.providers-actions .button,
+.providers-add {
+  height: 36px;
+  padding: 0 15px;
+  gap: 7px;
+}
+
+.providers-actions .button .icon,
+.providers-add .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* A narrow card: rows a little tighter. */
+@container (max-width: 600px) {
+  .providers-card .providers-row {
+    gap: 11px;
+    padding: 15px 18px;
+  }
+
+  .providers-row .b-choice-sub,
+  .providers-none {
+    font-size: var(--text-sm);
+  }
+
+  .providers-card > li > .button {
+    margin-left: 67px;
+  }
+}
+
+/* A phone's width: the state goes under the row's words, which then have the room, with smaller
+   faces beside them; a tag with no room left goes under the name. */
+@container (max-width: 480px) {
+  .providers-row .b-choice-title {
+    flex-wrap: wrap;
+  }
+
+  .providers-face {
+    width: 28px;
+    height: 28px;
+    margin-left: -8px;
+    padding: 3px;
+  }
+
+  .providers-face > .avatar {
+    width: 22px;
+    height: 22px;
+  }
+
+  .providers-card .providers-row:has(> .settings-card-state) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    row-gap: 3px;
+  }
+
+  .providers-row:has(> .settings-card-state) > * {
+    grid-row: 1 / span 2;
+  }
+
+  .providers-row:has(> .settings-card-state) > .b-choice-text {
+    grid-area: 1 / 2;
+  }
+
+  .providers-row > .settings-card-state {
+    grid-area: 2 / 2;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 687px) {
+  .providers-card .providers-row {
+    padding-inline: 16px;
+  }
+
+  .providers-card {
+    border-radius: 16px;
+  }
+}

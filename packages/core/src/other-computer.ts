@@ -2,6 +2,7 @@
 // with the bots of one other computer's engine, paired by the setup link a phone uses. The host
 // holds the paired session and answers these; a window only says what was pressed.
 
+import type { KeyMissing } from "./phone-wifi.ts";
 import type { ConnectionState } from "./types.ts";
 
 /** The other computer the host remembers, on the connection the window draws. */
@@ -35,7 +36,8 @@ export type BackgroundEngine = {
   sharing?: boolean;
   /**
    * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
-   * agent), and the program's link on the person's `PATH`. Only that each file is there.
+   * agent), and the program's link on the person's `PATH`. Only that each file is there. Open: the
+   * link alone, and only while it is there.
    */
   service?: boolean;
   launcher?: boolean;
@@ -152,6 +154,7 @@ export type OtherComputerAnswer =
  */
 export type OtherComputerPhoneCode =
   | { kind: "made"; link: string; expiresAtMs: number; host?: string; codeId?: string }
+  | KeyMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
   | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };

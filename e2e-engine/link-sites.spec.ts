@@ -195,9 +195,10 @@ test("#4314: the person's own message and a routine's message show no card; the 
     listedOn: state.connection.hello,
     stamp,
   }));
-  const ran = tasksOf(page, "Godwit").locator('[data-testid="task"][data-unread="true"]');
-  await expect(ran).toHaveCount(1);
-  await ran.click();
+  const runs = tasksOf(page, "Godwit").locator('[data-testid="routine-runs"][data-unread="true"]');
+  await expect(runs).toHaveCount(1);
+  await runs.click();
+  await tasksOf(page, "Godwit").locator("li[data-run]").getByTestId("task").click();
   const answer = reply(page, "are in.");
   await expect(answer).toBeVisible();
   await expect(transcript(page).locator(".exchange-text")).toContainText("morning tides");

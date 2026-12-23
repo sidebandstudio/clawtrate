@@ -225,6 +225,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
             modelSubscription: maker.modelSubscription,
             ...(maker.rules === null ? {} : { rules: maker.rules }),
             ...(maker.runsADay === null ? {} : { runsADay: maker.runsADay }),
+            ...(maker.weekLimit === null ? {} : { weekLimit: maker.weekLimit }),
             ...(maker.usesProfile ? {} : { usesProfile: false }),
           },
         },

@@ -20,7 +20,7 @@ import {
 
 const button = (page: Page) => page.locator(".update-button:visible");
 const panel = (page: Page) => page.locator('[data-testid="update-panel"]:popover-open');
-const card = (page: Page) => page.locator(".updates-section .engine-update");
+const card = (page: Page) => page.locator(".settings-updates .engine-update");
 const filled = (surface: ReturnType<typeof panel>) => surface.locator('[data-variant="primary"]');
 
 /** What the engine's update was asked, in order. */
@@ -52,8 +52,8 @@ async function openPanel(page: Page) {
 async function openUpdates(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  await expect(page.locator(".updates-section")).toBeVisible();
-  return page.locator(".updates-section");
+  await expect(page.locator(".settings-updates")).toBeVisible();
+  return page.locator(".settings-updates");
 }
 
 /** While a wait for the bots can still be ended, the button opens its card as before. */
@@ -298,7 +298,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toContainText("Downloading and checking the new version.");
       await expect(card(page).locator(".engine-scene svg")).toBeVisible();
       await expect(card(page).getByRole("button")).toHaveCount(0);
-      await picture(page.locator(".updates-section"), shot("updating"));
+      await picture(page.locator(".settings-updates"), shot("updating"));
     });
 
     test("F-790: restarting: the button and the window's line say the engine is restarting", async ({
@@ -325,7 +325,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toHaveAttribute("aria-busy", "true");
       await expect(card(page)).toContainText("Restarting the engine…");
       await expect(card(page).locator(".engine-scene svg")).toBeVisible();
-      await picture(page.locator(".updates-section"), shot("restarting-updates"));
+      await picture(page.locator(".settings-updates"), shot("restarting-updates"));
     });
 
     test("F-790: updated: the rail says so, and the button is gone", async ({ page }) => {
@@ -340,17 +340,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(notice).toHaveCount(0);
     });
 
+    test("#4658: an engine that is the newest there is offers no update in the title bar, and a check made from its panel says so there", async ({
+      page,
+    }) => {
+      const current = { phase: "current", current: "0.0.9" } as const;
+      await open(page, "ready");
+      const surface = await openPanel(page);
+      await expect(surface).toBeFocused();
+      await report(page, current);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "The engine is on 0.0.9, the newest release.",
+      );
+      await expect(row.locator("small")).toHaveText("A newer engine isn't out yet.");
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(button(page)).toHaveCount(0);
+      // Settings › Updates goes by the same: its row alone, and nothing over it says otherwise.
+      const updates = await openUpdates(page);
+      await expect(updates.getByTestId("updates-computer-state")).toHaveText("Up to date");
+      await expect(button(page)).toHaveCount(0);
+    });
+
     for (const [scene, title, line, buttons] of [
       [
         "installed",
         "0.1.0 is installed. The engine starts on it the next time it restarts.",
         null,
-        [],
-      ],
-      [
-        "current",
-        "The engine is on 0.0.9, the newest release.",
-        "A newer engine isn't out yet.",
         [],
       ],
       [

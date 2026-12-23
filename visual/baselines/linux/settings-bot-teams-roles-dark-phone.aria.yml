@@ -1,0 +1,25 @@
+- status
+- region "Bot teams":
+  - button "Back to settings"
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - heading "No bot teams" [level=4]
+  - paragraph: Choose two or more bots and give each a part of the job.
+  - dialog "Set roles":
+    - heading "Set roles" [level=2]
+    - button "Close"
+    - paragraph: The lead coordinates the work and replies to you.
+    - 'button "Lead bot: Otto"': Lead bot Otto
+    - text: Otto
+    - textbox "Otto":
+      - /placeholder: Give Otto a job
+      - text: Decide, and say why.
+    - text: Marlow
+    - textbox "Marlow":
+      - /placeholder: Give Marlow a job
+    - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+    - button "Back"
+    - button "Create team"
+  - status
+- status

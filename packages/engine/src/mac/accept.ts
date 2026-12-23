@@ -8,6 +8,7 @@ import {
   type ComputerSession,
 } from "../computer.ts";
 import {
+  KNOWS_PERSON_FROM,
   lane,
   readChannel,
   request,
@@ -20,20 +21,24 @@ import { windowlessComputer } from "./session.ts";
 
 const failed = { status: "failed" } as const;
 
-/** Which copy is in the way is the engine's own answer. The app never sends it. */
+/** Which copy is in the way, or that there is none, is the engine's own answer. The app never sends it. */
 const sendable = (result: ComputerPreview | ComputerResult) =>
-  result.status === "copies" || result.status === "outside" || result.status === "unopened"
+  result.status === "copies" ||
+  result.status === "outside" ||
+  result.status === "absent" ||
+  result.status === "unopened"
     ? failed
     : result;
 
 /** The installed app owns one private connection until Stop, EOF or a protocol error. */
 export function acceptComputer(
   socket: Duplex,
-  create: (userStopped: () => void) => ComputerHost,
+  create: (userStopped: () => void, waits: () => boolean) => ComputerHost,
   show: NonNullable<ComputerHost["activity"]>,
   ended: () => void,
 ) {
-  const host = windowlessComputer(create, show);
+  let waits = false;
+  const host = windowlessComputer((stopped) => create(stopped, () => waits), show);
   const busy = new Map<Lane, AbortController>();
   let control: ComputerSession | undefined;
   let actor: "bot" | "controlling" | "watching" | undefined;
@@ -125,6 +130,7 @@ export function acceptComputer(
     }
     const key = lane(message.op);
     if (message.id <= last || busy.has(key)) return stop();
+    waits = message.id >= KNOWS_PERSON_FROM;
     last = message.id;
     const active = new AbortController();
     busy.set(key, active);

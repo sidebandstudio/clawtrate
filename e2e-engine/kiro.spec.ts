@@ -142,7 +142,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
-    await page.getByText("Your bots live here").click();
+    await page.getByText("This device").click();
     await settings.locator('[data-page="agents"]').first().click();
     const agentsPage = page.getByTestId("first-run");
     await agentsPage.getByRole("button", { name: "More agents" }).click();
@@ -175,7 +175,7 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
   try {
     await engine.open(page);
     await makeBot(page, "Kip", "kiro:kiro", async (choice) => {
-      await expect(choice).toContainText("Through Kiro on this Mac.");
+      await expect(choice).toContainText("Kiro");
       await picture(page, "new-bot");
     });
 

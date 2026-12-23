@@ -2782,15 +2782,19 @@ test("#3734: Use for the machine a New bot draft was made on keeps its words, an
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Computers", exact: true }).click();
+    await settings.locator('[data-machine="here"] .mh-open').click();
     await settings
-      .locator('[data-machine="here"]')
+      .getByTestId("machine-away")
       .getByRole("button", { name: /^Switch/ })
       .click();
     await expect
       .poll(() => computers.client.state.connection.gatewayId)
       .toBe(local.address.engineId);
-    await page.keyboard.press("Escape");
-    await expect(settings.getByRole("heading", { name: "Computers" })).toHaveCount(0);
+    // From its page back to the list, then out of Settings.
+    await expect(async () => {
+      if ((await settings.count()) > 0) await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0, { timeout: 500 });
+    }).toPass({ timeout: 30_000 });
     // Both computers' bots are listed on either, so the chat open is what tells the window has moved.
     await inItsChat(page, "Wexford");
     await expect(page.getByTestId("composer-input")).toBeEditable();
