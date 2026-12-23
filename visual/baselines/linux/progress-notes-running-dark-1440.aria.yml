@@ -8,5 +8,17 @@
     - button "Add a reaction to your message"
     - button "Reply in a thread to your message"
     - button "More for your message"
-  - 'group "Otto, working: It runs two services around the clock. Now I''m comparing prices for a smaller machine."': It runs two services around the clock. Now I'm comparing prices for a smaller machine. · 2 actions
+  - group "Otto":
+    - paragraph: I'm checking what this machine runs, then I'll compare it with what I'd buy today.
+  - toolbar "Actions for Otto's message":
+    - button "Add a reaction to Otto's message"
+    - button "Reply in a thread to Otto's message"
+    - button "More for Otto's message"
+  - group "Otto":
+    - paragraph: It runs two services around the clock. Now I'm comparing prices for a smaller machine.
+  - toolbar "Actions for Otto's message":
+    - button "Add a reaction to Otto's message"
+    - button "Reply in a thread to Otto's message"
+    - button "More for Otto's message"
+  - 'group "Otto, working: Using the computer."': Using the computer · 2 actions
   - status

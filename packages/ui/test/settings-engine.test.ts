@@ -491,6 +491,7 @@ describe("#4654: what has moved is found by its old words", () => {
   it.each([
     ["quiet hours", "notifications", "quiet-hours-switch"],
     ["dictate", "voice", "dictate-switch"],
+    ["microphone", "voice", "dictate-switch"],
     ["subscriptions", "accounts", null],
     ["your plan", "usage", null],
     ["app access", "access", null],
@@ -501,7 +502,7 @@ describe("#4654: what has moved is found by its old words", () => {
 
   it.each([
     ["notifications", "Notifications", 'data-testid="quiet-hours-switch"'],
-    ["voice", "Voice", 'id="dictate-switch"'],
+    ["voice", "Voice", 'data-testid="dictate-switch"'],
     ["gateway", "Computers", 'data-testid="settings-your-phone"'],
   ] as const)("#4654: search's row on %s is drawn on the page it opens", (section, title, row) => {
     const html = draw(section, true, [CODEX], info, undefined, macWith());
@@ -550,6 +551,23 @@ describe("#4654: what has moved is found by its old words", () => {
     ]);
     expect(at(true, [{ id: "pip", name: "Pip" } as Bot])).not.toContain("Computer use");
     expect(at(false, [bot])).not.toContain("Computer use");
+  });
+
+  it("#4654: every page in the list has an icon of its own, Computer use and Computers too", () => {
+    const html = draw("general", true, [CODEX], info, undefined, {
+      ...macWith(),
+      getState: () =>
+        ({
+          ...initialState,
+          connection: connectionOf(true),
+          connections: { accounts: [{ id: "g", email: "pip@example.com" }] },
+          accounts: ready,
+          bots: [{ id: "pip", name: "Pip", canUseMac: true }],
+        }) as unknown as ClawtrateState,
+    });
+    const icons = [...html.matchAll(/class="b-nav-item"[^>]*><svg[^>]*>(.*?)<\/svg>/g)];
+    expect(icons).toHaveLength(12);
+    expect(new Set(icons.map(([, drawn]) => drawn)).size).toBe(12);
   });
 
   it("#4654: searching quiet hours with notifications off leaves focus on the page's title, the switch in view", () => {

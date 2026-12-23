@@ -31,7 +31,7 @@ import {
   writeNewFile,
   type Folder,
 } from "../bots/files.ts";
-import { BOT_COPY_MAX_BYTES, linkBotSkills } from "../bots/index.ts";
+import { BOT_COPY_MAX_BYTES, linkBotSkills, readBotFile } from "../bots/index.ts";
 import { SKILLS_FILES_MAX, SKILLS_LISTED_MAX, unlinkSkill } from "../bots/learned.ts";
 import {
   NO_REMOVED_SKILL,
@@ -40,7 +40,14 @@ import {
   skillBackTaken,
 } from "../bots/skill-edits.ts";
 import { isOther, readSkillFiles, type Room } from "../bots/skill-files.ts";
-import { folded, isEngineSkillEntry, SKILL_PLACES } from "../bots/skills.ts";
+import { splitSkill } from "../bots/skill-file.ts";
+import {
+  agentSkillFiles,
+  folded,
+  isEngineSkillEntry,
+  isSkillName,
+  SKILL_PLACES,
+} from "../bots/skills.ts";
 import type { EngineRecord } from "../record.ts";
 import type { FileStore } from "../tools/files.ts";
 import type { From } from "../turns/speaker.ts";
@@ -81,12 +88,42 @@ function whyLeft(error: unknown): string {
  */
 type Held = "none" | "empty" | "changed" | "unknown" | { hash: string };
 
+/** How much one read of the library looks at in the bots' folders: listings, and files read whole. */
+export interface LookRoom {
+  listed: Room;
+  read: Room;
+}
+/** How many skills a look remembers, so the next one lists them and reads only what changed. */
+const LOOKS_MAX = 5_000;
+
+/** A skill of a bot's own, no copy of a shared one. */
+export interface OwnSkill {
+  botId: string;
+  name: string;
+  /** In the bot's `skills/`: it can be shared, and changed from an app. */
+  editable: boolean;
+  /** Null when it can't be read. */
+  description: string | null;
+  /** One hash of every file, alike for skills alike in all of them; null when it isn't known. */
+  hash: string | null;
+}
+
 const ASIDE = /^\.old-(.+)\.[0-9a-f-]{36}\.tmp$/;
 /** A name the engine alone gives: `old` for a copy moved aside, not yet compared again. */
 const tempName = (what: "new" | "old" | "gone", name: string): string =>
   `.${what}-${name}.${randomUUID()}.tmp`;
 
 export interface LibraryCopies {
+  /** Whether the bot has a skill of its own by the name, none that is a copy of a shared one. */
+  hasOwn(botId: string, name: string): boolean;
+  lookRoom(): LookRoom;
+  /**
+   * Whether the bot's copy was changed since it was given: null when that can't be told now, or not
+   * within `room`.
+   */
+  isChanged(botId: string, copy: Pick<BotCopy, "has" | "placing">, room: LookRoom): boolean | null;
+  /** The bot's own skills, one a step. */
+  own(botId: string, room: LookRoom): Generator<void, OwnSkill[]>;
   /**
    * Before the run `turnId` of the bot opens its session: each shared skill put, updated or taken out,
    * and what the run begins with kept. With another run of the bot going (`beside`), only the latter.
@@ -119,13 +156,18 @@ export function createCopies(options: {
   const folderOf = (botId: string) => join(botsRoot, botId);
   const isHere = (botId: string) => record.view((state) => state.bot(botId)?.worksOn) === null;
 
-  const held = (botId: string, name: string, room?: Room): Held => {
-    const skills = walk(folderOf(botId), ["skills"], false);
+  const held = (
+    botId: string,
+    name: string,
+    room?: Room,
+    place: readonly string[] = ["skills"],
+  ): Held => {
+    const skills = walk(folderOf(botId), place, false);
     // As the listing gives it: where case is ignored, another case's folder is another skill.
     if (skills === undefined || !readdirSync(skills.at(-1)!.path).includes(name)) return "none";
     if (entryAt(join(skills.at(-1)!.path, name))?.isDirectory() !== true) return "changed";
     try {
-      const { whole } = readSkillFiles(walk(folderOf(botId), ["skills", name], false)!, room);
+      const { whole } = readSkillFiles(walk(folderOf(botId), [...place, name], false)!, room);
       // Past the room there is for a look with nothing to do, it isn't known.
       if (whole === "large" && room !== undefined) return "unknown";
       if (typeof whole === "string") return "changed";
@@ -149,11 +191,11 @@ export function createCopies(options: {
   const isOneOf = (seen: Held, hashes: readonly string[]): boolean =>
     typeof seen === "object" && hashes.includes(seen.hash);
   /** What an unchanged copy is: the version the bot was given, or the one on its way. */
-  const givenOf = ({ has, placing }: BotCopy): string[] =>
+  const givenOf = ({ has, placing }: Pick<BotCopy, "has" | "placing">): string[] =>
     [has, placing].flatMap((version) => (version === null ? [] : [version.hash]));
 
   /** Whether the bot has something of its own at the name, in any case, wherever its skills are kept. */
-  const isTaken = (botId: string, name: string, except?: string): boolean => {
+  const isTaken = (botId: string, name: string, except: readonly string[] = []): boolean => {
     const folder = folderOf(botId);
     return [["skills"], ...SKILL_PLACES].some((place) => {
       let at: string;
@@ -168,7 +210,7 @@ export function createCopies(options: {
       return readdirSync(at).some(
         (each) =>
           folded(each) === folded(name) &&
-          (place.length === 1 ? each !== except : !isEngineSkillEntry(at, place, each)),
+          (place.length === 1 ? !except.includes(each) : !isEngineSkillEntry(at, place, each)),
       );
     });
   };
@@ -268,7 +310,7 @@ export function createCopies(options: {
   const put = (botId: string, copy: BotCopy, old: string | undefined): boolean => {
     const { skillId, now: next } = copy;
     // In its own copy's place it takes nobody's name.
-    if (old !== next.name && isTaken(botId, next.name, old))
+    if (old !== next.name && isTaken(botId, next.name, old ? [old] : []))
       throw new CopyLeft(libraryCopyTaken(next.name));
     rows.placing(skillId, botId, next.id);
     const skills = skillsOf(botId);
@@ -425,7 +467,100 @@ export function createCopies(options: {
     rows.ran(botId, turnId, now(), ran, beside ? undefined : left);
   }
 
+  /** What a look found at `<bot>/<place>/<name>`, for as long as its listing stays the same. */
+  const looks = new Map<string, { listed: string; seen: Held; description?: string | null }>();
+  /**
+   * `held` for a read of the library: a skill listed as it was last time isn't read again. That misses
+   * a file written since that kept its id, size and time, so nothing is changed by what this says.
+   */
+  const look = (botId: string, place: readonly string[], name: string, room: LookRoom) => {
+    const key = [botId, ...place, name].join("/");
+    let listed: string | null = null;
+    try {
+      const folders = walk(folderOf(botId), [...place, name], false);
+      if (folders === undefined) return { listed: "", seen: "none" as Held };
+      const all = readSkillFiles(folders, room.listed);
+      listed = all.listedAll ? all.listed : null;
+    } catch {
+      // Not there as a folder, or it changed as it was listed.
+    }
+    const last = looks.get(key);
+    if (listed !== null && last?.listed === listed) return last;
+    let seen: Held;
+    try {
+      seen = held(botId, name, room.read, place);
+    } catch {
+      seen = "unknown";
+    }
+    const found = { listed: listed ?? "", seen };
+    looks.delete(key);
+    if (listed !== null && seen !== "unknown") {
+      if (looks.size >= LOOKS_MAX) looks.clear();
+      looks.set(key, found);
+    }
+    return found;
+  };
+
   return {
+    hasOwn(botId, name) {
+      try {
+        return isTaken(botId, name, rows.copyNames(botId));
+      } catch (error) {
+        // No folder, or a link in its place: the bot's next run says so.
+        if (error instanceof BotError) return false;
+        throw error;
+      }
+    },
+    lookRoom: () => ({
+      listed: { listed: SKILLS_LISTED_MAX, files: 0, bytes: 0 },
+      read: newRoom(),
+    }),
+    isChanged(botId, copy, room) {
+      const name = (copy.has ?? copy.placing)!.name;
+      const { seen } = look(botId, ["skills"], name, room);
+      if (seen === "unknown") return null;
+      return seen === "changed" || (typeof seen === "object" && !isOneOf(seen, givenOf(copy)));
+    },
+    *own(botId, room) {
+      const found: OwnSkill[] = [];
+      let paths: string[];
+      try {
+        const skills = walk(folderOf(botId), ["skills"], false);
+        const names = skills === undefined ? [] : readdirSync(skills.at(-1)!.path).sort();
+        paths = [
+          ...names.filter(isSkillName).map((name) => `skills/${name}`),
+          ...agentSkillFiles(folderOf(botId)).map((path) => dirname(path)),
+        ];
+      } catch {
+        return found; // No folder now, or a link in its place.
+      }
+      for (const path of paths) {
+        const name = basename(path);
+        // Asked in the step that looks in the folder: a run may put or take one between two steps.
+        if (path.startsWith("skills/") && rows.copyNames(botId).includes(name)) continue;
+        // A loose file or a link is no skill.
+        if (entryAt(join(folderOf(botId), path))?.isDirectory() !== true) continue;
+        const at = look(botId, path.split("/").slice(0, -1), name, room) as {
+          seen: Held;
+          description?: string | null;
+        };
+        if (at.description === undefined) {
+          try {
+            const { hash, text } = readBotFile(botsRoot, botId, `${path}/SKILL.md`);
+            if (hash === null) continue; // A folder without one is no skill.
+            at.description = splitSkill(text).description;
+          } catch {
+            at.description = null;
+          }
+        }
+        found.push({
+          ...{ botId, name, editable: path.startsWith("skills/"), description: at.description },
+          hash: typeof at.seen === "object" ? at.seen.hash : null,
+        });
+        yield;
+      }
+      return found;
+    },
     place(botId, turnId, beside) {
       const earlier = going.get(botId);
       if (earlier === undefined && rows.copyIds(botId).length === 0) {

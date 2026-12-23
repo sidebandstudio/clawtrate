@@ -87,7 +87,11 @@ async function callEngine(
   });
   stops.push(() => engine.close());
   const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
-  const owner = createEngineClient({ credential: SECRET, open }) as EngineClient;
+  const owner = createEngineClient({
+    credential: SECRET,
+    open,
+    readsProgress: true,
+  }) as EngineClient;
   stops.unshift(async () => owner.stop());
   await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
   await expect.poll(() => owner.state.connection.status).toBe("connected");

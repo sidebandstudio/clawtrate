@@ -1897,6 +1897,13 @@ button.b-open > .icon {
   flex: none;
 }
 
+.b-nav-head > .b-nav-back .icon,
+.b-section-head > .b-back > .icon-24,
+.b-nav-item > .icon:first-child {
+  width: 18px;
+  height: 18px;
+}
+
 /* The app's version, beside Updates. */
 .b-nav-version {
   margin-left: auto;

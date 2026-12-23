@@ -32,9 +32,12 @@
 - separator "Sidebar width"
 - region "Voice":
   - heading "Voice" [level=3]
-  - text: Dictate
-  - button "About Dictate"
-  - text: "In testing: say a message instead of typing it, on this Mac."
-  - switch "Dictate"
+  - group "Dictation":
+    - heading "Dictation" [level=4]
+    - text: Show microphone In testing
+    - button "About Show microphone"
+    - text: Dictated text appears as a draft for review.
+    - switch "Show microphone"
+    - paragraph: Speech stays on this device.
   - status
 - status

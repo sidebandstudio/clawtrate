@@ -43,7 +43,7 @@ const capabilities = {
   "development-build": "A development build. It doesn't update itself.",
   "not-configured": "This copy can't check for updates: no update source is set up for it.",
   "no-updater": "This copy can't check for updates: no update source is set up for it.",
-  "invalid-version": "This build's version couldn't be read. It can't check for updates.",
+  "invalid-version": "This build can't check for updates.",
   "unsupported-system": "This build can't check for updates on this system.",
 };
 function capabilityLine(s: DesktopUpdateSnapshot) {

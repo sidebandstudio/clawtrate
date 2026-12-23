@@ -1270,6 +1270,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
       showsFiles: true,
+      readsProgress: true,
       liveness: true,
     });
     let attempt = 0;

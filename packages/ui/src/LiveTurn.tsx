@@ -34,7 +34,6 @@ import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import {
-  messageDrawn,
   botOfSession,
   endingOf,
   folderExplains,
@@ -50,12 +49,12 @@ import {
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
-import { useShowCommands, useShowThinking } from "./preferences.ts";
+import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { useMessageEnv, useMessageTranscript } from "./Messages.tsx";
+import { MessageUnit, useMessageEnv, useMessageTranscript } from "./Messages.tsx";
 import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { SentFiles } from "./SentFiles.tsx";
@@ -195,11 +194,16 @@ export function RunReply({ run }: { run: Run }) {
   const item = run.textItemId
     ? transcript?.items.find((each) => each.id === run.textItemId)
     : undefined;
+  // Whole, it can be answered and reacted to like every other message, while the run goes on (#4730).
+  const messageId = item?.messageId;
+  const message = messageId ? { messageId, role: "assistant" as const, text: run.text } : null;
   const brief = item && drawnBrief(item);
   if (item && brief)
     return (
       <WholeReply id={id}>
-        <BriefReply brief={brief} sentAt={item.timestamp} />
+        <MessageUnit message={message}>
+          <BriefReply brief={brief} sentAt={item.timestamp} />
+        </MessageUnit>
       </WholeReply>
     );
   // Cut off only if the reply was not complete when the run stopped or failed.
@@ -214,16 +218,18 @@ export function RunReply({ run }: { run: Run }) {
   );
   return (
     <WholeReply id={id}>
-      <WithLinkSites>
-        {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
-            gateway cut short is drawn as text, as its saved row is. */}
-        {gatewayCut ? (
-          bubble(run.text)
-        ) : (
-          <WithDrafts text={run.text} messageId={null} bubble={bubble} />
-        )}
-        {gatewayCut && <LiveCutNotice />}
-      </WithLinkSites>
+      <MessageUnit message={gatewayCut ? null : message}>
+        <WithLinkSites>
+          {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+              gateway cut short is drawn as text, as its saved row is. */}
+          {gatewayCut ? (
+            bubble(run.text)
+          ) : (
+            <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+          )}
+          {gatewayCut && <LiveCutNotice />}
+        </WithLinkSites>
+      </MessageUnit>
       {cut && <IncompleteCaption />}
     </WholeReply>
   );
@@ -417,10 +423,9 @@ function RunEndingCard({
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
   // Review work goes only where there is something to go to (#3888): a step the conversation draws,
-  // which with Show commands off is only the failed call a run stays in view with, and a reply as
-  // the conversation draws it (`messageDrawn`).
+  // which with Show commands off is only the failed call a run stays in view with, and a reply
+  // the conversation holds.
   const [commandsShown] = useShowCommands();
-  const [thinkingShown] = useShowThinking();
   const keptCall = useKeptCall(run.id);
   const target = run.recovery?.target;
   const reviewable =
@@ -432,12 +437,7 @@ function RunEndingCard({
               (step.id === target.id || step.toolCallId === target.id) &&
               step.toolCallId === keptCall,
           ))
-      : target?.kind === "reply" &&
-        transcript.items.some(
-          (item) =>
-            item.id === target.id &&
-            messageDrawn(item, { commands: commandsShown, thinking: thinkingShown }),
-        );
+      : target?.kind === "reply" && transcript.items.some((item) => item.id === target.id);
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);

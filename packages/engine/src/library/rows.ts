@@ -113,6 +113,17 @@ export interface CopyRan {
   changed: boolean | null;
 }
 
+export interface ListedSkill {
+  id: string;
+  name: string;
+  versionId: string;
+  /** Its `versionHash`. */
+  hash: string;
+  size: number;
+  changedAt: number;
+  files: LibraryFile[];
+}
+
 export interface LibraryRows {
   share(skill: ShareSkill): { skillId: string; versionId: string };
   /** A new version with `change(files)` as its files and `name` as its name, from `versionId`. */
@@ -129,7 +140,11 @@ export interface LibraryRows {
   restore(skillId: string, from: From | undefined, at: number): void;
   /** The current files of a skill that isn't deleted, with its name and version. */
   current(skillId: string): { name: string; versionId: string; files: LibraryFile[] };
-  list(deleted: boolean): Record<string, unknown>[];
+  list(deleted: boolean): ListedSkill[];
+  /** The bots each skill is on for by the newest switch of each, or was when it was deleted. */
+  switchedOn(): Map<string, string[]>;
+  /** The names in the bot's `skills/` that are shared skills' copies, or on their way there. */
+  copyNames(botId: string): string[];
   skill(skillId: string, versionId?: string): Record<string, unknown>;
   history(skillId: string): Record<string, unknown>[];
   /** Runs the one rule for old text; true when `adding` fits in `LIBRARY_BYTES_MAX` after it. */
@@ -315,18 +330,6 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(skillId, botId, nextSequence(skillId), on ? 1 : 0, who.person, who.allowed, at);
   };
-  /** The bots a skill is on now, by the newest switch of each, among the bots ready and working here. */
-  const botsOn = (skillId: string): string[] =>
-    db
-      .prepare(
-        `SELECT w.bot_id FROM library_switches w JOIN bots b ON b.id = w.bot_id
-         WHERE w.skill_id = ? AND b.status = 'ready' AND b.works_on IS NULL AND w.sequence = (SELECT MAX(sequence)
-           FROM library_switches l WHERE l.skill_id = w.skill_id AND l.bot_id = w.bot_id)
-           AND w.is_on = 1
-         ORDER BY w.bot_id`,
-      )
-      .all(skillId)
-      .map((row) => String(row.bot_id));
   const live = (skillId: string) => {
     const skill = skillRow(skillId);
     if (skill.deleted) throw new LibraryRefusal(SKILL_DELETED);
@@ -441,7 +444,7 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         () =>
           db
             .prepare(
-              `SELECT s.id, s.name, s.version_id, v.at, v.size FROM library_skills s
+              `SELECT s.id, s.name, s.version_id, v.at, v.size, v.hash FROM library_skills s
                JOIN library_versions v ON v.id = s.version_id WHERE s.deleted = ? ORDER BY s.name`,
             )
             .all(deleted ? 1 : 0)
@@ -449,14 +452,38 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
               id: String(row.id),
               name: String(row.name),
               versionId: String(row.version_id),
+              hash: String(row.hash),
               size: Number(row.size),
               changedAt: Number(row.at),
               files: filesOf(String(row.version_id)),
-              on: deleted ? [] : botsOn(String(row.id)),
             })),
         "DEFERRED",
       );
     },
+    switchedOn() {
+      const on = new Map<string, string[]>();
+      const rows = db
+        .prepare(
+          `SELECT w.skill_id, w.bot_id FROM library_switches w
+           WHERE w.is_on = 1 AND w.bot_id IS NOT NULL AND w.sequence = (SELECT MAX(sequence)
+             FROM library_switches l WHERE l.skill_id = w.skill_id AND l.bot_id = w.bot_id)
+           ORDER BY w.bot_id`,
+        )
+        .all();
+      for (const row of rows) {
+        const id = String(row.skill_id);
+        on.set(id, [...(on.get(id) ?? []), String(row.bot_id)]);
+      }
+      return on;
+    },
+    copyNames: (botId) =>
+      db
+        .prepare(
+          `SELECT DISTINCT v.name FROM library_copies c
+           JOIN library_versions v ON v.id IN (c.version_id, c.placing_id) WHERE c.bot_id = ?`,
+        )
+        .all(botId)
+        .map((row) => String(row.name)),
     skill(skillId, versionId) {
       return transaction(
         db,
@@ -474,7 +501,6 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
             current: id === skill.versionId,
             deleted: skill.deleted,
             files: filesOf(id),
-            on: skill.deleted ? [] : botsOn(skillId),
           };
         },
         "DEFERRED",

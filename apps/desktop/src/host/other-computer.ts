@@ -794,6 +794,7 @@ export function pairByCode(options: {
       },
       reconnect: false,
       showsFiles: true,
+      readsProgress: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1178,6 +1179,7 @@ export async function withOtherComputer(
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      readsProgress: true,
       liveness: true,
     });
     const remote: Remote = {

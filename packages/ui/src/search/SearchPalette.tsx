@@ -49,7 +49,7 @@ import {
   type SettingsShown,
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
-import { shownAccounts } from "../connections/Connections.tsx";
+import { connectionsListed } from "../connections/Connections.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
@@ -234,6 +234,7 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["quiet hours", "notifications", "quiet-hours-switch"],
   ["dictate", "voice", "dictate-switch"],
   ["dictation", "voice", "dictate-switch"],
+  ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", "settings-your-phone"],
   ["your iPhone", "gateway", "settings-your-phone"],
 ];
@@ -1167,7 +1168,7 @@ export function SearchPalette({
 
     const engineHere = state.connection.engine === true;
     const settingRows: Row[] = settingEntries(engineHere, {
-      access: engineHere && shownAccounts(state.connections?.accounts) !== null,
+      access: connectionsListed(engineHere, state.connection.google, state.connections?.accounts),
       computerUse,
       notifications: bridge.notifications !== undefined,
       voice: bridge.speech?.choice !== undefined,
@@ -1468,6 +1469,7 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.connection.google,
     state.connections?.accounts,
     computerUse,
     bridge.notifications,
