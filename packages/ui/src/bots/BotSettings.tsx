@@ -765,6 +765,7 @@ export function BotSettings({
           botId: bot.id,
           ...drawn,
           effort: nextEffort,
+          shownEffort: binding.effort,
           stamp: await screenStamp(bridge, shownOn),
         });
         announce(EFFORT_SAVED);

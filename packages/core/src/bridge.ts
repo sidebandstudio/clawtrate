@@ -1319,7 +1319,8 @@ export type BridgeCommand =
     }
   /**
    * The Effort menu (#799): the bot's effort alone, for the model the menu was drawn for, which
-   * the host checks is still the bot's.
+   * the host checks is still the bot's. `shownEffort` is the bot's own effort the menu was drawn
+   * from (null for none): the engine refuses the choice once another has been made since (#1707).
    */
   | {
       type: "setBotEffort";
@@ -1327,6 +1328,7 @@ export type BridgeCommand =
       provider: string;
       model: string;
       effort: string;
+      shownEffort: string | null;
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
@@ -4675,6 +4677,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         // The bot's model as the config names it (an `@q4_k_m` may be its own), as for Allow.
         model: configuredModel(providerId(command.provider), command.model),
         effort: id(command.effort, "effort"),
+        shownEffort: command.shownEffort === null ? null : id(command.shownEffort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotMacLevel":

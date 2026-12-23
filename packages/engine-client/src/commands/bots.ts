@@ -258,7 +258,9 @@ export const BOT_COMMANDS = {
   },
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.update", { botId: command.botId, effort: command.effort });
+    const { botId, effort, shownEffort } = command;
+    // Held to the effort the menu showed, as the engine has it: one chosen since stays.
+    await client.command("bot.update", { botId, effort, effortWas: shownEffort });
   },
   async setBotComputer(command, { client }) {
     heldTo(client, command.stamp);

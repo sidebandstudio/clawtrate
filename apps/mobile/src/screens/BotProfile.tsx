@@ -514,7 +514,10 @@ export function BotProfile({
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
-  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model]);
+  // The bot's own effort, null for none: read again when it changes, here or on another device, so
+  // the menu shows it and a choice is held to it (#1707).
+  const ownEffort = state.accounts.bindings.find((each) => each.botId === bot.id)?.effort ?? null;
+  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model, ownEffort]);
   const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
     ask(
       "settings",
@@ -1040,6 +1043,7 @@ export function BotProfile({
                             shown={identityStamp}
                             model={effortModel}
                             effort={value.effort.cut ? null : value.effort.text}
+                            shownEffort={ownEffort}
                             value={level}
                             levels={
                               details.status === "ready"

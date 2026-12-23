@@ -71,6 +71,7 @@ import {
 } from "./bot.ts";
 import {
   BOT_CONTENT_TOO_LARGE,
+  BOT_EFFORT_CHANGED,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
   missingFolderWords,
@@ -1306,6 +1307,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {
         return { refused: BOT_LABEL_CHANGED };
+      }
+      // `effortWas`, the effort the menu showed (null for none): another device's choice stays.
+      if ("effortWas" in payload && payload.effortWas !== row.effort) {
+        return { refused: BOT_EFFORT_CHANGED };
       }
       // A newer build's bot on an agent this one doesn't offer: its row is never changed here, a
       // move between subscriptions included.
