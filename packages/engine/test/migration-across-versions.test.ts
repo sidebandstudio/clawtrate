@@ -5,11 +5,13 @@
 // the other version made before it migrated. Its next start carries that migration on as a start
 // of its own, closed until it commits, and puts that copy back when it fails, so the record goes
 // back to what the person last opened. Its starts count from none: it may be the version that
-// fixes the other's. With an update's switch still in the home, as when a version is installed by
-// hand over an update that never finished, the copy stays and nothing removes it, and the version
-// the update came from finds the record too new and leaves it as it is. The home is one a real
-// engine ran with scripted agents (`waitedHandoff`), its record made again at an older schema
-// (`recordAt`), with a turn limit set.
+// fixes the other's. A note left after the other version committed is not carried on: that record
+// was opened, and a failure puts it back with what apps wrote, from a copy of its own. With an
+// update's switch still in the home, as when a version is installed by hand over an update that
+// never finished, the copy stays and nothing removes it, and the version the update came from
+// finds the record too new and leaves it as it is. The home is one a real engine ran with scripted
+// agents (`waitedHandoff`), its record made again at an older schema (`recordAt`), with a turn
+// limit set.
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:net";
 import { readdirSync } from "node:fs";
@@ -320,6 +322,71 @@ describe("#312: a start of one version on a migration another version left uncom
     expect(kept(join(home, copy.name))).toEqual(was);
     expect(await launch(home, "2.0.0", 3)).toEqual(shown);
     expect(kept(record)).toEqual(was);
+  }, 60_000);
+
+  it("of a newer schema, on a migration another version committed and left its note of, puts back the record as it was opened, with what apps wrote after, never that version's older copy", async () => {
+    const [from, middle] = [SCHEMA_VERSION - 2, SCHEMA_VERSION - 1];
+    const { home, record, before: was } = await olderHome(from);
+    // 1.5.0 copied the record, wrote its note and migrated it to its own schema, then committed:
+    // it opened the record to apps, which wrote a message, and was killed before it cleared its
+    // note.
+    const older = leftUncommitted(home, record, "1.5.0", from, middle);
+    const db = new DatabaseSync(record);
+    try {
+      markOpened(db, middle);
+      transaction(db, () =>
+        db.exec(`
+          CREATE TEMP TABLE written AS SELECT * FROM messages WHERE text = 'Hello' LIMIT 1;
+          UPDATE written SET id = 'written-after-opening', text = 'Written after opening',
+            source = NULL, ordinal = (SELECT MAX(ordinal) + 1 FROM messages);
+          INSERT INTO messages SELECT * FROM written;
+          DROP TABLE written;
+        `),
+      );
+    } finally {
+      db.close();
+    }
+    const opened = kept(record);
+    expect(opened.messages.map((message) => message.text)).toEqual(
+      expect.arrayContaining(["Hello", "Written after opening"]),
+    );
+    expect(opened.messages).toHaveLength(was.messages.length + 1);
+    expect(schemaOf(record)).toEqual({ schema: middle, opened: middle });
+    expect(readAttempt(home)).toMatchObject({
+      version: "1.5.0",
+      from,
+      to: middle,
+      copy: older.name,
+    });
+    // 2.0.0 on a port another program holds: its start fails, and the record goes back to the one
+    // 1.5.0 opened, at `middle` with the message, not to 1.5.0's copy from before it migrated.
+    const taken = await heldPort();
+    try {
+      const failed = await start(home, "2.0.0", 1, taken.port).catch((error: unknown) => error);
+      expect(failed).toBeInstanceOf(PortTakenError);
+    } finally {
+      await taken.close();
+    }
+    expect(schemaOf(record)).toEqual({ schema: middle, opened: middle });
+    expect(kept(record)).toEqual(opened);
+    expect(readAttempt(home)).toMatchObject({
+      version: "2.0.0",
+      from: middle,
+      to: SCHEMA_VERSION,
+      failures: 1,
+      reason: expect.stringContaining(`${taken.port}`),
+    });
+    expect(readAttempt(home)?.copy).not.toBe(older.name);
+    // A restart with the port free migrates from `middle`, commits and opens, twice the same.
+    const shown = { bots: ["Ada", "Bo"], tasks: was.tasks.length, turnLimit: TURN_LIMIT };
+    expect(await launch(home, "2.0.0", 2)).toEqual(shown);
+    expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: SCHEMA_VERSION });
+    expect(kept(record)).toEqual(opened);
+    const copy = latestCopy(home)!;
+    expect(copy.name).toMatch(new RegExp(String.raw`^record\.before-schema-${middle}\.`));
+    expect(kept(join(home, copy.name))).toEqual(opened);
+    expect(await launch(home, "2.0.0", 3)).toEqual(shown);
+    expect(kept(record)).toEqual(opened);
   }, 60_000);
 
   it("of a newer schema under an update's switch to another version, keeps that version's copy, which the version the update came from leaves as too new, and puts it back when its start fails", async () => {

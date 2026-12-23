@@ -216,7 +216,7 @@ describe("the windows job's gate", () => {
       "packages/engine/test/windows-older-records.test.ts": 4,
       "packages/engine/test/migrating-start-flush.test.ts": 4,
       "packages/engine/test/record-copy.test.ts": 34,
-      "packages/engine/test/migration-across-versions.test.ts": 3,
+      "packages/engine/test/migration-across-versions.test.ts": 4,
     });
     for (const [file, count] of Object.entries(counts)) expect(casesIn(file), file).toBe(count);
     // Each file found once, run whole, with at least one case and every case passed.
