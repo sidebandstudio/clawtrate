@@ -336,7 +336,11 @@ export function LinkingDialog({
           ? SERVICE_WORDS.linkSlack(name, null)
           : SERVICE_WORDS.linkHere(name);
   const facts: [string, ReactNode][] = [];
-  if (confirm && !(service === "slack" && confirm.direct)) {
+  const slackDirect = service === "slack" && confirm?.direct === true;
+  // Linking names the workspace in the title; moving does not.
+  if (confirm && slackDirect && moving)
+    facts.push([SERVICE_WORDS.workspace.slack, workspaceTitle(confirm)]);
+  if (confirm && !slackDirect) {
     if (confirm.workspace !== null || !confirm.direct)
       facts.push([SERVICE_WORDS.workspace[service], workspaceTitle(confirm)]);
     facts.push([

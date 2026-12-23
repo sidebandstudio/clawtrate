@@ -101,7 +101,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "linked", theme);
         const slack = row(page, "slack:T0HARBOUR");
         await expect(slack).toContainText("Slack");
-        await expect(slack).toHaveAccessibleName(/^Slack ?, Harbour Press/);
+        await expect(slack).toHaveAccessibleName(/^Slack, Harbour Press/);
         await expect(slack.getByRole("img", { name: /Otto/ })).toBeVisible();
         await expect(slack.locator("img.cx-logo")).toHaveAttribute("alt", "");
         const discord = row(page, "discord:880000000000000001");
@@ -635,6 +635,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(confirm.getByRole("heading")).toHaveText(
           "Move your Slack messages from Otto to Pip?",
         );
+        await expect(confirm).toContainText("Slack workspaceHarbour Press");
         await expect(confirm.getByRole("button", { name: "Move", exact: true })).toBeVisible();
         await picture(page, name("move-on-link"));
       });
@@ -659,7 +660,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("admin"));
         await admin.getByRole("button", { name: "Done" }).click();
         await expect(admin).toHaveCount(0);
-        await expect(title(page)).toBeFocused();
+        // The button the card names has the keyboard again.
+        await expect(page.getByRole("button", { name: "Add to Slack" })).toBeFocused();
 
         await connections(page, "codex", theme);
         await service(page, "slack", "Slack");

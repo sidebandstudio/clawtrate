@@ -223,15 +223,18 @@ export function useServiceLinks({
     ending !== null && linking?.step === "ended" && linking.why !== "admin"
       ? SERVICE_WORDS.ended[linking.why]
       : null;
-  const endSaid = useRef<string | null>(null);
+  const endSaid = useRef("");
   useEffect(() => {
-    if (endedWords !== null && endSaid.current !== endedWords) announce(endedWords);
-    endSaid.current = endedWords;
+    // Under a new linking, how the last one ended is not left to be read.
+    const words = step === null ? endedWords : "";
+    if (words === null || words === endSaid.current) return;
+    announce(words);
+    endSaid.current = words;
   });
 
   // The button that opened a card may have gone with it: the keyboard goes to the page's title.
   useEffect(() => {
-    if (overPage) return landOnTitle;
+    if (overPage) return () => landOnTitle();
   }, [overPage]);
 
   if (!links || offered.length === 0) return { rows: null, page: null };
@@ -274,7 +277,8 @@ export function useServiceLinks({
       (started) => {
         // A step closed here that the engine kept is this new linking's now.
         if (started) setClosed((now) => (now === step ? null : now));
-        landOnTitle();
+        // The button pressed is Cancel now, and Add again after: the keyboard stays on it.
+        landOnTitle(`[data-testid="add-${service}"] button`);
       },
     );
   };
@@ -286,7 +290,7 @@ export function useServiceLinks({
     bridge
       .invoke({ type: "cancelServiceLink", stamp })
       .catch((failure: unknown) => setAnswer(changeFailed(failure)))
-      .finally(landOnTitle);
+      .finally(() => landOnTitle());
   };
 
   const linkable = linkableBots(links, bots);
@@ -362,8 +366,8 @@ export function useServiceLinks({
             // Two workspaces are two rows, so each row's name says which it is.
             name={
               <>
-                {SERVICE_NAMES[group.service]}
-                <span className="visually-hidden">, {workspace}</span>
+                <span aria-hidden="true">{SERVICE_NAMES[group.service]}</span>
+                <span className="visually-hidden">{`${SERVICE_NAMES[group.service]}, ${workspace}`}</span>
               </>
             }
             line={
@@ -937,12 +941,15 @@ export function useServiceLinks({
   };
 }
 
-/** The keyboard on the page's title, when what held it has gone. */
-function landOnTitle() {
+/** The keyboard on the page's title, or on what comes first, when what held it has gone. */
+function landOnTitle(first?: string) {
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       if (document.activeElement === null || document.activeElement === document.body)
-        document.querySelector<HTMLElement>("#b-section-title")?.focus();
+        (
+          (first ? document.querySelector<HTMLElement>(first) : null) ??
+          document.querySelector<HTMLElement>("#b-section-title")
+        )?.focus();
     }),
   );
 }

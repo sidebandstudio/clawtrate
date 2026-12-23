@@ -54,5 +54,5 @@
     - heading "main is linked" [level=2]
     - paragraph: Message Clawtrate in Slack to ask main.
     - button "Done"
-  - status: Not linked. Nothing changed.
+  - status
 - status
