@@ -43,6 +43,7 @@ import { InstructionsTab } from "../work/InstructionsTab.tsx";
 import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
 import { KnowledgePage } from "./BotKnowledge.tsx";
 import { KNOWLEDGE } from "./knowledge-words.ts";
+import { useBotChanges } from "./use-changes.ts";
 import {
   BOT_SETTINGS_SECTIONS,
   HOW_IT_WORKS,
@@ -87,7 +88,7 @@ export function BotSettings({
   transcripts,
   connection,
   visible,
-  announce,
+  announce: say,
   usagePage = null,
   extraGroups = null,
   onDeleteBot = null,
@@ -152,6 +153,31 @@ export function BotSettings({
       clearInterval(timer);
     };
   }, [visible, connection.status, connection.connectedAt]);
+  // Each thing saved here is announced once it is: who changed it is read again then.
+  const [saved, setSaved] = useState(0);
+  const announce = useCallback(
+    (text: string) => {
+      say(text);
+      setSaved((n) => n + 1);
+    },
+    [say],
+  );
+  const changes = useBotChanges(
+    bot.id,
+    connection,
+    visible,
+    now,
+    JSON.stringify([
+      view,
+      saved,
+      bot.instructionsRev,
+      bot.commandsRev,
+      bot.rules,
+      bot.allowed,
+      bot.permissions,
+      ...tasks.map((task) => task.status),
+    ]),
+  );
   const rootRef = useRef<HTMLDivElement>(null);
   const admin = connection.canManage;
   const computer = connection.computer ?? "this computer";
@@ -293,17 +319,22 @@ export function BotSettings({
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
     setView(
-      request.part === "model" ||
-        request.part === "job" ||
-        request.part === "runs-on" ||
-        request.part === "run-limit" ||
-        request.part === "skills"
+      ["model", "job", "runs-on", "run-limit", "skills", "ask-first", "settings"].includes(
+        request.part,
+      )
         ? "main"
-        : request.part === "rules" || request.part === "knowledge"
-          ? request.part
-          : "account",
+        : request.part === "instructions"
+          ? "AGENTS.md"
+          : request.part === "rules" ||
+              request.part === "knowledge" ||
+              request.part === "memory" ||
+              request.part === "skill"
+            ? request.part
+            : "account",
     );
-    setKnowledgeFile(request.file === undefined ? null : { name: request.file });
+    const file = request.file ?? null;
+    if (request.part === "skill") setSkill(file);
+    setKnowledgeFile(request.part === "knowledge" && file !== null ? { name: file } : null);
     setError(null);
     setPick(null);
   }
@@ -376,6 +407,7 @@ export function BotSettings({
           announce={announce}
           show={knowledgeFile}
           onShow={() => setKnowledgeFile(null)}
+          changes={changes}
           onBack={() => go("main", "[data-bs='knowledge']")}
         />
       </div>
@@ -461,12 +493,14 @@ export function BotSettings({
         connection={connection}
         visible={onScreen}
         announce={announce}
+        changed={changes.by("job")}
       />
       <dl className="facts">
         <OpenRow
           label={HOW_IT_WORKS}
           bs="instructions"
           value={unsavedHow ? "Draft" : null}
+          changed={changes.by("instructions")}
           onOpen={() => openFile("AGENTS.md")}
         />
         <OpenRow
@@ -502,11 +536,17 @@ export function BotSettings({
   // above them (standard.md, rule 14).
   const memory = (
     <section className="b-section" aria-label={MEMORY}>
-      <MemoryRow onOpen={() => go("memory")} />
+      <MemoryRow changed={changes.by("memory")} onOpen={() => go("memory")} />
       {profileSwitch}
       {connection.engine && (
         <dl className="facts b-solo">
-          <OpenRow label={KNOWLEDGE} bs="knowledge" value={null} onOpen={() => go("knowledge")} />
+          <OpenRow
+            label={KNOWLEDGE}
+            bs="knowledge"
+            value={null}
+            changed={changes.by("file")}
+            onOpen={() => go("knowledge")}
+          />
         </dl>
       )}
     </section>
@@ -563,9 +603,15 @@ export function BotSettings({
       name={name}
       agent={agentName}
       commandsRev={bot.commandsRev ?? 0}
+      runs={(state.tasksByBot[bot.id] ?? [])
+        .filter((task) => task.status === "running")
+        .map((task) => task.key)
+        .sort()
+        .join()}
       admin={admin}
       connection={connection}
       removed={removedSkill}
+      changes={changes}
       onOpen={(opened) => {
         setSkill(opened);
         go("skill");
@@ -613,6 +659,7 @@ export function BotSettings({
           name={name}
           agent={provider}
           admin={admin}
+          changed={{ rules: changes.by("rules"), allowed: changes.by("allowed") }}
           save={async (rules, said) => {
             await bridge.invoke({
               type: "setBotRules",
@@ -726,6 +773,7 @@ export function BotSettings({
                 name={name}
                 permissions={bot.permissions}
                 admin={admin}
+                changed={changes.by("asking")}
                 save={async (permissions) => {
                   await bridge.invoke({
                     type: "setBotPermissions",
@@ -756,7 +804,13 @@ export function BotSettings({
                 }}
               />
             )}
-            {rulesShown && <RulesRow bot={bot} onOpen={() => go("rules")} />}
+            {rulesShown && (
+              <RulesRow
+                bot={bot}
+                changed={changes.by(["rules", "allowed"])}
+                onOpen={() => go("rules")}
+              />
+            )}
             {bot.runsADay !== undefined && (
               <RunLimit
                 key={`run-limit-${bot.id}`}
@@ -1188,11 +1242,14 @@ function OpenRow({
   label,
   bs,
   value,
+  changed = null,
   onOpen,
 }: {
   label: string;
   bs: string;
   value: string | null;
+  /** Who last changed what it opens, under its name. */
+  changed?: string | null;
   onOpen: () => void;
 }) {
   return (
@@ -1201,6 +1258,7 @@ function OpenRow({
         <span className="b-open-body">
           <span className="b-row-main">
             <span>{label}</span>
+            {changed && <small>{changed}</small>}
           </span>
           {value && (
             <span className="b-open-value">

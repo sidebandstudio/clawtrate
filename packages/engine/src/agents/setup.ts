@@ -23,6 +23,7 @@ import {
   type AgentAdapter,
   type AgentLook,
   type LookInput,
+  type ProgramInput,
   type ProgramLaunch,
 } from "@clawtrate/agents";
 import type { Caller } from "../devices/devices.ts";
@@ -735,6 +736,41 @@ export const canAskFirst = (agents: ReadonlyMap<string, AgentAdapter>, agent: un
   agents.get(agent)?.capabilities?.().ownPermissions !== true &&
   !ASK_FIRST_UNCHECKED.includes(agent);
 
+/**
+ * Whether the engine can hold a bot on `agent` to ask before every change, whatever its program's
+ * own settings say: what a turn with a Member's words needs (`asksForWords`). "needs-update": only
+ * a newer version of its program can. Undefined while that hasn't been looked at, or has changed
+ * since.
+ */
+export const knownToAskEveryTime = (
+  agents: ReadonlyMap<string, AgentAdapter>,
+  agent: unknown,
+): boolean | "needs-update" | undefined => {
+  if (!canAskFirst(agents, agent)) return false;
+  const says = agents.get(agent as string)?.capabilities?.().asksEveryTime ?? false;
+  return says === "unknown" ? undefined : says;
+};
+
+/** The same, where not known is a no. */
+export const canAskEveryTime = (
+  agents: ReadonlyMap<string, AgentAdapter>,
+  agent: unknown,
+): boolean => knownToAskEveryTime(agents, agent) === true;
+
+/**
+ * `canAskEveryTime` of the agent's program as it is now: one whose answer goes by its version is
+ * asked it again when it isn't the one last looked at, and an older or unknown one can't.
+ */
+export async function canAskEveryTimeNow(
+  agents: ReadonlyMap<string, AgentAdapter>,
+  agent: unknown,
+  program: ProgramInput,
+): Promise<boolean> {
+  if (!canAskFirst(agents, agent)) return false;
+  const adapter = agents.get(agent as string);
+  return adapter?.asksEveryTimeNow?.(program) ?? canAskEveryTime(agents, agent);
+}
+
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
   const limitReads = options.limitReads ?? createLimitReads({ record, clock });
@@ -978,12 +1014,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /**
-   * What a person sees: the list but `lookedAt`, and each named subscription's sign-in as
-   * `signInOf` gives it.
+   * What a person sees: the list but `lookedAt`, whether a Member can use a bot on each, and each
+   * named subscription's sign-in as `signInOf` gives it.
    */
   const shown = (): string =>
     JSON.stringify([
       list().map(({ lookedAt: _, ...rest }) => rest),
+      kinds.map((agent) => knownToAskEveryTime(agents, agent) ?? null),
       [...named.keys(), ...signIns.keys(), ...lastSignIns.keys()]
         .filter((id) => !(kinds as readonly string[]).includes(id))
         .sort()

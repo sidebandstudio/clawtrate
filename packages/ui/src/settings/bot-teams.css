@@ -346,6 +346,14 @@
   margin-bottom: 8px;
 }
 
+/* What changed since Edit team opened, a line each under the refusal that says so. */
+.sp-team-since {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
 .sp-team-bot {
   position: relative;
   display: flex;

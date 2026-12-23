@@ -16,6 +16,7 @@
       - button "Usage"
     - group "Access":
       - heading "Access" [level=3]
+      - button "Connections"
       - button "Allowed without asking"
     - group "System":
       - heading "System" [level=3]
@@ -35,13 +36,14 @@
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: Phone Yours · Connected
+    - paragraph: Remove any you don't know.
+    - text: Phone Yours · Connected · Joined Nov 14, 5:40 PM
     - 'button "Not mine: Phone"': Not mine
     - button "Rename Phone": Rename
     - button "Remove Phone": Remove
-    - text: iPad Last seen Wed, Nov 11 5:40 PM
+    - text: iPad Last seen Wed, Nov 11 5:40 PM · Joined Nov 4, 5:40 PM
     - button "Rename iPad": Rename
     - button "Remove iPad": Remove
   - button "Details"
-  - status: Phone is yours
+  - status: Phone is marked as yours
 - status

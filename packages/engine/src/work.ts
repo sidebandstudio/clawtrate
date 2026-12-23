@@ -25,11 +25,14 @@ import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
+  CantAskEveryTimeError,
+  checkAskFirst,
   checkRules,
   engineToolPrompt,
   OWN_SETTINGS_FOLDERS,
   OwnSettings,
   RulesNotHeldError,
+  TOOL_SERVER_NAME,
 } from "@clawtrate/agents";
 import type {
   AgentAdapter,
@@ -47,6 +50,7 @@ import type {
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
+import { CANT_ASK_REFUSED } from "./devices/roles.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
 import {
@@ -827,6 +831,8 @@ export interface WorkSessionAsked {
   instructions: string;
   /** The bot's own setting; none runs as the agent's program does by default. */
   permissionMode?: PermissionMode;
+  /** Every change is asked about, whatever this computer's program is set to. */
+  asksEveryTime?: boolean;
   /**
    * The subscription the turn was sent for. This computer runs only its own sign-in of each agent,
    * named by the agent's kind; any other is refused here, never swapped for one.
@@ -839,10 +845,15 @@ export interface WorkSessionAsked {
   fast?: boolean;
   /** The bot's rules: this computer's program holds them, or the session doesn't open. */
   rules?: BotRules;
+  /** The tools the bot asks about before each use; the engine's own are asked about at its home. */
+  askFirst?: string[];
 }
 
 /** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
-export type WorkSessionOwn = Pick<OpenSessionInput, "toolServer" | "secrets" | "engineToolCard">;
+export type WorkSessionOwn = Pick<
+  OpenSessionInput,
+  "toolServer" | "secrets" | "engineToolCard" | "engineAsks"
+>;
 
 export interface WorkOptions {
   home: string;
@@ -955,6 +966,8 @@ export function startWork(options: WorkOptions): Work {
         moves: boolean;
         /** The home said there too that a bot moved to it keeps its weekly limit. */
         movesWeekLimit: boolean;
+        /** And that a bot moved to it goes on asking before each use of a tool. */
+        askFirst: boolean;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1044,6 +1057,10 @@ export function startWork(options: WorkOptions): Work {
         if (typeof body.fast !== "boolean") throw new Said(REFUSED);
         asked.fast = body.fast;
       }
+      if (body.asksEveryTime !== undefined) {
+        if (typeof body.asksEveryTime !== "boolean") throw new Said(REFUSED);
+        asked.asksEveryTime = body.asksEveryTime;
+      }
       if (body.permissionMode !== undefined) {
         if (!isMode(body.permissionMode)) throw new Said(REFUSED);
         asked.permissionMode = body.permissionMode;
@@ -1051,16 +1068,30 @@ export function startWork(options: WorkOptions): Work {
       const rules = checkRules(body.rules);
       if (rules !== null && "refused" in rules) throw new Said(REFUSED);
       if (rules !== null) asked.rules = rules;
+      if (body.askFirst !== undefined) {
+        const askFirst = checkAskFirst(body.askFirst);
+        if ("refused" in askFirst) throw new Said(REFUSED);
+        asked.askFirst = askFirst;
+      }
       // Its id is taken before anything waits, so a second open with it is refused.
       const held: Serving = { turnId: undefined, requests: new Map() };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
+      // Its program reached this proxy, and hasn't another server under the engine's name: until
+      // then a call by that name is asked about here, as it may never come to the home.
+      let reached = false;
+      let shadowed = false;
+      // Those of the engine's own tools on its list: the home asks before each use of one.
+      const own = `mcp__${TOOL_SERVER_NAME}__`;
+      const atHome = (asked.askFirst ?? [])
+        .filter((pattern) => pattern.startsWith(own))
+        .map((pattern) => pattern.slice(own.length));
       let made: Awaited<ReturnType<Work["open"]>>;
       try {
         // The engine's tools only when the home gave the session them, through a proxy made here.
         if (names !== undefined) {
           proxy = await startToolProxy(
-            (request) => forward(sid, request),
+            (request) => ((reached = true), forward(sid, request)),
             () => held.turnId,
           );
         }
@@ -1085,6 +1116,9 @@ export function startWork(options: WorkOptions): Work {
                   ? undefined
                   : engineToolPrompt(tool, input, { botName: held.botName })
                 : engineCard(names!, tool, input),
+            ...(atHome.length > 0 && {
+              engineAsks: { tools: atHome, own: () => reached && !shadowed },
+            }),
           },
           { joined, alive: () => !ended, held },
         );
@@ -1117,6 +1151,9 @@ export function startWork(options: WorkOptions): Work {
           : (JSON.parse(JSON.stringify(event).replaceAll(secret, HIDDEN)) as AgentEvent);
       session.subscribe((event) => {
         made.heard(event);
+        if (event.type === "notice" && event.notice.kind === "engine_tools_ready" && !reached) {
+          shadowed = true;
+        }
         if (event.type === "turn_ended" && event.turnId === held.turnId) {
           held.turnId = undefined;
           held.requests.clear();
@@ -1430,12 +1467,19 @@ export function startWork(options: WorkOptions): Work {
           served: serving,
           moves: frame.moves === true,
           movesWeekLimit: frame.movesWeekLimit === true,
+          askFirst: typeof frame.askFirst === "object",
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
-        const offered = [...agents]
-          .filter(([kind]) => isOffered(kind))
-          .map(([kind, adapter]) => [kind, adapter.capabilities()]);
-        out({ kind: "agents", agents: Object.fromEntries(offered) });
+        // Read each time it is said: what a program can be held to goes by its last look.
+        const offered = () =>
+          Object.fromEntries(
+            [...agents]
+              .filter(([kind]) => isOffered(kind))
+              .map(([kind, adapter]) => [kind, adapter.capabilities()]),
+          );
+        // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
+        const asksWhenTold = true;
+        out({ kind: "agents", agents: offered(), asksWhenTold });
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
         // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
         let looking = false;
@@ -1445,7 +1489,7 @@ export function startWork(options: WorkOptions): Work {
           void signInsHere(agents, env, home, signal).then((signIns) => {
             looking = false;
             if (link?.socket === socket && Object.keys(signIns).length > 0)
-              out({ kind: "agents", agents: Object.fromEntries(offered), signIns });
+              out({ kind: "agents", agents: offered(), asksWhenTold, signIns });
           });
         };
         look();
@@ -1523,6 +1567,7 @@ export function startWork(options: WorkOptions): Work {
         botIds,
         linked.version,
         linked.movesWeekLimit,
+        linked.askFirst,
       );
     },
     async open(asked, own = {}, link) {
@@ -1556,7 +1601,7 @@ export function startWork(options: WorkOptions): Work {
       // The folders listed whole only for a bot that asks first.
       const folders = permissionMode === "ask" ? OWN_SETTINGS_FOLDERS : [];
       const workSettings = new OwnSettings(cwd, undefined, workFiles, env.HOME, folders);
-      const { subscription, resumeSessionId, model, effort, mode, fast, rules } = asked;
+      const { subscription, resumeSessionId, model, effort, mode, fast, rules, askFirst } = asked;
       if (subscription !== undefined && subscription !== asked.agent) {
         throw new Said(NO_SUCH_SUBSCRIPTION);
       }
@@ -1581,12 +1626,14 @@ export function startWork(options: WorkOptions): Work {
           instructions: asked.instructions,
           env: { ...env },
           ...(permissionMode && { permissionMode }),
+          ...(asked.asksEveryTime === true && { asksEveryTime: true }),
           ...(resumes && { resumeSessionId }),
           ...(model !== undefined && { model }),
           ...(effort !== undefined && { effort }),
           ...(mode !== undefined && { mode }),
           ...(fast !== undefined && { fast }),
           ...(rules !== undefined && { rules }),
+          ...(askFirst !== undefined && { askFirst }),
           ...own,
           workSettings,
           beforeActing: () => {
@@ -1608,7 +1655,11 @@ export function startWork(options: WorkOptions): Work {
           });
           pending.then(
             (value) => (cancel(), resolve(value)),
-            (error: unknown) => (cancel(), reject(error)),
+            (error: unknown) => {
+              cancel();
+              const cant = error instanceof CantAskEveryTimeError;
+              reject(cant ? new Said(CANT_ASK_REFUSED) : error);
+            },
           );
         });
         const why = refused();

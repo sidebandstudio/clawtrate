@@ -60,10 +60,11 @@ export interface CheckIn {
   lastStatus: RunStatus | null;
   lastError: string | null;
   /**
-   * On a one-time routine whose time came at its bot's weekly limit, and that hasn't run since: it
-   * is off and stays, and Run now (`checkin.run`) runs it. Gone once it ran or has another time.
+   * On a one-time routine whose time came at its bot's weekly limit, or its daily run limit
+   * (`run-limit`), and that hasn't run since: it is off and stays, and Run now (`checkin.run`) runs
+   * it. Gone once it ran or has another time.
    */
-  notRun?: "week-limit";
+  notRun?: "week-limit" | "run-limit";
   madeBy: MadeBy;
   /** For an import: the id it had where it came from. */
   sourceId: string | null;
@@ -118,7 +119,14 @@ export type HistoryRun = ListedRun & { botId: string; name: string };
  * A check-in as a client reads it (`checkin.get`): for one an import brought over, the product it
  * came from, from its `sourceId`.
  */
-export type ShownCheckIn = CheckIn & { importedFrom?: "openclaw" | "hermes" };
+export type ShownCheckIn = CheckIn & {
+  importedFrom?: "openclaw" | "hermes";
+  /**
+   * With a team, to someone who may edit it and isn't the owner: its runs may use the owner's
+   * connected accounts, and an edit of its message, its purpose or what a brief reads ends that.
+   */
+  editEndsAccounts?: true;
+};
 
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
 export type ListedCheckIn = Omit<ShownCheckIn, "text"> & { preview: string };
@@ -130,11 +138,12 @@ type Row = Record<string, unknown>;
 const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
   value === null || value === undefined ? null : as(value);
 
-/** Whether the row is a one-time routine whose time, as it is now, came at the weekly limit. */
-const skippedForWeek = (row: Row): boolean => {
-  if (row.week_skipped_slot == null) return false;
+/** Which limit the row's one-time routine came at, at its time as it is now; none for any other. */
+const notRunOf = (row: Row): Pick<CheckIn, "notRun"> => {
+  if (row.week_skipped_slot == null) return {};
   const schedule = JSON.parse(String(row.schedule_json)) as Schedule;
-  return schedule.kind === "once" && schedule.at === Number(row.week_skipped_slot);
+  if (schedule.kind !== "once" || schedule.at !== Number(row.week_skipped_slot)) return {};
+  return { notRun: row.skipped_daily === 1 ? "run-limit" : "week-limit" };
 };
 
 export const toCheckIn = (row: Row): CheckIn => ({
@@ -152,7 +161,7 @@ export const toCheckIn = (row: Row): CheckIn => ({
   lastRunAt: orNull(row.last_run_at, Number),
   lastStatus: orNull(row.last_status, String) as RunStatus | null,
   lastError: orNull(row.last_error, String),
-  ...(skippedForWeek(row) ? { notRun: "week-limit" as const } : {}),
+  ...notRunOf(row),
   madeBy: String(row.made_by) as MadeBy,
   sourceId: orNull(row.source_id, String),
   createdAt: Number(row.created_at),
@@ -326,7 +335,8 @@ export function withCheckIns<T extends { id: string }>(
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
- * from `at` (a `once` whose time has gone stays off); purged, they and their runs are deleted.
+ * from `at` (a `once` whose time has gone stays off, and the app shows it as Paused); purged,
+ * they and their runs are deleted.
  */
 export function botChanged(
   db: DatabaseSync,
@@ -349,10 +359,9 @@ export function botChanged(
       .map(toCheckIn);
     for (const checkIn of paused) {
       const next = nextRun(checkIn.schedule, at);
-      if (next === null) continue;
       db.prepare(
-        "UPDATE check_ins SET enabled = 1, paused_reason = NULL, next_run_at = ? WHERE id = ?",
-      ).run(next, checkIn.id);
+        "UPDATE check_ins SET enabled = ?, paused_reason = NULL, next_run_at = ? WHERE id = ?",
+      ).run(next === null ? 0 : 1, next, checkIn.id);
     }
   } else {
     db.prepare(
@@ -376,6 +385,7 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
   weekSkippedSlot: { column: "week_skipped_slot" },
+  skippedDaily: { column: "skipped_daily", flag: true },
   changeId: { column: "change_id" },
   purpose: { column: "purpose" },
   reads: { column: "reads_json", json: true },

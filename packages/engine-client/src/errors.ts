@@ -37,3 +37,22 @@ export class ReadCutOff extends Error {
     this.name = "ReadCutOff";
   }
 }
+
+/**
+ * A message waiting here behind the ones before it (`Shown.queue`) that never went, because one of
+ * them came back: that one says why, in these words.
+ */
+export class CameBack extends Error {
+  constructor(message?: string) {
+    super(message);
+    this.name = "CameBack";
+  }
+}
+
+/** A message waiting here behind the ones before it, cancelled or taken back before it went. */
+export class Withdrawn extends Error {
+  constructor() {
+    super();
+    this.name = "Withdrawn";
+  }
+}

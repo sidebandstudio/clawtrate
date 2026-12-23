@@ -1,0 +1,53 @@
+- banner:
+  - text: Clawtrate
+  - button "Engine update waiting"
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status":
+    - text: Clawtrate Version 0.1.0 · Up to date. Checked at 5:41 PM.
+    - button "Check for updates"
+  - text: Update track Use this track for the next check.
+  - radiogroup "Update track":
+    - radio "Stable" [checked]
+    - text: Stable
+    - radio "Beta"
+    - text: Beta
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
+  - switch "Download updates in the background"
+  - group: Build details Mac · Stable
+  - status: Up to date. Checked at 5:41 PM.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "Devbox Waiting for bots": Devbox Engine 0.0.9 Waiting for bots
+    - group "Engine update":
+      - status: Updating the engine on Devbox… Waiting for the bots to finish before restarting. Updating now stops them.
+      - button "Update now"
+- status

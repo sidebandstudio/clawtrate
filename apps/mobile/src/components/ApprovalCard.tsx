@@ -1,7 +1,13 @@
 import {
   allowedActionOf,
+  ALWAYS_ANY_SITE,
   approvalHeadline,
+  COMMAND_ASK_LINES,
+  commandStart,
   decisionRefusal,
+  shownExactly,
+  WEB_ASK_CHARS,
+  webAsk,
   type ApprovalCard as Approval,
   type ApprovalDecision,
   type Bot,
@@ -10,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { alwaysAllowedLine } from "../../../../packages/ui/src/bots/rule-words.ts";
 import {
   allowLabel,
@@ -24,9 +30,41 @@ import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
+import { FileNames } from "./FileNames.tsx";
 import { MailCard } from "./MailCard.tsx";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
+
+const MONO = { size: S["text-sm"], style: { fontFamily: FONTS.mono } };
+
+/**
+ * The start of a command (`commandStart`), three lines at most. The system marks a cut within a line
+ * with "…"; one that falls at a line break gets its mark here, once the lines are laid out.
+ */
+function CommandStart({ text }: { text: string }) {
+  const { width, fontScale } = useWindowDimensions();
+  const at = `${width} ${fontScale} ${text}`;
+  const [cut, setCut] = useState({ at: "", text: "" });
+  const marked = cut.at === at;
+  return (
+    <Txt
+      {...MONO}
+      testID="approval-asked"
+      numberOfLines={COMMAND_ASK_LINES}
+      onTextLayout={
+        marked
+          ? undefined
+          : ({ nativeEvent: { lines } }) => {
+              const drawn = lines.map((line) => line.text).join("");
+              if (lines.length >= COMMAND_ASK_LINES && drawn.length < text.length)
+                setCut({ at, text: `${drawn.trimEnd()}…` });
+            }
+      }
+    >
+      {marked ? cut.text : text}
+    </Txt>
+  );
+}
 
 export function ApprovalCard({
   card,
@@ -75,10 +113,19 @@ export function ApprovalCard({
     control ? availableMac(now) !== undefined : now.canManage;
   const title = redact(asks?.title ?? headline?.words ?? prompt);
   const reason = asks?.line ?? card.action?.reason;
-  const call = headline && redact(headline.call);
-  const callText = call && (
-    <Txt testID="approval-call" size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
-      {call}
+  // A credential is hidden before a long address is cut, so the cut leaves no part of one.
+  const web = headline && webAsk(card.action, redact(prompt));
+  // A command still to be allowed: what would not show is written as its code, here and in Details.
+  const command =
+    headline && card.status === "pending" && card.action?.kind === "command" && card.action.command
+      ? shownExactly(redact(card.action.command))
+      : null;
+  const call = command ?? (headline && redact(headline.call));
+  // The address or the search a web request is for: on the card itself, and text alone.
+  const webText = web && web.short(WEB_ASK_CHARS);
+  const mono = (testID: string, text: string) => (
+    <Txt testID={testID} {...MONO}>
+      {text}
     </Txt>
   );
   const allowed = card.decision === "allow-always" ? allowedActionOf(card.action) : null;
@@ -111,18 +158,19 @@ export function ApprovalCard({
       <RequestFrame
         testID="approval-folded"
         folded
-        label={[`${tag}. ${outcome}`, call].filter(Boolean).join(". ")}
+        label={[`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ")}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
         <Txt color="text-muted">{outcome}</Txt>
-        {callText}
+        <FileNames files={card.plugin?.files} />
+        {call && mono("approval-call", webText ?? call)}
       </RequestFrame>
     );
   }
 
-  const decisions = sendableDecisions(card, false);
+  const decisions = sendableDecisions(card, false, connection);
   const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (
@@ -178,6 +226,9 @@ export function ApprovalCard({
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {title}
       </Txt>
+      <FileNames files={card.plugin?.files} />
+      {webText && mono("approval-asked", webText)}
+      {command && <CommandStart text={commandStart(command)} />}
       {reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
           {redact(reason)}
@@ -195,7 +246,7 @@ export function ApprovalCard({
             // Its words line up with the card's text above.
             style={{ paddingHorizontal: 0 }}
           />
-          {details && callText}
+          {details && mono("approval-call", call)}
         </View>
       )}
       {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
@@ -203,7 +254,8 @@ export function ApprovalCard({
         {(!asks || mayChange(connection)) &&
           decisions.has("allow-once") &&
           answer("allow-once", allowLabel({ always }), "approval-approve", true)}
-        {always && answer("allow-always", "Always allow", "approval-always")}
+        {always &&
+          answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
         {answer("deny", "Don't allow", "approval-deny")}
       </View>
       {error && (

@@ -26,6 +26,8 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
+import { markJump } from "../folds.ts";
 import { scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
@@ -49,7 +51,7 @@ import {
 } from "./MessagedCard.tsx";
 import { mayDispatch, routineMessage, sentToTask } from "./model.ts";
 import { Announcer } from "./parts.tsx";
-import { cardDomId, codingCalls, placeCards, refKey, type CardRef } from "./placement.ts";
+import { cardDomId, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
@@ -152,15 +154,8 @@ export function CardScope({
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
-  const { selected, settledRaw } = cards;
-  const handover: StepHandover = useMemo(() => {
-    const drawn = new Set(
-      codingCalls(selected)
-        .filter((card) => card.toolCallId !== null && settledRaw(card.stepId))
-        .map((card) => card.toolCallId!),
-    );
-    return {
-      isCard: (callId) => drawn.has(callId),
+  const handover: StepHandover = useMemo(
+    () => ({
       note: (callId, value) => {
         const states = stepStates.current;
         states.delete(callId);
@@ -168,8 +163,9 @@ export function CardScope({
         while (states.size > MAX_STEP_STATES) states.delete(states.keys().next().value as string);
       },
       stateOf: (callId) => stepStates.current.get(callId),
-    };
-  }, [selected, settledRaw]);
+    }),
+    [],
+  );
   const runOf = useCallback(
     (runId: string | null): Run | undefined =>
       runId ? transcript.runs.find((run) => run.id === runId) : undefined,
@@ -229,9 +225,15 @@ export function CardScope({
         `details[data-target="from"][data-run-id="${CSS.escape(pending.runId)}"]`,
       );
       if (!element) return false;
-      element.open = true;
-      scrollToMessage(element, "center");
-      element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      // Once this commit is over, when React can draw the opened message before it is centred.
+      queueMicrotask(() => {
+        element.open = true;
+        flushSync(() => element.dispatchEvent(new Event("toggle")));
+        // A transcript that follows its end leaves the view here.
+        markJump(element);
+        scrollToMessage(element, "center");
+        element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      });
       return true;
     };
     if (open()) arriving.current = null;
@@ -369,9 +371,8 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
       );
     }
     case "t3-code": {
-      const card = codingCalls(cards.selected).find((each) => each.id === cardRef.id);
-      if (!card || !cards.settledRaw(card.stepId)) return null;
-      return <T3CodeCardView card={card} read={cards.rawState(card.stepId)} />;
+      const card = cards.selected.mcpCalls.find((each) => each.id === cardRef.id);
+      return card ? <T3CodeCardView card={card} read={cards.rawState(card.stepId)} /> : null;
     }
     case "late-question": {
       const card = lateQuestions.find((each) => each.id === cardRef.id);

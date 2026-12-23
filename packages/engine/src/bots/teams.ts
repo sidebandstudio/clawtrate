@@ -10,6 +10,7 @@ import {
   BOT_TEAM_MIN_BOTS,
   BOT_TEAM_NAME_MAX_CHARS,
   BOT_TEAM_ROLE_MAX_CHARS,
+  BOT_TEAMS_MAX,
   hasForbiddenControlCharacter,
   NOT_ONE_LINE,
   reachesComputer,
@@ -42,6 +43,7 @@ export const BOT_TEAM_LEAD_REFUSED = "Choose a lead from the bots on the team.";
 /** The lead was removed or deleted for good, and the change names no other. */
 export const BOT_TEAM_LEAD_GONE = "Choose a new lead";
 export const BOT_TEAM_ROUTE_REFUSED = "Choose how the team talks.";
+export const BOT_TEAMS_FULL = `Clawtrate shows ${BOT_TEAMS_MAX} bot teams at most. Remove one first.`;
 export const botTeamClosed = (bot: string, lead: string): string =>
   `${bot} doesn't take messages from ${lead}. Allow them in ${bot}'s settings first.`;
 
@@ -205,6 +207,7 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
   "botTeam.create"(state, { payload }, newId) {
     const unfit = proposalUnfit(state, payload);
     if (unfit !== undefined) return { refused: unfit };
+    if (state.botTeams().length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
     const settings = settingsOf(state, payload);
     if ("refused" in settings) return settings;
     const team = { id: newId(), ...settings };
@@ -281,6 +284,7 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     if (kept === undefined || at >= kept.removedAt + BOT_TEAM_KEEP_MS) {
       return { refused: BOT_TEAM_NOT_KEPT };
     }
+    if (state.botTeams().length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
     const { id, name } = kept.team;
     if (nameTaken(state, name)) return { refused: BOT_TEAM_NAME_TAKEN };
     return { events: [{ kind: "botTeam.restored", payload: { teamId: id } }], effects: [] };

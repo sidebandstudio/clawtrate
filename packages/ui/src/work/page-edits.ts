@@ -511,6 +511,15 @@ export function failVersion(version: string, mayStart = false) {
   tell();
 }
 /**
+ * A version only past its time to start is tried again: drawn as before. One that stopped stays
+ * failed. The iPhone, which stops a late version, tries it again when its page is drawn anew.
+ */
+export function retryVersion(version: string) {
+  if (!late.delete(version)) return;
+  failed.delete(version);
+  tell();
+}
+/**
  * The versions of a page that can be drawn, oldest first, as `InteractivePage` offers them: those
  * that haven't failed. Once the latest has, none after the last that started: the version that
  * worked comes back, not one that was still starting.

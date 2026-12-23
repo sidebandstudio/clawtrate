@@ -150,17 +150,26 @@ export function markRequests(
  */
 export type TerminalWay = "yes" | "unconfirmable" | "no";
 
+/**
+ * The same as a device that asks is told it: `not-administrator` where `sudo` asks for a password,
+ * and the bots' account is known not to be an administrator. It only decides what the device shows:
+ * who may confirm a mark is `sudo`'s to say.
+ */
+export type ToldWay = TerminalWay | "not-administrator";
+
 /** How a device is marked as the owner's own, as the calls and `pair --mine` reach it. */
 export interface MarkWays {
   requests: MarkRequests;
   /** For a device that asks: one check for all who ask at once, its answer kept a short while. */
-  terminal(): Promise<TerminalWay>;
+  terminal(): Promise<ToldWay>;
   /** Asked anew, at the administrator's yes. */
   terminalNow(): Promise<TerminalWay>;
   /** Whether a bot may send email now: a mark turns that off, so the question says it. */
   sends(): boolean;
   /** The program the administrator runs, by its absolute path, where the engine knows it. */
   program?: string;
+  /** Whether the owner's app is connected on the engine's own computer, where it takes a code. */
+  ownerApp(): boolean;
 }
 
 /** What `pair --mine` and the engine say to each other, a line of JSON at a time. */

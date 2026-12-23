@@ -46,11 +46,13 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  * that when the forward dropped as well and that is seen first, the answer is `connect-failed` at
  * `forward`. Either way the forward is closed and no code is returned. A forward that ends before
  * `connected` is returned is never handed on, and the code made for it is dropped.
+ *
+ * `code: false`, for a caller that has a code: none is made.
  */
 export async function connect(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void; code?: false } = {},
 ): Promise<ConnectResult> {
   const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
@@ -95,6 +97,20 @@ export async function connect(
     // `ended`'s handler has its turn first: a forward that had already ended gets no code made.
     await null;
     if (dropped) return { state: "connect-failed", at: "forward" };
+    const connected = {
+      state: "connected",
+      socketPath: forward.socketPath,
+      enginePort,
+      ended: forward.ended,
+      close: () => forward.close(),
+      engineId,
+      version,
+    } as const;
+    if (options.code === false) {
+      stopIfAborted(signal);
+      handed = true;
+      return { ...connected, code: "", expiresAt: "" };
+    }
     // Raced against the forward's end. A pairing command left running when the forward ends is
     // stopped, its code dropped and its rejection handled here.
     const pairing = stopper(signal);
@@ -127,17 +143,7 @@ export async function connect(
     stopIfAborted(signal);
     // Nothing above waits after the race, so `dropped` is as it was read there.
     handed = true;
-    return {
-      state: "connected",
-      socketPath: forward.socketPath,
-      enginePort,
-      ended: forward.ended,
-      close: () => forward.close(),
-      code,
-      expiresAt,
-      engineId,
-      version,
-    };
+    return { ...connected, code, expiresAt };
   } finally {
     if (!handed) await forward.close();
   }

@@ -11,6 +11,7 @@ export type UpdateEntry = {
   state:
     | "engine"
     | "engine-updating"
+    | "engine-waiting"
     | "engine-updated"
     | "offered"
     | "downloading"
@@ -45,6 +46,8 @@ export function updateEntry(
   engineUpdating = false,
   /** Hold the button under its open panel until the person dismisses the result. */
   engineUpdated = false,
+  /** The engine's own update waits for its bots before it restarts. */
+  engineWaits = false,
 ): UpdateEntry | null {
   const named = (text: string, version?: string, press: UpdateEntry["press"] = "updates") =>
     `${text}${version ? `: Clawtrate ${version}` : ""}${press === "updates" ? OPEN : ""}`;
@@ -61,6 +64,8 @@ export function updateEntry(
     !showUpdateFooter(s, pending) ||
     (s.state.kind === "downloading" && s.state.background)
   ) {
+    if (engineWaits)
+      return entry("engine-waiting", "Engine update waiting", "busy", "plain", undefined, "panel");
     if (engineUpdating)
       return entry("engine-updating", "Updating engine…", "busy", "plain", undefined, "panel");
     if (engineUpdated)

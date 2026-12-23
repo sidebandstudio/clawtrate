@@ -85,6 +85,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
+  "apps/desktop/src/main/own-mark-commands.ts:KINDS":
+    "static, the five commands about this device's own mark",
   "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
@@ -109,6 +111,8 @@ const ALLOWED: Record<string, string> = {
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
   "packages/core/src/mapping.ts:KNOWN_FILES": "static, three block types that hand a file over",
+  "packages/core/src/no-reply.ts:roundsHeld":
+    "weak: one entry for each version of a chat's runs, gone with it",
   "packages/core/src/not-run.ts:PREFIXES":
     "static, three patterns the gateway puts before a reason",
   "packages/core/src/pictures.ts:SIGNATURES.image/png": "static, one byte signature",
@@ -123,7 +127,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/handed-files.ts:KINDS":
     "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
-  "packages/core/src/actions.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
   "packages/core/src/runs.ts:TERMINAL_RUN_STATES": "static, the terminal run states",
   "packages/core/src/runs.ts:TIMEOUT_PHASES": "static, five phases",
   "packages/core/src/runs.ts:HARD_TIMEOUT_PHASES": "static, three phases",
@@ -142,6 +145,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
   "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
+  "packages/core/src/cards.ts:T3_WATCHES":
+    "static, the six words the engine has for a T3 Code thread",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
   "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",

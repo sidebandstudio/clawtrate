@@ -21,6 +21,9 @@ import {
   type PersonShown,
   type RequestAction,
   type StoredEvent,
+  type T3Call,
+  type T3CallOutcome,
+  type T3Watch,
   type TaskChange,
   type TaskLink,
   type Turn,
@@ -144,6 +147,45 @@ const engineCallOf = (
       : {}),
   };
 };
+
+const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
+  "unknown",
+  "sent",
+  "queued",
+  "answered",
+  "refused",
+  "failed",
+]);
+
+const T3_WATCHES: ReadonlySet<unknown> = new Set<T3Watch>([
+  "working",
+  "waiting",
+  "finished",
+  "failed",
+  "stopped",
+  "expired",
+]);
+
+/** What a `t3.call.changed` event says of a call: its whole row, as the engine's projector keeps it. */
+function t3CallOf(payload: Payload): T3Call {
+  const own = (key: string) =>
+    typeof payload[key] === "string" ? { [key]: payload[key] as string } : {};
+  return {
+    tool: payload.tool === "start" ? "start" : "send",
+    project: text(payload, "project"),
+    sent: text(payload, "sent"),
+    // One this build doesn't know says nothing of how the call ended.
+    outcome: T3_OUTCOMES.has(payload.outcome) ? (payload.outcome as T3CallOutcome) : "unknown",
+    ...own("threadId"),
+    ...own("title"),
+    ...own("computer"),
+    ...own("runId"),
+    ...own("reason"),
+    ...(T3_WATCHES.has(payload.watch) ? { watch: payload.watch as T3Watch } : {}),
+  };
+}
+/** A work item's key: an item's id is its turn's own. */
+const itemKey = (turnId: string, id: string) => `${turnId}\n${id}`;
 
 /** A message's command id as the engine gave it; null for a value that is not one. */
 export const commandIdOf = (value: unknown): string | null =>
@@ -329,9 +371,13 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.unfinished != null && {
         unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
       }),
+      ...(payload.t3Code != null && {
+        t3Code: payload.t3Code as NonNullable<Message["t3Code"]>,
+      }),
       ...(payload.chatStopped != null && {
         chatStopped: payload.chatStopped as NonNullable<Message["chatStopped"]>,
       }),
+      ...(payload.change != null && { change: payload.change as NonNullable<Message["change"]> }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -547,6 +593,45 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
+  // A newer write of the setting a bot's line changed: the line's Undo is gone.
+  "setting.replaced": (record, event) => {
+    const messageId = text(event.payload, "messageId");
+    const replacedBy = text(event.payload, "by");
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === messageId && message.change !== undefined,
+        (message) => ({ ...message, change: { ...message.change!, replacedBy } }),
+      ),
+    };
+  },
+  // A bot's change to one of the person's settings, undone: its line says so, and the lines only
+  // that change or its Undo had replaced can be undone again, as the engine's projector keeps them.
+  "setting.undone": (record, event) => {
+    const changeId = text(event.payload, "changeId");
+    const by = new Set([changeId, event.commandId]);
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) =>
+          message.change !== undefined &&
+          (message.change.changeId === changeId ||
+            (message.change.replacedBy !== undefined && by.has(message.change.replacedBy))),
+        (message) => {
+          const { replacedBy: _, ...kept } = message.change!;
+          return {
+            ...message,
+            change:
+              kept.changeId === changeId
+                ? { ...kept, undone: true, undoneText: text(event.payload, "undoneText") }
+                : kept,
+          };
+        },
+      ),
+    };
+  },
   "bot.setting.undone": (record, event) =>
     lineUndone(
       record,
@@ -753,7 +838,7 @@ export const PROJECT: Record<string, Projector> = {
         ? record
         : editRequest(record, { ...answers }, (request) => {
             if (request.status !== "answered") return request;
-            const { answeredAt: _, ...open } = request;
+            const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
     return {
@@ -920,6 +1005,7 @@ export const PROJECT: Record<string, Projector> = {
       0,
       ...record.items.filter((i) => i.turnId === turnId).map((i) => i.ordinal),
     );
+    const t3Call = record.t3Calls?.[itemKey(turnId, id)];
     const item = asking(
       {
         id,
@@ -927,12 +1013,28 @@ export const PROJECT: Record<string, Projector> = {
         taskId: event.taskId ?? "",
         ...fields,
         ...engine,
+        ...(t3Call === undefined ? {} : { t3Call }),
         ordinal: last + 1,
         ...(running ? { startedAt: event.occurredAt } : ended),
       },
       payload,
     );
     return { ...record, items: [...record.items, item] };
+  },
+  /** What became of a send or a start in T3 Code, on its call's item, which it may come before. */
+  "t3.call.changed"(record, event) {
+    const { payload } = event;
+    const { turnId, itemId } = payload;
+    // Not tied to its call yet: the engine sends it again, whole, once it is.
+    if (typeof turnId !== "string" || typeof itemId !== "string") return record;
+    const t3Call = t3CallOf(payload);
+    const items = change(
+      record.items,
+      (item) => item.turnId === turnId && item.id === itemId,
+      (item) => ({ ...item, t3Call }),
+    );
+    if (items !== record.items) return { ...record, items };
+    return { ...record, t3Calls: { ...record.t3Calls, [itemKey(turnId, itemId)]: t3Call } };
   },
   "request.changed"(record, event) {
     const { payload } = event;
@@ -963,6 +1065,10 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
+        ...(payload.byOwner === true ? { byOwner: true as const } : {}),
+        ...(payload.t3Code === "send" || payload.t3Code === "start"
+          ? { t3Code: payload.t3Code }
+          : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
         ...(payload.you === undefined
           ? {}

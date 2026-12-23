@@ -16,11 +16,15 @@
     - group:
       - text: Messaged Marlow · Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales. Waiting for you
       - list:
-        - listitem: Otto sent Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales.
+        - listitem:
+          - text: Otto sent
+          - paragraph: Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales.
         - listitem:
           - text: Marlow
           - region "Marlow wants to run a command. Needs approval.":
             - heading "Marlow wants to run a command" [level=2]
+            - paragraph:
+              - code: sort -t, -k3 nearby-sales.csv
             - group: Details
             - button "Allow once"
             - button "Always allow"

@@ -130,6 +130,7 @@ function RailHarness(props: RailProps) {
     onePane: false,
     onOpen: () => {},
     onShowList: () => {},
+    onShowWaiting: () => false,
     onOpenSettings: () => {},
     onNewBot: () => {},
     inert: false,

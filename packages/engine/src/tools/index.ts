@@ -72,7 +72,10 @@ export const SETTINGS_RULES = settingsRules(
     "Codex, such as Work, and its answer says whether sign_in_agent opens its sign-in page in " +
     "the same turn; " +
     "sign_in_agent opens a subscription's sign-in page on the bot's computer when the person asks " +
-    "for it, and they sign in there, never in the chat. " +
+    "for it, and they sign in there, never in the chat; " +
+    "set_new_bots_start chooses the subscription an agent's new bots start on; " +
+    "rename_subscription gives a named one another name; set_run_time_limit sets how many minutes " +
+    "any bot's reply may take before it is stopped. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
     "connect_computer_again connects one of them again: that app does it, only when the owner asks.",
 );
@@ -88,6 +91,11 @@ const toolsRules = (elsewhere: boolean) =>
   "set_fast_mode turns your own fast mode off, never on; set_run_limit lowers your own daily run " +
   "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
   "weekly limit in tokens; " +
+  (elsewhere
+    ? ""
+    : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
+      "About you, and ask_again makes you ask again before something the person always allowed; " +
+      "to give back what the first two took, each asks the person on a card; ") +
   (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +

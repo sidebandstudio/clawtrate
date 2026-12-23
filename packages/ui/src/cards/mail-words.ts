@@ -13,6 +13,13 @@ type Whose = Pick<Approval, "you" | "canAnswer">;
 export const maySend = (scopes: readonly string[], card: Whose = {}): boolean =>
   card.you?.answer ?? scopes.includes("owner");
 
+/**
+ * Whether this connection may choose Don't send: declining sends nothing, so any device that answers
+ * cards may, unless the engine says otherwise.
+ */
+export const mayDecline = (card: Whose, mine: boolean, canApprove: boolean): boolean =>
+  card.you?.decline ?? (mine || canApprove);
+
 /** The card's state: the engine's, with an unanswered email whose request ended as not sent. */
 export type MailShown = ApprovalMail["state"] | "ended";
 
@@ -54,7 +61,7 @@ export const MAIL_NOT_CONFIRMED = {
  */
 export function mailWords(
   shown: MailShown,
-  mail: Pick<ApprovalMail, "from">,
+  mail: Pick<ApprovalMail, "from" | "signInEnded">,
   bot: string,
   mine: boolean,
   machine?: string,
@@ -83,11 +90,19 @@ export function mailWords(
       return { title: "Not sent", line: "It was declined." };
     case "refused":
       // What closed the card, never whether the bot may ask now: that may have been set again since.
-      return { title: "Not sent", line: "Sending was stopped before this email went." };
+      return {
+        title: "Not sent",
+        line: mail.signInEnded
+          ? `${from} needed to sign in again.`
+          : "Sending was stopped before this email went.",
+      };
     case "ended":
       return { title: "Not sent", line: "The request ended before anyone approved it." };
   }
 }
+
+/** A press whose answer never came: it may still have been taken. */
+export const PRESS_LOST = "This may not have gone through.";
 
 /**
  * What a press that failed says. One whose answer never came may still have been taken, as its name
@@ -97,7 +112,7 @@ export function pressFailed(error: unknown): string {
   const lost =
     error instanceof Error &&
     (error.name === "OutcomeUnknownError" || /didn't confirm/.test(error.message));
-  return lost ? "This may not have gone through." : "This didn't go through.";
+  return lost ? PRESS_LOST : "This didn't go through.";
 }
 
 /** The email's sender and recipients, a row each: Cc and Bcc only when it has them. */

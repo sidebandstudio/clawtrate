@@ -1,5 +1,6 @@
 import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
+import type { ChangesView } from "./bots/changes.ts";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
 import type { BotTeamChatView } from "./bots/team-chat.ts";
@@ -11,7 +12,9 @@ import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
+import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
+import type { SettingChangeView } from "./setting-changes.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -159,12 +162,14 @@ export interface StateView
     BotTeamView,
     BotTeamChatView,
     CheckInView,
+    ChangesView,
     CallView,
     ConnectionView,
     ImportView,
     SubscriptionView,
     SettingsView,
-    T3View {
+    T3View,
+    SettingChangeView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**
@@ -230,6 +235,12 @@ export interface StateView
   team(): boolean;
   /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
   severalPeople(): boolean;
+  /** A person of the team besides the original owner, as they are now; one removed stays known. */
+  person(id: string): { name: string; role: Role; removed: boolean } | undefined;
+  /** The people in the team now besides the original owner, in the order they were added. */
+  people(): { id: string; name: string; role: Role }[];
+  /** The name the original owner gave themselves; undefined until they do. */
+  ownerName(): string | undefined;
   /**
    * Each person whose words the task holds, once: of its messages, of the replies and
    * results that came back to it, and of the replies its waiting calls were given. With a team, null
@@ -250,8 +261,6 @@ export interface StateView
    * task's words, all theirs. One a person typed before that was kept is nobody's known.
    */
   namedFrom(taskId: string, person: string): boolean;
-  /** Someone of the team besides the original owner, also once they are gone. */
-  person(id: string): { name: string } | undefined;
   /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
   heardService(): boolean;
   /** The service a message in the task came through, if any did. */
@@ -272,6 +281,19 @@ export interface StateView
   outside(taskId: string): Outside | undefined;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
+  /**
+   * The chats that are the person's own: they started each, and nobody else has sent a message
+   * there, by a routine either. An answer to a question isn't one.
+   */
+  ownChats(person: string | null): ReadonlySet<string>;
+  /**
+   * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
+   * for nobody's device, undefined for a message no person sent. One with no person from before
+   * the team began is the original owner's, as in `wordsOf`.
+   */
+  writersOf(
+    messageIds: readonly string[],
+  ): ReadonlyMap<string, { person: string | null; sender: string | null | undefined }>;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
@@ -331,8 +353,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hash of the bot's instructions as the task's saved conversation was last given them, where
-   * the engine gives them for its program (`givenInstructions`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
+   * (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**
@@ -403,6 +425,8 @@ export interface StateView
   macControlCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
   macControlRefused(taskId: string): boolean;
+  /** Who answered the request, as recorded; null for nobody known. */
+  answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
   /** Every request of the turn, in the order they came. */
@@ -418,6 +442,8 @@ export interface StateView
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
    */
   unansweredMail(): AgentRequest[];
+  /** The tasks with an open card only the owner may allow (`AgentRequest.byOwner`). */
+  ownersCards(): string[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */

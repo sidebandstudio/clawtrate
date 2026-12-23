@@ -296,6 +296,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/wire/subscription-name.ts",
   // Adding a device says the engine's own two sentences about its key.
   "packages/engine/src/key-words.ts",
+  // Paired devices asks whether one is the owner's in the engine's own words.
+  "packages/engine/src/devices/mark-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
@@ -332,6 +334,7 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/engine-proofs.yml",
   ".github/workflows/first-run.yml",
   ".github/workflows/ios.yml",
+  ".github/workflows/mark-proof.yml",
   ".github/workflows/pictures.yml",
   ".github/workflows/pr-size.yml",
   ".github/workflows/real-update.yml",
@@ -1049,6 +1052,7 @@ export const PR_WORKFLOWS = {
   "first-run.yml": "Packaged first run",
   "engine-proofs.yml": "Engine proofs",
   "engine-real-update.yml": "Engine real update",
+  "mark-proof.yml": "Mark proof",
 };
 
 function workflowMatch(name: string, files: string[] | null, committed: boolean): string {
@@ -1104,7 +1108,6 @@ async function main(args: string[]): Promise<void> {
   const event = env.GITHUB_EVENT_NAME ?? "";
   const prBase =
     event === "pull_request" ? pullRequestBase(env.GITHUB_SHA, env.PR_HEAD) : undefined;
-  if (prBase) appendFileSync(env.GITHUB_OUTPUT!, `pr-base=${prBase}\n`);
   const committed = (base: string | undefined, head: string | undefined) =>
     base && head ? changed(() => diffNames(process.cwd(), base, head)) : null;
   const files =

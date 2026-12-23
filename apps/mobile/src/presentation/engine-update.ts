@@ -146,7 +146,7 @@ const named = ([first, second, ...rest]: string[]) =>
 
 export function updateView(
   update: EngineUpdateState,
-  { computer, working }: { computer: string; working: string[] },
+  { computer, working, connected }: { computer: string; working: string[]; connected: boolean },
 ): UpdateView {
   const one = working.length === 1;
   switch (update.phase) {
@@ -192,8 +192,11 @@ export function updateView(
     case "updating":
       return {
         title: `Updating Clawtrate on ${computer}…`,
-        line: "Downloading and checking the new version.",
-        secondary: [],
+        line: update.waitsForBots
+          ? "Waiting for the bots to finish before restarting. Updating now stops them."
+          : "Downloading and checking the new version.",
+        // Not while the connection is lost: Update now couldn't reach the engine.
+        secondary: update.waitsForBots && connected ? [NOW] : [],
         busy: true,
       };
     case "restarting":

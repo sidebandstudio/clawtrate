@@ -524,6 +524,10 @@ describe("a message from Slack", () => {
       ],
       [{ why: "look" }, "Otto couldn't answer this. You can see why in Clawtrate."],
       [{ why: "kept" }, "Otto's whole answer is in Clawtrate."],
+      [
+        { why: "changed" },
+        "This stopped because the bot's settings here changed in Clawtrate. Ask again.",
+      ],
     ] as const) {
       await ends(what);
       expect(texts("chat.postMessage").at(-1)).toBe(line);

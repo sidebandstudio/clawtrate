@@ -425,14 +425,15 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
       const shown = row(section, each.id());
       await expect(shown).toHaveAttribute("data-connected", String(connected));
       await expect(shown.locator(".settings-card-title")).toHaveText(name);
-      if (connected) await expect(shown.getByText("Connected", { exact: true })).toBeVisible();
-      else await expect(shown.getByText(/^Last seen /)).toBeVisible();
+      await expect(
+        shown.getByText(connected ? /^Connected · Joined / : /^Last seen .* · Joined /),
+      ).toBeVisible();
     }
     for (const twin of [twinA, twinB])
-      await expect(row(section, twin.id()).getByText(/^Paired /)).toHaveText(
-        new RegExp(`^Paired .*\\d:\\d\\d:\\d\\d.* · ID ending ${twin.id()!.slice(-4)}$`),
+      await expect(row(section, twin.id()).getByText(/ · Joined /)).toHaveText(
+        new RegExp(` · Joined .*\\d:\\d\\d:\\d\\d.* · ID ending ${twin.id()!.slice(-4)}$`),
       );
-    await expect(row(section, pantry.id()).getByText(/^Paired /)).toHaveCount(0);
+    await expect(row(section, pantry.id()).getByText(/ID ending/)).toHaveCount(0);
     await expect(section.getByTestId("this-device")).toHaveCount(0);
     await expect(section.getByTestId("device-remove")).toHaveCount(4);
 
@@ -453,11 +454,20 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
     expect(writes()).toEqual([]);
     expect((await devicesOn(owner)).length).toBe(4);
 
-    // The owner says the garage tablet is theirs, once asked, and that it isn't, at once (#4146).
+    // The owner says the garage tablet is theirs, with the code it shows, and that it isn't, at
+    // once (#4146).
+    const shown = (await garage.client.call("device.owner.ask", {})) as { code: string };
     const mark = row(section, garage.id()).getByTestId("device-mark");
     await mark.click();
     const claim = page.getByRole("dialog", { name: "Is Garage tablet yours?" });
-    await expect(claim.getByRole("button", { name: "Cancel" })).toBeFocused();
+    const typed = claim.getByRole("textbox", { name: "Code from Garage tablet" });
+    await expect(typed).toBeFocused();
+    await typed.fill(shown.code === "AAAAAAAA" ? "BBBBBBBB" : "AAAAAAAA");
+    await claim.getByRole("button", { name: "Yes, it's mine" }).click();
+    await expect(claim.getByRole("alert")).toHaveText(
+      "No device is waiting with that code. Nothing changed.",
+    );
+    await typed.fill(`${shown.code.slice(0, 4)} ${shown.code.slice(4)}`.toLowerCase());
     await claim.getByRole("button", { name: "Yes, it's mine" }).click();
     await expect(claim).toHaveCount(0);
     await expect(row(section, garage.id())).toContainText("Yours · Connected");

@@ -19,10 +19,13 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryChange,
+  type BotChange,
+  type BotChanger,
   type BotReferences,
   type BotRuns,
   type BotWeek,
   type ReferenceNow,
+  type SharedSkill,
   type MemoryEntry,
   type MemoryItems,
   type MemoryUnread,
@@ -44,6 +47,7 @@ import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
+import { sharedSkills } from "./shared-skills.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
@@ -474,14 +478,33 @@ export const BOT_COMMANDS = {
       ...(listed === undefined ? {} : { listed }),
     });
   },
+  async readBotChanges({ botId }, { client }) {
+    return (await client.read("bot.changes", { botId })) as BotChange[];
+  },
+  async listBotChangers(_command, { client }) {
+    return (await client.read("bots.changers", {})) as BotChanger[];
+  },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
   async listBotSkills(command, { client }) {
     const { botId } = command;
-    const [{ files }, { commands, at }] = (await Promise.all([
+    const { library } = client.state.connection;
+    const [{ files }, { commands, at }, shared, its] = (await Promise.all([
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
-    ])) as [{ files: FileEntry[] }, BotCommands];
+      // Beside the list, which is shown without them when they can't be read.
+      library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? client.read("library.own", { botId }).catch(() => null) : null,
+    ])) as [
+      { files: FileEntry[] },
+      BotCommands,
+      SharedSkill[],
+      { skills: { name: string }[] } | null,
+    ];
+    const left = shared.flatMap(({ name, bots }) => {
+      const why = bots.find((each) => each.botId === botId)?.left;
+      return why === undefined ? [] : [{ name, why }];
+    });
     const own = new Map<string, boolean>();
     for (const { name } of files) {
       const found = /^(skills|\.claude\/skills|\.agents\/skills)\/([^/]+)\/SKILL\.md$/.exec(name);
@@ -493,7 +516,13 @@ export const BOT_COMMANDS = {
         : commands
             .filter((each) => each.kind === "skill" && each.source !== "bot" && !own.has(each.name))
             .map(({ name, description }) => ({ name, description: description ?? null }));
-    return { own: [...own].map(([name, editable]) => ({ name, editable })), agent };
+    // Its copy of a shared skill is in its folder too, and none of its own.
+    const isCopy = (name: string) => its?.skills.every((each) => each.name !== name) === true;
+    const found = [...own].map(([name, editable]) => ({
+      ...{ name, editable },
+      ...(isCopy(name) && { shared: true as const }),
+    }));
+    return { own: found, agent, ...(left.length > 0 && { left }) };
   },
   async readBotSkill(command, { client }) {
     const { name, text, hash, file } = (await client.read("bot.skill", {

@@ -344,11 +344,21 @@ function runLine(run: Run, transcript: Transcript): RunLineRow | null {
 }
 
 // The placement helpers read run ids and anchors, and no-reply also checks whether another
-// run took this run's id as a steer. A streaming text update changes none of these.
-const keptRunShape = createKept<Transcript["runs"], { placement: string; steers: Set<string> }>();
+// run took this run's id as a steer, and what the runs asked other bots for. A streaming text
+// update changes none of these.
+type RunShape = { placement: string; asked: string; steers: Set<string> };
+const keptRunShape = createKept<Transcript["runs"], RunShape>();
 const runShape = (runs: Transcript["runs"]) =>
   keptRunShape(runs, null, [], () => ({
     placement: JSON.stringify(runs.map(({ id, anchorItemId }) => [id, anchorItemId])),
+    asked: JSON.stringify(
+      runs.map(({ state, steps }) => [
+        state === "cancelled",
+        ...steps.flatMap(({ messaged }) =>
+          messaged?.taskId ? [messaged.taskId, messaged.going === true] : [],
+        ),
+      ]),
+    ),
     steers: new Set(runs.flatMap((run) => run.steers ?? [])),
   }));
 
@@ -389,6 +399,7 @@ export function endingRows(
     transcript.interSession,
     notRun ? transcript.runs : null,
     shape?.placement,
+    shape?.asked,
     shape?.steers.has(run.id),
     transcript.mcpTools,
     transcript.builtinTools,

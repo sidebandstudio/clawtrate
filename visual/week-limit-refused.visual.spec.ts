@@ -62,6 +62,18 @@ async function dismissTopRight(page: Page) {
   expect(right).toBeGreaterThanOrEqual(0);
   expect(right).toBeLessThanOrEqual(8);
 }
+/** A page a bot made, one edit marked on it, not applied yet. */
+async function markedEdit(page: Page) {
+  await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed`);
+  const sheet = page.getByTestId("interactive-page");
+  const surface = sheet.frameLocator("iframe");
+  await surface.locator("#title").waitFor();
+  await sheet.getByRole("button", { name: "Mark an edit" }).click();
+  await surface.locator("#title").click();
+  await sheet.getByRole("textbox", { name: /^Describe the edit: / }).fill("Shorter, please.");
+  await sheet.getByRole("button", { name: "Add edit" }).click();
+  return { sheet, apply: sheet.getByRole("button", { name: "Apply 1 edit" }) };
+}
 const box = (page: Page) => page.getByTestId("composer-input");
 const dialog = (page: Page) => page.getByTestId("week-limit");
 const composer = (page: Page) => page.getByTestId("composer");
@@ -377,14 +389,7 @@ for (const size of [WIDE, PHONE]) {
     test("#4659: a page's edits come back to the page, and go once anyway or after the limit is raised", async ({
       page,
     }) => {
-      await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed`);
-      const sheet = page.getByTestId("interactive-page");
-      const surface = sheet.frameLocator("iframe");
-      await surface.locator("#title").waitFor();
-      await sheet.getByRole("button", { name: "Mark an edit" }).click();
-      await surface.locator("#title").click();
-      await sheet.getByRole("textbox", { name: /^Describe the edit: / }).fill("Shorter, please.");
-      await sheet.getByRole("button", { name: "Add edit" }).click();
+      const { sheet } = await markedEdit(page);
       await atLimit(page);
       await sheet.getByRole("button", { name: "Apply 1 edit" }).click();
       await expect(refusal(page)).toContainText("Couldn't send these edits.");
@@ -394,6 +399,26 @@ for (const size of [WIDE, PHONE]) {
       const [first, second] = (await sent(page, "sendMessage")) as { sendId?: string }[];
       expect(second!.sendId).not.toBe(first!.sendId);
       await expect(refusal(page)).toHaveCount(0);
+    });
+
+    test("#4832: a page's edits refused twice at the limit say so once, above the box", async ({
+      page,
+    }) => {
+      const { sheet, apply } = await markedEdit(page);
+      await atLimit(page);
+      await apply.click();
+      await expect(refusal(page)).toHaveCount(1);
+      await expect(apply).toBeEnabled();
+      await apply.click();
+      await expect.poll(() => past(page, "sendMessage")).toEqual([false, false]);
+      await expect(apply).toBeEnabled();
+      await expect(refusal(page)).toHaveCount(1);
+      await expect(refusal(page)).toContainText("Couldn't send these edits.");
+      // The one that stays is the last one's, and sends them.
+      await once(page).click();
+      await expect.poll(() => past(page, "sendMessage")).toEqual([false, false, true]);
+      await expect(refusal(page)).toHaveCount(0);
+      await expect(sheet).toBeVisible();
     });
   });
 }

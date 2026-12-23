@@ -180,6 +180,32 @@ describe("F-790: the engine's update card", () => {
   });
 });
 
+describe("#4704: the engine's update while it waits for the bots before its restart", () => {
+  const waiting: EngineUpdateState = { phase: "updating", waitsForBots: true };
+  it("says it waits for the bots, with Update now while connected", () => {
+    expect(engineCard(behind, at(waiting))).toEqual({
+      title: "Updating the engine on Devbox…",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      actions: [{ label: "Update now", send: "now" }],
+      busy: true,
+    });
+  });
+
+  it("claims no restart when the connection drops, and offers nothing to press", () => {
+    const lost = at(waiting, 0, "done", { status: "reconnecting" });
+    expect(engineCard(null, lost)).toEqual({
+      title: "Updating the engine on Devbox…",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      actions: [],
+      busy: true,
+    });
+    expect(stripFor(lost, "dropped", null, "opening")).toMatchObject({
+      text: "Connecting to Devbox…",
+      action: "retry",
+    });
+  });
+});
+
 describe("F-790: the engine's update, drawn", () => {
   const draw = (state: ClawtrateState, quiet = false) =>
     renderToStaticMarkup(
@@ -320,6 +346,15 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     });
     expect(updateEntry(null, null, true)).toMatchObject({ state: "engine", press: "panel" });
     expect(updateEntry(null, null, false, false)).toBeNull();
+  });
+
+  it("#4658: says that the engine's update waits, while it waits for the bots at work", () => {
+    expect(updateEntry(null, null, true, true, false, true)).toMatchObject({
+      state: "engine-waiting",
+      text: "Engine update waiting",
+      name: "Engine update waiting",
+      press: "panel",
+    });
   });
 
   it("says Engine restarting… where the connection is lost, as a calm wait with nothing to press", () => {

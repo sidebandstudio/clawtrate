@@ -14,8 +14,10 @@ import {
 import { useView } from "../actions/view-state.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
+import { engineMachine } from "../format.ts";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "./context.tsx";
+import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
 import { cardDomId, pendingCards, refKey } from "./placement.ts";
 import { QuestionCardView } from "./QuestionCard.tsx";
 
@@ -101,7 +103,7 @@ export function BotRequests({
             {ref.kind === "question" ? (
               <QuestionCardView card={question!} domId={domId} answerOnly />
             ) : answeredThere(approval!) ? (
-              needsYou
+              <p className="exchange-note">{thereLine(approval!, bot, env)}</p>
             ) : (
               <ApprovalCardView card={approval!} domId={domId} />
             )}
@@ -118,6 +120,21 @@ export function BotRequests({
  */
 const answeredThere = (card: ApprovalCard): boolean =>
   card.action?.mail !== undefined || card.action?.computer !== undefined;
+
+/**
+ * What such an approval says here: an email someone else has to send says who can, as its card does,
+ * and that this person can still decline it there when they may.
+ */
+function thereLine(card: ApprovalCard, bot: Bot, env: CardEnv): string {
+  const mail = card.action?.mail;
+  if (!mail || maySend(env.connection.scopes, card)) return needsApproval(bot.name);
+  const machine = engineMachine(env.connection);
+  const shown = mailShown(card, mail);
+  const { line } = mailWords(shown, mail, bot.name, false, machine, card);
+  return shown === "waiting" && mayDecline(card, false, env.connection.canApprove)
+    ? `${line} You can still choose Don't send in ${bot.name}.`
+    : line;
+}
 
 /**
  * One request: when it goes with focus inside it, focus goes to the line of the card it was in, or,

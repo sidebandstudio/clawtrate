@@ -756,8 +756,10 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["message_task", "schedule_check_in", "make_bot", "publish_brief", "propose_brief"],
     ...["remember", "forget", "replace_memory", "set_job", "set_instructions", "set_asking"],
     ...["set_effort", "set_fast_mode", "set_run_limit", "set_week_limit"],
+    ...["set_messages_from", "set_reads_about_you", "ask_again"],
     ...["list_subscriptions", "set_bot_model"],
     ...["add_subscription", "refresh_models", "sign_in_agent"],
+    ...["set_new_bots_start", "rename_subscription", "set_run_time_limit"],
     ...["list_computers", "connect_computer_again"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],

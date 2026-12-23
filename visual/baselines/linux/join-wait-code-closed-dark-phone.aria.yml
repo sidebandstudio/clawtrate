@@ -1,0 +1,20 @@
+- status
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on This Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - status
+- status
+- dialog "Connect to another computer":
+  - heading "Connect to another computer" [level=2]
+  - button "Close"
+  - paragraph: Paste the setup code or link from the computer your bots run on.
+  - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
+  - status
+  - alert:
+    - paragraph: The connection closed before anyone answered.
+    - paragraph: That code is used up. Make a new one on that computer.
+  - button "Where do I get one?"
+  - button "Connect"

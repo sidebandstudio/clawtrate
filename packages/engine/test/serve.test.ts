@@ -50,7 +50,7 @@ import {
   runTunnelOn,
   SERVE_FILE,
 } from "../src/serve.ts";
-import { LAN_FOLDER, LAN_KEY_FILE, pinOf } from "../src/lan/key.ts";
+import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN, pinOf } from "../src/lan/key.ts";
 import { KEY_GONE } from "../src/key-words.ts";
 import { LAN_NO_ADDRESS } from "../src/lan/lan.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
@@ -1385,6 +1385,10 @@ describe("the local network through the control socket", () => {
     );
     expect(refusalOf(refused)).toBe("key-gone");
     expect(existsSync(key)).toBe(false);
+    // Nor is a code with a link to this computer itself: none could be checked.
+    await expect(pairIn(personHome, ["--home", home, "--here"])).rejects.toMatchObject({
+      reason: "key-gone",
+    });
     expect(await command(runLanOn, personHome, home, "--new-key")).toContain(
       "listens on the local network",
     );
@@ -1934,8 +1938,14 @@ describe("pair", () => {
     const serving = await serveHere(personHome, home);
     const text = await pairIn(personHome, ["--home", home, "--here"]);
     const code = codeOf(text);
+    // Its link names this computer itself and the engine's key: only there does it lead anywhere.
+    const { key } = JSON.parse(await pairIn(personHome, ["--home", home, "--here", "--json"]));
+    const link = `clawtrate://pair\\?host=127\\.0\\.0\\.1%3A${serving.engine.port}&code=${code}&key=${key}`;
+    expect(key).toMatch(PIN_PATTERN);
     expect(text).toMatch(
-      new RegExp(`^Code: ${code}\nGood once, until .+, from this computer only\\.\n$`),
+      new RegExp(
+        `^Code: ${code}\nGood once, until .+, from this computer only\\.\nLink: ${link}\n$`,
+      ),
     );
     expect(existsSync(join(home, SERVE_FILE))).toBe(false);
     // The code lets a client in on the engine's own loopback name and port.
@@ -1949,11 +1959,16 @@ describe("pair", () => {
 
   it("--here is given alone, and says to run serve when no engine runs", async () => {
     const { personHome, home } = homes();
-    for (const other of [["--host", HOST], ["--tailscale"], ["--new-key"]]) {
+    for (const other of [["--host", HOST], ["--tailscale"]]) {
       await expect(pairIn(personHome, ["--home", home, "--here", ...other])).rejects.toThrow(
-        new Refusal("--here can't be given with --host, --tailscale or --new-key.", "usage"),
+        new Refusal("--here can't be given with --host or --tailscale.", "usage"),
       );
     }
+    await expect(
+      pairIn(personHome, ["--home", home, "--here", "--new-key", "--json"]),
+    ).rejects.toThrow(
+      new Refusal("--here can't be given with both --new-key and --json.", "usage"),
+    );
     await expect(pairIn(personHome, ["--home", home, "--here"])).rejects.toMatchObject({
       reason: "no-engine",
     });

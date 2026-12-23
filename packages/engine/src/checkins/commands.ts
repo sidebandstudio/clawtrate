@@ -7,7 +7,7 @@ import {
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
-import { routinePastLimit, runsUsedLine } from "../turns/run-limit.ts";
+import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -295,9 +295,9 @@ function run(
   if (next !== undefined) {
     Object.assign(fields, { nextRunAt: next }, next === null ? { enabled: false } : {});
   }
-  // A one-time routine at the weekly limit stays, marked as not run, until it has.
-  if (status === "skipped-run-limit" && pastLimit?.week && checkIn.schedule.kind === "once")
-    fields.weekSkippedSlot = slot;
+  // A one-time routine at either limit stays, marked as not run, until it has.
+  if (status === "skipped-run-limit" && pastLimit && checkIn.schedule.kind === "once")
+    Object.assign(fields, { weekSkippedSlot: slot, skippedDaily: !pastLimit.week });
   else if (status === "sent" && checkIn.notRun !== undefined) fields.weekSkippedSlot = null;
   const ran: Omit<CheckInRun, "firedAt"> = {
     id: newId(),
@@ -788,16 +788,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // What a person runs by hand (`checkin.run`) is never held to the daily limit. With both
     // reached, the week's is said: it holds longer, and a one-time routine's line is there.
     const week = routinePastWeek(state, checkIn, command.at, newId);
-    const daily = week ? undefined : routinePastLimit(state, checkIn, command.at);
-    const pastLimit = week
-      ? { ...week, week: true }
-      : daily === undefined
-        ? undefined
-        : {
-            reason: daily,
-            lines: runsUsedLine(state, state.bot(checkIn.botId)!, command.at, newId),
-            week: false,
-          };
+    const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
+    const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
     return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit);
   },
 

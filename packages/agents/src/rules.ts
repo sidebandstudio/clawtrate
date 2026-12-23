@@ -1,5 +1,6 @@
 // A bot's rules: what the system stops it from doing, whatever its instructions or the agent's
-// own settings say. A rule only ever denies; it never puts a question to the person. This file
+// own settings say. A rule only ever denies; the tools a bot asks about first are a list of their
+// own beside the rules (`checkAskFirst`), which only ever adds a question. This file
 // imports nothing, so an app can read rules and their status without Node; the checks against
 // real paths are in `rule-check.ts`.
 
@@ -43,12 +44,13 @@ const ALL: readonly RuleKind[] = ["shell", "web", "server", "tool", "builtin", "
 /**
  * What each agent program's adapter enforces. Claude Code: its hook before each tool, which runs
  * in every mode, sub-agents' tools included. Codex: only settings it reads at start, which turn its
- * shell, its web search or a whole tool server off; it has no hook the engine can answer per call.
+ * shell, its web search, a whole tool server or one of its tools off; it has no hook the engine can
+ * answer per call.
  * A rule about the engine's own tools is held on every program, listed here or not (`heldByEngine`).
  */
 export const RULES_ENFORCED: Readonly<Record<string, readonly RuleKind[]>> = {
   claude: ALL,
-  codex: ["shell", "web", "server"],
+  codex: ["shell", "web", "server", "tool"],
 };
 
 /** At most this many patterns, and this many `writeOnly` paths, are kept. */
@@ -94,6 +96,64 @@ export function serverOf(pattern: string): { server: string; tool?: string } {
 export const heldByEngine = (pattern: string): boolean =>
   pattern.startsWith("mcp__") && serverOf(pattern).server === TOOL_SERVER_NAME;
 
+/** The engine's own tools a bot can be made to ask about before each use. */
+export const ASK_FIRST_TOOLS: readonly string[] = [
+  "message_bot",
+  "start_task",
+  "send_to_t3_thread",
+  "start_t3_thread",
+  "make_bot",
+  "send_file",
+  "schedule_check_in",
+  "pause_routine",
+  "resume_routine",
+  "change_routine_schedule",
+  "change_routine_message",
+  "remove_routine",
+];
+
+/** A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or a connected server or its tool. */
+export type AskKind = "own" | "connected";
+
+/**
+ * Which of them a bot on each agent program can be held to ask about. The engine asks about its own
+ * tools as a call comes to it, on a program that waits for the answer. Of connected tools only
+ * Claude Code's are asked about, before each is used.
+ */
+export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
+  claude: ["own", "connected"],
+  codex: ["own"],
+  opencode: ["own"],
+};
+
+/**
+ * `value` as the tools a bot asks about before each use, none for null, or why it is refused: each
+ * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, or `mcp__<server>` or
+ * `mcp__<server>__<tool>` for a connected one.
+ */
+export function checkAskFirst(value: unknown): string[] | { refused: string } {
+  if (value === null) return [];
+  if (!isList(value))
+    return { refused: `The tools a bot asks about are a list of at most ${RULES_MAX} names.` };
+  const bad = value.find((pattern) => {
+    if (!isRulePattern(pattern) || !pattern.startsWith("mcp__")) return true;
+    const { server, tool = "" } = serverOf(pattern);
+    // Its server's name spelled another way could be about another server too.
+    return heldByEngine(pattern)
+      ? !ASK_FIRST_TOOLS.includes(tool)
+      : serverForm(server) === serverForm(TOOL_SERVER_NAME);
+  });
+  return bad === undefined
+    ? [...new Set(value)]
+    : { refused: `"${bad}" is not a tool a bot can ask about before each use.` };
+}
+
+/** Those of `askFirst` that aren't of the kinds `held`, in plain words: "asking before using mail". */
+export const notAsked = (askFirst: readonly string[], held: readonly AskKind[] = []): string[] =>
+  askFirst
+    .filter((pattern) => !held.includes(heldByEngine(pattern) ? "own" : "connected"))
+    .map((pattern) => `asking before ${deniedWords(pattern)}`);
+
 /**
  * Whether the program of a bot on `agent` runs with the person's own settings alone, and none of the
  * bot's folder: Codex, with any rule the engine doesn't hold itself. Codex then doesn't load the
@@ -138,6 +198,31 @@ export function canTurnOff(name: string, servers: readonly string[]): boolean {
 }
 
 /**
+ * What the one-tool rule `pattern` calls its tool, if that is one of the tool server `name`,
+ * however either is spelled: `mcp__my__docs__read` can be `docs__read` on `my` or `read` on
+ * `my__docs`.
+ */
+export function toolOn(pattern: string, name: string): string | undefined {
+  const start = `${serverForm(name)}__`;
+  const isOn = ruleKind(pattern) === "tool" && serverForm(pattern).startsWith(start);
+  return isOn && pattern.length > start.length ? pattern.slice(start.length) : undefined;
+}
+
+/** Whether the one-tool rule `pattern` is about the tool `tool` of the tool server `name`. */
+export const isAboutTool = (pattern: string, name: string, tool: string): boolean =>
+  ruleKind(pattern) === "tool" &&
+  serverForm(pattern) === serverForm(`${serverForm(name)}__${tool}`);
+
+/** `canTurnOff` for one tool of `name`: the server is one a rule can name, and the only one meant. */
+export const canTurnOffTool = (
+  pattern: string,
+  name: string,
+  servers: readonly string[],
+): boolean =>
+  canTurnOff(name, servers) &&
+  servers.every((each) => each === name || toolOn(pattern, each) === undefined);
+
+/**
  * `value` as a bot's rules: null when it sets none (null, or nothing denied and no `writeOnly`),
  * or why it is refused. A `writeOnly` path is relative to the bot's folder and never leaves it.
  */
@@ -179,15 +264,16 @@ export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "Not
 
 /**
  * Each rule's status on an agent program that enforces the kinds `enforced`, less the tool servers
- * `unheld` (`ToolsEvent.unheld`); one the engine holds itself is held on each. Nothing is
- * `enforced` while the bot may write any file: neither `writeOnly` nor a denial of every file tool
- * holds its writes, so it could change what its program runs next time, its shell back on included.
- * Past that, only `shell` is `enforced` while the shell is allowed.
+ * `unheld` and the tools `unheldTools` (`ToolsEvent`); one the engine holds itself is held on each.
+ * Nothing is `enforced` while the bot may write any file: neither `writeOnly` nor a denial of every
+ * file tool holds its writes, so it could change what its program runs next time, its shell back on
+ * included. Past that, only `shell` is `enforced` while the shell is allowed.
  */
 export function ruleStatuses(
   rules: BotRules,
   enforced: readonly RuleKind[],
   unheld: readonly string[] = [],
+  unheldTools: readonly string[] = [],
 ): RuleStatuses {
   const shellHeld = enforced.includes("shell") && rules.deny.includes("shell");
   const writesHeld =
@@ -199,13 +285,17 @@ export function ruleStatuses(
       : writesHeld && (kind === "shell" || shellHeld)
         ? "enforced"
         : "bypassable";
+  const isUnheld = (pattern: string) =>
+    unheld.some((each) => isAboutServer(pattern, each)) ||
+    (ruleKind(pattern) === "tool" &&
+      !heldByEngine(pattern) &&
+      (unheldTools.includes(serverForm(pattern)) ||
+        unheld.some((each) => toolOn(pattern, each) !== undefined)));
   return {
     deny: Object.fromEntries(
       rules.deny.map((pattern) => [
         pattern,
-        unheld.some((each) => isAboutServer(pattern, each))
-          ? "not-enforced"
-          : status(ruleKind(pattern), heldByEngine(pattern)),
+        isUnheld(pattern) ? "not-enforced" : status(ruleKind(pattern), heldByEngine(pattern)),
       ]),
     ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),

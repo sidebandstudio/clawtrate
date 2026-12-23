@@ -28,6 +28,8 @@
         - button "Open in Cleo Reads Every Contract Twice"
       - region "Cleo Reads Every Contract Twice wants to run a command. Needs approval.":
         - heading "Cleo Reads Every Contract Twice wants to run a command" [level=2]
+        - paragraph:
+          - code: pdftotext listing.pdf
         - group: Details
         - button "Allow once"
         - button "Always allow"

@@ -120,6 +120,7 @@ export async function startEngineRuntime(
     fileLimits: ENGINE_SEND_LIMITS,
     showsFiles: true,
     showsMailFiles: true,
+    showsT3Code: true,
     readsProgress: true,
     showsServiceWaits: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).

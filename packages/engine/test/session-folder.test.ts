@@ -38,6 +38,7 @@ import {
 } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { birthTimesOwn, identityOf } from "../src/subscriptions/home.ts";
+import { readMadeOn } from "../src/turns/made-on.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { conversationGoesOn } from "../src/turns/runner.ts";
 import { BEFORE_AGENT_HOME, recordPath, testRecord } from "./helpers.ts";
@@ -250,7 +251,7 @@ function engine(stand = agent()) {
         .get(taskId) as Record<string, string | null>;
       return {
         id: row.agent_session_id,
-        subscription: row.agent_subscription,
+        subscription: row.agent_subscription && readMadeOn(row.agent_subscription).subscription,
         home: row.agent_home,
       };
     } finally {

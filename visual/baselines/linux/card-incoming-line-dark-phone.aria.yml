@@ -1,4 +1,5 @@
 - group:
-  - text: Message from Marlow Nov 16 — Weekly backup finished cleanly. 41 GB across media-box, garage-pi and attic-nas.
+  - text: Message from Marlow
+  - paragraph: Nov 16 — Weekly backup finished cleanly. 41 GB across media-box, garage-pi and attic-nas.
   - button "Open this message in Marlow's task": Open in Marlow
   - button "Raw"

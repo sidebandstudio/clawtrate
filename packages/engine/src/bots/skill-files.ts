@@ -35,7 +35,7 @@ import { listUpTo } from "./skills.ts";
  * the name of the file or folder. A person never writes one, so it is no change to a skill, and Undo
  * leaves it where it is. Installed packages and `.git` are not here: no other file brings them back.
  */
-const LEFTOVERS = new Set([
+export const LEFTOVERS = new Set([
   "__pycache__",
   ".pytest_cache",
   ".mypy_cache",

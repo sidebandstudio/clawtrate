@@ -46,6 +46,7 @@ import {
   rawToCopy,
   receivedView,
   type MessagedEnv,
+  routineView,
 } from "../src/presentation/messaged.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -549,6 +550,38 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(receivedView(message, run, { ...ENV, ...env, lost: true }).spoken).toMatch(
       /Last seen working\.$/,
     );
+  });
+
+  it("#4853: a credential written with marks inside it is scrubbed from the folded line and what VoiceOver says, for a message sent, one received and a routine's", () => {
+    const run = {
+      id: "run-x",
+      state: "completed",
+      outcomeKnown: true,
+      error: null,
+    } as unknown as Run;
+    for (const marked of [SECRET.replaceAll("-", "\\-"), `dev**ice**${SECRET.slice(6)}`]) {
+      const text = `Use ${marked} today`;
+      const message: InterSessionMessage = {
+        ...{ itemId: "i1:0", text, sourceSessionKey: "agent:otto:plans", timestamp: AT },
+        ...{ sourceTool: "sessions_send", senderLabel: null, senderAgentId: null },
+      };
+      const blocks = [{ kind: "text", text }];
+      const routine = {
+        id: "r1",
+        role: "user",
+        blocks,
+        timestamp: AT,
+      } as unknown as TranscriptItem;
+      for (const view of [
+        viewOf(sent({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY }, { message: text })),
+        receivedView(message, run, { ...ENV, bot: MARLOW }),
+        routineView(routine, run, { ...ENV, bot: MARLOW }),
+      ]) {
+        expect(view.first).toBe(`Use ${REDACTED} today`);
+        expect(view.spoken).toContain(`Use ${REDACTED} today`);
+        expect(view.spoken).not.toContain(SECRET);
+      }
+    }
   });
 });
 

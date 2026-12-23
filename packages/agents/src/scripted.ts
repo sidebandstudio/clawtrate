@@ -75,6 +75,7 @@ export type ScriptStep =
       readonly text?: string;
       readonly textCut?: true;
       readonly ownerOnly?: true;
+      readonly ruleAsked?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -89,6 +90,7 @@ export type ScriptStep =
       readonly type: "tools";
       readonly tools: readonly string[];
       readonly unheld?: readonly string[];
+      readonly unheldTools?: readonly string[];
     }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
@@ -157,6 +159,7 @@ const CAPABILITIES: AgentCapabilities = {
   hasSpeedOption: false,
   asksEveryTime: true,
   ownFolderOnly: true,
+  engineTickets: true,
 };
 
 export class ScriptedAgent implements AgentAdapter {
@@ -365,7 +368,8 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [], action, itemId, text, textCut, ownerOnly } = step;
+        const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
+        const { ownerOnly, ruleAsked } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -379,6 +383,7 @@ class ScriptedSession implements AgentSession {
           ...(text === undefined ? {} : { text }),
           ...(textCut === undefined ? {} : { textCut }),
           ...(ownerOnly === undefined ? {} : { ownerOnly }),
+          ...(ruleAsked === undefined ? {} : { ruleAsked }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));

@@ -3,21 +3,10 @@
 // app, or a second copy that hands over, with the command the scheme is
 // registered with, `"<app>" -- "%1"`. Each link is validated here, and only the
 // latest is held until the window takes it. The renderer gets its values, never
-// the raw link.
+// the raw link. `clawtrate://open` has none: the renderer gets only that it came.
 
-import {
-  CHAT_LINK_SCHEME,
-  deliverChatLink,
-  OPEN_LINK,
-  type ChatLinkDelivery,
-} from "@clawtrate/core";
-import {
-  engineLink,
-  isEngineLink,
-  isNewerLink,
-  NEWER_LINK,
-  parseEngineLink,
-} from "@clawtrate/engine-client";
+import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
+import { givenSetupLink } from "./other-computer-commands.ts";
 import type { ServiceBack, ServicePages } from "./service-pages.ts";
 
 /**
@@ -61,11 +50,8 @@ export class LinkInbox {
   }
 
   receive(raw: string): void {
-    if (raw === OPEN_LINK) return;
-    // Another computer's setup link goes to the window only as the host writes it again; of one
-    // for a newer Clawtrate, the start alone, which the same sheet says to update for.
-    const pair = isEngineLink(raw) ? parseEngineLink(raw) : null;
-    const link = pair ? engineLink(pair.host, pair.code) : isNewerLink(raw) ? NEWER_LINK : null;
+    // The setup code's sheet gets the same of a link that was opened as of one that was pasted.
+    const link = givenSetupLink(raw);
     const id = this.next++;
     this.held = link === null ? deliverChatLink(id, raw) : { id, status: "pair", link };
     this.arrived();

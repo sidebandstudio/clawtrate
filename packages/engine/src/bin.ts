@@ -57,7 +57,7 @@ import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
-import { sudoTerminal } from "./devices/sudo-check.ts";
+import { administratorsGroup, sudoTerminal } from "./devices/sudo-check.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
@@ -263,7 +263,10 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
       // Marking a device from the administrator's Terminal: a Mac first.
-      ...(platform === "darwin" && { markTerminal: sudoTerminal() }),
+      ...(platform === "darwin" && {
+        markTerminal: sudoTerminal(),
+        markAdministrator: administratorsGroup(userInfo().username),
+      }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
@@ -366,7 +369,8 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
       uid: process.getuid?.() ?? -1,
       starter: systemStarter,
     },
-    ask: (home) => askControl(home, { request: "status" }, platform),
+    ask: (home, waiting) =>
+      askControl(home, { request: "status", ...(waiting && { waiting }) }, platform),
     stdout: process.stdout,
     // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
     critical: (on) => {

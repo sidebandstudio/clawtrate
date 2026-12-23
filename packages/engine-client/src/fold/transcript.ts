@@ -2,6 +2,8 @@
 import {
   CHAT_SERVICES,
   type AnsweredQuestion,
+  type BotChangedPart,
+  type BotChangesSaid,
   boundHistoryBriefs,
   type BriefRow,
   type BriefSource,
@@ -30,6 +32,7 @@ import {
   type SentThreadLink,
   storedRunPrefix,
   type TaskCall,
+  type TaskStatus,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -37,6 +40,7 @@ import type {
   AgentRequest,
   Call,
   Brief,
+  BotChangesSaid as WireChangesSaid,
   Message,
   Task,
   TaskFile,
@@ -143,6 +147,28 @@ export function handedFile(
       };
 }
 
+const CHANGED_PARTS: ReadonlySet<string> = new Set<BotChangedPart["what"]>([
+  "instructions",
+  "job",
+  "memory",
+  "skill",
+  "file",
+  "rules",
+  "allowed",
+  "asking",
+]);
+
+/** What a `bot-changed` line says, of the parts this build names; a newer engine's others are counted. */
+function changesSaid(said: WireChangesSaid): BotChangesSaid {
+  const { people, others = 0, unknown = false, since, at } = said;
+  const changes = said.changes.filter(({ what }) => CHANGED_PARTS.has(what));
+  const more = said.changes.reduce(
+    (sum, { what, count = 1 }) => (CHANGED_PARTS.has(what) ? sum : sum + count),
+    0,
+  );
+  return { people, others, unknown, changes, more, since, at };
+}
+
 /**
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
@@ -166,6 +192,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
+    }
+    case "bot-changed": {
+      const { kind, botId, runs } = line;
+      return { kind, botId, ...changesSaid(line), ...(runs && { runs: changesSaid(runs) }) };
     }
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;
@@ -523,6 +553,14 @@ function handedOfItem(
   };
 }
 
+/** A bot's change to one of the person's settings says, once undone, what Undo put back. */
+const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
+
+/** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
+const settingChangeOf = ({ changeId, undone, replacedBy }: NonNullable<Message["change"]>) => ({
+  settingChange: { changeId, undone, replaced: replacedBy !== undefined },
+});
+
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
@@ -574,7 +612,7 @@ function itemOf(
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: answer?.words ?? message.text },
+        : { kind: "text", text: answer?.words ?? settingWords(message) },
     ],
     model: null,
     messageId: message.id,
@@ -602,6 +640,7 @@ function itemOf(
         .map(({ botId, taskId, turnId, was }) => ({ botId, taskKey: taskId, runId: turnId, was })),
     }),
     ...(message.unfinished && message.fromTask && { unfinishedIn: message.fromTask }),
+    ...(message.change === undefined ? {} : settingChangeOf(message.change)),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
@@ -666,7 +705,8 @@ type Named = { id: string; name: string };
  * another bot: one whose item's `sender` is `bot` (`senderOf`), so a routine's never is. Who sent
  * it is the message's own `fromBot`, never the task's `startedBy` or where the message sits, and it
  * is named as `bots` names that bot. The task it came from is its own `fromTask` on a reply that
- * came back, else `startedBy`'s only when that names the same bot.
+ * came back, else `startedBy`'s only when that names the same bot. The engine's word on a T3 Code
+ * thread is from T3 Code, and no bot's.
  */
 function incomingOf(
   message: Message,
@@ -674,6 +714,17 @@ function incomingOf(
   botNames: ReadonlyMap<string, string>,
 ): InterSessionMessage | null {
   if (senderOf(message) !== "bot" || task === null) return null;
+  if (message.t3Code !== undefined)
+    return {
+      itemId: message.id,
+      text: message.text,
+      sourceSessionKey: null,
+      sourceTool: null,
+      senderLabel: "T3 Code",
+      senderAgentId: null,
+      timestamp: message.createdAt,
+      t3Code: true,
+    };
   const from =
     message.fromTask ?? (task.startedBy?.botId === message.fromBot ? task.startedBy.taskId : null);
   return {
@@ -689,11 +740,16 @@ function incomingOf(
 }
 
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
-type Listed = Readonly<Record<string, readonly { key: string }[]>>;
+type Listed = Readonly<Record<string, readonly { key: string; status?: TaskStatus }[]>>;
+
+/** The task's run is still to end, as the list says it. */
+export const isGoing = (status: TaskStatus | undefined): boolean =>
+  status === "queued" || status === "running" || status === "waiting";
 
 type ListedIndex = {
   ownerByTask: Map<string, string>;
   keysByBot: Map<string, Set<string>>;
+  going: Set<string>;
 };
 
 const listedIndexCache = new WeakMap<Listed, ListedIndex>();
@@ -717,17 +773,19 @@ function listedIndexOf(tasks: Listed): ListedIndex {
   if (index === undefined) {
     const ownerByTask = new Map<string, string>();
     const keysByBot = new Map<string, Set<string>>();
+    const going = new Set<string>();
     for (const id of Object.keys(tasks)) {
       const list = tasks[id]!;
       const keys = new Set<string>();
       for (let i = 0; i < list.length; i += 1) {
-        const key = list[i]!.key;
+        const { key, status } = list[i]!;
         keys.add(key);
+        if (isGoing(status)) going.add(key);
         if (!ownerByTask.has(key)) ownerByTask.set(key, id);
       }
       keysByBot.set(id, keys);
     }
-    index = { ownerByTask, keysByBot };
+    index = { ownerByTask, keysByBot, going };
     listedIndexCache.set(tasks, index);
   }
   return index;
@@ -818,6 +876,7 @@ function messagedOf(
         ? undefined
         : "unlisted";
   const replied = repliedFrom.has(taskId) || item.targetEnd === "replied";
+  const going = !replied && item.targetEnd === undefined && listedIndex.going.has(taskId);
   return {
     botId,
     name: name ?? "another bot",
@@ -826,6 +885,7 @@ function messagedOf(
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
     ...(replied ? { replied: true as const } : outcomeOf(item)),
+    ...(going && { going: true as const }),
   };
 }
 
@@ -849,7 +909,10 @@ const LINKS_AFTER = new RegExp(String.raw`(?:^|\n\n)(${LINK}(?: ${LINK})*)$`);
  * A message's words without the links its chips added after them: only a last run of links, each
  * to a task the message links, so a link the person pasted into the words stays in them.
  */
-export function wordsOf(message: Message): string {
+export function wordsOf(message: {
+  text: string;
+  links: readonly Pick<Message["links"][number], "taskId">[];
+}): string {
   const tail = LINKS_AFTER.exec(message.text);
   if (tail === null) return message.text;
   const keys = new Set(message.links.map((link) => link.taskId));

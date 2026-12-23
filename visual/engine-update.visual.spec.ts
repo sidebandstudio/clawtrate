@@ -358,7 +358,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(button(page)).toHaveCount(0);
       // Settings › Updates goes by the same: its row alone, and nothing over it says otherwise.
       const updates = await openUpdates(page);
-      await expect(updates.getByTestId("updates-computer-state")).toHaveText("Up to date");
+      await expect(updates.getByTestId("updates-computer-state")).toHaveText(
+        "No newer version yet",
+      );
       await expect(button(page)).toHaveCount(0);
     });
 

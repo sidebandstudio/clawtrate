@@ -67,8 +67,9 @@ export function eventsAfter(
 
 type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
 
-/** The same visibility rule for a page and the continuation of a single message. */
-const GIVEN = "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)";
+/** What a bot may read, the same for a page and a single message: never a line only the owner is sent. */
+const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
+  AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
 
 export function givenMessage(db: DatabaseSync, taskId: string, id: string): Message | undefined {
   const row = db

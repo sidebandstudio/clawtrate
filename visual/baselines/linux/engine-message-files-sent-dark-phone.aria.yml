@@ -17,7 +17,8 @@
       - text: Messaged Marlow · Check these figures against last quarter's before I send them on. Sent
       - list:
         - listitem:
-          - text: Otto sent Check these figures against last quarter's before I send them on.
+          - text: Otto sent
+          - paragraph: Check these figures against last quarter's before I send them on.
           - button "Q3 revenue report.pdf, PDF, 2.3 MB. Open in the Work pane.": Q3 revenue report.pdf PDF · 2.3 MB
           - button "Save Q3 revenue report.pdf": Save
           - status

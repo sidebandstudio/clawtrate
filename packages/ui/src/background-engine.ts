@@ -8,6 +8,7 @@ import {
   type BotHome,
   type ConnectionState,
 } from "@clawtrate/core";
+import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 
 /** The engine's program as an install keeps it: the full path, which every Mac finds. */
 export const ENGINE_PROGRAM = "~/.local/bin/clawtrate-engine";
@@ -170,7 +171,10 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   if (offer === undefined) return row(W.connectLine, { send: "look", label: W.connect });
   if (offer === "sharing-off" || engine.sharing === false)
     return row(W.sharingOff, { send: "connect", sharing: true, label: W.turnOnSharing });
-  return row(CONNECTS[offer] ?? null, { send: "connect", sharing: false, label: W.connectAgain });
+  const again: BackgroundButton = { send: "connect", sharing: false, label: W.connectAgain };
+  const ended = engine.join?.ended;
+  if (ended === "nobody") return { ...row(null, again), ...JOIN_WORDS.nobody.here };
+  return row(ended === undefined ? (CONNECTS[offer] ?? null) : JOIN_WORDS.ended[ended], again);
 }
 
 /**
@@ -185,6 +189,17 @@ export function backgroundRow(
   { read, listed, app }: { read: boolean; listed: boolean; app: string },
 ): BackgroundRow | null {
   if (engine === undefined) return null;
+  // Drawn as `JoinWaiting` with Cancel, wherever the card is.
+  if (waitingJoin(engine.join) !== undefined)
+    return {
+      kind: "offer",
+      moving: false,
+      title: JOIN_WORDS.waiting,
+      line: null,
+      command: null,
+      main: null,
+      without: false,
+    };
   const on = engine.app === "on";
   if (engine.state !== "open")
     return on || engine.offer !== undefined || !listed ? stateRow(engine, on, app) : null;
@@ -215,6 +230,15 @@ export type NotYet = {
   letIn: string | null;
 };
 
+/** Whether the bots in use are this Mac's background engine's, alone or beside the app's own. */
+export const backgroundShown = (
+  { backgroundEngine: engine, otherComputer }: ConnectionState,
+  homes?: readonly BotHome[],
+): boolean =>
+  engine !== undefined &&
+  ((engine.app === "on" && !otherComputer?.current) ||
+    homes?.some((home) => home.current && home.thisMac) === true);
+
 const NOTHING: NotYet = { google: false, folder: false, sharingOff: null, letIn: null };
 
 /**
@@ -223,13 +247,11 @@ const NOTHING: NotYet = { google: false, folder: false, sharingOff: null, letIn:
  * A command needs the program's link, and names no folder: the app joins only the default one.
  */
 export function notYetOf(connection: ConnectionState, homes?: readonly BotHome[]): NotYet {
-  const { backgroundEngine: engine, otherComputer, scopes, lan, tunnel } = connection;
-  const on =
-    engine !== undefined &&
-    ((engine.app === "on" && !otherComputer?.current) ||
-      homes?.some((home) => home.current && home.thisMac) === true);
+  const { backgroundEngine: engine, scopes, lan, tunnel } = connection;
   // Before its welcome, an engine has said no scopes.
-  if (!on || scopes.length === 0 || scopes.includes("owner")) return NOTHING;
+  if (engine === undefined || !backgroundShown(connection, homes) || scopes.length === 0)
+    return NOTHING;
+  if (scopes.includes("owner")) return NOTHING;
   const terminal = engine.state === "open" && engine.launcher === true;
   const shut = tunnel?.on === false && lan?.listening !== true;
   // Wi-Fi that is on and doesn't listen isn't turned on by the command.

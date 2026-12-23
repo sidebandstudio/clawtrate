@@ -59,6 +59,8 @@ const OPEN = "state <> 'settled' AND state <> 'claimed'";
 
 /** The id of the command that writes a request's line, by its turn: written once. */
 const LINE = "chat:line:";
+/** The id of the command that ends a message because its link changed, by its number. */
+const CHANGED = "chat:changed:";
 
 /** One place at a service and the one person heard there, each by the service's stable id. */
 export interface ChatPlace {
@@ -530,10 +532,7 @@ export class Chat {
     if (!this.#on() || link === undefined || link.personId !== this.linker(from)) return false;
     if (!this.linkable(botId)) return false;
     if (link.botId === botId) return true;
-    for (const row of this.#db
-      .prepare(`SELECT seq FROM chat_events WHERE link_id = ? AND ${OPEN}`)
-      .all(linkId))
-      this.#end(Number(row.seq));
+    this.#endChanged(linkId);
     this.#db
       .prepare(
         "UPDATE chat_links SET bot_id = ?, linked_at = ?, work = work + work % 2 WHERE id = ?",
@@ -564,6 +563,8 @@ export class Chat {
       if (can === "needs-update") return "update";
     }
     if (link.work === on) return undefined;
+    // First, so what ends by this is known to. What only answers goes on.
+    this.#endChanged(linkId, "AND message_id IN (SELECT id FROM messages WHERE work IS NOT NULL)");
     transaction(this.#db, () => {
       this.#db.prepare("UPDATE chat_links SET work = work + 1 WHERE id = ?").run(linkId);
       this.#db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
@@ -629,8 +630,13 @@ export class Chat {
   }
 
   /** One of the engine's own commands, with this record's rows in the same write. */
-  #commit(kind: string, payload: Payload, alsoInside: (result: CommitResult) => void = () => {}) {
-    const command = { id: `chat:${randomUUID()}`, kind, payload, at: this.#options.clock.now() };
+  #commit(
+    kind: string,
+    payload: Payload,
+    alsoInside: (result: CommitResult) => void = () => {},
+    id = `chat:${randomUUID()}`,
+  ) {
+    const command = { id, kind, payload, at: this.#options.clock.now() };
     return this.#record.commitWith(command, alsoInside);
   }
 
@@ -1157,10 +1163,19 @@ export class Chat {
 
   /**
    * Why the person of a settled message reads no answer there, while its link is the one it came by.
-   * `kept`: some of the answer is in Clawtrate alone. Else its run ended without one, and not by a
-   * Stop. Undefined for every other end.
+   * `kept`: some of the answer is in Clawtrate alone. `changed`: its person changed the link while
+   * it ran or waited, also when that gave the place another bot. Else its run ended without one, and
+   * not by a Stop. Undefined for every other end.
    */
-  unanswered(seq: number): "kept" | Turn | undefined {
+  unanswered(seq: number): "kept" | "changed" | Turn | undefined {
+    const changed = this.#db
+      .prepare(
+        `SELECT 1 FROM chat_events e JOIN chat_links l ON l.id = e.link_id
+           JOIN receipts ON command_id = ?
+         WHERE e.seq = ?`,
+      )
+      .get(`${CHANGED}${seq}`, seq);
+    if (changed !== undefined) return "changed";
     const row = this.#db
       .prepare(
         `SELECT e.outcome, e.turn_id, ifnull(e.audience, l.audience) AS heard_as
@@ -1309,7 +1324,11 @@ export class Chat {
           (answer as { optionId?: unknown } | null)?.optionId === ANSWER_FIRST,
       );
     const ids = asked ? [] : this.#readFirst(taskId);
-    if (ids.length === 0) return undefined;
+    // A new chat has begun there since, where answers don't wait for this.
+    const goesOn = this.#db
+      .prepare("SELECT 1 FROM chat_threads WHERE link_id = ? AND task_id = ?")
+      .get(link.id, taskId);
+    if (ids.length === 0 || goesOn === undefined) return undefined;
     const canAllow =
       accountsClosedIn(this.#state, taskId, link.personId) === undefined &&
       ids.every((id) => canAskFor(this.#state, link.personId, link.botId, id));
@@ -1444,18 +1463,33 @@ export class Chat {
     return happened.map(({ kind }) => kind).join() === "task.created,message.sent";
   }
 
-  /** Ends open work: a message its bot never had goes, and a turn is stopped, in the same write. */
-  #end(seq: number, alone = false): void {
+  /**
+   * Ends open work: a message its bot never had goes, and a turn is stopped, in the same write.
+   * `changed`: by a change of its link, which that write then says, but for one already stopped and
+   * one whose bot has answered.
+   */
+  #end(seq: number, alone = false, changed = false): void {
     const row = this.#db
       .prepare(`SELECT state, message_id, turn_id FROM chat_events WHERE seq = ? AND ${OPEN}`)
       .get(seq);
     if (row === undefined) return;
     const settle = () => this.#settle(seq, "ended");
+    const id = changed ? `${CHANGED}${seq}` : undefined;
     if (row.state === "waiting")
-      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle);
-    else if (row.state === "running")
-      this.#commit("turn.stop", { turnId: String(row.turn_id) }, settle);
-    else settle();
+      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle, id);
+    else if (row.state === "running") {
+      const turnId = String(row.turn_id);
+      const stopped = this.#state.turn(turnId)?.stopRequested === true;
+      this.#commit("turn.stop", { turnId }, settle, stopped ? undefined : id);
+    } else settle();
+  }
+
+  /** Ends what is open on a link, or `which` of it, because its person changes the link. */
+  #endChanged(linkId: string, which = ""): void {
+    for (const row of this.#db
+      .prepare(`SELECT seq FROM chat_events WHERE link_id = ? AND ${OPEN} ${which} ORDER BY seq`)
+      .all(linkId))
+      this.#end(Number(row.seq), false, true);
   }
 
   /** What became of a reply that was claimed. */

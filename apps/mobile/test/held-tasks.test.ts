@@ -691,6 +691,43 @@ describe("the circle's moment, ended by another way (#3602)", () => {
   });
 });
 
+describe("the line after a settle, floating over the bot's list (#4820)", () => {
+  it("#4820: the line takes no room in the bot's list, so the open Settled group's rows stay where they are as it comes and goes, and the list keeps room to scroll its last row clear of it", async () => {
+    const made = await phone({ archived: true });
+    const drawn = await draw(made);
+    const list = () => one(drawn, `bot-tasks-${made.chat.botId}`);
+    // Everything with an id in the bot's list, in the order the list draws it.
+    const ids = () =>
+      list()
+        .findAll((node) => typeof node.type === "string" && typeof node.props.testID === "string")
+        .map((node) => node.props.testID as string);
+    const room = () => list().props.contentContainerStyle.paddingBottom as number;
+    const bare = room();
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
+    await swipeRow(drawn.renderer, `task-${made.disk}`, 120);
+    await press(one(drawn, `swipe-settle-${made.disk}`));
+    await settle(
+      () =>
+        all(drawn, "task-notice-restore").length === 1 &&
+        all(drawn, `archived-task-${made.disk}`).length === 1,
+    );
+    const shown = ids();
+    expect(shown.filter((id) => id.startsWith("task-notice"))).toEqual([]);
+    // Laid out over the list's foot, the line makes room at the list's end, and only there.
+    await act(async () =>
+      one(drawn, "task-notice-float").props.onLayout({
+        nativeEvent: { layout: { x: 0, y: 700, width: 390, height: 96 } },
+      }),
+    );
+    expect(ids()).toEqual(shown);
+    expect(room()).toBe(bare + 96);
+    await settle(() => all(drawn, "task-notice").length === 0);
+    expect(ids()).toEqual(shown);
+    expect(room()).toBe(bare + 96);
+  });
+});
+
 describe("Delete (F-278)", () => {
   it("F-278: asks first in the desktop's words; Cancel sends nothing; Delete deletes, and takes the task's draft and held words with it", async () => {
     const made = await phone();

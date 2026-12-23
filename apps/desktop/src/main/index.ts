@@ -140,7 +140,7 @@ import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
-  pastedSetupLink,
+  givenSetupLink,
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
@@ -152,7 +152,10 @@ import {
 } from "./background-engine-commands.ts";
 import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
+import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
+import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
+import { ownMarkHost } from "../host/owner-mark.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
@@ -272,9 +275,10 @@ const google = googleCommands({
 /** This Mac's background engine, while this launch looks for it (`this-mac.ts`). */
 let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
-const pairedDevices = pairedDevicesHost(() =>
-  engine?.closed === false ? engine.devicesOn() : null,
-);
+const devicesInUse = () => (engine?.closed === false ? engine.devicesOn() : null);
+const pairedDevices = pairedDevicesHost(devicesInUse);
+/** This device's own mark there; the start gives it this Mac's Terminal. */
+let ownMark = ownMarkHost(devicesInUse);
 
 let window: BrowserWindow | null = null;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
@@ -376,11 +380,16 @@ function trackPage(contents: WebContents): void {
   contents.on("did-navigate", (_event, url) => {
     pageCommits += 1;
     google.check();
+    // The page that waited for a yes is gone: its wait ends, as Cancel ends it.
+    engine?.setup.leave();
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
+  const gone = () => engine?.setup.leave();
+  contents.on("render-process-gone", gone);
+  contents.on("destroyed", gone);
 }
 
 /**
@@ -1117,14 +1126,16 @@ async function startOnEngine(): Promise<boolean> {
       // The app's own engine, while its owner's client is connected to it.
       own: () => (thisMac?.state.connection.status === "connected" ? thisMac.state : null),
       // Shown as a typed code is, or only listed, as a start lists it.
-      add: (link, show) =>
+      add: (link, show, waits) =>
         show
-          ? engine!.connect(link)
+          ? engine!.connect(link, undefined, undefined, waits)
           : (engine!.setup.run(undefined, () =>
               engine!.addCode(
                 link,
                 () => false,
                 () => false,
+                undefined,
+                waits,
               ),
             ) ?? Promise.resolve({ kind: "busy" })),
     });
@@ -1452,6 +1463,9 @@ async function startInterface(): Promise<void> {
     // A device let in to the engine in use, renamed or removed: the same guard, on the list read.
     if (isPairedDeviceCommand(command))
       return answerPairedDeviceCommand(command, pairedDevices, stillAppPage(event));
+    // This app's own device there, marked as the person's own: the same guard.
+    if (isOwnMarkCommand(command))
+      return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
     return session.apply(command).catch(crossedRefusal);
@@ -1598,12 +1612,25 @@ async function startInterface(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
+  // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
+  // of this process's making, as above, and none in the setup sandbox.
+  const terminal = terminalFiles({
+    root: join(app.getPath("userData"), "open-terminal"),
+    openPath: (path) => shell.openPath(path),
+  });
+  terminal.clear();
+  app.on("will-quit", () => terminal.clear());
+  ownMark = ownMarkHost(devicesInUse, {
+    windows: process.platform === "win32",
+    ...(process.platform === "darwin" &&
+      SETUP.kind !== "sandbox" && { openTerminal: terminal.open }),
+  });
   // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
   // app's own page; the page itself can't read the clipboard.
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
     const still = stillAppPage(event);
     if (!still()) return null;
-    const link = pastedSetupLink(await clipboard.readText());
+    const link = givenSetupLink(await clipboard.readText());
     return still() ? link : null;
   });
   // Choose folder in Bring your bots over: the system's folder picker, hidden folders shown, as
@@ -1797,7 +1824,8 @@ async function startInterface(): Promise<void> {
     );
   });
 
-  // The app registers no scheme itself. Only the app's page in the current window takes a
+  // The app registers no scheme itself: macOS reads it from Info.plist and the Windows installer
+  // writes it (packaging/config.ts, installer.nsh). Only the app's page in the current window takes a
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
@@ -1992,12 +2020,12 @@ app.on("before-quit", (event) => {
   calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
-  // the transport's own grace before it kills one).
+  // the transport's own grace before it kills one), and so does a wait for a yes on this Mac.
   if (!engineStopped && engineProcess) {
     event.preventDefault();
     const stopping = engineProcess;
     void Promise.race([
-      Promise.resolve(engine?.close()).catch(() => {}),
+      Promise.all([engine?.close(), backgroundEngine?.quit()]).catch(() => {}),
       new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
     ])
       .then(() => stopping.stop())

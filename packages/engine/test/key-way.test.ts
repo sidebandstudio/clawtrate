@@ -436,7 +436,7 @@ describe("a device that checks the engine's key", () => {
     expect(frame).toMatchObject({ t: "join.waiting" });
     clock.advance(Math.max(KEY_SESSION_MS, HELLO_DEADLINE_MS) * 2);
     let requests: { id: string }[] | undefined;
-    while (requests === undefined)
+    while (!requests?.length)
       ({ requests } = ((await phone.next()).joining ?? {}) as { requests?: { id: string }[] });
     const requestId = requests[0]!.id;
     expect(await call(phone, "device.join.answer", { requestId, yes: true })).toEqual({

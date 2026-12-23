@@ -1,0 +1,8 @@
+- region "Otto wants to open example.com. Needs approval.":
+  - heading "Otto wants to open example.com" [level=2]
+  - paragraph:
+    - code: https://example.com/garden/beans
+  - group: Details
+  - button "Allow once"
+  - button "Always allow any site"
+  - button "Don't allow"

@@ -19,10 +19,14 @@ export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export {
+  LOADED_FILES,
+  LOADED_FOLDERS,
+  loadedAs,
   OwnSettings,
   OWN_SETTINGS_FOLDERS,
   OWN_SETTINGS_REFUSAL,
   OWN_SETTINGS_RULE,
+  writtenByProgram,
 } from "./settings-files.ts";
 export * from "./rules.ts";
 export { ruleRefusal } from "./rule-check.ts";
@@ -61,7 +65,7 @@ export {
   SIGN_IN_ADDRESS_MAX_CHARS,
   SIGN_IN_BROWSER,
 } from "./claude/launch.ts";
-export { QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
+export { HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
 export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN } from "./codex/launch.ts";
 export {
   cleanName,

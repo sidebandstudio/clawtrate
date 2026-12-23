@@ -69,6 +69,10 @@ async function cardOf(bridge: ClawtrateBridge, key: string) {
   return {
     state: () => details().props["data-state"],
     isOpen: () => details().props.open,
+    open: () =>
+      act(() => {
+        (details().props.onToggle as (event: unknown) => void)({ currentTarget: { open: true } });
+      }),
     text: () => words(tree.toJSON()).replace(/\s+/g, " "),
     asked: () =>
       tree.root.findAll((node) => node.type === "section").map((node) => node.props["aria-label"]),
@@ -133,6 +137,7 @@ describe("an approval the other bot asks for, in the card (#4324)", () => {
     expect(approvals()).toMatchObject([
       { sessionKey: theirs, status: "allowed", decision: "allow-once" },
     ]);
+    await card.open();
     expect(card.text()).toContain("18 GB is left.");
     expect([card.has("strong"), card.text().includes("**")]).toEqual([true, false]);
     await card.close();

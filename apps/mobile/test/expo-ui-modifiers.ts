@@ -36,6 +36,7 @@ export const navigationTitle = modifier("navigationTitle");
 export const onAppear = modifier("onAppear");
 export const onGeometryChange = modifier("onGeometryChange");
 export const onSubmit = modifier("onSubmit");
+export const padding = modifier("padding");
 export const pickerStyle = modifier("pickerStyle");
 export const progressViewStyle = modifier("progressViewStyle");
 export const refreshable = modifier("refreshable");

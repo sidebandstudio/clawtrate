@@ -24,6 +24,7 @@ const UNLINKED = "No bot is linked here anymore. Link one in Clawtrate › Setti
 const AWAY = "Maple's computer can't be reached right now. The answer comes when it's back.";
 const AWAY_ALONE =
   "Maple's computer can't be reached right now. The answer comes when it's back, here or in Clawtrate.";
+const CHANGED = "This stopped because the bot's settings here changed in Clawtrate. Ask again.";
 const RESTARTED = "Maple couldn't finish this because Clawtrate restarted. Ask again.";
 /** Each way to talk to the app, with how the same thing looks there. */
 const WAYS: {
@@ -41,6 +42,8 @@ const WAYS: {
   restarted: Record<"own" | "channel", string[]>;
   /** After a run whose agent program is signed out. */
   failed: Record<"own" | "channel", string[]>;
+  /** After another bot was chosen for the place in Clawtrate while the first one worked. */
+  changed: Record<"own" | "channel", string[]>;
   /** Once its engine has been gone for two minutes. */
   away: Record<"own" | "channel", string[]>;
   /** Of those, what still stands there once an answer or its card came. */
@@ -68,6 +71,7 @@ const WAYS: {
     ],
     restarted: { own: [RESTARTED], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [SIGNED_OUT], channel: [`(only you) ${SIGNED_OUT}`] },
+    changed: { own: [CHANGED], channel: [`(only you) ${CHANGED}`] },
     away: { own: [AWAY], channel: [`(only you) ${AWAY}`] },
     // Slack lets nobody take away what one person alone sees.
     stays: { own: [], channel: [`(only you) ${AWAY}`] },
@@ -86,6 +90,7 @@ const WAYS: {
     card: (text, note) => [`(only you) ${text}${note ? `\n-# ${note}` : ""} [Post] [Don't post]`],
     restarted: { own: [`(only you) ${RESTARTED}`], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [`(only you) ${SIGNED_OUT}`], channel: [`(only you) ${SIGNED_OUT}`] },
+    changed: { own: [`(only you) ${CHANGED}`], channel: [`(only you) ${CHANGED}`] },
     away: { own: [`(only you) ${AWAY_ALONE}`], channel: [`(only you) ${AWAY_ALONE}`] },
     stays: { own: [], channel: [] },
     // Discord takes nothing more for a command by then.
@@ -113,6 +118,7 @@ const WAYS: {
       own: [SIGNED_OUT],
       channel: [`Clawtrate couldn't answer this. ${PERSON} can see why in Clawtrate.`],
     },
+    changed: { own: [CHANGED], channel: ["No answer was posted."] },
     away: {
       own: [AWAY],
       channel: ["Clawtrate can't answer this right now. The answer comes later."],
@@ -141,7 +147,7 @@ const begun = (ends: Ends) =>
 
 describe.each(WAYS)("$name", (way) => {
   const { at, own, working, card, ready, posted, dont, failed, restarted, unlinked } = way;
-  const { away, gone, late, stays } = way;
+  const { away, changed, gone, late, stays } = way;
   const begins = async () => {
     const ends = await bothEnds();
     const person = at(ends);
@@ -374,6 +380,27 @@ describe.each(WAYS)("$name", (way) => {
       ends.answer = () => ANSWER;
       await person.types("Is the light on now?", where, { thread });
       await sees([...before, ...failed[where], own(ANSWER)], where);
+    },
+  );
+
+  it.each(["own", "channel"] as const)(
+    "#4187: a run that ends as its person chooses another bot says so there, and that one answers (%s)",
+    async (where) => {
+      const { ends, person, sees } = await begins();
+      ends.answer = () => LONG_RUN;
+      const linkId = await ends.link(person, where);
+      const before = person.sees(where);
+      const thread = await person.types("Is the light on?", where);
+      await sees([...before, ...working[where]], where);
+      await begun(ends);
+      await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
+      await sees([...before, ...changed[where]], where);
+      await ends.world.host.settled();
+      expect(person.sees(where).toSorted()).toEqual([...before, ...changed[where]].toSorted());
+      if (where === "channel") return;
+      ends.answer = () => ANSWER;
+      await person.types("Is the light on now?", where, { thread });
+      await sees([...before, ...changed[where], own(ANSWER)], where);
     },
   );
 

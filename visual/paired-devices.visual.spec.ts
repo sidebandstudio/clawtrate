@@ -75,7 +75,7 @@ async function open(
   const other = machine === "ssh" ? "&other=connected" : "";
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed${other}`);
   await page.evaluate(
-    ({ connection, reads, changes }) => {
+    ({ connection, reads, changes, home }) => {
       const fixture = (
         window as unknown as {
           clawtrateFixture: {
@@ -114,10 +114,17 @@ async function open(
       };
       fixture.setState((state) => ({
         ...state,
+        ...home,
         connection: { ...state.connection, engine: true, computer: "this Mac", ...connection },
       }));
     },
-    { connection: machine === "ssh" ? onBox(change) : change, reads, changes },
+    {
+      connection: machine === "ssh" ? onBox(change) : change,
+      reads,
+      changes,
+      // The app's only computer: no list of them, and its id alone.
+      home: machine === "here" ? { botHomeId: "home-here" } : {},
+    },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -179,10 +186,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row(section, PHONE_NEW.id)).toHaveAttribute("data-connected", "true");
       await expect(row(section, PHONE_OLD.id)).toContainText("Last seen yesterday");
       await expect(row(section, PHONE_NEW.id)).toContainText("Connected");
-      // Two of the same name: each says when it paired; a name of its own needs none.
-      await expect(row(section, PHONE_OLD.id)).toContainText("Paired ");
-      await expect(row(section, PHONE_NEW.id)).toContainText("Paired ");
-      await expect(row(section, IPAD.id)).not.toContainText("Paired ");
+      // Each says when it joined.
+      await expect(section).toContainText("Remove any you don't know.");
+      for (const { id } of [OWN, PHONE_OLD, PHONE_NEW, IPAD])
+        await expect(row(section, id)).toContainText(/ · Joined \w+ \d+, \d+:\d\d [AP]M/);
       await picture(page, name("list"));
     });
 
@@ -196,8 +203,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(confirm).toHaveAttribute("aria-labelledby", "device-remove-title");
       await expect(confirm.getByRole("heading", { name: "Remove iPhone?" })).toBeVisible();
       await expect(confirm).toContainText("homelab");
-      // Two are called iPhone: the confirmation says which, by when it paired.
-      await expect(confirm.locator("#device-remove-line")).toContainText("iPhone, paired ");
+      // Two are called iPhone: the confirmation says which, by when it joined.
+      await expect(confirm.locator("#device-remove-line")).toContainText("iPhone, joined ");
       await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
       await picture(page, name("confirm"));
       await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -448,18 +455,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // One of someone else's in the team: nothing to press but Rename and Remove.
       await expect(row(section, IPAD.id).getByTestId("device-mark")).toHaveCount(0);
       await picture(page, name("nobodys"));
+      // Pip may send email from a connected account: the question says that turns off.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connections: {
+            reviewed: 1,
+            accounts: [
+              {
+                id: "account-desk",
+                address: "desk@example.com",
+                state: "connected",
+                confirmed: true,
+                offered: ["draft"],
+                grantsKnown: true,
+                bots: [{ botId: "pip", allowed: [], renew: [], send: "ask", stored: true }],
+              },
+            ],
+          },
+        }));
+      });
       await mark.click();
       const question = page.getByTestId("device-mark-confirm");
-      await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+      const code = question.getByRole("textbox", { name: "Code from Phone" });
+      await expect(code).toBeFocused();
+      await expect(question.locator("#device-mark-line")).toHaveText(
+        /Sending email turns off for all your bots until you turn it on again\.$/,
+      );
       await picture(page, name("mark"));
+      await code.fill("abcd 2345");
       await question.getByRole("button", { name: "Yes, it's mine" }).click();
       await expect(question).toHaveCount(0);
       await expect(row(section, MINE.id)).toContainText("Yours · Connected");
       await expect(mark).toHaveText("Not mine");
       await expect(mark).toBeFocused();
-      await expect(settings.getByTestId("b-announcer")).toHaveText("Phone is yours");
+      await expect(settings.getByTestId("b-announcer")).toHaveText("Phone is marked as yours");
       expect(await sentOf(page, "pairedDeviceMark")).toEqual([
-        { type: "pairedDeviceMark", stamp: STAMP, deviceId: NOBODYS.id, mine: true },
+        {
+          type: "pairedDeviceMark",
+          stamp: STAMP,
+          deviceId: NOBODYS.id,
+          mine: true,
+          code: "ABCD2345",
+        },
       ]);
       await picture(page, name("mine"));
     });
@@ -470,12 +511,186 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const { section } = await openHere(page, [own([{ ...NOBODYS, mayMark: "team" }])]);
       await row(section, NOBODYS.id).getByTestId("device-mark").click();
       await expect(page.getByTestId("device-mark-confirm")).toContainText(
-        "It can also have your bots read those accounts, and manage your team and bots as you.",
+        "It can also have your bots read the accounts you connected, and manage your team and bots as you.",
       );
       await picture(page, name("mark-team"));
     });
   });
 }
+
+// This Mac marked as the person's own on homelab: the row on its page, and the sheet with its code.
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`#4146: marking this Mac as yours, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const name = (scene: string) => `own-mark-${scene}-dark-${size.name}.png`;
+
+    /**
+     * homelab's page, or this Mac's own (`here`), this device's mark there read as `mark`, and its
+     * codes as `ownMarkCode`. `ownMarkOpened` is what Terminal was asked to open.
+     */
+    async function openMark(page: Page, mark: unknown, machine: "ssh" | "here" = "ssh") {
+      const kept = { id: "home-homelab", name: "homelab", current: true, revoked: false };
+      const change = { machine: { kept: { ...kept, removal: null }, run: null } } as Change;
+      const opened = await open(page, [ALL], [], machine === "ssh" ? change : {}, machine);
+      await page.evaluate(
+        ({ mark, expiresAt }) => {
+          type Fixture = {
+            invoke(command: { type: string }): Promise<unknown>;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+          const marks = window as unknown as {
+            clawtrateFixture: Fixture;
+            ownMark: unknown;
+            ownMarkEnd: (end: string) => void;
+            ownMarkOpened: unknown;
+          };
+          marks.ownMark = mark;
+          const fixture = marks.clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = (command) => {
+            if (command.type === "ownMark") return Promise.resolve(marks.ownMark);
+            if (command.type === "ownMarkCode")
+              return Promise.resolve({
+                kind: "made",
+                id: "code-1",
+                code: "KRWX27QM",
+                expiresAt,
+                by: "terminal",
+                command: { line: "ssh -t -- homelab 'sudo -k …'", reaches: true },
+                opens: true,
+              });
+            if (command.type === "ownMarkTerminal") {
+              marks.ownMarkOpened = command;
+              return Promise.resolve(true);
+            }
+            if (command.type === "ownMarkEnd")
+              return new Promise((resolve) => (marks.ownMarkEnd = resolve));
+            return invoke(command);
+          };
+          // Connected anew: its own mark is read again.
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, hello: state.connection.hello + 1 },
+          }));
+        },
+        { mark, expiresAt: at + 5 * 60_000 },
+      );
+      return { ...opened, row: opened.settings.getByTestId("own-mark") };
+    }
+
+    test("#4146: the row makes a code, the sheet shows it, and then that this Mac is yours", async ({
+      page,
+    }) => {
+      const { row } = await openMark(page, { kind: "offered", by: "terminal" });
+      await expect(row).toContainText("Mark this Mac as yours");
+      await picture(page, name("row"));
+      await row.getByRole("button", { name: "Mark this Mac as yours" }).click();
+      const sheet = page.getByTestId("own-mark-sheet");
+      await expect(sheet).toContainText(
+        "In Terminal, enter the password of homelab's administrator, then this code.",
+      );
+      await expect(sheet.getByTestId("own-mark-code")).toContainText("KRWX 27QM");
+      await expect(sheet.getByRole("button", { name: "Open Terminal" })).toBeVisible();
+      await picture(page, name("code"));
+      await page.evaluate(() => {
+        const marks = window as unknown as {
+          ownMark: unknown;
+          ownMarkEnd: (end: string) => void;
+        };
+        marks.ownMark = { kind: "mine" };
+        marks.ownMarkEnd("marked");
+      });
+      await expect(sheet).toContainText("homelab now knows this Mac is yours.");
+      await picture(page, name("marked"));
+      await sheet.getByRole("button", { name: "Done" }).click();
+      await expect(row).toContainText("Yours");
+      await expect(row.getByRole("button", { name: "Not mine" })).toBeVisible();
+      await picture(page, name("mine"));
+    });
+
+    test("#4146: on this Mac's own page, the app's only computer, Terminal is opened by its id", async ({
+      page,
+    }) => {
+      const { row } = await openMark(page, { kind: "offered", by: "terminal" }, "here");
+      await row.getByRole("button", { name: "Mark this Mac as yours" }).click();
+      const sheet = page.getByTestId("own-mark-sheet");
+      await sheet.getByRole("button", { name: "Open Terminal" }).click();
+      const opened = () =>
+        page.evaluate(() => (window as unknown as { ownMarkOpened: unknown }).ownMarkOpened);
+      await expect.poll(opened).toEqual({ type: "ownMarkTerminal", homeId: "home-here" });
+    });
+
+    test("#4146: where the owner can't be confirmed the row says so, with nothing to press", async ({
+      page,
+    }) => {
+      const { row } = await openMark(page, { kind: "unconfirmable" });
+      await expect(row).toContainText(
+        "homelab doesn't ask for a password in Terminal, so it can't confirm that you're its owner.",
+      );
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(page, name("unconfirmable"));
+    });
+
+    test("#4146: where the bots' account isn't an administrator the row says so, with nothing to press", async ({
+      page,
+    }) => {
+      const { row } = await openMark(page, { kind: "not-administrator" });
+      await expect(row).toContainText(
+        "Your bots' account on homelab isn't an administrator, so no device can be marked as yours there.",
+      );
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(page, name("not-administrator"));
+    });
+
+    test("#4146: another device marked as yours is said until it is dismissed, with what to do", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          deviceMarked: { id: "marked-1", name: "Laptop", computer: "homelab", app: true },
+        }));
+      });
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText(
+        "Laptop was marked as yours on homelab. If that wasn't you, press Not mine beside it under Paired devices on homelab.",
+      );
+      await picture(page, name("notice"));
+      await notice.getByRole("button", { name: "Dismiss notice" }).click();
+      await expect(notice).toHaveCount(0);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`the last other device on this Mac, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#4124: where a device waits for a yes, Remove on it says what is left to let this app back in", async ({
+      page,
+    }) => {
+      const { section } = await openHere(page, [listed([OWN, PHONE_NEW])]);
+      await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          joining: { letIn: true, requests: [] },
+        })),
+      );
+      await row(section, PHONE_NEW.id).getByTestId("device-remove").click();
+      await expect(page.getByTestId("device-remove-confirm")).toContainText(
+        "This is the last device that could let this app back in. Without it, only the administrator's command on this Mac can.",
+      );
+      await picture(page, `paired-devices-last-other-dark-${size.name}.png`);
+    });
+  });
 
 // Where the keyboard goes once a device's name field closes (#2700), with the page's own focus.
 test.describe("Settings › Machines › Paired devices: focus after a rename", () => {

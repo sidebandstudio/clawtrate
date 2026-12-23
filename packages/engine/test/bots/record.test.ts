@@ -927,6 +927,118 @@ describe("bots in the record", () => {
     expect(e.record.shell().tasks.filter((each) => each.botId === "notes")).toEqual([]);
   });
 
+  it("#4726: a removed bot put back has its settings, rules, picture and tasks as they were", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("task.create", { botId: "notes", title: "Plan" });
+    const bytes = Buffer.from(PNG).toString("base64");
+    await e.command("bot.picture", { botId: "notes", picture: { bytes } });
+    const set = { label: "Desk", model: "m-1", effort: "low", permissions: "full", runsADay: 5 };
+    const rules = { deny: ["Bash"] };
+    expect(await e.command("bot.update", { botId: "notes", ...set, rules })).toMatchObject({
+      ok: true,
+    });
+    const before = await e.settle("notes");
+    expect(before).toMatchObject({ ...set, rules, picture: expect.anything() });
+    const tasks = e.shells.at(-1)!.tasks;
+    expect(tasks).toHaveLength(2);
+    const files = filesUnder(join(e.root, "notes"));
+
+    await e.command("bot.remove", { botId: "notes" });
+    expect(await e.settle("notes")).toMatchObject({ status: "removed" });
+    await e.command("bot.restore", { botId: "notes" });
+    expect(await e.settle("notes")).toEqual(before);
+    expect(e.shells.at(-1)!.tasks).toEqual(tasks);
+    expect(filesUnder(join(e.root, "notes"))).toEqual(files);
+  });
+
+  it("#4726: a bot put back from two windows at once is back once, with no failure", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    for (const id of ["window-1", "window-2"])
+      expect(commit(e.record, "bot.restore", { botId: "notes" }, id).receipt.error).toBeNull();
+    expect(await e.settle("notes")).toMatchObject({ status: "ready", failure: null });
+  });
+
+  it("#4726: a removed bot whose folder is gone, or whose place is taken, stays removed and says why", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    mkdirSync(join(e.root, "notes"));
+    await e.command("bot.restore", { botId: "notes" });
+    expect(await e.settle("notes")).toMatchObject({ status: "removed", failure: "exists" });
+    rmSync(join(e.root, "notes"), { recursive: true });
+    rmSync(join(e.root, ".removed"), { recursive: true });
+    // Asked again, it has no reason until this try has its own.
+    commit(e.record, "bot.restore", { botId: "notes" });
+    expect(e.record.view((state) => state.bot("notes"))).toMatchObject({
+      status: "removed",
+      failure: null,
+    });
+    expect(await e.settle("notes")).toMatchObject({ status: "removed", failure: "not-found" });
+  });
+
+  it("#4726: a bot put back is ready with its rules and permissions in one step, before a message or a routine can start a run", async () => {
+    const e = await engine();
+    await e.ready();
+    const rules = { deny: ["Bash"] };
+    await e.command("bot.update", { botId: "notes", permissions: "ask", rules });
+    await e.settle("notes");
+    const made = commit(e.record, "checkin.create", {
+      ...{ botId: "notes", name: "Morning", text: "Plan the day." },
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    expect(made.receipt.error).toBeNull();
+    const checkInId = (made.events[0]?.payload.checkIn as { id: string }).id;
+    const routineOn = () => {
+      const answer = e.record.readers()["checkin.get"]?.({ checkInId });
+      return (answer as { value: { enabled: boolean } }).value.enabled;
+    };
+    const taskId = e.record.view((state) => state.mainTask("notes"))!.id;
+    // The settings each run of the bot starts with, or undefined while it can't start one.
+    const { current } = createBotResolver({ record: e.record, botsRoot: e.root, rules: "" });
+    const held = { permissions: "ask", botRules: rules };
+    expect(current("notes")).toMatchObject(held);
+
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    // What the kept folder's file says is never what the bot runs with.
+    const [entry] = readdirSync(join(e.root, ".removed"));
+    const file = join(e.root, ".removed", entry!, "bot.json");
+    const { rules: _, ...kept } = JSON.parse(readFileSync(file, "utf8")) as Frame;
+    writeFileSync(file, JSON.stringify({ ...kept, permissions: "full" }));
+
+    const steps: { kind: string; runs: unknown; routine: boolean }[] = [];
+    e.record.subscribe(({ kind }) => {
+      steps.push({ kind, runs: current("notes"), routine: routineOn() });
+    });
+    commit(e.record, "bot.restore", { botId: "notes" });
+    expect(sendMessage(e.record, taskId, "early").receipt.error).toBe("That bot is not ready.");
+    expect(await e.settle("notes")).toMatchObject({ status: "ready", permissions: "ask", rules });
+    const ready = steps.findIndex(({ runs }) => runs !== undefined);
+    expect(steps.slice(0, ready).map(({ routine }) => routine)).not.toContain(true);
+    expect(steps[ready]).toMatchObject({ kind: "bot.settled", runs: held, routine: true });
+    expect(sendMessage(e.record, taskId, "after").receipt.error).toBeNull();
+  });
+
+  it("#4726: a bot whose settings can't be read isn't brought back, and its folder is kept", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    const kept = readdirSync(join(e.root, ".removed"));
+    writeFileSync(join(e.root, ".removed", kept[0]!, "bot.json"), "{");
+    await e.command("bot.restore", { botId: "notes" });
+    expect(await e.settle("notes")).toMatchObject({ status: "removed", failure: "invalid" });
+    const { current } = createBotResolver({ record: e.record, botsRoot: e.root, rules: "" });
+    expect(current("notes")).toBeUndefined();
+    expect(existsSync(join(e.root, "notes"))).toBe(false);
+    expect(readdirSync(join(e.root, ".removed"))).toEqual(kept);
+  });
+
   it("purges in one commit a bot's requests, items, turns, messages and tasks, cancelling their work", () => {
     const path = recordPath();
     const record = testRecord(path);
@@ -1273,6 +1385,7 @@ describe("bots in the record", () => {
       permissions: "ask",
       instructions: "Keeps notes.\n",
       parts: [{ kind: "job", text: "Keeps notes.\n" }],
+      loadedInstructions: "",
       rules: "The engine's rules.",
     });
     expect(await resolve("nobody")).toBeUndefined();

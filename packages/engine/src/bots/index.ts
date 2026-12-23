@@ -158,7 +158,8 @@ const REMOVED = ".removed";
 const CREATING = ".creating-";
 /** An entry of `.removed`: the bot's folder, a dash and the time it was removed. */
 const REMOVED_ENTRY = /^([a-z0-9]+(?:-[a-z0-9]+)*)-(\d+)$/;
-const CLAUDE_MD = "@AGENTS.md\n";
+/** What the engine writes in a bot's `CLAUDE.md`, and puts back when the file is gone. */
+export const CLAUDE_MD = "@AGENTS.md\n";
 /** The bot's own files at the top of its folder; `memory/` and `skills/` below it are its own too. */
 export const BOT_OWN_FILES = [
   "AGENTS.md",
@@ -1453,15 +1454,26 @@ export function turnParts(
      * was ever given one; none named without them.
      */
     references?: { files: readonly ReferenceFile[]; ever: boolean };
+    /**
+     * Told the name of each file that is there but could not be read, which is left out, and the
+     * scope of one of its memory.
+     */
+    unread?: (name: string, scope?: MemoryScope) => void;
   } = {},
 ): ContextPart[] {
   return guard(label(id), () => {
     // The resolver already checked the folder's identity. Settings come from the record.
     const { folder } = botFolder(root, id);
-    const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
+    const read = (
+      name: string,
+      max: number,
+      cut: boolean,
+      scope?: MemoryScope,
+    ): ReadResult | undefined => {
       try {
         return readOwn(folder, name, max, cut);
       } catch {
+        options.unread?.(name, scope);
         return undefined;
       }
     };
@@ -1495,7 +1507,10 @@ export function turnParts(
               read: (max: number) => {
                 try {
                   return readFile(walk(profile, [], false)!, PROFILE_FILE, max, true);
-                } catch {
+                } catch (error) {
+                  // No profile folder is no profile.
+                  if (!(error instanceof BotError && error.code === "not-found"))
+                    options.unread?.(PROFILE_FILE, "personal");
                   return undefined;
                 }
               },
@@ -1507,14 +1522,14 @@ export function turnParts(
         name: "USER.md",
         scope: "bot",
         file: "USER.md",
-        read: (max) => read("USER.md", max, true),
+        read: (max) => read("USER.md", max, true, "bot"),
       },
       {
         heading: "From MEMORY.md (this bot):",
         name: "MEMORY.md",
         scope: "bot",
         file: "MEMORY.md",
-        read: (max) => read("MEMORY.md", max, true),
+        read: (max) => read("MEMORY.md", max, true, "bot"),
       },
       ...(taskId === undefined || !PLAIN_NAME.test(taskId)
         ? []
@@ -1524,7 +1539,7 @@ export function turnParts(
               name: "this task's notes",
               scope: "task" as const,
               file: taskNotesFile(taskId),
-              read: (max: number) => read(taskNotesFile(taskId), max, true),
+              read: (max: number) => read(taskNotesFile(taskId), max, true, "task"),
             },
           ]),
     ];
@@ -1645,15 +1660,34 @@ export function movedBefore(root: string, id: string, at: number, createdAt: num
   return { ok: false, failure: "not-found" };
 }
 
-/** Puts a removed bot back in its folder. */
-export function restoreBot(root: string, entry: string): Bot {
+/**
+ * Puts a removed bot back in its folder. With `createdAt`, the bot's own, one whose folder is back
+ * already is only read: the engine stopped before that was recorded, or was asked twice. One that
+ * can't be used once it is back returns to `.removed`, so its folder is always where its row says.
+ */
+export function restoreBot(root: string, entry: string, createdAt?: number): Bot {
   return guard("a removed bot", () => {
+    const back = REMOVED_ENTRY.exec(entry)?.[1];
+    if (
+      createdAt !== undefined &&
+      back !== undefined &&
+      entryAt(join(root, REMOVED, entry)) === undefined &&
+      entryAt(join(root, back)) !== undefined &&
+      readBot(root, back).createdAt === createdAt
+    ) {
+      return repairBot(root, back);
+    }
     const { from, id } = readRemoved(root, entry);
     if (entryAt(join(root, id)) !== undefined) {
       throw new BotError("exists", "another folder has the bot's name");
     }
     renameSync(from, join(root, id));
-    return repairBot(root, id);
+    try {
+      return repairBot(root, id);
+    } catch (error) {
+      renameSync(join(root, id), from);
+      throw error;
+    }
   });
 }
 

@@ -1122,7 +1122,7 @@ export function useSkillsSection({
       ...upTo,
       title: W.fresh,
       body: frame(
-        <div className="sk-edit" data-testid="skill-new">
+        <div className="sk-edit" data-keeps-words="" data-testid="skill-new">
           <label className="b-field">
             <span>{W.name}</span>
             <input
@@ -1408,7 +1408,7 @@ export function useSkillsSection({
             }
           >
             {edit ? (
-              <div className="sk-edit" data-testid="skill-edit">
+              <div className="sk-edit" data-keeps-words="" data-testid="skill-edit">
                 {since && (
                   <div className="sk-since" data-testid="skill-since">
                     <p role="alert">{W.changedSince}</p>
@@ -1728,7 +1728,7 @@ function BotRow({
       : on && !standing!.current
         ? theirs
           ? W.hasOwn(theirs.name)
-          : W.nextRun
+          : (standing!.left ?? W.nextRun)
         : standing && !on
           ? W.offNextRun
           : !on && theirs

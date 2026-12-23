@@ -15,7 +15,8 @@
   - status
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: iPhone Last seen yesterday 5:40 PM
+    - paragraph: Remove any you don't know.
+    - text: iPhone Last seen yesterday 5:40 PM · Joined Nov 13, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
   - button "Details"

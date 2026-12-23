@@ -8,16 +8,19 @@
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]
-    - text: Phone Connected
+    - paragraph: Remove any you don't know.
+    - text: Phone Connected · Joined Nov 14, 5:40 PM
     - 'button "This is mine: Phone"': This is mine
     - button "Rename Phone": Rename
     - button "Remove Phone": Remove
-    - text: iPad Last seen Wed, Nov 11 5:40 PM
+    - text: iPad Last seen Wed, Nov 11 5:40 PM · Joined Nov 4, 5:40 PM
     - button "Rename iPad": Rename
     - button "Remove iPad": Remove
     - dialog "Is Phone yours?":
       - heading "Is Phone yours?" [level=2]
-      - paragraph: Anyone using it can send emails your bots write, from accounts you connected.
+      - paragraph: Say yes only if nobody else uses it. It can do what only you can, such as approve emails your bots write and connect your other computers. Sending email turns off for all your bots until you turn it on again.
+      - textbox "Code from Phone"
+      - paragraph: On Phone, go to Settings › Computers, choose Studio and press Mark as yours. If the button isn't there, update Clawtrate on Phone.
       - button "Cancel"
       - button "Yes, it's mine"
   - button "Details"
