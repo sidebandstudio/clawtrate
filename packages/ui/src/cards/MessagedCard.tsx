@@ -15,6 +15,7 @@ import { useContext, useLayoutEffect, useState, type AnimationEvent, type ReactN
 import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
+import { Markdown } from "../Markdown.tsx";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { CardThoughtContext, useCardEnv, useStepHandover } from "./context.tsx";
 import {
@@ -69,11 +70,20 @@ function StateWord({ state, lost }: { state: MessagedKey; lost: boolean }) {
   );
 }
 
+/**
+ * A bot's message in a card, drawn as a reply in the chat is. In a closed card it stays as written:
+ * its Markdown is read only once the card is open.
+ */
+export function BotWords({ text, open }: { text: string; open: boolean }) {
+  return <div className="exchange-text">{open ? <Markdown text={text} reply /> : text}</div>;
+}
+
 function SentItem({
   sender,
   verb,
   at,
   text,
+  open,
   cut,
   chips,
 }: {
@@ -82,6 +92,8 @@ function SentItem({
   verb: string;
   at: number | null;
   text: string | null;
+  /** Whether the card it is in is open. */
+  open: boolean;
   /** Only the start of the message is in `text`. */
   cut?: boolean;
   chips?: ReactNode;
@@ -96,7 +108,7 @@ function SentItem({
           {at !== null && <time>{clock(at)}</time>}
         </div>
         {text !== null ? (
-          text !== "" && <div className="exchange-text">{text}</div>
+          text !== "" && <BotWords text={text} open={open} />
         ) : (
           <p className="exchange-note">The gateway's record of this call has no message text.</p>
         )}
@@ -192,6 +204,7 @@ export function BotMessageCardView({
       verb="replied"
       at={reply.at}
       text={reply.text}
+      open={open}
       cut={reply.cut === true}
       chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
     />
@@ -254,7 +267,7 @@ export function BotMessageCardView({
             <span>replied</span>
             {card.resultAt !== null && <time>{clock(card.resultAt)}</time>}
           </div>
-          <div className="exchange-text">{card.reply.text}</div>
+          <BotWords text={card.reply.text} open={open} />
         </div>
       </li>
     );
@@ -332,6 +345,7 @@ export function BotMessageCardView({
                 verb={sentVerb(key)}
                 at={asked?.at ?? card.requestedAt}
                 text={text}
+                open={open}
                 cut={asked ? asked.cut === true : card.textCut === true}
                 chips={
                   <MessageFiles
@@ -487,6 +501,7 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read?: StepRa
     card.toolCallId ? handover?.stateOf(card.toolCallId) : undefined,
   );
   const key = T3_KEYS[card.state];
+  const [open, setOpen] = useState(handed?.open === true);
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
   const [, word] = MESSAGED_STATES[key];
@@ -512,7 +527,10 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read?: StepRa
       data-connection={lost ? "lost" : undefined}
       id={domId}
       data-testid="t3-card"
-      onToggle={(event) => event.currentTarget.open && sent.cut && read?.load()}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+        if (event.currentTarget.open && sent.cut) read?.load();
+      }}
     >
       <summary aria-label={spokenLine("Messaged T3 Code", first, word)} title={first}>
         <span className="messaged-verb">Messaged</span>
@@ -532,6 +550,7 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read?: StepRa
             verb={sentVerb(key)}
             at={card.requestedAt}
             text={sent.text}
+            open={open}
             cut={sent.cut}
             chips={
               chips.length > 0 && (
@@ -578,6 +597,7 @@ export function ReceivedCardView({
 }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
+  const [open, setOpen] = useState(false);
   const { id: senderId, name: senderName } = senderOf(message, env.bots);
   const sender = botFor(env.bots, senderId, senderName);
   const me = env.bot?.name ?? "This bot";
@@ -604,6 +624,7 @@ export function ReceivedCardView({
             verb="sent"
             at={message.timestamp}
             text={message.text}
+            open={open}
             chips={
               <MessageFiles
                 taskKey={env.taskKey}
@@ -692,6 +713,7 @@ export function ReceivedCardView({
       data-landed={landed.on ? "" : undefined}
       data-testid="received-card"
       id={id}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <LineSummary
         bot={sender}
@@ -717,18 +739,24 @@ export function ReceivedCardView({
 export function IncomingLine({ message }: { message: InterSessionMessage }) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
+  const [open, setOpen] = useState(false);
   const { id: senderId, name: senderName } = senderOf(message, env.bots);
   // On the engine, the reply's own record of the task it was written in.
   const from = env.connection.engine === true ? message.sourceSessionKey : null;
   return (
-    <details className="event-details" data-received={message.itemId} data-testid="incoming-line">
+    <details
+      className="event-details"
+      data-received={message.itemId}
+      data-testid="incoming-line"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className="event-line">
         Message from <Avatar bot={botFor(env.bots, senderId, senderName)} />
         <b>{senderName}</b>
         <ChevronIcon className="chevron" />
       </summary>
       <div className="card event-body">
-        <div className="exchange-text">{message.text}</div>
+        <BotWords text={message.text} open={open} />
         <MessageFiles taskKey={env.taskKey} files={message.files} sentAt={message.timestamp} />
         <CardFoot disclosure={raw} raw={incomingRaw(message, undefined)}>
           {from && senderId && env.openTask && (

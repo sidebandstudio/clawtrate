@@ -229,7 +229,7 @@ test("#4314: another bot's message and the brief a bot starts a task with show n
   await expect(cards(reply(page, "changed."))).toHaveText([site.host]);
   await expect(cards(transcript(page))).toHaveCount(1);
 
-  // Another bot's message, whose words are drawn as text: no link in them, and no card.
+  // Another bot's message, drawn as a reply once its card is open: its link, and no card.
   await seedBot(own.url, "Knot");
   await newBot(page, "Dotterel");
   await call("message_bot", { bot: "Knot", message: `The ${link} changed.` });
@@ -244,7 +244,7 @@ test("#4314: another bot's message and the brief a bot starts a task with show n
   await messaged.getByRole("button", { name: "Open this message in Knot's task" }).click();
   const received = transcript(page).getByTestId("received-card");
   await expect(received).toContainText("changed.");
-  await expect(received.getByRole("link")).toHaveCount(0);
+  await expect(received.getByRole("link", { name: "lock times" })).toHaveCount(1);
   await expect(cards(transcript(page))).toHaveCount(0);
   expect(site.seen).toEqual([]);
 });

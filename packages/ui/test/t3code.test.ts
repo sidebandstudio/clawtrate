@@ -120,7 +120,7 @@ describe("the card of a message to T3 Code", () => {
   });
 
   it("#48: opened, a card with only the start of its message asks for the rest once", async () => {
-    vi.stubGlobal("document", { getElementById: () => ({}) });
+    vi.stubGlobal("document", { getElementById: () => ({}), addEventListener: () => {} });
     const asked: string[] = [];
     const long = card({ textCut: true });
     const read = {

@@ -102,7 +102,7 @@ export function BriefTurn({
           {starter.name}'s brief
         </figcaption>
         <div className="brief-text">
-          <Markdown text={text} />
+          <Markdown text={text} reply />
         </div>
       </figure>
       <NewerNote message={messageId} />

@@ -13,7 +13,7 @@
         - listitem:
           - text: Marlow sent
           - time: 5:21 PM
-          - text: The nightly backup failed twice this week. How much room is left on the build server's disks? A number per disk is enough.
+          - paragraph: The nightly backup failed twice this week. How much room is left on the build server's disks? A number per disk is enough.
         - listitem:
           - text: Otto
           - paragraph: This run has finished.
