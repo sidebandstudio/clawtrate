@@ -182,16 +182,21 @@ export class OpenedPictures {
     }
   }
 
-  /** Below the bound, removing the oldest first; false while that can't be done. */
+  /** Make room by removing the oldest picture we can, trying each folder at most once. */
   private async makeRoom(): Promise<boolean> {
     if (this.unknown) return false;
+    let at = 0;
     while (this.folders.length >= MAX_OPENED_PICTURES) {
+      const folder = this.folders[at];
+      if (folder === undefined) return false;
       try {
-        await this.fs.rm(this.folders[0]!, { recursive: true, force: true });
+        await this.fs.rm(folder, { recursive: true, force: true });
       } catch {
-        return false;
+        // A viewer may still hold the file. Keep it counted and try it again on the next open.
+        at += 1;
+        continue;
       }
-      this.folders.shift();
+      this.folders.splice(at, 1);
     }
     return true;
   }

@@ -118,6 +118,27 @@ const failing = (code: string) => () => {
   throw Object.assign(new Error(code), { code });
 };
 
+async function fullPictureCache() {
+  const locked = new Map<string, string>();
+  const tried: string[] = [];
+  const { root, opened, pictures } = setUp({
+    fs: {
+      rm: async (path, options) => {
+        const folder = basename(path);
+        tried.push(folder);
+        const code = locked.get(folder);
+        if (code) failing(code)();
+        await rm(path, options);
+      },
+    },
+  });
+  const open = () => pictures.open({ name: "picture.png", data: buffer(PNG) });
+  for (let each = 0; each < MAX_OPENED_PICTURES; each++)
+    expect(await open()).toEqual({ status: "opened" });
+  const folders = opened.map((path) => basename(dirname(path)));
+  return { root, opened, open, folders, locked, tried };
+}
+
 describe("a picture opened in the default app", () => {
   it("#1385: only a whole PNG is written and opened, whatever it is named; anything else is refused and nothing is written", async () => {
     const { root, opened, pictures } = setUp();
@@ -317,6 +338,44 @@ describe("a picture opened in the default app", () => {
     });
     expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
     expect(existsSync(opened[0]!)).toBe(false);
+  });
+
+  it("#312: a viewer holding the oldest picture leaves room for successive opens", async () => {
+    const { root, opened, open, folders, locked, tried } = await fullPictureCache();
+    locked.set(folders[0]!, "EBUSY");
+    expect([await open(), await open()]).toEqual([{ status: "opened" }, { status: "opened" }]);
+    expect(tried).toEqual([folders[0], folders[1], folders[0], folders[2]]);
+    expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
+    expect(existsSync(opened[0]!)).toBe(true);
+    expect(existsSync(opened[1]!)).toBe(false);
+    expect(existsSync(opened[2]!)).toBe(false);
+    expect(openedFile(root, opened.at(-1)!, PNG)).toBe("picture.png");
+
+    locked.clear();
+    expect(await open()).toEqual({ status: "opened" });
+    expect(existsSync(opened[0]!)).toBe(false);
+    expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
+  });
+
+  it("#312: an open is refused without writing when every picture is locked", async () => {
+    const { root, opened, open, folders, locked, tried } = await fullPictureCache();
+    for (const folder of folders) locked.set(folder, "EPERM");
+    expect(await open()).toEqual({ status: "failed", message: NOT_NOW });
+    expect(tried).toEqual(folders);
+    expect(opened).toHaveLength(MAX_OPENED_PICTURES);
+    expect(new Set(readdirSync(root))).toEqual(new Set(folders));
+  });
+
+  it("#312: the oldest unlocked picture goes first when several pictures are locked", async () => {
+    const { root, opened, open, folders, locked, tried } = await fullPictureCache();
+    locked.set(folders[0]!, "EPERM");
+    locked.set(folders[1]!, "EBUSY");
+    expect(await open()).toEqual({ status: "opened" });
+    expect(tried).toEqual(folders.slice(0, 3));
+    expect(existsSync(opened[0]!)).toBe(true);
+    expect(existsSync(opened[1]!)).toBe(true);
+    expect(existsSync(opened[2]!)).toBe(false);
+    expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
   });
 
   it("#1385: a file's name is cut by its bytes and is never one of Windows' device names", async () => {
