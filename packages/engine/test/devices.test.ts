@@ -16,6 +16,8 @@ import {
   type Scope,
 } from "../src/index.ts";
 import {
+  addDevice,
+  addPerson,
   BEFORE_MESSAGE_FILES,
   createTask,
   recordAt,
@@ -632,7 +634,14 @@ describe("device sessions", () => {
     await ask(me, "call", "device.rename", { deviceId: phone.id, name: "Tablet" });
     const { value } = (await ask(me, "read", "devices.list")) as { value: Frame[] };
     expect(value).toEqual([
-      { id: phone.id, name: "Tablet", createdAt: 0, lastSeenAt: 0, connected: true },
+      {
+        id: phone.id,
+        name: "Tablet",
+        createdAt: 0,
+        lastSeenAt: 0,
+        connected: true,
+        mayMark: "alone",
+      },
     ]);
   });
 });
@@ -747,7 +756,16 @@ describe("the owner's devices", () => {
     const { port, me, record } = await setUp(testRecord(path));
     expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: false }]);
     expect(await ask(me, "read", "devices.list")).toEqual({
-      value: [{ id, name: "read operate", createdAt: 0, lastSeenAt: 0, connected: false }],
+      value: [
+        {
+          id,
+          name: "read operate",
+          createdAt: 0,
+          lastSeenAt: 0,
+          connected: false,
+          mayMark: "alone",
+        },
+      ],
     });
     const { peer, frame } = await hello(port, token);
     expect(frame).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
@@ -755,6 +773,44 @@ describe("the owner's devices", () => {
     expect(await ask(peer, "read", "devices.list")).toEqual({ refused: "not allowed" });
     expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
     expect((await hello(port, token)).frame).toMatchObject({ scopes: ["read", "operate"] });
+  });
+
+  it("#4146: only the owner on the engine's computer is told which devices they may say are theirs, and whether there is a team", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const phone = addDevice(record, db, null, ["read", "operate", "manage"]);
+    addDevice(record, db, "sam", ["read", "operate"]);
+    const { port } = await serve(record);
+    const me = await owner(port);
+    const { peer } = await hello(port, phone);
+    const marks = async (from: Peer) => {
+      const { value } = (await ask(from, "read", "devices.list")) as { value: Frame[] };
+      return value.map((each) => each.mayMark).toSorted();
+    };
+    // Never one that belongs to someone else.
+    expect(await marks(me)).toEqual(["alone", undefined]);
+    expect(await marks(peer)).toEqual([undefined, undefined]);
+    addPerson(db);
+    expect(await marks(me)).toEqual(["team", undefined]);
+  });
+
+  it("#4146: an iPhone nobody marked is told apart by the name its app gives, or by its address for notifications", async () => {
+    const { port, me } = await setUp();
+    const pair = async (name: string) => paired(port, (await makeCode(me)).code, { name });
+    const iphone = await pair("iPhone 17 Pro");
+    const renamed = await pair("iPhone Air");
+    await pair("Studio");
+    const { peer } = await hello(port, renamed.token);
+    await ask(peer, "call", "device.push.set", { address: "address-1" });
+    await ask(me, "call", "device.rename", { deviceId: renamed.id, name: "Pocket" });
+    const iphones = async (from: Peer) =>
+      ((await ask(from, "read", "devices.list")) as { value: Frame[] }).value
+        .filter((device) => device.iphone)
+        .map((device) => device.name);
+    expect(await iphones(me)).toEqual(["iPhone 17 Pro", "Pocket"]);
+    expect(await iphones((await hello(port, iphone.token)).peer)).toEqual([]);
   });
 
   it("#3617: only the local owner can see or change the mark, even after a rename and restart", async () => {
@@ -802,7 +858,9 @@ describe("the owner's devices", () => {
     });
     expect(await markDevice(again, phone.id, false)).toEqual({ value: null });
     expect(record.deviceRows().all()).toMatchObject([{ id: phone.id, ownerDevice: false }]);
-    expect(await ask(again, "read", "devices.list")).toEqual({ value: [shown] });
+    expect(await ask(again, "read", "devices.list")).toEqual({
+      value: [{ ...shown, mayMark: "alone" }],
+    });
     expect((await hello(next.port, phone.token)).frame).toMatchObject({ scopes: DEVICE_SCOPES });
   });
 

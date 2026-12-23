@@ -193,7 +193,7 @@ const STATES = [
     held: () => record("open", "waiting", null, MAIL, { you: MAY_DECLINE }),
     scopes: DEVICE,
     title: "Waiting for approval",
-    line: `Only the person who connected ${FROM} can send this email. If that's you, use Clawtrate on Studio.`,
+    line: `Only the person who connected ${FROM} can send this email. If that's you, use Clawtrate on Studio, or mark this device as yours there.`,
   },
   {
     name: "waiting-someones",

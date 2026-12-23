@@ -3032,6 +3032,13 @@ export interface DeviceSummary {
   activeAt?: number;
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
+  /**
+   * To that owner alone: they may say the device is theirs, as it is nobody's yet. `team` with a
+   * team, where that lets it do more than approve their emails.
+   */
+  mayMark?: "alone" | "team";
+  /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
+  iphone?: true;
 }
 
 /**

@@ -57,7 +57,7 @@ const AT = Date.UTC(2026, 0, 1, 12, 11, 10);
  * connection, as a rename elsewhere would make it), each write counted with the connection it
  * went on, and writes held until `release` while `hold` is set.
  */
-function engine() {
+function engine(marks: Record<string, object> = {}) {
   const connection = {
     status: "connected",
     gatewayId: "engine-A",
@@ -87,8 +87,16 @@ function engine() {
           createdAt: AT,
           lastSeenAt: AT,
           connected: true,
+          ...marks["phone-1"],
         },
-        { id: "tablet-1", name: "Tablet", createdAt: AT, lastSeenAt: AT, connected: false },
+        {
+          id: "tablet-1",
+          name: "Tablet",
+          createdAt: AT,
+          lastSeenAt: AT,
+          connected: false,
+          ...marks["tablet-1"],
+        },
       ];
     },
     call: async (kind: string, payload: unknown) => {
@@ -98,12 +106,20 @@ function engine() {
   } as unknown as DevicesOn["client"];
   const host = pairedDevicesHost(() => ({ client, self: null }));
   bridge = {
-    invoke: async (command: { type: string; stamp?: never; deviceId?: string; name?: string }) => {
+    invoke: async (command: {
+      type: string;
+      stamp?: never;
+      deviceId?: string;
+      name?: string;
+      mine?: boolean;
+    }) => {
       if (command.type === "pairedDevices") return host.list(() => true);
       if (command.type === "pairedDeviceRemove")
         return host.remove(command.stamp!, command.deviceId!, () => true);
       if (command.type === "pairedDeviceRename")
         return host.rename(command.stamp!, command.deviceId!, command.name!, () => true);
+      if (command.type === "pairedDeviceMark")
+        return host.mark(command.stamp!, command.deviceId!, command.mine!, () => true);
       throw new Error(command.type);
     },
   } as unknown as ClawtrateBridge;
@@ -328,9 +344,76 @@ describe("an answer that never came", () => {
   });
 });
 
+describe("#4146: the owner's own devices", () => {
+  const line = () =>
+    textOf(one("device-mark-confirm").findAllByProps({ id: "device-mark-line" })[0]!);
+  const EMAILS = "Anyone using it can send emails your bots write, from accounts you connected.";
+
+  it("#4146: This is mine asks once, and only Yes says so to the engine", async () => {
+    const marks: Record<string, object> = { "phone-1": { mayMark: "alone" } };
+    const at = engine(marks);
+    await mount(at);
+    const mark = () => within(row("phone-1"), "device-mark")[0]!;
+    // A device that belongs to someone else has no such button.
+    expect(within(row("tablet-1"), "device-mark")).toEqual([]);
+    expect(mark().props["aria-label"]).toBe("This is mine: Phone");
+    await press(mark());
+    expect(line()).toBe(EMAILS);
+    const [cancel, yes] = one("device-mark-confirm").findAllByType("button");
+    expect([cancel, yes].map((each) => textOf(each!))).toEqual(["Cancel", "Yes, it's mine"]);
+    await press(cancel!);
+    expect(all("device-mark-confirm")).toEqual([]);
+    expect(at.writes()).toEqual([]);
+    await press(mark());
+    marks["phone-1"] = { ownerDevice: true };
+    await press(one("device-mark-confirm").findAllByType("button")[1]!);
+    expect(at.writes()).toEqual([
+      ["device.owner.set@1", { deviceId: "phone-1", ownerDevice: true }],
+    ]);
+    expect(at.said).toEqual(["Phone is yours"]);
+    expect(all("device-mark-confirm")).toEqual([]);
+    // Its row, read again, begins with Yours; and Not mine asks nothing.
+    const said = () => textOf(row("phone-1").findAllByType("small")[0]!);
+    expect(said()).toBe("Yours · Connected");
+    expect(textOf(mark())).toBe("Not mine");
+    marks["phone-1"] = { mayMark: "alone" };
+    await press(mark());
+    expect(all("device-mark-confirm")).toEqual([]);
+    expect(at.writes()[1]).toEqual([
+      "device.owner.set@1",
+      { deviceId: "phone-1", ownerDevice: false },
+    ]);
+    expect(at.said[1]).toBe("Phone isn't yours any more");
+    expect(said()).toBe("Connected");
+  });
+
+  it("#4146: with a team the question says what else it gives", async () => {
+    await mount(engine({ "phone-1": { mayMark: "team" } }));
+    await press(within(row("phone-1"), "device-mark")[0]!);
+    expect(line()).toBe(
+      `${EMAILS} It can also have your bots read those accounts, and manage your team and bots as you.`,
+    );
+  });
+
+  it.each([
+    ["alone", ""],
+    [
+      "team",
+      " It can also have your bots read those accounts, and manage your team and bots as you.",
+    ],
+  ])(
+    "#4146: for an iPhone the question says its app can't send yet (%s)",
+    async (mayMark, team) => {
+      await mount(engine({ "phone-1": { mayMark, iphone: true } }));
+      await press(within(row("phone-1"), "device-mark")[0]!);
+      expect(line()).toBe(`${EMAILS}${team} The iPhone app can't send emails yet.`);
+    },
+  );
+});
+
 describe("devices of the same name in the confirmation", () => {
-  it("names the one pressed, and Remove carries its id", async () => {
-    const at = engine();
+  /** Both called "Phone", paired 23 seconds apart in the same minute. */
+  const twoPhones = () => {
     const invoke = bridge.invoke;
     bridge = {
       ...bridge,
@@ -340,7 +423,6 @@ describe("devices of the same name in the confirmation", () => {
           devices?: { id: string; name: string; createdAt: number }[];
         };
         if (command.type !== "pairedDevices" || answer.kind !== "listed") return answer;
-        // Both called "Phone", paired 23 seconds apart in the same minute.
         return {
           ...answer,
           devices: answer.devices!.map((device) =>
@@ -351,6 +433,11 @@ describe("devices of the same name in the confirmation", () => {
         };
       },
     } as ClawtrateBridge;
+  };
+
+  it("names the one pressed, and Remove carries its id", async () => {
+    const at = engine();
+    twoPhones();
     await mount(at);
     const labels = ["phone-1", "tablet-1"].map(
       (id) => within(row(id), "device-remove")[0]!.props["aria-label"] as string,
@@ -364,6 +451,18 @@ describe("devices of the same name in the confirmation", () => {
     );
     await confirmRemove();
     expect(at.writes()).toEqual([["device.revoke@1", { deviceId: "tablet-1" }]]);
+  });
+
+  it("#4146: the question whether one is yours tells it from the other", async () => {
+    const at = engine({ "phone-1": { mayMark: "alone" }, "tablet-1": { mayMark: "alone" } });
+    twoPhones();
+    await mount(at);
+    const mark = within(row("tablet-1"), "device-mark")[0]!;
+    const which = String(mark.props["aria-label"]).replace("This is mine: ", "");
+    expect(which).toMatch(/^Phone, paired /);
+    await press(mark);
+    const title = one("device-mark-confirm").findAllByProps({ id: "device-mark-title" })[0]!;
+    expect(textOf(title)).toBe(`Is ${which}, yours?`);
   });
 });
 

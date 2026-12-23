@@ -254,10 +254,14 @@ export interface Devices {
   }[];
   /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
   dropPush(id: string, address: string): void;
-  /** Only the local owner sees which devices they marked. Machines are listed separately. */
+  /**
+   * Only the local owner sees which devices they marked, and which they may mark, `team` with a
+   * team. Machines are listed separately.
+   */
   list(
     connected: (id: string) => boolean,
     view?: "devices" | "owner" | "machines",
+    team?: boolean,
   ): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
@@ -272,6 +276,13 @@ export interface Devices {
 
 /** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * An iPhone: the only app that gives an address for notifications, and by its first name, the one
+ * the app gave it as it paired. One renamed with notifications off isn't known as one.
+ */
+const isIPhone = ({ name, pushAddress }: Session): boolean =>
+  pushAddress !== null || /^iPhone\b/.test(name);
 
 export const isMachine = (session: { scopes: readonly Scope[] }): boolean =>
   session.scopes.includes("work");
@@ -630,7 +641,7 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = null;
       rows.setPush(id, null, null, null);
     },
-    list: (connected, view = "devices") =>
+    list: (connected, view = "devices", team = false) =>
       live()
         .filter((session) => isMachine(session) === (view === "machines"))
         .map((session) => ({
@@ -641,7 +652,13 @@ export function createDevices(options: DevicesOptions): Devices {
           connected: connected(session.id),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
-          ...(view === "owner" && session.ownerDevice && { ownerDevice: true as const }),
+          ...(view === "owner" &&
+            (session.ownerDevice
+              ? { ownerDevice: true as const }
+              : session.personId === null && {
+                  mayMark: team ? ("team" as const) : ("alone" as const),
+                  ...(isIPhone(session) && { iphone: true as const }),
+                })),
         })),
     offs: () => offs,
     off() {
