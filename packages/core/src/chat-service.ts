@@ -198,7 +198,9 @@ export type ChatDelivery = ChatServicePlace & {
   /**
    * What Discord signed, byte for byte, with every command and press. The engine checks it against
    * Discord's key for the app and reads the command from it alone. Discord signs no mention and no
-   * direct message, so those come without it and without `reply`.
+   * direct message, so those come without it and without `reply`: their `threadId` is the thread or
+   * the direct channel, where every send without `reply` goes. One forwarded to the app in a direct
+   * message is an "ask" with `own` false.
    */
   signed?: { body: string; signature: string; timestamp: string };
   /** What a Discord delivery without `signed` is. It is never a command or a press. */
@@ -214,8 +216,8 @@ export type ChatDelivery = ChatServicePlace & {
     | { kind: "removed"; why: ChatEnded }
   );
 /**
- * Post and Don't post stand on a card, "Start a new chat" on an offer. `see` stands on the line of
- * a mention in a Discord server: the engine sends that card again, with the press's own `reply`.
+ * Post and Don't post stand on a card, "Start a new chat" on an offer. "See it" stands on the line
+ * a Discord thread shows for a card, and its press brings the `reply` to show that card with.
  */
 export type ChatPress = "post" | "dont" | "new-chat" | "see";
 export interface ChatGot {
@@ -296,9 +298,9 @@ export interface ChatSend {
     | { as: "files"; files: string[] }
     /**
      * Shown to the linked person alone, with Post and Don't post. In the place itself when the
-     * thread has no reply yet, as nobody would find it there. Discord can show someone something
-     * alone only after they pressed: without a `reply` everyone there sees a fixed line with "See
-     * it", and the text goes no further.
+     * thread has no reply yet, as nobody would find it there. A shared Discord place without
+     * `reply` gets one fixed line with "See it", and nothing of the text. After that press the same
+     * card comes again with its `reply`.
      */
     | { as: "card"; card: string; text: string; note?: string }
     /**
@@ -307,8 +309,9 @@ export interface ChatSend {
      */
     | { as: "offer"; card: string; text: string }
     /**
-     * Settled, here or in Clawtrate: a card goes. `posted` is false after Don't post, or once the
-     * copy its person could see ran out. An offer keeps its line, `text`, and loses its button.
+     * Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its
+     * button. `posted` is false after Don't post, or once the copy its person could see ran out.
+     * The service does nothing with `posted`, except for a line with "See it".
      */
     | { as: "card-gone"; card: string; text?: string; posted?: boolean }
     /** The working line and its Stop, or that it waits for the person in Clawtrate, or neither. */
