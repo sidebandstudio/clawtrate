@@ -1,0 +1,4 @@
+TESTS=packages/ui/test/service-card.test.ts
+SPECS=visual/service-cards.visual.spec.ts visual/connections-services.visual.spec.ts
+E2E=
+AGAIN=
