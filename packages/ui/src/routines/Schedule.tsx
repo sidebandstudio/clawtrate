@@ -6,6 +6,7 @@ import type { Bot, Routine } from "@clawtrate/core";
 import type { MouseEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
+import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
 import { runNoteWords } from "./refusals.ts";
@@ -117,7 +118,7 @@ function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: nu
   return (
     <span className="r-row-line">
       {who} · {cadence(routine)}
-      {/* One that didn't run at its bot's weekly limit says so under its row. */}
+      {/* One that didn't run at its bot's weekly or daily run limit says so under its row. */}
       {skippedOnce(routine) && !routine.notRun && "\u00a0· Skipped"}
       {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
       {runningNow(routine) && " · Running now"}
@@ -139,7 +140,7 @@ export function rowLabel(routine: Routine, bot: string, now: number): string {
   const how = cadence(routine);
   if (!routine.enabled) {
     const skipped = routine.notRun
-      ? ", didn't run at its bot's weekly limit"
+      ? `, didn't run at its bot's ${routine.notRun === "run-limit" ? "daily run" : "weekly"} limit`
       : skippedOnce(routine)
         ? ", skipped"
         : "";
@@ -164,8 +165,8 @@ function Mark({ routine }: { routine: Routine }) {
 }
 
 /**
- * Under the row of a one-time routine whose time came at its bot's weekly limit: that it didn't
- * run, with Run now; and under any row, a Run now the limit refused.
+ * Under the row of a one-time routine whose time came at its bot's weekly or daily run limit: that
+ * it didn't run, with Run now; and under any row, a Run now the weekly limit refused.
  */
 function RowRun({
   routine,
@@ -186,7 +187,13 @@ function RowRun({
   if (!routine.notRun) return null;
   return (
     <div className="r-row-note r-run-status" role="status" data-testid="routine-not-run">
-      <span>{note ? runNoteWords(note, false) : WEEK_LIMIT_WORDS.didntRun}</span>
+      <span>
+        {note
+          ? runNoteWords(note, false)
+          : routine.notRun === "run-limit"
+            ? RUN_LIMIT_DIDNT_RUN
+            : WEEK_LIMIT_WORDS.didntRun}
+      </span>
       {admin && (
         <button
           type="button"

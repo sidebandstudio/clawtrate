@@ -44,7 +44,7 @@ import type { KeptWork } from "./keep-work.ts";
 import { allowedBy, type From } from "./turns/speaker.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
-import { sentTo, T3_CARD_ELSEWHERE, viewEvent, viewHeld } from "./older-view.ts";
+import { sentTo, T3_CARD_ELSEWHERE, viewCheckIns, viewEvent, viewHeld } from "./older-view.ts";
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENTS,
@@ -397,6 +397,12 @@ interface Connection {
    * from it. Fixed as `retries` is.
    */
   mailFiles: boolean;
+  /**
+   * It said it reads a one-time routine's mark for its bot's daily run limit
+   * (`connection.understands` with `dailyNotRun`); otherwise a routine is sent to it without that
+   * mark (`older-view.ts`). Only reads carry it, so it may change at any time.
+   */
+  dailyNotRun: boolean;
   /**
    * It said it shows the engine's cards for T3 Code whole (`connection.understands` with `t3Code`),
    * before anything of a task was sent to it; otherwise it is offered no yes to one
@@ -1318,6 +1324,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -1350,6 +1359,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.mailFiles !== undefined) {
       connection.mailFiles = payload.mailFiles;
     }
+    if (payload.dailyNotRun !== undefined) connection.dailyNotRun = payload.dailyNotRun;
     if (!connection.delivered && payload.t3Code !== undefined) {
       connection.t3Code = payload.t3Code;
     }
@@ -1375,6 +1385,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(payload.progress === undefined ? {} : { progress: connection.progress }),
         ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
+        ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
@@ -1901,7 +1912,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
-              : answer.value;
+              : connection.dailyNotRun
+                ? answer.value
+                : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed
@@ -1988,6 +2001,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       files: false,
       progress: false,
       mailFiles: false,
+      dailyNotRun: false,
       t3Code: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
