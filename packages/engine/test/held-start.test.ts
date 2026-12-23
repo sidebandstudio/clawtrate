@@ -847,6 +847,7 @@ describe("the connections a start and a restore open on the record without migra
           closed.push({
             ...prepare.call(this, "PRAGMA fullfsync").get(),
             ...prepare.call(this, "PRAGMA checkpoint_fullfsync").get(),
+            ...prepare.call(this, "PRAGMA synchronous").get(),
           });
         }
         close.call(this);
@@ -858,7 +859,9 @@ describe("the connections a start and a restore open on the record without migra
       // The version it came from looks at the record, then puts the copy back.
       expect(backAt(home, { version: "1.0.0", now: 2, reads: BEFORE })).toBe("restored");
       expect(closed).not.toEqual([]);
-      expect(closed).toEqual(closed.map(() => ({ fullfsync: full, checkpoint_fullfsync: full })));
+      expect(closed).toEqual(
+        closed.map(() => ({ fullfsync: full, checkpoint_fullfsync: full, synchronous: 2 })),
+      );
     },
   );
 });

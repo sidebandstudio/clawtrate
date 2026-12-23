@@ -2293,10 +2293,13 @@ function storedVersion(db: DatabaseSync): number {
  * its first statement: the last one to close folds the write-ahead file into the record. It adds
  * about 4 ms a commit, and a streaming reply is written at most once each `STREAM_WRITE_MS`. The
  * unit tests, which need no power cut's safety, turn them off with `CLAWTRATE_TEST_NO_FULLFSYNC`:
- * their many records flushing at once took 30 ms a commit.
+ * their many records flushing at once took 30 ms a commit. They also sync only at checkpoints
+ * (`synchronous = NORMAL`), where the engine keeps SQLite's own `FULL` and syncs every commit.
  */
 export function flushToDrive(db: DatabaseSync): void {
-  if (process.platform === "darwin" && process.env.CLAWTRATE_TEST_NO_FULLFSYNC !== "1") {
+  if (process.env.CLAWTRATE_TEST_NO_FULLFSYNC === "1") {
+    db.exec("PRAGMA synchronous = NORMAL");
+  } else if (process.platform === "darwin") {
     db.exec("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON");
   }
 }

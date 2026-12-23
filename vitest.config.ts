@@ -23,7 +23,8 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, ...extraExclude],
     // The run's own temporary folder, removed when it ends; tests that pass leave it empty.
     globalSetup: ["test/run-temp.ts"],
-    // On a Mac, the records the tests open flush only to the drive's cache, as `openDatabase` says.
+    // The records the tests open sync only at checkpoints, and on a Mac only to the drive's cache,
+    // as `flushToDrive` says.
     env: { CLAWTRATE_TEST_NO_FULLFSYNC: "1" },
     // A test that drives a real server or a child process can pass the default five seconds on
     // a loaded runner. A hung test still fails; it only takes longer to say so.

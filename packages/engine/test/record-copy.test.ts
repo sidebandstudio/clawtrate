@@ -348,7 +348,10 @@ describe("a copy", () => {
         sql,
       ) {
         if (sql.startsWith("VACUUM INTO")) {
-          written.push(prepare.call(this, "PRAGMA fullfsync").get()?.fullfsync);
+          written.push({
+            ...prepare.call(this, "PRAGMA fullfsync").get(),
+            ...prepare.call(this, "PRAGMA synchronous").get(),
+          });
         }
         return prepare.call(this, sql);
       });
@@ -363,7 +366,7 @@ describe("a copy", () => {
       } finally {
         engine.close();
       }
-      expect(written).toEqual([full]);
+      expect(written).toEqual([{ fullfsync: full, synchronous: 2 }]);
     },
   );
 });
