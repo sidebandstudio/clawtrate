@@ -65,7 +65,7 @@ export function afterPack(env: Env, proof?: ComputerProof) {
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       buildModules(helpers);
-      buildConnections(join(helpers, "connections.node"), env);
+      await buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
       const team = linkTeam(env);

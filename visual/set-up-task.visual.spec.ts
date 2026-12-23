@@ -172,7 +172,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
         await press(page, "Review access");
         await expect(card(page)).toContainText("Otto · desk@example.com");
-        await expect(card(page).getByTestId("task-read")).toContainText("Find and read messages.");
+        await expect(card(page).getByTestId("task-read")).toContainText(
+          "Reads messages without asking each time.",
+        );
         await expect(card(page).getByTestId("task-draft")).toContainText(
           "Write drafts in Gmail without sending them.",
         );
@@ -405,7 +407,7 @@ test("#4249: access from before the bot's setup changed is listed as missing, an
   await connections(page, "stale");
   await review(page, "Check availability");
   await expect(card(page).getByTestId("task-calendar-read")).toContainText(
-    "Turned off when Otto's setup changed. Turn it on to allow it again.",
+    "Turned off when Otto's setup changed. Once it's on, Otto reads without asking each time.",
   );
   await press(page, "Allow access");
   await expect(access(page, "Read calendar")).toBeChecked();

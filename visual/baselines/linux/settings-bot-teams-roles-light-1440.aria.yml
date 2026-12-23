@@ -29,6 +29,7 @@
 - separator "Sidebar width"
 - region "Bot teams":
   - heading "Bot teams" [level=3]
+  - button "Describe a team"
   - button "New team"
   - heading "No bot teams" [level=4]
   - paragraph: Choose two or more bots and give each a part of the job.

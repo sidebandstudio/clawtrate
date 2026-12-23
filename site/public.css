@@ -4732,3 +4732,45 @@ html:has(.work-result[open]) {
     display: none !important;
   }
 }
+
+/* Services no released build has yet. When one is released, take its line out here and its
+   “Coming soon” goes from every page. Its sentences on the pages are changed by hand. */
+.soon:not(
+  [data-service="slack"],
+  [data-service="discord"],
+  [data-service="gmail"],
+  [data-service="calendar"]
+) {
+  display: none;
+}
+.soon {
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 450;
+  letter-spacing: 0;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+/* With less room the label goes under the name, so every name keeps its line. */
+@media (max-width: 1200px) {
+  :is(.options button, .options-inline a):has(> .soon) {
+    display: inline-grid;
+    grid-template-columns: auto auto;
+    align-content: center;
+    row-gap: 0;
+  }
+  :is(.options button, .options-inline a) > .soon {
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: center;
+    font-size: 12px;
+  }
+  .options button:has(> .soon) > :is(.ico, .mark-img),
+  .options-inline a:has(> .soon) > .ico {
+    justify-self: end;
+  }
+}
+@media (max-width: 365px) {
+  .desk-tabs .options button:has(> .soon) {
+    padding-inline: 6px;
+  }
+}

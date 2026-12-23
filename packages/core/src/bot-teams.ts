@@ -39,6 +39,17 @@ export interface BotTeamMember {
   unreachable?: "closed" | "computer";
 }
 
+/** A task that is a chat of a team (`Task.teamChat`). Its own bot leads in it. */
+export interface TeamChat {
+  teamId: string;
+  /** Who reads what is said in it, as it began: with `lead`, its bots only what they are asked. */
+  route: "lead" | "open";
+  /** The bots it began with, its lead first; a bot that joins the team later is not in it. */
+  botIds: string[];
+  /** A bot is at work in it: its Stop would end a run now. */
+  atWork: boolean;
+}
+
 /** A team as a person gives it: what New team and Edit team send. */
 export interface BotTeamSettings {
   name: string;
@@ -46,6 +57,28 @@ export interface BotTeamSettings {
   example: string;
   leadBotId: string;
   members: { botId: string; role: string }[];
+}
+
+/** A bot team as a bot proposed it, each bot with its name then. */
+export interface ProposedBotTeam {
+  name: string;
+  goal: string | null;
+  example: string | null;
+  leadBotId: string;
+  members: { botId: string; name: string; role: string }[];
+}
+
+/** What a save from a proposal's card wrote: the team it made or changed, by its name then. */
+export interface BotTeamReceipt {
+  did: "created" | "changed";
+  teamId: string;
+  name: string;
+}
+
+/** The card a save was reviewed on: its message, and the proposal it shows. */
+export interface BotTeamPress {
+  messageId: string;
+  proposalId: string;
 }
 
 /** What New team and Edit team say; the engine refuses the same in the same words. */
@@ -71,6 +104,22 @@ export function botTeamRows(team: BotTeam, bots: readonly Bot[]): BotTeamRow[] {
     return [{ ...member, bot: bot ?? null, name, lead: member.botId === team.leadBotId }];
   });
   return [...rows.filter((row) => row.lead), ...rows.filter((row) => !row.lead)];
+}
+
+/**
+ * Who is in a team's chat: the bots it began with, its own bot first, as the lead, each with its
+ * role in the team now. One the app has no word of, deleted for good, is left out.
+ */
+export function teamChatRows(
+  team: BotTeam,
+  chat: Pick<TeamChat, "botIds">,
+  bots: readonly Bot[],
+): BotTeamRow[] {
+  const members = chat.botIds.map(
+    (botId): BotTeamMember =>
+      team.members.find((each) => each.botId === botId) ?? { botId, role: "" },
+  );
+  return botTeamRows({ ...team, leadBotId: chat.botIds[0] ?? null, members }, bots);
 }
 
 const folded = (name: string) => name.trim().toLowerCase();

@@ -259,6 +259,7 @@ describe("#4655: the chart", () => {
   });
 
   it("#4655: figures read short, the table full, an unknown as a dash", () => {
+    expect(shortCount(1_000_000_000_000)).toBe("1T");
     expect(shortCount(25_200_000)).toBe("25.2M");
     expect(shortCount(17_230_000)).toBe("17.23M");
     expect(shortCount(840_000)).toBe("840K");

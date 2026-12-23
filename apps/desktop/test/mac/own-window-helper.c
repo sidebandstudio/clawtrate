@@ -36,7 +36,8 @@ int main(int argc, char *argv[]) {
     while ((command = getchar()) != EOF) {
         double x = -1, y = -1;
         if (command == 'p' && scanf("%lf %lf%*c", &x, &y) != 2) return 1;
-        if (command != 'p' && command != 'k') puts("ready");
+        if (command == 'u') puts("0 0 0 0 0 60.000");
+        else if (command != 'p' && command != 'k') puts("ready");
         else {
             look(argv[0], x, y);
             if (!strcmp(fault, "exit")) return 1;

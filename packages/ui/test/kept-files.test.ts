@@ -2,10 +2,15 @@
 // by an address alone and one with no scope keep nothing, so their files add nothing to what a
 // restart would discard once the composer has left.
 import { describe, expect, it } from "vitest";
-import { keepFiles, keepsFilesAway, keptFilesOf } from "../src/kept-files.ts";
+import { attachedAs, keepFiles, keepsFilesAway, keptFilesOf } from "../src/kept-files.ts";
 
 const TASK = "agent:otto:disk";
-const FILE = { name: "photo.png" };
+const FILE = attachedAs({
+  id: "host-1",
+  fileName: "photo.png",
+  mimeType: "image/png",
+  sizeBytes: 1,
+});
 
 describe("F-287: which drafts keep their files while the composer is away", () => {
   it("keeps an engine draft's files until they are gone", () => {

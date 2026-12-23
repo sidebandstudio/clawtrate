@@ -8,6 +8,7 @@ import { SEVERAL } from "./speaker.ts";
  * 4 the reply was given to the call that waited for it, 5 return the reply of a call its program
  * gave up, while its run goes on. An earlier engine reads 4 and 5 as 0.
  */
+export const LATE = 2;
 export const TASK_ONLY = 3;
 export const REPLY_GIVEN = 4;
 export const GAVE_UP = 5;
@@ -104,10 +105,12 @@ export class TaskAnswer {
     const { note } = last;
     last.note = false;
     if (phase === "partial_answer") {
-      if (!note) return [];
+      // A part from now on, also when they were said unmarked before: a later whole answer keeps it.
+      this.#final.splice(0, this.#final.length, ...this.#final.filter((id) => id !== last.id));
+      this.#since = this.#since.filter((id) => id !== last.id);
       this.#parts.push(last.id);
       this.#last = undefined;
-      return [last.id];
+      return note ? [last.id] : [];
     }
     if (!responseId || responseId !== this.#responseId) this.#final.length = 0;
     this.#responseId = responseId;

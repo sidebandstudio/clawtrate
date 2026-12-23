@@ -67,6 +67,8 @@ it("#4187: the button begins a new chat with the same request and nothing else, 
   expect(await f.service.got(one)).toBe("running");
   expect(await f.service.got(two)).toBe("duplicate");
   await soon(() => expect(f.service.texts()).toEqual(["Answer 1.", "Answer 2."]));
+  await soon(() => expect(f.service.running).toEqual(new Set()));
+  expect(f.service.sends.filter(({ eventId }) => eventId === one)).not.toEqual([]);
   expect(f.seen[1]).toContain("What is on today?");
   expect(f.seen[1]).not.toContain("Answer 1.");
   expect(f.tasks()).toHaveLength(2);
@@ -102,10 +104,27 @@ it("#4187: when the request was about someone else's words, nothing is carried o
     }),
   );
   expect(f.seen).toHaveLength(1);
+  // Nothing runs for that press, and the service is told so once it has it as taken.
+  await soon(() => expect(f.service.running).toEqual(new Set()));
   f.service.deliver(f.linkId, { threadId: "100.1", text: "And now?" });
   await soon(() => expect(f.seen).toHaveLength(2));
   expect(f.seen[1]).not.toContain("What is on today?");
   await soon(() => expect(f.tasks()).toHaveLength(2));
+});
+
+it("#4187: nor when the request came with someone else's file, whose name is their words", async () => {
+  const theirs = { id: "F1", name: "dock.png", type: "image/png", size: 11, others: true as const };
+  const f = await offered({ files: [theirs] });
+  expect(f.seen[0]).toContain("dock.png");
+  expect(await f.service.got(f.press())).toBe("running");
+  await soon(() =>
+    expect(f.service.posted.map(({ what }) => what)).toContainEqual({
+      as: "card-gone",
+      card: f.card,
+      text: "New chat. Ask again here.",
+    }),
+  );
+  expect(f.seen).toHaveLength(1);
 });
 
 it("#4187: the person's own files go along, got again", async () => {
@@ -113,7 +132,7 @@ it("#4187: the person's own files go along, got again", async () => {
     files: [{ id: "F1", name: "notes.txt", type: "text/plain", size: 11 }],
   });
   // The first time it couldn't be had, which the second request doesn't say.
-  expect(f.seen[0]).toContain("Clawtrate couldn't get notes.txt from Slack.");
+  expect(JSON.parse(f.seen[0]!).text).toContain('Clawtrate couldn\'t get "notes.txt" from Slack.');
   f.service.files.set("F1", "Nine boats.");
   f.press();
   await soon(() => expect(f.seen).toHaveLength(2));

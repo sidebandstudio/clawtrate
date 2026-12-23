@@ -20,6 +20,7 @@ import type { OutgoingFile } from "./outgoing.ts";
 import type { FilesRefused } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { TurnReads } from "./turn-reads.ts";
+import type { T3CodeReach } from "./t3code.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
@@ -43,6 +44,8 @@ export interface ToolContext {
   readonly computers?: ComputerRequests;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
+  /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
+  readonly t3Code?: T3CodeReach;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
   /**
@@ -66,6 +69,11 @@ export interface ToolContext {
    * engine's own comes before a call.
    */
   readonly ownAsk?: true;
+  /**
+   * The call began with no access to the account it names (`google.ts`), and gets none however long
+   * it waits: `TurnReads.use` didn't look at it.
+   */
+  readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
   /** Removes the stored files no task holds. */
@@ -139,6 +147,8 @@ export interface ToolContext {
    * (`turns/speaker.ts`). Absent, or not known, they did not.
    */
   ownersWords?(turnId: string): readonly string[] | undefined;
+  /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
+  readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
   /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
@@ -445,17 +455,25 @@ export class ToolRefusal extends Error {
   readonly title: string | undefined;
   /** For a message to another bot, when it was refused for its files: why. */
   readonly files: FilesRefused | undefined;
+  /** As `ToolResult.placed`: a refused call that keeps what it did by its work item. */
+  readonly placed: ((itemId: string) => void) | undefined;
   constructor(
     message?: string,
     {
       title,
       files,
+      placed,
       ...options
-    }: ErrorOptions & { title?: string | undefined; files?: FilesRefused } = {},
+    }: ErrorOptions & {
+      title?: string | undefined;
+      files?: FilesRefused;
+      placed?: (itemId: string) => void;
+    } = {},
   ) {
     super(message, options);
     this.title = title;
     this.files = files;
+    this.placed = placed;
   }
 }
 
@@ -524,6 +542,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * can change while a card is up.
    */
   refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  /**
+   * For a tool that asks first: whether what the person set already allows this very call, so nobody
+   * is asked about it. It only reads. `run` checks the same again, with `context.unasked` set.
+   */
+  allowed?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /**
    * For a tool that asks first: the files the call would send, read as they are now, or a refusal
    * with nobody asked. The card lists them, and `refusal` and `run` get them as `context.approved`.

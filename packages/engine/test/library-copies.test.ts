@@ -260,6 +260,26 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     expect(archived()).toEqual({});
   });
 
+  it("#4321: on for two bots both have it, an edit reaches both at their next run, off for one leaves the other's, and deleted it leaves both", async () => {
+    const { run, skills, edit, off, call, tide } = setUp();
+    const both = async () => {
+      for (const botId of ["bot-1", "bot-2"]) await run(botId);
+      return [skills("bot-1"), skills("bot-2")];
+    };
+    expect(await both()).toEqual([copy("One."), copy("One.")]);
+    edit("Two.");
+    expect(await both()).toEqual([copy("Two."), copy("Two.")]);
+    off();
+    expect(await both()).toEqual([copy("Two."), {}]);
+    // The one it is still on for goes on getting its edits.
+    edit("Three.");
+    expect(await both()).toEqual([copy("Three."), {}]);
+    valueOf(call("library.switch", { skillId: tide.id, botId: "bot-2", on: true }));
+    expect(await both()).toEqual([copy("Three."), copy("Three.")]);
+    valueOf(call("library.delete", { skillId: tide.id }));
+    expect(await both()).toEqual([{}, {}]);
+  });
+
   type At = ReturnType<typeof setUp>;
   const scenes: [string, (at: At) => void, Record<string, string>, string[]][] = [
     ["an edit", (at) => at.edit("Two."), copy("Two."), []],

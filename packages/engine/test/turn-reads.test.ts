@@ -1281,7 +1281,8 @@ for (const team of [false, true]) {
       for (const heard of [false, true]) {
         if (heard) e.linked();
         expect(await lead.read(e.wrote(SAMS))).toMatchObject(OK);
-        expect(hands()).toEqual(before);
+        // From the same person, with the same rights: it only says that others' words are behind it.
+        expect(hands()).toEqual({ ...before, unproven: true });
         expect(e.may(e.ask(lead))).toEqual(OWNS);
       }
     });

@@ -145,13 +145,20 @@ import {
 import { callCommands } from "./calls.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
-import { servicesCommand } from "./service-links.ts";
+import { servicesBack, servicesCommand } from "./service-links.ts";
+import { waitsCommand } from "./service-waits.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
-import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
+import {
+  atWeekLimit,
+  fixtureUsage,
+  NO_USAGE_PARAMS,
+  usageCommand,
+  type UsageParams,
+} from "./usage.ts";
 import {
   fixtureGatewaySettings,
   gatewaySettingsCommand,
@@ -1247,6 +1254,11 @@ export function createFixtureBridge(
       sent.push(command);
       return linked;
     }
+    const waited = waitsCommand(command, () => state, set);
+    if (waited) {
+      sent.push(command);
+      return waited;
+    }
     const teamed = botTeamsCommand(command, () => state, set);
     if (teamed) {
       sent.push(command);
@@ -2104,6 +2116,11 @@ export function createFixtureBridge(
   }
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    const limited = atWeekLimit(command, state, usageParams, Date.now());
+    if (limited) {
+      sent.push(command);
+      return limited as Promise<BridgeResultFor<C>>;
+    }
     const taskModel = options.taskModel
       ? taskModelAnswer(command, options.taskModel, () => state, set)
       : null;
@@ -2364,7 +2381,8 @@ export function createFixtureBridge(
       return () => linkListeners.delete(listener);
     },
     openLink(raw) {
-      const delivery = deliverChatLink(++linksOpened, raw);
+      const id = ++linksOpened;
+      const delivery = servicesBack(id, raw, state) ?? deliverChatLink(id, raw);
       for (const listener of linkListeners) listener(delivery);
     },
     badge: null,

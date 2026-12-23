@@ -32,7 +32,7 @@ import {
   type ChatPlace,
   type ChatReply,
 } from "../src/chat/chat.ts";
-import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedText } from "../src/chat/limited.ts";
+import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedInput } from "../src/chat/limited.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
   botEffectHandlers,
@@ -98,7 +98,8 @@ async function open({
   team = true,
   before,
   telling = () => {},
-}: { team?: boolean; before?: Before; telling?: () => void } = {}) {
+  timeZone,
+}: { team?: boolean; before?: Before; telling?: () => void; timeZone?: string } = {}) {
   const path = before?.path ?? recordPath();
   // In a home of its own, as an engine's: the person's profile is beside the bots.
   const botsRoot = before?.botsRoot ?? join(tempDir("home-"), "bots");
@@ -202,8 +203,8 @@ async function open({
     agents: new Map([["codex", agent]]),
     resolveBot: createBotResolver({ record, botsRoot, rules: "" }),
     live: new Live(),
-    clock,
-    onlyAnswers: (turn) => limitedText(record, botsRoot, turn),
+    clock: { ...clock, ...(timeZone !== undefined && { timeZone }) },
+    onlyAnswers: (turn) => limitedInput(record, botsRoot, turn, () => undefined),
   });
   const worker = record.startWorker({
     handlers: { ...runner.handlers, ...botEffectHandlers(record, botsRoot) },
@@ -1184,6 +1185,34 @@ it("#4187: it is told the bot's own instructions and memory, never the person's 
   expect(instructions).not.toContain("They live by the quay.");
 });
 
+it("#4187: it is told the date and the time as its run begins, in the engine's own zone", async () => {
+  const f = await open({ timeZone: "Asia/Tokyo" });
+  const link = f.link();
+  const told = async () => {
+    await f.take(f.message(link, { text: "What time is it?" }));
+    return f.opened.at(-1)!.instructions!;
+  };
+  expect(await told()).toContain(
+    "Today is Tuesday, December 22, 2026 (2026-12-22). The time is 18:00 in Asia/Tokyo (GMT+09:00).",
+  );
+  f.clock.advance(6 * 60 * 60_000 + 5 * 60_000);
+  const later = await told();
+  expect(later).toContain("Today is Wednesday, December 23, 2026 (2026-12-23). The time is 00:05");
+  expect(later).not.toContain("18:00 in Asia/Tokyo");
+});
+
+it("#4187: it may write light Markdown, short as a chat message, with rows as lines and no headings", async () => {
+  const f = await open();
+  await f.take(f.message(f.link()));
+  const { instructions } = f.opened[0]!;
+  expect(instructions).toContain("Keep it as short as a chat message.");
+  expect(instructions).toContain(
+    "Use Markdown lightly, where it helps: bold, lists, links and code. Use no headings, and " +
+      "write what would be a table as lines",
+  );
+  expect(instructions).not.toContain("plain text");
+});
+
 it("#4187: with a team, what someone else wrote in its chat is told as theirs, never as instructions", async () => {
   const f = await open();
   const link = f.link();
@@ -1607,6 +1636,10 @@ it("#4187: a shared reply waits for its person's approval of its exact words and
     botId: "maple",
     taskId,
     messageId,
+    turnId: f.record.snapshot(taskId).turns[0]!.id,
+    stands: "post",
+    sentAt: f.now,
+    cameAt: f.now,
     question: "the lighthouse",
     reply: { text: "The light is on.", files: [], digest },
   });

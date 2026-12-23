@@ -9,9 +9,11 @@ import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
+import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
+import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
@@ -98,10 +100,13 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
       : (JSON.parse(String(row.refused_detail_json)) as Payload),
 });
 
-/** Keeps on a turn that it was given words from Slack or Discord, or used an account; or takes it back. */
+/**
+ * Keeps on a turn that it was given words from Slack or Discord, or ones not known to be the
+ * owner's, or used an account; or takes it back.
+ */
 export type MarkTurn = (
   turnId: string,
-  what: "read_service" | "used_account",
+  what: "read_service" | "read_unproven" | "used_account",
   on?: boolean,
 ) => void;
 
@@ -255,7 +260,11 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: shellTasks(this.#db),
+        tasks: withTeamChats(
+          this.#db,
+          stateView(this.#db, this.#botsRoot, this.pendingMail),
+          shellTasks(this.#db),
+        ),
         bots: withArchivedTasks(
           this.#db,
           withCheckIns(
@@ -293,9 +302,52 @@ export class EngineRecord {
     return finish;
   }
 
-  /** The device sessions and the sharing switch, which no command or event touches. */
+  /** A bot's refused try on an account that isn't connected (`connections/log.ts`). */
+  logUnknownAccount(botId: string, capability: ConnectionCapability): void {
+    transaction(this.#db, () => access.logUnknown(this.#db, botId, capability));
+    this.#accessExpiry.schedule();
+  }
+
+  /**
+   * The device sessions and the sharing switch, which no command or event touches; a mark is
+   * written with what it turns off (`markDevice`).
+   */
   deviceRows(): DeviceRows {
-    return deviceRows(this.#db);
+    return { ...deviceRows(this.#db), setOwnerDevice: (id, mine) => this.markDevice(id, mine) };
+  }
+
+  /**
+   * The one way a device is marked as the owner's own, or with `ownerDevice` false no longer: its
+   * row, every bot's Send turned off with a mark (`device.mark`), and a line in each account's access
+   * log, in one commit. False for no such device, and then nothing is written.
+   */
+  markDevice(id: string, ownerDevice: boolean): boolean {
+    const db = this.#db;
+    const noDevice = new Error("No such device.");
+    const command = {
+      id: `device-mark:${randomUUID()}`,
+      kind: "device.mark",
+      payload: { deviceId: id, ownerDevice },
+      at: Date.now(),
+    };
+    try {
+      this.#commit(command, ({ receipt }) => {
+        const marked = db
+          .prepare("UPDATE devices SET owner_device = ? WHERE id = ?")
+          .run(ownerDevice ? 1 : 0, id);
+        if (receipt.status !== "accepted" || marked.changes !== 1) throw noDevice;
+        access.logMark(db, id, ownerDevice);
+      });
+    } catch (error) {
+      if (error === noDevice) return false;
+      throw error;
+    }
+    return true;
+  }
+
+  /** The devices marked as the owner's own since `at`, from the accounts' access log. */
+  devicesMarkedSince(at: number): string[] {
+    return access.markedSince(this.#db, at);
   }
 
   /** Who saved each memory item and when, which no command or event touches either. */

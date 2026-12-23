@@ -71,7 +71,11 @@ export function recordedUuids(recording: Recording): () => string {
 
 export function play(
   source: string | Recording,
-  options: { holdAt?: readonly HoldPoint[]; newUuid?: () => string } = {},
+  options: {
+    holdAt?: readonly HoldPoint[];
+    newUuid?: () => string;
+    startProgram?: StartProgram;
+  } = {},
 ): Played {
   const recording = typeof source === "string" ? loadRecording(source) : source;
   const player = playRecording(recording, {
@@ -84,6 +88,7 @@ export function play(
     run: replay.run,
     log: (line) => logged.push(line),
     newUuid: options.newUuid ?? recordedUuids(recording),
+    ...(options.startProgram && { startProgram: options.startProgram }),
   });
   return { recording, player, replay, adapter, logged };
 }

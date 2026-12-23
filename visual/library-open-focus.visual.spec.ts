@@ -4,7 +4,7 @@
 // folder opened with a key) has the text fields' rounded ring, measured from its computed style,
 // never a square outline. No picture is taken.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, openRunActions, OTTO_DISK, SIZES } from "./fixture.ts";
 import { FILES, filesPanel, listed, openRow, row } from "./files-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -186,6 +186,7 @@ test.describe("opening a file in the Library", () => {
       page,
       `scene=main&${OTTO_DISK}&panel=closed&tab=details&files=loaded&commands=show`,
     );
+    await openRunActions(page);
     await page.locator('.transcript details[data-fold][data-first="c8"] > summary').click();
     const step = page.locator('.transcript [data-call="c6"]');
     await step.locator(":scope > summary").click();
@@ -199,6 +200,7 @@ test.describe("opening a file in the Library", () => {
     page,
   }) => {
     await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&commands=show`);
+    await openRunActions(page);
     const step = page.locator('.transcript [data-call="call_write_1"]');
     await step.locator(":scope > summary").click();
     await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();
@@ -381,6 +383,7 @@ test.describe("opening a file in the Library", () => {
       page,
       `scene=main&${OTTO_DISK}&panel=closed&tab=details&files=loaded&commands=show`,
     );
+    await openRunActions(page);
     await page.locator('.transcript details[data-fold][data-first="c8"] > summary').click();
     const step = page.locator('.transcript [data-call="c6"]');
     await step.locator(":scope > summary").click();
@@ -423,6 +426,7 @@ test.describe("opening a file in the Library", () => {
       page,
       `scene=main&${OTTO_DISK}&panel=closed&tab=details&files=loaded&commands=show`,
     );
+    await openRunActions(page);
     await page.locator('.transcript details[data-fold][data-first="c8"] > summary').click();
     const step = page.locator('.transcript [data-call="c6"]');
     await step.locator(":scope > summary").click();

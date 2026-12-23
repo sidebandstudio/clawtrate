@@ -1,0 +1,85 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Otto":
+  - button "Back to Usage": Usage
+  - heading "Otto" [level=3]
+  - radiogroup "Usage range":
+    - radio "24h"
+    - radio "7d"
+    - radio "30d" [checked]
+    - radio "90d"
+  - group "Choose a metric to chart":
+    - button "Total tokens 9.14M" [pressed]
+    - button "API equivalent $10.57 Prices cover 75% of tokens"
+    - button "Cached input 5.66M"
+    - button "About how usage is calculated"
+  - button "Codex" [disabled]
+  - slider "Inspect daily total tokens. Use the arrow keys.": "29"
+  - text: Daily · Oct 18 – Nov 16
+  - button "View data"
+  - group "Limits for Otto":
+    - heading "Limits for Otto" [level=4]
+    - text: New work paused 1.64M of 1.5M tokens · Pause new work
+    - button "Edit limit for Otto, new work paused": Edit limit
+    - text: Current week Resets Mon, Nov 23, 12:00 AM 1,640,000 tokens
+  - group "What it went to":
+    - heading "What it went to" [level=4]
+    - radiogroup "Group its work by":
+      - radio "Tasks" [checked]
+      - radio "Routines"
+      - radio "Sources"
+    - text: Weekly cleanup 3 runs · 1 reported only part 69% Why is the backup slow? 6 runs 29% Rename the photo folders 1 run 2%
+    - paragraph: Shares of what Otto used, not of your plan's limit.
+  - group "Subscription":
+    - heading "Subscription" [level=4]
+    - button "Codex": Codex ChatGPT Pro
+  - paragraph: Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
+  - dialog "Limit Otto":
+    - heading "Limit Otto" [level=2]
+    - button "Close"
+    - text: Otto Codex · ChatGPT Pro
+    - paragraph:
+      - text: Otto can use up to
+      - strong: 1,500,000 tokens
+      - text: .
+    - text: 1.64M used 1.5M
+    - paragraph: New work is paused.
+    - text: Tokens a week
+    - textbox "Tokens a week": 1,500,000
+    - paragraph: "Used last week: at least 1,997,018"
+    - text: At the limit
+    - 'button "At the limit: Pause new work"': Pause new work
+    - text: Duration
+    - 'button "Duration: Every week"': Every week
+    - paragraph: Resets Mon, Nov 23, 12:00 AM. Runs that have already started, or are waiting, still finish.
+    - button "Remove limit"
+    - button "Cancel"
+    - button "Save changes"
+  - status
+- status

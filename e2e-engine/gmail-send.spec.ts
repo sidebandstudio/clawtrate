@@ -233,7 +233,7 @@ test("#4177: after a press on Send or Don't send, by keyboard or mouse, focus is
   }
 });
 
-test("#4146: once the owner says another computer is theirs, a card already open there offers Send, and it sends that email once", async ({
+test("#4146: once the owner says another computer is theirs, Send turns off and the card open there closes; with Send on again it sends the next email once", async ({
   page,
   browser,
 }) => {
@@ -249,21 +249,26 @@ test("#4146: once the owner says another computer is theirs, a card already open
     await say(page, SEND);
     const here = transcript(page).getByTestId("mail-card");
     const there = transcript(second).getByTestId("mail-card");
-    await expect(there.getByRole("button")).toHaveText(["Don’t send"]);
+    await expect(there.first().getByRole("button")).toHaveText(["Don’t send"]);
 
     const devices = (await engine.owner.read("devices.list", {})) as { id: string }[];
     expect(devices).toHaveLength(1);
     await engine.owner.call("device.owner.set", { deviceId: devices[0]!.id, ownerDevice: true });
-    await expect(there.getByRole("heading", { level: 2 })).toHaveText("Send this email?");
-    await expect(there.getByRole("button")).toHaveText(["Send", "Don’t send"]);
+    // Marking it turns every bot's Send off: the email that waited closes, and nothing is sent.
+    for (const card of [there.first(), here.first()])
+      await expect(card.getByRole("heading", { level: 2 })).toHaveText("Not sent");
     expect(google.fake.sent).toEqual([]);
 
-    await there.getByRole("button", { name: "Send", exact: true }).click();
-    for (const card of [there, here])
+    await send("ask");
+    await say(page, SEND);
+    await expect(there).toHaveCount(2);
+    await expect(there.last().getByRole("heading", { level: 2 })).toHaveText("Send this email?");
+    await expect(there.last().getByRole("button")).toHaveText(["Send", "Don’t send"]);
+    await there.last().getByRole("button", { name: "Send", exact: true }).click();
+    for (const card of [there.last(), here.last()])
       await expect(card.getByRole("heading", { level: 2 })).toHaveText("Sent");
-    await expect(transcript(page).getByText(ASKED, { exact: true })).toBeVisible();
     expect(google.fake.sent).toHaveLength(1);
-    const letter = await there.getByRole("article", { name: "The email" }).innerText();
+    const letter = await there.last().getByRole("article", { name: "The email" }).innerText();
     const [head, body] = raw(google.fake.sent[0]!).split("\r\n\r\n");
     for (const words of [DESK, "ferry@example.com", "keeper@example.com", EMAIL.subject]) {
       expect(letter).toContain(words);
@@ -273,9 +278,13 @@ test("#4146: once the owner says another computer is theirs, a card already open
     expect(Buffer.from(body!, "base64").toString("utf8")).toBe(EMAIL.body);
 
     await engine.close();
-    expect(recorded(engine)).toEqual(["sent"]);
-    expect(engine.record("SELECT outcome, item_count FROM connection_log ORDER BY id")).toEqual([
-      { outcome: "ok", item_count: 1 },
+    expect(recorded(engine)).toEqual(["refused", "sent"]);
+    const log = engine.record(
+      "SELECT capability, outcome, item_count FROM connection_log ORDER BY id",
+    );
+    expect(log).toContainEqual({ capability: "device.mark", outcome: "ok", item_count: 0 });
+    expect(log.filter((row) => row.capability === "send" && row.outcome === "ok")).toEqual([
+      { capability: "send", outcome: "ok", item_count: 1 },
     ]);
   } finally {
     await second.close();

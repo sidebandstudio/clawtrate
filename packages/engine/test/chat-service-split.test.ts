@@ -1,5 +1,5 @@
 // How one answer becomes the posts Slack and Discord take (#4187).
-import { CHAT_PART_MAX } from "@clawtrate/core/chat-service";
+import { CHAT_PART_MAX, chatLength } from "@clawtrate/core/chat-service";
 import { expect, it } from "vitest";
 import { splitAnswer } from "../src/chat/service-split.ts";
 
@@ -53,6 +53,40 @@ it("#4187: a cut code block is closed in one post and opened again in the next",
     .filter((line) => line.startsWith("  line("));
   expect(kept).toEqual(code);
   expect(parts.at(-1)).toContain("That is all.");
+});
+
+it("#4187: a code block that fits in a post of its own isn't cut", () => {
+  const code = `\`\`\`ts\n${Array.from({ length: 8 }, (_, i) => `line(${i});`).join("\n")}\n\`\`\``;
+  expect(splitAnswer(`Here it is:\n${code}\nThat is all.`, 95)).toEqual([
+    "Here it is:",
+    `${code}\nThat is all.`,
+  ]);
+  // Nor by a post that ends with it, without a line of its own.
+  expect(splitAnswer(`${"Words. ".repeat(3)}\n${code}`, 95).at(-1)).toBe(code);
+});
+
+it("#4187: no post to Slack is as long as what Slack cuts by itself", () => {
+  expect(CHAT_PART_MAX.slack).toBeLessThan(4_000);
+});
+
+it("#4187: a post is measured as Slack counts it, and nothing is lost of one full of signs", () => {
+  const length = (text: string) => chatLength("slack", text);
+  const max = CHAT_PART_MAX.slack;
+  for (const sign of ["&", "<", ">"]) {
+    expect(splitAnswer(sign.repeat(700), max, length)).toHaveLength(1);
+    const whole = sign.repeat(3_500);
+    const spaced = `${sign} `.repeat(3_500).trim();
+    const code = `\`\`\`ts\n${`if (a ${sign} b) c();\n`.repeat(400)}\`\`\``;
+    for (const text of [whole, spaced, code]) {
+      const parts = splitAnswer(text, max, length);
+      expect(parts.length).toBeGreaterThan(1);
+      for (const part of parts) expect(length(part)).toBeLessThanOrEqual(max);
+      const all = (from: string) => from.replace(/^```.*$/gm, "").replace(/\s+/g, "");
+      expect(all(parts.join("\n"))).toBe(all(text));
+    }
+  }
+  // Discord counts what is written.
+  expect(chatLength("discord", "a < b && https://example.com")).toBe(28);
 });
 
 it("#4187: no cut falls inside a link, a short run of code or a character", () => {

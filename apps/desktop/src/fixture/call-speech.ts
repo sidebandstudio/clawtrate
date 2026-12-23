@@ -101,24 +101,40 @@ export function fixtureCallSpeech(
   bridge.invoke = ((command: BridgeCommand) => {
     if (command.type === "startCall" && bot === "refuse")
       return Promise.reject(new Error("The engine couldn't start the call."));
-    // The bot's turn starts with what was said, as the engine starts it from the message.
-    if (command.type === "sendSpoken") startTurn(command.key);
     const answer = invoke(command);
-    if (command.type === "sendSpoken")
+    // The bot's turn starts from the message said in the call, and comes with it, as the engine's.
+    if (command.type === "sendSpoken") {
+      startTurn(command.key, command.callId);
       void answer.then(
         () => answerOnCall(command.key, command.callId, command.text),
-        () => {},
+        () => dropTurn(command.key),
       );
+    }
     return answer;
   }) as ClawtrateBridge["invoke"];
   const edit = (change: (state: ClawtrateState) => ClawtrateState) => bridge.setState(change);
-  /** The bot's turn for what is said next: running from now. */
-  function startTurn(key: string) {
+  /** What was said was refused: the bot's turn never started. */
+  function dropTurn(key: string) {
     const runId = `fixture-call-turn-${made + 1}`;
     edit((state) => {
       const held = state.transcripts[key];
       if (!held) return state;
-      const run = newRun(runId, { state: "running", origin: "gateway", bound: true }, Date.now());
+      const runs = held.runs.filter((run) => run.id !== runId);
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...held, runs } } };
+    });
+  }
+  /** The bot's turn for what is said next: running from now. */
+  function startTurn(key: string, callId: string) {
+    const runId = `fixture-call-turn-${made + 1}`;
+    edit((state) => {
+      const held = state.transcripts[key];
+      const said = held?.items.at(-1);
+      if (!held || said?.role !== "user" || said.callId !== callId) return state;
+      const run = newRun(
+        runId,
+        { state: "running", origin: "gateway", bound: true, anchorItemId: said.id },
+        Date.now(),
+      );
       return {
         ...state,
         transcripts: { ...state.transcripts, [key]: { ...held, runs: [...held.runs, run] } },

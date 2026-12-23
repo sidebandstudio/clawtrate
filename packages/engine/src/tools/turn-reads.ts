@@ -8,15 +8,17 @@
 // too, and what it hands on carries such words (`carriedFrom`). Which other chat it read is kept in
 // memory.
 import { handedSources, type BriefMaterial } from "../briefs/state.ts";
-import type { EngineRecord } from "../record.ts";
+import type { EngineRecord, MarkTurn } from "../record.ts";
 import {
   chatsOf,
   holdsService,
   memberIn,
+  notAllOwners,
   othersIn,
   readService,
   turnAsks,
   usedAccount,
+  type Given,
 } from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { refuse, retriedTurns, type ToolContext } from "./tool.ts";
@@ -50,8 +52,14 @@ interface Done {
 }
 
 export interface TurnReads {
-  /** Keeps that the call's turn is given these chats, or refuses the call. */
-  read(context: ToolContext, taskIds: readonly string[]): void;
+  /** `given`, of a chat it reads: keeps that the call's turn is given it, or refuses the call. */
+  read(context: ToolContext, given: Given): void;
+  /**
+   * Keeps that the call's result gives its turn these names and words of the record. It refuses
+   * nothing: once any isn't known to be the owner's, the chat's reads of an account ask again
+   * (`allFromConnector`).
+   */
+  given(context: ToolContext, given: Given): void;
   /** `read`, of the chats a brief is about to be written from. */
   readBrief(context: ToolContext, material: BriefMaterial): void;
   /** Why the call may not use an account; else what ends its use, told whether it was made. */
@@ -67,6 +75,12 @@ export function createTurnReads(record: EngineRecord): TurnReads {
       const turn = id === undefined ? undefined : state.turn(id);
       return turn === undefined ? [] : [turn];
     });
+  /** Those, or with none the task's last: what the call hands over is in that chat from now on. */
+  const holding = (state: StateView, context: ToolContext) => {
+    const turns = own(state, context);
+    const last = turns.length === 0 ? state.lastTurn(context.taskId) : undefined;
+    return last === undefined ? turns : [last];
+  };
   /** Those, and the ones they run again. */
   const all = (state: StateView, context: ToolContext) =>
     own(state, context).flatMap((turn) => [...retriedTurns(state, turn), turn.id]);
@@ -103,10 +117,20 @@ export function createTurnReads(record: EngineRecord): TurnReads {
     });
   });
 
-  const keep = (context: ToolContext, chats: (state: StateView) => readonly string[]): void => {
+  // The chat it is in is what its agent is given already, and counts by its words.
+  const others = (context: ToolContext, taskIds: readonly string[] = []) =>
+    taskIds.filter((taskId) => taskId !== context.taskId);
+  const giving = (state: StateView, mark: MarkTurn, context: ToolContext, given: Given): void => {
+    const { chats, names, routines = [] } = given;
+    const other = { chats: others(context, chats), names: others(context, names), routines };
+    if (notAllOwners(state, other))
+      for (const { id } of holding(state, context)) mark(id, "read_unproven");
+  };
+
+  const keep = (context: ToolContext, given: (state: StateView) => Given): void => {
     const refused = record.viewMarking((state, mark) => {
-      // The chat it is in is what its agent is given already, and counts by its words.
-      const other = chats(state).filter((taskId) => taskId !== context.taskId);
+      const gives = given(state);
+      const other = others(context, gives.chats);
       // Only where its program was opened to ask, which nothing since changes, and it still is to.
       const asks =
         context.asksChanges === true &&
@@ -118,9 +142,10 @@ export function createTurnReads(record: EngineRecord): TurnReads {
         return said(state, context, never ? CANT_ASK(member) : DOES_NOT_ASK(member, on));
       }
       const who = othersIn(state, other);
-      if (who === undefined) return undefined;
-      if (own(state, context).some(({ id }) => usedAccount(state, id)))
+      if (who !== undefined && own(state, context).some(({ id }) => usedAccount(state, id)))
         return said(state, context, USED);
+      giving(state, mark, context, gives);
+      if (who === undefined) return undefined;
       if (other.some((taskId) => holdsService(state, taskId)))
         for (const { id } of own(state, context)) mark(id, "read_service");
       for (const { id, status } of own(state, context))
@@ -131,9 +156,12 @@ export function createTurnReads(record: EngineRecord): TurnReads {
   };
 
   return {
-    read: (context, taskIds) => keep(context, () => taskIds),
+    read: (context, given) => keep(context, () => given),
+    // What it is given beside those chats is kept as it is handed (`brief.hand`).
     readBrief: (context, material) =>
-      keep(context, (state) => chatsOf(state, handedSources(material))),
+      keep(context, (state) => ({ chats: chatsOf(state, handedSources(material)) })),
+    given: (context, given) =>
+      record.viewMarking((state, mark) => giving(state, mark, context, given)),
     use(context) {
       const may = record.viewMarking((state, mark) => {
         for (const id of all(state, context)) {

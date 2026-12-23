@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
 import type { ChatLinkDelivery } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import { givesSwitch, LinkInbox, linkArgument } from "../src/main/links.ts";
+import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "../src/main/links.ts";
+import { ServicePages } from "../src/main/service-pages.ts";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
 
@@ -63,6 +64,85 @@ describe("links from the operating system", () => {
     expect(givesSwitch(["/app/Clawtrate", "--inspect"], "inspect")).toBe(true);
     // Another switch that starts the same is not it.
     expect(givesSwitch(["/app/Clawtrate", "--inspect-brk"], "inspect")).toBe(false);
+  });
+
+  it("#4187: an address for Slack's or Discord's page reaches the window as that page, and a way back nobody waits for as late", () => {
+    const inbox = new LinkInbox(() => {});
+    inbox.receive("clawtrate://connections/slack");
+    expect(inbox.take()).toEqual({ id: 1, status: "connections", service: "slack" });
+    inbox.receive("clawtrate://chat-link?request=engine.one&code=c0de");
+    expect(inbox.take()).toEqual({ id: 2, status: "connections", service: null });
+  });
+
+  it("#4187: back from Slack in time, the window is told to show Slack's page, and gets nothing the link held", async () => {
+    let told = 0;
+    const inbox = new LinkInbox(() => (told += 1));
+    const pages = new ServicePages(async () => {});
+    const finish = vi.fn(async () => {});
+    const url = "https://chat.example/link/engine.one";
+    await pages.open({
+      url,
+      request: "engine.one",
+      service: "slack",
+      engine: "engine-1",
+      stands: () => "waiting",
+      finish,
+    });
+    receiveLink("clawtrate://chat-link?request=engine.one&code=c0de", pages, inbox);
+    expect(finish.mock.calls).toEqual([["c0de"]]);
+    expect(told).toBe(1);
+    expect(inbox.take()).toEqual({
+      id: 1,
+      status: "connections",
+      service: "slack",
+      engine: "engine-1",
+    });
+    // Any other link goes where it always did.
+    receiveLink(LINK, pages, inbox);
+    expect(inbox.take()).toMatchObject({ id: 2, status: "valid" });
+  });
+
+  it("#4187: a way back this app has no open linking for sends nothing to the engine and only says that it came too late", async () => {
+    const inbox = new LinkInbox(() => {});
+    const finish = vi.fn(async () => {});
+    let stands: "waiting" | "on" | "over" = "waiting";
+    const page = {
+      url: "https://chat.example/link/engine.one",
+      request: "engine.one",
+      service: "slack",
+      engine: "engine-1",
+      stands: () => stands,
+      finish,
+    } as const;
+    const pages = new ServicePages(async () => {});
+    const came = (request: string, code: string, to = pages) => {
+      receiveLink(`clawtrate://chat-link?request=${request}&code=${code}`, to, inbox);
+      const { id: _, ...said } = inbox.take()!;
+      return said;
+    };
+    const late = { status: "connections", service: null };
+    const shown = { status: "connections", service: "slack", engine: "engine-1" };
+
+    expect(came("engine.one", "c0de"), "before any page was opened").toEqual(late);
+    await pages.open(page);
+    expect(came("engine.two", "c0de"), "another request").toEqual(late);
+    expect(finish).not.toHaveBeenCalled();
+    expect(came("engine.one", "c0de")).toEqual(shown);
+    expect(came("engine.one", "other"), "a second code").toEqual(shown);
+    expect(finish.mock.calls).toEqual([["c0de"]]);
+    stands = "over";
+    expect(came("engine.one", "c0de"), "after it ended").toEqual(late);
+
+    // One that ended before anything came back, as by Cancel.
+    stands = "waiting";
+    await pages.open(page);
+    stands = "over";
+    expect(came("engine.one", "c0de"), "cancelled first").toEqual(late);
+    stands = "waiting";
+    expect(came("engine.one", "c0de", new ServicePages(async () => {})), "after a restart").toEqual(
+      late,
+    );
+    expect(finish).toHaveBeenCalledOnce();
   });
 
   it("hands another computer's setup link over as the host writes it, and a malformed one as invalid", () => {

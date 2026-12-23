@@ -68,7 +68,8 @@ const NOT_YET = 50;
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
-  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off.
+  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
+  // `set_week_limit` does the weekly one.
   readonly tools: Readonly<Record<string, string>>;
   /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
   readonly hostTools: Readonly<Record<string, string>>;
@@ -297,6 +298,12 @@ const DEVICE = [
     file: "packages/core/src/speech.ts",
     type: "SpeechSource",
     within: "languages",
+  },
+  {
+    name: "speechServices",
+    file: "packages/core/src/speech.ts",
+    type: "SpeechSource",
+    within: "services",
   },
   {
     name: "spokenReplies",

@@ -3,11 +3,12 @@
 // a place is kept there; a service's page with its
 // links, Change bot, Unlink and "…"; both in Add an app; what lets a bot use its tools and accounts
 // from there; why a link ended, with what repairs it; linking from Slack, step by step, and how it
-// can end; the command Discord asks for, and the place it confirms. Wide and at phone width, dark
-// and light.
+// can end; the direct messages a sign-in to Discord links, and the mention in a channel Slack asks
+// for; the place each confirms; a channel with no name, by when it was linked; and the pages of an
+// engine that lets a linked bot answer and nothing more. Wide and at phone width, dark and light.
 
 import { test, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import type { BridgeCommand, ClawtrateState, ServiceLinking } from "../packages/core/src/index.ts";
 import {
   contextFor,
   escapeSettings,
@@ -37,7 +38,7 @@ async function connections(
   {
     says,
     google = true,
-  }: { says?: "refuse" | "wait"; google?: boolean | "offered" | "mixed" } = {},
+  }: { says?: "refuse" | "wait" | "late"; google?: boolean | "offered" | "mixed" } = {},
 ) {
   await openFixture(
     page,
@@ -55,7 +56,15 @@ async function openConnections(page: Page) {
   return list;
 }
 
-type EngineStep = "back" | "expired" | "refused" | "admin" | "made" | "answer" | "refuse";
+type EngineStep =
+  | "back"
+  | "mentioned"
+  | "expired"
+  | "refused"
+  | "admin"
+  | "made"
+  | "answer"
+  | "refuse";
 /** The engine's next step by itself (apps/desktop/src/fixture/service-links.ts). */
 const engineStep = (page: Page, step: EngineStep) =>
   page.evaluate(
@@ -68,11 +77,15 @@ const engineStep = (page: Page, step: EngineStep) =>
 
 const PERMISSION =
   "Slack will ask to let Clawtrate view your direct messages with it. Clawtrate gets each new one as you send it, and never looks back at older ones.";
+/** What to press while Slack's page is open in the browser. */
+const PRESS_ALLOW = "Press Allow in your browser, then Go back to Clawtrate.";
 const REFUSED = "The engine refused that. Nothing changed.";
+/** What a bot that only answers does with files. */
+const SEND_FILES = "Send filesIt reads the pictures and text files you attach yourself.";
 /** Everything turning on the bot's tools and accounts means, beyond the line on its row. */
 const USE_MEANS = [
   "The first use of a connected account in a request asks too.",
-  "After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.",
+  "Once a chat there has run a command or read something another person wrote, Otto can't use your accounts in it. Start a new chat to use them again.",
   "Settings, other bots, saved logins and the computer's screen are never used from there.",
   "Whoever runs your Slack workspace may be able to read this chat.",
 ];
@@ -83,29 +96,46 @@ const ASK_MEANS = [
 ];
 const READ_MEANS = [
   "Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only #desk.",
-  "Once it has read the channel, accounts stay closed for the rest of that chat.",
 ];
 
 type Fixture = {
   clawtrateFixture: {
     sent: BridgeCommand[];
     setState: (change: (state: ClawtrateState) => ClawtrateState) => void;
+    openLink: (raw: string) => void;
   };
 };
 
-/** Otto's link in Slack ends, Otto is removed, or the engine is away with everything it said. */
-const goes = (page: Page, what: "link" | "bot" | "connection") =>
+/**
+ * Otto's link in Slack ends, Otto is removed, the engine no longer lets a link be changed beyond its
+ * bot, or it is away with everything it said.
+ */
+const goes = (page: Page, what: "link" | "bot" | "offer" | "connection") =>
   page.evaluate((gone) => {
     (window as unknown as Fixture).clawtrateFixture.setState((state) => {
       const { serviceLinks, ...rest } = state;
       if (gone === "connection" || !serviceLinks) return rest;
       if (gone === "bot") return { ...state, bots: state.bots.filter(({ id }) => id !== "otto") };
       const links = serviceLinks.links.map((each) =>
-        each.id === "link-slack" ? { ...each, trouble: "app-removed" as const } : each,
+        gone === "offer"
+          ? { ...each, offers: [] }
+          : each.id === "link-slack"
+            ? { ...each, trouble: "app-removed" as const }
+            : each,
       );
       return { ...state, serviceLinks: { ...serviceLinks, links } };
     });
   }, what);
+
+/** A link the system hands the app. */
+const openLink = (page: Page, raw: string) =>
+  page.evaluate((link) => (window as unknown as Fixture).clawtrateFixture.openLink(link), raw);
+
+/** The browser's way back while Slack is being linked. */
+const BACK = "clawtrate://chat-link?request=request-slack&code=good";
+
+/** The way back of a linking this app doesn't wait for, as any web page can write it. */
+const OTHER_BACK = "clawtrate://chat-link?request=engine.one&code=c0de";
 
 /** Every row on the links' card starts its words in one place. */
 const aligned = async (page: Page) => {
@@ -123,6 +153,14 @@ const switched = (page: Page) =>
     (window as unknown as Fixture).clawtrateFixture.sent
       .filter(({ type }) => type === "setServiceLinkUse" || type === "setServiceLinkRead")
       .map(({ stamp: _stamp, ...command }: BridgeCommand & { stamp?: unknown }) => command),
+  );
+
+/** Every link command sent to the engine. */
+const sentTypes = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.sent
+      .map(({ type }) => type)
+      .filter((type) => /ServiceLink|ServiceChannel|unlinkService/.test(type)),
   );
 
 /** A service's row on the list. */
@@ -235,7 +273,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         ).toBeVisible();
         const canDo = page.getByTestId("service-can-do");
         await expect(canDo).toContainText("Answer from its own files");
-        await expect(canDo).toContainText("Its answers go to Slack.");
+        await expect(canDo).not.toContainText("Its answers go to");
         await expect(canDo).toContainText("Who sees the answers");
         await expect(canDo).toContainText("Only you");
         await expect(page.getByText(TRANSIT)).toBeVisible();
@@ -244,22 +282,18 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(canDo).toContainText(
           "On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer.",
         );
-        await expect(canDo).toContainText("Up to 32 MB each, both ways.");
-        await expect(canDo).toContainText(
-          "Answers in Slack carry the bot's name and one of Clawtrate's pictures.",
-        );
+        await expect(canDo).toContainText(SEND_FILES);
+        await expect(canDo).toContainText("Answers in Slack carry the bot's name.");
         await picture(page, name("slack"));
         await page.getByRole("button", { name: "Back to Connections" }).click();
         await service(page, "discord:880000000000000001", "Discord");
         await expect(page.getByTestId("link-link-discord")).toContainText("#rota");
-        await expect(page.getByTestId("service-can-do")).toContainText(
-          "Up to 20 MB each, both ways.",
-        );
+        await expect(page.getByTestId("service-can-do")).toContainText(SEND_FILES);
         await expect(page.getByTestId("service-can-do")).toContainText(
           "Answers in Discord come from Clawtrate and say the bot's name.",
         );
         await expect(page.getByTestId("service-can-do")).toContainText(
-          "Mention Clawtrate in a channel, and it answers in a thread. You alone see each answer first.",
+          "Use /ask in a channel. You alone see each answer first.",
         );
         await expect(page.getByRole("switch")).toHaveCount(0);
         await picture(page, name("discord"));
@@ -276,6 +310,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "It asks on your own device before a change, a command, a web address or an email.",
         );
         await expect(page.getByTestId("service-links").getByRole("listitem")).toHaveCount(0);
+
+        const can = page.getByTestId("service-can-do");
+        await expect(can).toContainText(SEND_FILES);
 
         await use.click();
         const ask = page.getByTestId("link-turn-on");
@@ -298,6 +335,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(ask).toHaveCount(0);
         await expect(use).toHaveAttribute("aria-checked", "true");
         await expect(use).toBeFocused();
+        // With its tools it sends files too.
+        await expect(can).toContainText("Send and get filesUp to 32 MB each, both ways.");
         const sent = { type: "setServiceLinkUse", linkId: "link-slack" };
         expect(await switched(page)).toEqual([{ ...sent, on: true, reviewed: 1 }]);
         await picture(page, name("use"));
@@ -323,6 +362,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
         await connections(page, "nouse", theme);
         await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(page.getByTestId("service-can-do")).toContainText(SEND_FILES);
         const codex = page.getByRole("switch", {
           name: "Let Marlow use its tools and accounts",
         });
@@ -338,19 +378,27 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       }) => {
         await connections(page, "mention", theme);
         const confirm = page.getByTestId("link-confirm");
-        await expect(confirm.getByRole("heading")).toHaveText(/^Link .+ to #desk\?$/);
-        await expect(confirm).toContainText("Where you mentioned Clawtrate");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #desk?");
+        // The title has the place, and the time only where it has no name.
+        await expect(confirm).not.toContainText(/Place|Where you mentioned|Its answers go to/);
+        await expect(confirm).toContainText("Otto can answer from its own files.");
         await expect(confirm).toContainText("Slack workspaceHarbour Press");
         await expect(confirm).toContainText("Only you, until you post one");
         await picture(page, name("mention"));
         await confirm.getByRole("button", { name: "Link", exact: true }).click();
-        await expect(page.getByTestId("link-done")).toContainText(
-          /Mention Clawtrate in #desk to ask .+\./,
+        const done = page.getByTestId("link-done");
+        await expect(done).toContainText("Mention Clawtrate in #desk to ask Otto.");
+        const open = done.getByRole("link", { name: "Open Slack", exact: true });
+        await expect(open).toHaveAttribute(
+          "href",
+          "https://slack.com/app_redirect?team=T0HARBOUR&channel=C0DESK",
         );
+        await expect(open).toBeFocused();
+        await picture(page, name("linked-channel"));
 
         await connections(page, "unnamed", theme);
         await expect(page.getByTestId("link-confirm").getByRole("heading")).toHaveText(
-          /^Link .+ to the channel where you mentioned Clawtrate at .+\?$/,
+          /^Let Otto answer in the channel where you mentioned Clawtrate at .+\?$/,
         );
         await expect(page.getByRole("link", { name: "Open in Slack" })).toHaveAttribute(
           "href",
@@ -364,18 +412,326 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "slack:T0HARBOUR", "Slack");
         await expect(page.getByTestId("link-link-desk")).toContainText("#desk");
         await expect(page.getByTestId("service-can-do")).toContainText(
-          "You alone see each answer first, with Post and Don't post, in Slack and in Clawtrate.",
+          "You alone see each answer first, with Post and Don't post.",
         );
         await expect(page.getByTestId("service-can-do")).not.toContainText("Who sees the answers");
         // What the bot can use in Clawtrate is for the person's own conversation alone.
         await expect(page.getByRole("switch", { name: /use its tools and accounts/ })).toHaveCount(
           1,
         );
-        await expect(
-          page.getByText("To link a channel, mention Clawtrate there, then choose the bot here."),
-        ).toBeVisible();
+        await expect(page.getByRole("button", { name: "Link a channel" })).toBeEnabled();
         await aligned(page);
         await picture(page, name("channel"));
+      });
+
+      test("#4187: to link a channel Slack's card asks for a mention there and names no bot, and Cancel closes it", async ({
+        page,
+      }) => {
+        await connections(page, "mentioning", theme);
+        const card = page.getByTestId("link-command");
+        await expect(card.getByRole("heading")).toHaveText("Mention Clawtrate in the channel");
+        await expect(card).toContainText(
+          "Write @Clawtrate in the channel you want to link. You choose the bot here before anything is linked.",
+        );
+        await expect(card.getByRole("status")).toHaveText(
+          "Waiting for you to mention Clawtrate in Slack",
+        );
+        await expect(card).toContainText(
+          "If Slack says Clawtrate isn't in the channel, press Add Them.",
+        );
+        await expect(card).not.toContainText(/Discord|\/clawtrate/);
+        await expect(card.getByRole("button")).toHaveText(["Cancel"]);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText(
+          "Waiting for you to mention Clawtrate in Slack",
+        );
+        await picture(page, name("mentioning"));
+        await card.getByRole("button", { name: "Cancel" }).click();
+        await expect(card).toHaveCount(0);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText("Not linked. Nothing changed.");
+      });
+
+      test("#4187: Link a channel waits for the mention with no other step, then asks which bot, and starts again once the time ran out", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const more = page.getByRole("button", { name: "Link a channel", exact: true });
+        await more.click();
+        const card = page.getByTestId("link-command");
+        await expect(card.getByRole("heading")).toHaveText("Mention Clawtrate in the channel");
+        await engineStep(page, "expired");
+        await page.getByTestId("link-expired").getByRole("button", { name: "Start again" }).click();
+        // The same once more, and not Add to Slack.
+        await expect(card).toBeVisible();
+        await engineStep(page, "mentioned");
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("heading")).toHaveText(
+          /^Let Otto answer in the channel where you mentioned Clawtrate at .+\?$/,
+        );
+        await confirm.getByRole("button", { name: "Change" }).click();
+        await confirm.getByRole("radio", { name: /^Pip/ }).click();
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        await expect(page.getByTestId("service-links")).toContainText(
+          /Channel you linked on Dec 22 at 9:02\sAM.*Goes to Pip\./,
+        );
+
+        // Where the engine can only go over Slack's own page, the page says that.
+        await connections(page, "linked", theme, { says: "wait" });
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await more.click();
+        await expect(card).toHaveCount(0);
+        await expect(page.getByTestId("service-linking")).toContainText(PRESS_ALLOW);
+        await expect(more).toBeDisabled();
+        await engineStep(page, "back");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Slack?");
+
+        // Discord has its own command, and a conversation that ended is linked again first.
+        await connections(page, "linked", theme);
+        await service(page, "discord:880000000000000001", "Discord");
+        await expect(more).toHaveCount(0);
+        await connections(page, "removed", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(more).toHaveCount(0);
+      });
+
+      test("#4187: when the time runs out a card says that nothing was linked, with one button to start again", async ({
+        page,
+      }) => {
+        await connections(page, "mentioning", theme);
+        await engineStep(page, "expired");
+        const over = page.getByTestId("link-expired");
+        await expect(over.getByRole("heading")).toHaveText("The time ran out");
+        await expect(over).toContainText("Nothing was linked.");
+        await expect(over.getByRole("button")).toHaveText(["Done", "Start again"]);
+        await picture(page, name("expired"));
+        await over.getByRole("button", { name: "Done" }).click();
+        await expect(over).toHaveCount(0);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText(
+          "The time ran out. Nothing was linked.",
+        );
+
+        await connections(page, "direct", theme);
+        await engineStep(page, "expired");
+        await over.getByRole("button", { name: "Start again" }).click();
+        await expect(over).toHaveCount(0);
+        await expect(page.getByTestId("link-confirm").getByRole("heading")).toHaveText(
+          "Let Otto answer you in Discord?",
+        );
+      });
+
+      test("#4187: a Link pressed once the time ran out says so and offers to start again, whichever answer comes first", async ({
+        page,
+      }) => {
+        const confirm = page.getByTestId("link-confirm");
+        const over = page.getByTestId("link-expired");
+        const refusal = page
+          .getByRole("region", { name: "Connections" })
+          .getByRole("alert")
+          .or(over.getByRole("alert"));
+        await connections(page, "mention", theme, { says: "late" });
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await expect(over).toContainText("Nothing was linked.");
+        await settle(page);
+        await over.getByRole("button", { name: "Done" }).click();
+        await expect(over).toHaveCount(0);
+        await expect(refusal).toHaveCount(0);
+
+        await connections(page, "mention", theme, { says: "refuse" });
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await expect(confirm.getByRole("alert")).toHaveText(REFUSED);
+        await engineStep(page, "expired");
+        await expect(over).toContainText("Nothing was linked.");
+        await over.getByRole("button", { name: "Done" }).click();
+        await expect(over).toHaveCount(0);
+        await expect(refusal).toHaveCount(0);
+      });
+
+      test("#4187: channels Slack gave no name for are told apart by when they were linked, with Open in Slack beside each", async ({
+        page,
+      }) => {
+        await connections(page, "channels", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const desk = page.getByTestId("link-link-desk");
+        const proofs = page.getByTestId("link-link-proofs");
+        await expect(desk).toContainText(/Channel you linked on Dec 22 at 9:02\sAM/);
+        await expect(proofs).toContainText(/Channel you linked on Dec 22 at 10:10\sAM/);
+        for (const [link, channel] of [
+          [desk, "C0DESK"],
+          [proofs, "C0PROOF"],
+        ] as const)
+          await expect(link.getByRole("link", { name: "Open in Slack" })).toHaveAttribute(
+            "href",
+            `https://slack.com/app_redirect?team=T0HARBOUR&channel=${channel}`,
+          );
+        // A place with a name, or the person's own conversation, needs no such way there.
+        await expect(page.getByRole("link", { name: "Open in Slack" })).toHaveCount(2);
+        await aligned(page);
+        await picture(page, name("channels"));
+        await proofs.getByRole("button", { name: /^Unlink/ }).click();
+        const ask = page.getByTestId("confirm");
+        await expect(ask.getByRole("heading")).toHaveText(
+          /^Unlink Pip from the channel you linked on Dec 22 at 10:10\sAM in Slack\?$/,
+        );
+        await expect(ask.getByRole("link", { name: "Open in Slack" })).toBeVisible();
+        await picture(page, name("channels-unlink"));
+        await ask.getByRole("button", { name: "Unlink", exact: true }).click();
+        await expect(proofs).toHaveCount(0);
+        await expect(page.getByTestId("b-announcer")).toHaveText(
+          /^Pip unlinked from the channel you linked on Dec 22 at 10:10\sAM in Slack$/,
+        );
+        await expect(desk).toBeVisible();
+      });
+
+      test("#4187: a reason this app doesn't know leaves the bot, its place and Unlink, and every other row works", async ({
+        page,
+      }) => {
+        await connections(page, "newer", theme);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText("Can't answer there");
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const link = page.getByTestId("link-link-slack");
+        await expect(link).toContainText("Your direct messages with Clawtrate");
+        await expect(link).toContainText("Otto can't answer there right now.");
+        await expect(link.getByRole("button")).toHaveText(["Unlink"]);
+        await picture(page, name("newer"));
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await service(page, "discord:880000000000000001", "Discord");
+        await expect(page.getByTestId("link-link-discord")).toContainText("Goes to Pip.");
+        // Nor does a step or an end it doesn't know, of a linking this window saw.
+        for (const linking of [
+          { step: "browser" },
+          { step: "resting" },
+          { step: "ended", why: "resting" },
+        ])
+          await page.evaluate((next) => {
+            (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+              ...state,
+              serviceLinks: {
+                ...state.serviceLinks!,
+                linking: { service: "discord", ...next } as ServiceLinking,
+              },
+            }));
+          }, linking);
+        await expect(page.getByTestId("service-linking")).toContainText("Nothing was linked.");
+        await expect(page.getByTestId("link-link-discord")).toContainText("Goes to Pip.");
+      });
+
+      test("#4187: a link from Slack or Discord opens that service's page, and nothing where it isn't offered", async ({
+        page,
+      }) => {
+        const open = (services: string) =>
+          openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=on${services}`,
+            theme,
+          );
+        await open("&services=linked");
+        await openLink(page, "clawtrate://connections/slack");
+        await expect(title(page)).toHaveText("Slack");
+        await expect(page.getByTestId("service-workspace")).toContainText("Harbour Press");
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        // Pressed again from another page of Settings.
+        await openLink(page, "clawtrate://connections/discord");
+        await expect(title(page)).toHaveText("Discord");
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await expect(page.getByTestId("connections")).toBeVisible();
+        expect(await sentTypes(page)).toEqual([]);
+
+        await open("&services=offered");
+        await openLink(page, "clawtrate://connections/slack");
+        await expect(page.getByRole("button", { name: "Add to Slack" })).toBeVisible();
+
+        await open("");
+        await openLink(page, "clawtrate://connections/slack");
+        await settle(page);
+        await expect(title(page)).toHaveCount(0);
+        await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+      });
+
+      test("#4187: back from Slack in time, the question which bot is in front of the person, and what they were writing is kept", async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=on&services=browser`,
+          theme,
+        );
+        const composer = page.getByTestId("composer-input");
+        await composer.fill("Two more pages for");
+        await openLink(page, BACK);
+        await expect(title(page)).toHaveText("Slack");
+        await expect(title(page)).toBeFocused();
+        await engineStep(page, "back");
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Slack?");
+        // Pressed again in the browser, the question stays as it is, with the bot chosen.
+        await confirm.getByRole("button", { name: "Change" }).click();
+        await confirm.getByRole("radio", { name: /^Pip/ }).click();
+        await openLink(page, BACK);
+        await settle(page);
+        await expect(confirm.getByRole("heading")).toHaveText("Let Pip answer you in Slack?");
+        // So it does whatever other link a web page opens.
+        for (const link of ["clawtrate://connections/slack", OTHER_BACK]) {
+          await openLink(page, link);
+          await settle(page);
+          await expect(confirm.getByRole("heading")).toHaveText("Let Pip answer you in Slack?");
+        }
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        await escapeSettings(page);
+        await expect(composer).toHaveValue("Two more pages for");
+        // And once more after it is linked: its page, with nothing asked or said again.
+        await openLink(page, BACK);
+        await expect(page.getByTestId("service-links")).toContainText("Goes to Pip.");
+        await settle(page);
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+      });
+
+      test("#4187: what Slack answered while the window opened is on its page", async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=on&services=admin`,
+          theme,
+        );
+        await openLink(page, BACK);
+        await expect(title(page)).toHaveText("Slack");
+        await expect(page.getByTestId("link-admin").getByRole("heading")).toHaveText(
+          "Your Slack admin has to approve Clawtrate first",
+        );
+      });
+
+      test("#4187: a way back from Slack that came too late says that nothing was linked and where to start again", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await openLink(page, OTHER_BACK);
+        const late = page.getByRole("region", { name: "Connections" }).getByRole("alert");
+        const words =
+          "That was too late, so nothing new was linked. To link a bot, start again here with Add app.";
+        await expect(late).toHaveText(words);
+        await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Add app" })).toBeEnabled();
+        await picture(page, name("late"));
+
+        // The same while the engine still waits for the browser, as after the app was opened again.
+        await connections(page, "browser", theme);
+        await openLink(page, OTHER_BACK);
+        await expect(late).toHaveText(words);
+      });
+
+      test("#4187: with a line under Settings' list in a low window, its last entry can still be reached and pressed", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on`, theme);
+        if (!size.phone) await page.setViewportSize({ width: 900, height: 560 });
+        await page.keyboard.press("ControlOrMeta+,");
+        await openLink(page, "clawtrate://nowhere");
+        if (!size.phone) await expect(page.getByTestId("rail-notice")).toBeVisible();
+        // A press goes to what lies on top, so this fails under anything that covers it.
+        await settingsPage(page).getByRole("button", { name: "Advanced", exact: true }).click();
+        await expect(title(page)).toHaveText("Advanced");
       });
 
       test("#4187: Change bot asks which bot, then confirms the move before it is made", async ({
@@ -437,6 +793,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "slack:T0HARBOUR", "Slack");
         await page.getByRole("button", { name: "Manage Slack" }).click();
         const more = page.getByTestId("service-more");
+        await expect(more).toContainText("Ask a bot in another Slack workspace.");
         await expect(more.getByRole("button", { name: "Add to Slack" })).toBeVisible();
         await picture(page, name("more"));
       });
@@ -494,7 +851,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test("#4187: the question before a switch goes on goes with the link, the bot or the connection", async ({
         page,
       }) => {
-        for (const gone of ["link", "bot", "connection"] as const) {
+        for (const gone of ["link", "bot", "offer", "connection"] as const) {
           await connections(page, "linked", theme);
           await service(page, "slack:T0HARBOUR", "Slack");
           await page.getByRole("switch", { name: "Let Otto use its tools and accounts" }).click();
@@ -504,8 +861,82 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await expect(ask).toHaveCount(0);
           expect(await switched(page)).toEqual([]);
           // Its switch went too, so the keyboard is on the page's title.
-          if (gone === "link") await expect(title(page)).toBeFocused();
+          if (gone === "link" || gone === "offer") await expect(title(page)).toBeFocused();
         }
+
+        await connections(page, "read", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await page.getByTestId("channel-link-desk").click();
+        await expect(page.getByTestId("link-channel")).toBeVisible();
+        await goes(page, "offer");
+        await expect(page.getByTestId("link-channel")).toHaveCount(0);
+        await expect(page.getByTestId("channel-link-desk")).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Manage Slack" })).toBeFocused();
+      });
+
+      /** Nothing on the page is about what this engine doesn't let a person change. */
+      const onlyAnswers = async (page: Page, rows: number) => {
+        await expect(page.getByTestId("service-links").locator(".sp-row")).toHaveCount(rows);
+        await expect(page.getByRole("switch")).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^About / })).toHaveCount(0);
+        await expect(
+          settingsPage(page).getByText(/Read channel|Choose channel|tools|account|Send and get/),
+        ).toHaveCount(0);
+        await expect(page.getByTestId("service-can-do")).toContainText(SEND_FILES);
+      };
+
+      test("#4187: where a linked bot only answers, the page of a direct message has its bot and nothing else to change", async ({
+        page,
+      }) => {
+        await connections(page, "answers", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await onlyAnswers(page, 1);
+        await expect(page.getByTestId("link-link-slack").getByRole("button")).toHaveText([
+          "Change bot",
+          "Unlink",
+        ]);
+        await expect(page.getByTestId("service-can-do")).toContainText(
+          "Who sees the answersOnly you",
+        );
+        await picture(page, name("answers-slack"));
+
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await service(page, "discord:@me", "Discord");
+        await onlyAnswers(page, 1);
+        await expect(page.getByTestId("service-workspace")).toHaveText(
+          "Direct messages in Discord",
+        );
+        await picture(page, name("answers-discord"));
+      });
+
+      test("#4187: where a linked bot only answers, the page of a channel has its bot and nothing else to change", async ({
+        page,
+      }) => {
+        await connections(page, "rooms", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await onlyAnswers(page, 2);
+        const desk = page.getByTestId("link-link-desk");
+        await expect(desk).toContainText(/Channel you linked on Dec 22 at 9:02\sAM/);
+        await expect(desk.getByRole("button")).toHaveText(["Change bot", "Unlink"]);
+        await aligned(page);
+        await picture(page, name("rooms-slack"));
+
+        // A channel linked now offers no more than those before it.
+        await page.getByRole("button", { name: "Link a channel" }).click();
+        await engineStep(page, "mentioned");
+        await page
+          .getByTestId("link-confirm")
+          .getByRole("button", { name: /^(Link|Move)$/ })
+          .click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        await onlyAnswers(page, 2);
+
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await service(page, "discord:880000000000000001", "Discord");
+        await onlyAnswers(page, 1);
+        // The service names no server, and that is said once.
+        await expect(page.getByTestId("service-workspace")).toHaveText("A Discord server");
+        await picture(page, name("rooms-discord"));
       });
 
       test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({
@@ -516,10 +947,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await page.getByTestId("channel-link-desk").click();
         const choose = page.getByTestId("link-channel");
         await expect(choose).toContainText(
-          "Mention Clawtrate in the channel you want, then choose the bot here.",
+          "Clawtrate can list channels only while Read channel is on. You can also link another channel by mentioning Clawtrate there.",
         );
         await expect(choose.getByText("#proofs")).toHaveCount(0);
         await picture(page, name("choose-off"));
+        await choose.getByRole("button", { name: "Link a channel" }).click();
+        await expect(choose).toHaveCount(0);
+        await expect(page.getByTestId("link-command")).toBeVisible();
 
         await connections(page, "read", theme);
         await service(page, "slack:T0HARBOUR", "Slack");
@@ -607,9 +1041,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           } else {
             await link.getByRole("button", { name: repair }).click();
             const confirm = page.getByTestId("link-confirm");
-            await expect(confirm.getByRole("heading")).toHaveText(
-              "Link Otto to your Slack messages in Harbour Press?",
-            );
+            await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Slack?");
             await confirm.getByRole("button", { name: "Link", exact: true }).click();
             await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
             await expect(page.getByTestId("service-links")).toContainText("Goes to Otto.");
@@ -631,6 +1063,47 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("unreachable"));
         await note.getByRole("button", { name: "Try again" }).click();
         await expect(note).toHaveCount(0);
+      });
+
+      test("#4187: once Slack is signed in again, a channel that ended has only to be linked again", async ({
+        page,
+      }) => {
+        await connections(page, "channel", theme);
+        const ends = (id: string, reachable: boolean) =>
+          page.evaluate(
+            ([link, there]) =>
+              (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+                ...state,
+                serviceLinks: {
+                  ...state.serviceLinks!,
+                  reachable: there as boolean,
+                  links: state.serviceLinks!.links.map((each) => ({
+                    ...each,
+                    trouble:
+                      each.service !== "slack" || (link !== "all" && each.id !== link)
+                        ? null
+                        : ("sign-in-ended" as const),
+                  })),
+                },
+              })),
+            [id, reachable] as const,
+          );
+        // Signed out of Slack, with nothing left there to reach.
+        await ends("all", false);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText("Needs to sign in again");
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(page.getByTestId("service-unreachable")).toHaveCount(0);
+        const desk = page.getByTestId("link-link-desk");
+        await expect(desk.getByRole("button")).toHaveText(["Sign in again", "Unlink"]);
+        // Signed in again: the conversation answers, the channel doesn't yet.
+        await ends("link-desk", true);
+        await expect(desk).toContainText("This link ended, so");
+        await expect(desk).toContainText("Link it again to go on.");
+        await expect(desk).not.toContainText("sign-in");
+        await expect(desk.getByRole("button")).toHaveText(["Take off the list"]);
+        await expect(page.getByRole("button", { name: "Link a channel" })).toBeEnabled();
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await expect(row(page, "slack:T0HARBOUR")).toContainText("Link ended");
       });
 
       test("#4187: another Owner's link, and one still being removed", async ({ page }) => {
@@ -661,21 +1134,29 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "browser", theme);
         await service(page, "slack", "Slack");
         const card = page.getByTestId("service-slack");
-        await expect(card).toContainText("Waiting for Slack in your browser");
+        await expect(card).toContainText(PRESS_ALLOW);
         await picture(page, name("browser"));
         await card.getByRole("button", { name: "Cancel" }).click();
         await expect(card).toContainText("Not linked. Nothing changed.");
         await card.getByRole("button", { name: "Add to Slack" }).click();
         const confirm = page.getByTestId("link-confirm");
-        await expect(confirm.getByRole("heading")).toHaveText(
-          /^Link .+ to your Slack messages in Harbour Press\?$/,
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Slack?");
+        await expect(confirm).toContainText(
+          "Only you, in your direct messages with Clawtrate in Harbour Press",
         );
-        await expect(confirm).toContainText("Only you, in your direct messages with Clawtrate");
+        await expect(confirm).toContainText("Otto can answer from its own files.");
+        await expect(confirm).not.toContainText("Its answers go to");
         await picture(page, name("confirm"));
         await confirm.getByRole("button", { name: "Link", exact: true }).click();
         const done = page.getByTestId("link-done");
         await expect(done.getByRole("heading")).toHaveText(/ is linked$/);
-        await expect(done).toContainText(/^.*Message Clawtrate in Slack to ask .+\./);
+        await expect(done).toContainText("Send Clawtrate a message in Slack to ask Otto.");
+        const open = done.getByRole("link", { name: "Open Slack", exact: true });
+        await expect(open).toHaveAttribute(
+          "href",
+          "https://slack.com/app_redirect?app=A0CLAWTRATE&team=T0HARBOUR",
+        );
+        await expect(open).toBeFocused();
         await picture(page, name("linked"));
         await done.getByRole("button", { name: "Done" }).click();
         await expect(done).toHaveCount(0);
@@ -739,19 +1220,21 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const linking = page.getByTestId("service-linking");
         await expect(linking).toHaveCount(0);
         await again.click();
-        await expect(linking).toContainText("Waiting for Slack in your browser");
+        await expect(linking).toContainText(PRESS_ALLOW);
         await expect(again).toBeDisabled();
         await picture(page, name("waiting"));
         await linking.getByRole("button", { name: "Cancel" }).click();
         await expect(linking).toContainText("Not linked. Nothing changed.");
         await expect(linking.getByRole("button")).toHaveCount(0);
         for (const [step, said] of [
-          ["expired", "That request ended. Nothing changed."],
+          ["expired", "The time ran out. Nothing was linked."],
           ["refused", "Couldn't link. Nothing changed."],
         ] as const) {
           await again.click();
-          await expect(linking).toContainText("Waiting for Slack in your browser");
+          await expect(linking).toContainText(PRESS_ALLOW);
           await engineStep(page, step);
+          if (step === "expired")
+            await page.getByTestId("link-expired").getByRole("button", { name: "Done" }).click();
           await expect(linking).toContainText(said);
           await expect(again).toBeEnabled();
         }
@@ -764,6 +1247,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       }) => {
         const list = await connections(page, "offered", theme, { google: false });
         await expect(list).toContainText("No connections yet");
+        await expect(list).toContainText(
+          "Emails and Google accounts aren't available yet for bots on ",
+        );
         await expect(page.getByRole("button", { name: "Activity" })).toHaveCount(0);
         await expect(page.getByRole("radiogroup", { name: "Show connections" })).toHaveCount(0);
         await picture(page, name("none"));
@@ -906,7 +1392,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await addApp(page);
         const add = page.getByTestId("connections-add");
         // With no row yet, what Slack is waited for stands here.
-        await expect(app(page, "Slack Connect")).toContainText("Waiting for Slack in your browser");
+        await expect(app(page, "Slack Connect")).toContainText(PRESS_ALLOW);
         await engineStep(page, "back");
         const confirm = page.getByTestId("link-confirm");
         await settle(page);
@@ -942,21 +1428,93 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         );
       });
 
+      test("#4187: the bot offered first is the one the person came from, else the Main Bot", async ({
+        page,
+      }) => {
+        const asks = page.getByTestId("link-confirm").getByRole("heading");
+        // Otto's chat is open behind Settings.
+        await connections(page, "confirm", theme);
+        await expect(asks).toHaveText("Let Otto answer you in Slack?");
+        // From Pip's own page.
+        await connections(page, "offered", theme);
+        await page.getByRole("radio", { name: "By bot" }).click();
+        await page
+          .getByTestId("connections-by-bot")
+          .getByRole("button", { name: "Pip", exact: true })
+          .click();
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await service(page, "slack", "Slack");
+        await page.getByRole("button", { name: "Add to Slack" }).click();
+        await expect(asks).toHaveText("Let Pip answer you in Slack?");
+        // From Pip's chat, where Otto answers in that place already: nothing is to move.
+        await openFixture(
+          page,
+          "scene=main&bot=pip&panel=closed&engine=on&connections=on&services=move",
+          theme,
+        );
+        await openConnections(page);
+        await expect(asks).toHaveText("Let Otto answer you in Slack?");
+        // From the chat of one that can't be linked.
+        await openFixture(
+          page,
+          "scene=main&bot=marlow&panel=closed&engine=on&connections=on&services=confirm",
+          theme,
+        );
+        await openConnections(page);
+        await expect(asks).toHaveText("Let main answer you in Slack?");
+      });
+
+      test("#4187: the keyboard is on the next press as each question opens, and one bot alone has nothing to change", async ({
+        page,
+      }) => {
+        await connections(page, "confirm", theme);
+        const confirm = page.getByTestId("link-confirm");
+        const link = confirm.getByRole("button", { name: "Link", exact: true });
+        const change = confirm.getByRole("button", { name: "Change" });
+        await expect(link).toBeFocused();
+        await change.focus();
+        await page.keyboard.press("Enter");
+        await expect(confirm.getByRole("radio", { name: /^Otto/ })).toBeFocused();
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Pip answer you in Slack?");
+        await expect(link).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(
+          page.getByTestId("link-done").getByRole("link", { name: "Open Slack" }),
+        ).toBeFocused();
+
+        await connections(page, "mentioning", theme);
+        await engineStep(page, "expired");
+        await expect(page.getByRole("button", { name: "Start again" })).toBeFocused();
+
+        await connections(page, "confirm", theme);
+        await expect(change).toBeVisible();
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.filter(({ id }) => id === "otto"),
+          })),
+        );
+        await expect(change).toHaveCount(0);
+        await expect(link).toBeEnabled();
+      });
+
       test("#4187: linking Slack again where a bot already answers moves it, after asking", async ({
         page,
       }) => {
         await connections(page, "move", theme);
         const confirm = page.getByTestId("link-confirm");
         // The bot already there is chosen, so nothing moves unless the person chooses another.
-        await expect(confirm.getByRole("heading")).toHaveText(
-          "Link Otto to your Slack messages in Harbour Press?",
-        );
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Slack?");
         await confirm.getByRole("button", { name: "Change" }).click();
         await confirm.getByRole("radio", { name: /^Pip/ }).click();
         await expect(confirm.getByRole("heading")).toHaveText(
           "Move your Slack messages from Otto to Pip?",
         );
-        await expect(confirm).toContainText("Slack workspaceHarbour Press");
+        await expect(confirm).toContainText(
+          "Only you, in your direct messages with Clawtrate in Harbour Press",
+        );
         await expect(confirm.getByRole("button", { name: "Move", exact: true })).toBeVisible();
         await picture(page, name("move-on-link"));
       });
@@ -985,9 +1543,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "offered", theme, { says: "wait" });
         await service(page, "slack", "Slack");
         await page.getByRole("button", { name: "Add to Slack" }).click();
-        await expect(page.getByTestId("service-slack")).toContainText(
-          "Waiting for Slack in your browser",
-        );
+        await expect(page.getByTestId("service-slack")).toContainText(PRESS_ALLOW);
         await engineStep(page, "admin");
         const admin = page.getByTestId("link-admin");
         await expect(admin.getByRole("heading")).toHaveText(
@@ -1010,28 +1566,40 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("codex"));
       });
 
-      test("#4187: Discord asks for its command, then confirms the place it was used", async ({
+      test("#4187: signing in to Discord links your direct messages there, and a channel is linked where its command was used", async ({
         page,
       }) => {
-        await connections(page, "command", theme);
-        const command = page.getByTestId("link-command");
-        await expect(command.getByRole("heading")).toHaveText("Use /clawtrate link in Discord");
-        await expect(command).toContainText("Signed in to Discord as");
-        await expect(command.getByRole("status")).toHaveText("Waiting for /clawtrate link");
-        await picture(page, name("command"));
+        const confirm = page.getByTestId("link-confirm");
+        await connections(page, "direct", theme);
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Discord?");
+        await expect(confirm).toContainText("Who sees the answersOnly you");
+        await expect(confirm).not.toContainText("/clawtrate");
+        await picture(page, name("direct"));
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        const linked = page.getByTestId("link-done");
+        await expect(linked).toContainText("Send Clawtrate a message in Discord to ask Otto.");
+        await linked.getByRole("button", { name: "Done" }).click();
+        await expect(row(page, "discord:@me")).toContainText("Direct messages in Discord");
 
         await connections(page, "place", theme);
-        const confirm = page.getByTestId("link-confirm");
-        await expect(confirm.getByRole("heading")).toHaveText(/^Link .+ here\?$/);
-        await expect(confirm).toContainText("#rota");
-        await expect(confirm).toContainText("Where you used /clawtrate link");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #rota?");
+        await expect(confirm).not.toContainText(/Place|Where you used/);
         await expect(confirm).toContainText("Discord serverRiverside Rowing");
         await confirm.getByRole("button", { name: "Change" }).click();
         await confirm.getByRole("radio", { name: /^Pip/ }).click();
-        await expect(confirm.getByRole("heading")).toHaveText("Link Pip here?");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Pip answer in #rota?");
         await picture(page, name("place"));
         await confirm.getByRole("button", { name: "Link", exact: true }).click();
         await expect(confirm).toHaveCount(0);
+        const done = page.getByTestId("link-done");
+        await expect(done.getByRole("heading")).toHaveText("Pip is linked");
+        await expect(done).toContainText("Use /ask in #rota to ask Pip.");
+        await expect(done.getByRole("link", { name: "Open Discord", exact: true })).toHaveAttribute(
+          "href",
+          "https://discord.com/channels/880000000000000001/880000000000000002",
+        );
+        await done.getByRole("button", { name: "Done" }).click();
+        await expect(done).toHaveCount(0);
         await expect(row(page, "discord:880000000000000001")).toContainText("Riverside Rowing");
       });
     });

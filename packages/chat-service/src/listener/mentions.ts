@@ -4,6 +4,7 @@
 // an answer is ready with "See it", or that there is none. Kept are the ids of those lines and of
 // the threads the app opened, never a word or a name.
 import {
+  CHAT_FILES_MAX,
   CHAT_PART_MAX,
   CHAT_TEXT_MAX_BYTES,
   utf8Length,
@@ -13,12 +14,12 @@ import {
   type ChatSendOutcome,
   type ChatServiceFile,
 } from "@clawtrate/core";
-import { PRIVATE } from "../discord.ts";
+import { cardText, discordTime, PRIVATE, toDiscordText } from "../discord.ts";
 import { cardId, outcome, pressOf, wait, type Link } from "../installation-room.ts";
 import { KEEP_MS, MINUTE } from "../room.ts";
 import type { Delivered, Parts, RoomHost } from "../room.ts";
-import { record, type CallAnswer } from "../slack.ts";
-import { LINES } from "../words.ts";
+import { record, stableId, type CallAnswer } from "../slack.ts";
+import { failedLine, LINES } from "../words.ts";
 import { CONTENT_MAX, snowflake, type Button, type Heard, type ListenerCall } from "./protocol.ts";
 
 /** A quick engine's own answer comes first, so nothing shows "working" that isn't. */
@@ -31,13 +32,14 @@ export const REST_MS = 2_000;
 const POSTS_MS = 30_000;
 const MAX_THREADS = 500;
 
+type Shows = "working" | "waiting" | "away";
 /** The app's line in a thread that says something runs. One that says why nothing does stays. */
 interface Line {
   linkId: string;
   thread: string;
   at: number;
   message: string | null;
-  shows: "working" | "waiting" | "done";
+  shows: Shows | "done";
   /** In the person's direct conversation, where a line that is over just goes. */
   direct: boolean;
 }
@@ -62,6 +64,11 @@ interface Untold {
   message: string;
   at: number;
   remove?: true;
+}
+/** A thread the app answers in, and the channel it stands in, or itself when that isn't known. */
+interface Thread {
+  placeId: string;
+  at: number;
 }
 interface Offer {
   linkId: string;
@@ -97,9 +104,22 @@ export interface Pressed {
 const lineKey = (linkId: string, thread: string) => `line:${linkId}:${thread}`;
 const cardKey = (card: string) => `card:${card}`;
 const threadKey = (thread: string) => `thread:${thread}`;
+/** Whether a link may answer in a thread: the thread's own does, and its channel's. */
+const isOf = (link: Link, id: string, { placeId }: Thread) =>
+  link.placeId === id || link.placeId === placeId;
 const lane = (linkId: string, thread: string) => `${linkId} ${thread}`;
 /** Discord writes the person's name there. No post of the app's notifies anyone. */
 const named = (user: string) => `<@${user}>`;
+/** Discord's ids say when each was made. */
+const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
+/** What Discord's clock and this one may be apart. */
+const APART_MS = 5_000;
+/** Whether a message is older than this link, so that a card on it belongs to one before. */
+export const isBefore = (link: Link, message: unknown): boolean => {
+  const id = record(message)?.id;
+  // Every id Discord gives a message is this long.
+  return snowflake(id) && id.length > 16 && madeAt(id) + APART_MS < link.at;
+};
 const failed = (why: Extract<ChatSendOutcome, { outcome: "failed" }>["why"]): ChatSendOutcome => ({
   outcome: "failed",
   why,
@@ -130,13 +150,16 @@ export class Mentions {
   heard(message: Heard, full: boolean): void {
     const { id, user, channel, server } = message;
     const room = this.#room;
-    const known = server !== null && this.#kept.get<{ placeId: string }>(threadKey(channel));
-    const link = room.link(server === null ? user : known ? known.placeId : channel, user);
+    const known = server === null ? undefined : this.#kept.get<Thread>(threadKey(channel));
+    // A thread's own link comes before its channel's, as it does for a command there.
+    const link =
+      room.link(server === null ? user : channel, user) ??
+      (known && room.link(known.placeId, user));
     const theirs = link && (server === null || link.workspaceId === server);
     // Nothing is kept of someone without a link, not even that they were here.
     if (!theirs) return room.host.background(this.#stranger(message));
     const came = room.taken(user, id, full);
-    if (came === "new") room.host.background(this.#take(link, message, Boolean(known)));
+    if (came === "new") room.host.background(this.#take(link, message, known));
     else if (came !== "before" && room.tellUsedUp(user, came)) {
       const theirs = came === "over" ? LINES.today() : LINES.full("Discord");
       const content = server === null ? theirs : LINES.serverCouldnt();
@@ -150,9 +173,10 @@ export class Mentions {
     await this.#call({ call: "post", channel, content, hourly: user });
   }
 
-  async #take(link: Link, message: Heard, inThread: boolean): Promise<void> {
+  async #take(link: Link, message: Heard, known?: Thread): Promise<void> {
     const { id, user, channel, server } = message;
     const { linkId } = link;
+    const inThread = known !== undefined || message.thread === true;
     // A thread Discord opens under a message has that message's id.
     const thread = server === null || inThread ? channel : id;
     const bot = link.face.name;
@@ -172,15 +196,20 @@ export class Mentions {
         return void (await this.#call({ call: "post", channel, content }));
       }
     }
-    this.#keepThread(thread, link.placeId);
+    this.#keepThread(thread, known?.placeId ?? link.placeId);
     const says = (content: string) =>
       this.#room.turn(lane(linkId, thread), () => this.#say(linkId, thread, content));
     /** In a server, "see why in Clawtrate" is only for what the engine surely answered itself. */
     const no = (line: (bot: string) => string, shared = LINES.serverCouldnt()) =>
       says(server === null ? line(bot) : shared);
-    if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES) return no(LINES.refused);
+    if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES) return no(LINES.tooLong);
 
-    const files = this.#room.named(message.files);
+    const { quoted } = message;
+    const only = (quoted?.files ?? []).map(({ id, filename }): ChatServiceFile => {
+      const others = !quoted?.own && { others: true as const };
+      return { id, name: filename, type: "", size: 0, ...others, unreadable: true };
+    });
+    const files = [...this.#room.named(message.files), ...only].slice(0, CHAT_FILES_MAX);
     const words = { text: message.text, files };
     const delivery: Omit<ChatDelivery, "service"> = {
       t: "event",
@@ -191,7 +220,7 @@ export class Mentions {
       audience: server === null ? "private" : "shared",
       linkId,
       eventId: id,
-      sentAt: Number(BigInt(id) >> 22n) + 1_420_070_400_000,
+      sentAt: madeAt(id),
       threadId: thread,
       unsigned: server === null ? "direct" : "mention",
       ...(message.forwarded
@@ -233,8 +262,8 @@ export class Mentions {
   }
 
   #keepThread(thread: string, placeId: string): void {
-    this.#kept.put(threadKey(thread), { placeId, at: this.#now() });
-    const all = this.#kept.list<{ at: number }>("thread:");
+    this.#kept.put(threadKey(thread), { placeId, at: this.#now() } satisfies Thread);
+    const all = this.#kept.list<Thread>("thread:");
     if (all.length <= MAX_THREADS) return;
     const [oldest] = all.toSorted(([, a], [, b]) => a.at - b.at);
     this.#kept.delete(oldest![0]);
@@ -242,30 +271,48 @@ export class Mentions {
 
   /**
    * What a press is about when it is on one of these lines or copies. `not-yours` is for everyone
-   * but the person who asked, and `over` for a card or thread that ended or whose link did.
+   * but the person who asked, `over` for a card or thread that is settled, and `ended` for a card
+   * whose link is gone or was replaced.
    */
-  pressed(action: Record<string, unknown>): Pressed | "not-yours" | "over" | undefined {
+  pressed(action: Record<string, unknown>): Pressed | "not-yours" | "over" | "ended" | undefined {
     const custom = record(action.data)?.custom_id;
     if (action.type !== 3 || typeof custom !== "string") return undefined;
     const [name, id = ""] = custom.split(" ");
     const linkOf = (find: (link: Link) => boolean) => this.#room.links().find(find);
     if (name === "stop") {
-      const thread = this.#kept.get<{ placeId: string }>(threadKey(id));
+      const thread = this.#kept.get<Thread>(threadKey(id));
       if (!thread) return "not-yours";
-      const link = linkOf((one) => one.placeId === thread.placeId);
+      const own = linkOf((one) => one.placeId === id);
+      const above = linkOf((one) => one.placeId === thread.placeId);
+      // Both may work there: it stops the one whose line it stands on.
+      const line = own && above && this.#kept.get<Line>(lineKey(above.linkId, id));
+      const isOnIt = line && line.message === record(action.message)?.id;
+      const link = isOnIt ? above : (own ?? above);
       return link ? { link, threadId: id, what: { kind: "stop" } } : "over";
     }
     const press = pressOf(name);
     const card = this.#kept.get<Card>(cardKey(id));
-    const shown = record(action.message)?.flags;
+    const { content, flags: shown } = record(action.message) ?? {};
     if (!press || !card) {
       // Post stands on a copy that only its person sees. On what a server sees it is nobody's.
       const open = action.guild_id !== undefined && typeof shown === "number" && !(shown & PRIVATE);
-      return press === "see" || (press && open) ? "not-yours" : undefined;
+      const user = stableId(record(record(action.member)?.user)?.id);
+      // The line of "See it" names its person, whose room this is.
+      const theirs = press === "see" && user !== null && content === LINES.ready(named(user));
+      if ((press === "see" || (press && open)) && !theirs) return "not-yours";
+      // Only cards for a place others read are kept here, and none of those is an offer.
+      if (!press || press === "new-chat") return undefined;
+      // A thread can have a link of its own, and nothing is kept here of a command's card.
+      if (user && this.#room.link(String(action.channel_id), user)) return undefined;
+      const thread = this.#kept.get<Thread>(threadKey(String(action.channel_id)));
+      const now = thread && linkOf((one) => one.placeId === thread.placeId);
+      if (now) return isBefore(now, action.message) ? "ended" : "over";
+      return theirs ? "ended" : undefined;
     }
     const link = linkOf((one) => one.linkId === card.linkId);
+    if (!link) return "ended";
     // Its line already says that there was no answer. The answer itself is still in Clawtrate.
-    if (!link || (card.over && press !== "dont")) return "over";
+    if (card.over && press !== "dont") return "over";
     const message = record(action.message)?.id;
     const heeded = () => {
       if (press === "see") {
@@ -282,13 +329,14 @@ export class Mentions {
 
   // --- Lines -------------------------------------------------------------------------------------
 
-  #text(link: Link, shows: "working" | "waiting"): string {
+  #text(link: Link, shows: Shows): string {
     if (link.audience === "private") return LINES[shows](link.face.name);
-    return shows === "working" ? LINES.serverWorking() : LINES.serverWaiting(named(link.senderId));
+    if (shows === "waiting") return LINES.serverWaiting(named(link.senderId));
+    return shows === "working" ? LINES.serverWorking() : LINES.serverAway();
   }
 
   /** A line under what was said last. The one before it goes. */
-  async #newLine(link: Link, thread: string, shows: "working" | "waiting"): Promise<void> {
+  async #newLine(link: Link, thread: string, shows: Shows): Promise<void> {
     const { linkId } = link;
     const key = lineKey(linkId, thread);
     await this.#clear(linkId, thread);
@@ -369,7 +417,8 @@ export class Mentions {
 
   /** An engine posts nowhere but where its person was heard. */
   goesTo(link: Link, thread: string): boolean {
-    return this.#kept.get<{ placeId: string }>(threadKey(thread))?.placeId === link.placeId;
+    const known = this.#kept.get<Thread>(threadKey(thread));
+    return known !== undefined && isOf(link, thread, known);
   }
   /** A send with no address of its own: it goes to the thread or the direct conversation. */
   async post(link: Link, { threadId: thread, what }: ChatSend): Promise<ChatSendOutcome> {
@@ -380,19 +429,15 @@ export class Mentions {
       case "post": {
         if (typeof what.text !== "string" || what.text.trim() === "") return failed("refused");
         if (what.text.length > CHAT_PART_MAX.discord) return failed("too-long");
-        const answer = await this.#call(
-          { call: "post", channel: thread, content: what.text },
-          link,
-        );
+        const content = toDiscordText(what.text);
+        const answer = await this.#call({ call: "post", channel: thread, content }, link);
         if (answer.ok !== false) await this.posted(link, thread);
         return outcome(answer);
       }
       case "card": {
         if (!shared || !cardId(what.card) || typeof what.text !== "string")
           return failed("refused");
-        const note = typeof what.note === "string" ? what.note.length + 4 : 0;
-        if (what.text.length > CHAT_PART_MAX.discord || what.text.length + note > CONTENT_MAX)
-          return failed("too-long");
+        if (cardText(what.text, what.note) === null) return failed("too-long");
         const now = this.#now();
         const line = this.#kept.get<Line>(lineKey(linkId, thread));
         const again = this.#kept.get<Card>(cardKey(what.card));
@@ -448,7 +493,7 @@ export class Mentions {
         );
       }
       case "status":
-        return this.#status(link, thread, what.status);
+        return this.#status(link, thread, what);
       default:
         return failed("refused");
     }
@@ -457,30 +502,46 @@ export class Mentions {
   async #status(
     link: Link,
     thread: string,
-    status: "working" | "waiting" | "done",
+    what: Extract<ChatSend["what"], { as: "status" }>,
   ): Promise<ChatSendOutcome> {
     const { linkId } = link;
-    const key = lineKey(linkId, thread);
-    const line = this.#kept.get<Line>(key);
-    if (status === "done") {
-      if (!line || line.shows === "done") return { outcome: "posted" };
-      if (link.audience === "private") await this.#clear(linkId, thread);
-      else {
-        this.#kept.put(key, { ...line, shows: "done", at: this.#now() } satisfies Line);
-        this.#later(linkId, thread);
-      }
+    const direct = link.audience === "private";
+    const bot = link.face.name;
+    if (what.status === "failed") {
+      const own = failedLine(bot, what, this.#now(), discordTime);
+      await this.#say(linkId, thread, direct ? own : LINES.serverFailed(named(link.senderId)));
       return { outcome: "posted" };
     }
-    if (line?.shows === status) return { outcome: "posted" };
-    if (!line) await this.#newLine(link, thread, status);
-    else {
-      this.#kept.put(key, { ...line, shows: status, at: this.#now() } satisfies Line);
-      const text = this.#text(link, status);
-      const answer = await this.#show(link, thread, line.message, text, stopOf(thread, status));
-      if (answer.ok)
-        this.#kept.put(key, { ...line, shows: status, message: idOf(answer) } satisfies Line);
-    }
+    const { status } = what;
+    if (status === "restarted")
+      await this.#say(linkId, thread, direct ? LINES.restarted(bot) : LINES.serverCouldnt());
+    else if (status === "done") await this.done(link, thread);
+    else await this.#turnTo(link, thread, status);
     return { outcome: "posted" };
+  }
+  /** Nothing runs there any more. In a server its line says so, unless an answer comes at once. */
+  async done({ audience, linkId }: Link, thread: string): Promise<void> {
+    if (audience === "private") return this.#clear(linkId, thread);
+    const key = lineKey(linkId, thread);
+    const line = this.#kept.get<Line>(key);
+    if (!line || line.shows === "done") return;
+    this.#kept.put(key, { ...line, shows: "done", at: this.#now() } satisfies Line);
+    this.#later(linkId, thread);
+  }
+  /** The engine can't be reached. */
+  async away(link: Link, thread: string): Promise<void> {
+    if (this.goesTo(link, thread)) await this.#turnTo(link, thread, "away");
+  }
+  /** Its line says another thing now, or there is one. */
+  async #turnTo(link: Link, thread: string, shows: Shows): Promise<void> {
+    const key = lineKey(link.linkId, thread);
+    const line = this.#kept.get<Line>(key);
+    if (line?.shows === shows) return;
+    if (!line) return this.#newLine(link, thread, shows);
+    this.#kept.put(key, { ...line, shows, at: this.#now() } satisfies Line);
+    const text = this.#text(link, shows);
+    const answer = await this.#show(link, thread, line.message, text, stopOf(thread, shows));
+    if (answer.ok) this.#kept.put(key, { ...line, shows, message: idOf(answer) } satisfies Line);
   }
 
   /** Something of the bot's went to everyone there, so its line has done its work. */
@@ -543,8 +604,9 @@ export class Mentions {
       ...this.#kept.list<Line>("line:"),
     ])
       lanes.set(lane(linkId, thread), () => this.#lastWords(linkId, thread));
-    for (const [key, { placeId }] of this.#kept.list<{ placeId: string }>("thread:"))
-      if (!links.some((link) => link.placeId === placeId)) this.#kept.delete(key);
+    for (const [key, thread] of this.#kept.list<Thread>("thread:"))
+      if (!links.some((link) => isOf(link, key.slice("thread:".length), thread)))
+        this.#kept.delete(key);
     for (const [key, { linkId, at }] of this.#kept.list<Offer>("offer:"))
       if (!links.some((link) => link.linkId === linkId) || at + KEEP_MS <= now)
         this.#kept.delete(key);

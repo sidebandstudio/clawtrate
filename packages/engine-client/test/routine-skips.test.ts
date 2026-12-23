@@ -1,5 +1,6 @@
 // Why the engine skipped a routine's run, as the routines the app lists and their runs carry it: the
 // engine keeps each run's kind of skip, and the app tells them apart.
+import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { routineOf, runOf } from "../src/commands/routines.ts";
 
@@ -61,6 +62,20 @@ describe("#3537: why a run was skipped", () => {
       skip: "run-limit",
       error: reason,
     });
+  });
+
+  it("#4659: one skipped for the bot's weekly limit is told from the daily one, which has its status", () => {
+    const status = "skipped-run-limit";
+    const reason = WEEK_SKIPPED;
+    const routine = routineOf({ ...checkIn, lastStatus: status, lastError: reason } as never);
+    expect(routine).toMatchObject({ lastSkip: "week-limit", lastError: reason });
+    expect(routine).not.toHaveProperty("notRun");
+    expect(runOf({ ...run, status, reason } as never)).toMatchObject({
+      status: "skipped",
+      skip: "week-limit",
+      error: reason,
+    });
+    expect(routineOf({ ...checkIn, notRun: "week-limit" } as never).notRun).toBe("week-limit");
   });
 
   it("#3537: names none for a run that wasn't skipped, or a kind this app doesn't know", () => {

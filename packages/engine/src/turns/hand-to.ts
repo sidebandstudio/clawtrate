@@ -1,6 +1,7 @@
 import { whyNotReady } from "../bots/record.ts";
 import type { Decider, NewEvent } from "../types.ts";
 import { reachesComputer } from "../wire/frames.ts";
+import { chatNoteEvents } from "./chat-note.ts";
 import {
   ARCHIVED,
   checkedMessage,
@@ -87,7 +88,19 @@ export const HAND_TO_DECIDERS: Record<string, Decider> = {
       taskId: handedId,
       payload: { botId: target.id, title: "" },
     };
+    // Sent from a bot team's open chat, it goes with what was said there before it.
+    const chatNote = chatNoteEvents(
+      state,
+      {
+        ...{ source: task, target, taskId: handedId, text: here.body },
+        ordinal:
+          Number(sent.events.find(({ kind }) => kind === "message.sent")?.payload.ordinal) + 1,
+        chatOrdinal: Number(kept.payload.ordinal) + 1,
+      },
+      newId,
+    );
     // The kept message is named first, as a sent message is: the one this task's client shows.
-    return { events: [created, ...sent.events, kept], effects: sent.effects, made: [keptId] };
+    const events = [created, ...sent.events, kept, ...chatNote];
+    return { events, effects: sent.effects, made: [keptId] };
   },
 };

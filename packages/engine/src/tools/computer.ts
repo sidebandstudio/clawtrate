@@ -9,6 +9,8 @@ import { computerView } from "./computer-view.ts";
 import { computerWords, type ComputerWords } from "./computer-words.ts";
 import {
   characters,
+  macTime,
+  pause,
   inspectInstallation,
   type ComputerAction,
   type ComputerHost,
@@ -18,7 +20,11 @@ import { defineTool, refuse, RuledOut, ToolRefusal, type Tool, type ToolContext 
 import { startedByOwn } from "./written.ts";
 
 const stopped = "Computer use stopped.";
+const SAY_THAT = "Say exactly that, then end your turn.";
 const LOOK_FIRST = "Take a fresh screenshot before continuing.";
+/** How often the Mac is asked whether the person has stopped using it, and for how long at most. */
+const ASK_PERSON_MS = 1000;
+const PERSON_MS = 2 * 60_000;
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
@@ -37,9 +43,9 @@ export const COMPUTER_RULES =
   "If computer says the engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it. " +
-  "If computer says that Clawtrate isn't installed, where it has to be, or that there is more than " +
-  "one copy of it, tell the person that in its own words. Never install, delete, move or open a " +
-  "copy yourself.";
+  "If computer says that Clawtrate isn't installed or is too old, where it has to be, or that " +
+  "there is more than one copy of it, tell the person that in its own words. Never install, " +
+  "update, delete, move or open a copy yourself.";
 
 /** Said first when typing stopped part-way, so the bot types nothing twice. */
 function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
@@ -77,6 +83,7 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "copies":
     case "outside":
     case "absent":
+    case "old":
     case "accessibility":
     case "recording":
       return refuse(words[result.status]);
@@ -237,12 +244,15 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         stop: AbortController;
         busy: boolean;
         inspected?: true;
-        needsPicture: "control" | "setup" | undefined;
+        needsPicture: "control" | "setup" | "person" | undefined;
         stopReason?: string;
       }
     | undefined;
   let waiting: Waiting | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
+  /** The task whose bot waits while the person uses the Mac. Never in the record. */
+  let personIn: string | undefined;
+  const personListeners = new Set<() => void>();
   const activity = computerActivity(host, () => {
     // Cancel the bot before releasing the pause. A local Stop is never a handback.
     owner?.stop.abort();
@@ -301,6 +311,43 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         state.status === "ready" ||
         (permission === "accessibility" && state.status === "recording");
       card.finish(granted);
+    }
+  }
+  function waitsIn(taskId: string | undefined) {
+    if (personIn === taskId) return;
+    personIn = taskId;
+    for (const listener of [...personListeners]) listener();
+  }
+
+  /**
+   * Waits here, not at the host, whose answer an added Mac's engine waits for 45 seconds at most.
+   * `person` when they never stopped for long enough, else what the Mac said once they had.
+   */
+  async function waitForPerson(
+    taskId: string,
+    name: string,
+    signal: AbortSignal,
+    runs: AbortSignal,
+  ): Promise<ComputerResult> {
+    const end = macTime() + PERSON_MS;
+    waitsIn(taskId);
+    activity?.bot(name, true);
+    try {
+      for (;;) {
+        await pause(ASK_PERSON_MS, signal).catch(() => undefined);
+        // Whoever took control has it now. The bot waits for them as it does at any other time.
+        if (signal.aborted || view.held() || !host) return { status: "ready" };
+        const asked = (dispatch = host.perform({ action: "quiet" }, signal));
+        const result = await asked.finally(() => {
+          if (dispatch === asked) dispatch = undefined;
+        });
+        if (view.held()) return { status: "ready" };
+        if (result.status !== "person" || macTime() >= end) return result;
+      }
+    } finally {
+      waitsIn(undefined);
+      // A call given up is no end of the run, whose bot still has the Mac.
+      if (!runs.aborted) activity?.bot(name);
     }
   }
   const endRun = () => {
@@ -368,6 +415,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             state?.status === "copies" ||
             state?.status === "outside" ||
             state?.status === "absent" ||
+            state?.status === "old" ||
             state?.status === "failed"
           ) {
             run.stop.abort();
@@ -449,6 +497,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             missing = undefined;
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
               if (run.needsPicture === "setup") return LOOK_FIRST;
+              if (run.needsPicture === "person") return refuse(`${words.meanwhile} ${LOOK_FIRST}`);
               return refuse("Control returned. Take a fresh screenshot before continuing.");
             }
             // A rule can come while the person sets the Mac up, or holds it.
@@ -465,6 +514,26 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             if (prepare) {
               if (result.status === "ready") continue;
               break;
+            }
+            if (result.status === "person") {
+              const typed = typedSoFar(action, result);
+              const waited = await waitForPerson(run.taskId, bot.name, signal, run.stop.signal);
+              if (signal.aborted) break;
+              if (waited.status === "person") {
+                run.stopReason = words.busy;
+                run.stop.abort();
+                host.close();
+                return `${words.busy} ${SAY_THAT}${typed && ` ${typed.trim()}`}`;
+              }
+              if (waited.status === "stale" || (waited.status === "ready" && result.typed)) {
+                run.needsPicture ??= "person";
+                return refuse(
+                  `${typed}${typed ? words.meanwhileRest : words.meanwhile} ${LOOK_FIRST}`,
+                );
+              }
+              result = { ...waited, typed: result.typed };
+              // All they did was before the bot's latest picture, so what it had planned still holds.
+              if (result.status === "ready") continue;
             }
           }
           // Asking again after a grant would type the first part twice.
@@ -500,6 +569,14 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   });
   return {
     tool,
+    /** The task whose bot waits while the person uses the Mac, and each change of it. */
+    person: {
+      task: () => personIn,
+      subscribe(listener: () => void) {
+        personListeners.add(listener);
+        return () => void personListeners.delete(listener);
+      },
+    },
     close() {
       activity?.clear();
       view.stop();

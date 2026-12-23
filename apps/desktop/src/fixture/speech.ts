@@ -16,6 +16,13 @@
 //   &languages=late         the five, each time only once a check calls `clawtrateSpeech.list()`; one
 //                           asked before `clawtrateSpeech.unheard()` is never answered
 //   &languages=unread       they can't be read; the choice is German
+//   &services=none          speech services can be used, and the device does the work
+//   &services=openai        OpenAI does, with a key kept for it (or elevenlabs, or off, with none)
+//   &services=unkept        the same as none, and no key can be kept
+//   &sent=refused           the service refuses the key once Done is pressed, and Try again gets words
+//   &sent=nocredit          the same, with the person's account there out of credit
+//   &sent=late              its words come only when a check calls `clawtrateSpeech.step()`
+//   &services=unoffered     the device has no secure storage, so no service is offered
 // After Done the recognizer settles 300 ms later on the words it was still hearing (the next piece);
 //   &speechfinal=never      it never settles
 //   &speechfinal=late       it settles after Done has stopped waiting
@@ -24,9 +31,12 @@ import {
   failedScript,
   refusedScript,
   scriptedSpeech,
+  isSpeechService,
   settledAfter,
   type ScriptedSpeech,
   type SpeechLanguages,
+  type SpeechServiceId,
+  type SpeechServices,
   type SpeechStep,
 } from "@clawtrate/core";
 
@@ -71,9 +81,42 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
   const script = SCRIPTS[name]!;
   const final = params.get("speechfinal") ?? "";
   const settleMs = Object.hasOwn(SETTLE_MS, final) ? SETTLE_MS[final]! : 300;
-  const source = scriptedSpeech(script(), {
-    stepped: params.get("speechstep") === "1",
-    ...(settleMs === null ? {} : { onFinish: settledAfter(DICTATED, settleMs) }),
+  const services = params.get("services");
+  const sent = params.get("sent");
+  const words: SpeechStep[] = [
+    { after: 0, event: { kind: "sending" } },
+    { after: 300, event: { kind: "words", text: DICTATED.at(-1)!, final: true } },
+  ];
+  const refused: SpeechStep[] = [
+    { after: 0, event: { kind: "sending" } },
+    {
+      after: 300,
+      event: {
+        kind: "failed",
+        kept: true,
+        ...(sent === "nocredit"
+          ? {
+              message:
+                "Your OpenAI account is out of credit or over its limit. Check it with OpenAI.",
+            }
+          : { message: "OpenAI refused the key. Check it in Settings › Voice.", key: true }),
+      },
+    },
+  ];
+  // A service hears nothing before it has the recording: no words until then.
+  const steps = script().filter(
+    ({ event }) => !isSpeechService(services) || event.kind !== "words",
+  );
+  const source = scriptedSpeech(steps, {
+    stepped: params.get("speechstep") === "1" || sent === "late",
+    ...(isSpeechService(services)
+      ? {
+          onFinish: () => (sent === "refused" || sent === "nocredit" ? refused : words),
+          onAgain: () => words,
+        }
+      : settleMs === null
+        ? {}
+        : { onFinish: settledAfter(DICTATED, settleMs) }),
   });
   const languages = params.get("languages") ?? "";
   if (Object.hasOwn(LANGUAGES, languages)) {
@@ -96,6 +139,7 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
       },
     };
   }
+  if (services) source.services = fixtureServices(services);
   const choice = params.get("speechchoice");
   if (choice === "on" || choice === "off" || choice === "stuck") {
     let on = choice === "on";
@@ -115,4 +159,37 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
     };
   }
   return source;
+}
+
+/** The host's part, in memory. It takes any key, says only whether there is one, and sends nothing. */
+function fixtureServices(kind: string): NonNullable<ScriptedSpeech["services"]> {
+  const ids: SpeechServiceId[] = ["openai", "elevenlabs"];
+  let now: SpeechServices = {
+    dictation: isSpeechService(kind) || kind === "off" ? kind : "device",
+    offered: kind === "unoffered" ? [] : ids,
+    keys: isSpeechService(kind) ? [kind] : [],
+  };
+  const heard = new Set<() => void>();
+  const say = (next: Partial<SpeechServices>) => {
+    now = { ...now, ...next };
+    for (const listener of heard) listener();
+    return null;
+  };
+  return {
+    now: () => now,
+    subscribe(listener) {
+      heard.add(listener);
+      return () => void heard.delete(listener);
+    },
+    use: async (service, key) =>
+      kind === "unkept"
+        ? "Couldn’t keep the key on this Mac."
+        : say({
+            dictation: service,
+            keys:
+              key === null ? now.keys : ids.filter((id) => id === service || now.keys.includes(id)),
+          }),
+    leave: async (dictation) => say({ dictation }),
+    disconnect: async () => say({ dictation: "device", keys: [] }),
+  };
 }

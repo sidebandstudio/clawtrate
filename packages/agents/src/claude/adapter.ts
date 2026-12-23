@@ -13,6 +13,7 @@ import type {
   LookInput,
   NameTaskInput,
   OpenSessionInput,
+  ProgramInput,
   ProgramLaunch,
   SignInInput,
 } from "../adapter.ts";
@@ -20,7 +21,7 @@ import { COULD_NOT_LOOK } from "../adapter.ts";
 import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
-import { CantAnswerOnlyError } from "../find.ts";
+import { CantAnswerOnlyError, CantAskEveryTimeError } from "../find.ts";
 import { MODELS_READ_MS } from "../models.ts";
 import {
   nameOf,
@@ -54,7 +55,7 @@ import {
 import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
 import { ClaudeSession } from "./session.ts";
-import { answersOnlyOn, stampOf, VERSION_READ_MS } from "./version.ts";
+import { answersOnlyOn, askingOn, asksEveryTimeOn, stampOf, VERSION_READ_MS } from "./version.ts";
 
 export interface ClaudeAdapterOptions {
   /** Claude Code's program, when not the `claude` on the session's PATH. */
@@ -95,6 +96,7 @@ const CAPABILITIES: AgentCapabilities = {
   permissionModes: CLAUDE_PERMISSION_MODES,
   hasSpeedOption: true,
   answersOnly: true,
+  ownFolderOnly: true,
 };
 
 export class ClaudeAdapter implements AgentAdapter {
@@ -103,17 +105,52 @@ export class ClaudeAdapter implements AgentAdapter {
   readonly acceptsAskImages = true;
   readonly readsLimits = true;
   readonly #options: ClaudeAdapterOptions;
+  /** The version last read, with the program it is of and what told that file from another. */
+  #seen: { readonly path: string; readonly stamp: string; readonly version: string } | undefined;
+  /** Reads of a version for `asksEveryTimeNow`, by program and where it runs, shared meanwhile. */
+  readonly #reading = new Map<string, Promise<boolean>>();
 
   constructor(options: ClaudeAdapterOptions = {}) {
     this.#options = options;
   }
 
   capabilities(): AgentCapabilities {
-    return CAPABILITIES;
+    const seen = this.#seen;
+    const known = seen !== undefined && seen.stamp === stampOf(seen.path);
+    return { ...CAPABILITIES, asksEveryTime: known ? askingOn(seen.version) : "unknown" };
+  }
+
+  async asksEveryTimeNow(input: ProgramInput): Promise<boolean> {
+    const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
+    if (executable === undefined) return false;
+    if (this.#asks(executable)) return true;
+    const key = JSON.stringify([executable, input.cwd, input.home]);
+    let reading = this.#reading.get(key);
+    if (reading === undefined) {
+      reading = this.#readAsks(executable, input).finally(() => this.#reading.delete(key));
+      this.#reading.set(key, reading);
+    }
+    return reading;
+  }
+
+  /** Whether the version last read is of `executable` as it is now, and late enough. */
+  #asks(executable: string): boolean {
+    const seen = this.#seen;
+    return (
+      seen?.path === executable &&
+      asksEveryTimeOn(seen.version) &&
+      seen.stamp === stampOf(executable)
+    );
+  }
+
+  /** Keeps the version `executable` said, unless the file there changed since `stamp`. */
+  #keepVersion(executable: string, stamp: string | undefined, version: string | undefined): void {
+    if (version === undefined || stamp === undefined || stamp !== stampOf(executable)) return;
+    this.#seen = { path: executable, stamp, version };
   }
 
   /** Asks `executable` its version now; none when it says none, or its file changed meanwhile. */
-  async #readVersion(executable: string, input: OpenSessionInput): Promise<string | undefined> {
+  async #readVersion(executable: string, input: ProgramInput): Promise<string | undefined> {
     const cut = new AbortController();
     const stop = (): void => cut.abort();
     void (this.#options.clock ?? SYSTEM_CLOCK).sleep(VERSION_READ_MS).then(stop);
@@ -128,10 +165,19 @@ export class ClaudeAdapter implements AgentAdapter {
     const start = this.#options.startProgram ?? spawnProgram;
     const said = await runProgram(start, call, "Claude Code", cut.signal).catch(() => undefined);
     const version = said?.code === 0 ? versionIn(said.stdout) : undefined;
+    this.#keepVersion(executable, stamp, version);
     return stamp !== undefined && stamp === stampOf(executable) ? version : undefined;
   }
 
-  /** Fails when there is no `claude` to start, or none that can be held to `answersOnly`. */
+  /** Whether the version `executable` says now is late enough; no when it says none. */
+  async #readAsks(executable: string, input: ProgramInput): Promise<boolean> {
+    return asksEveryTimeOn(await this.#readVersion(executable, input)) && this.#asks(executable);
+  }
+
+  /**
+   * Fails when there is no `claude` to start, or none that can be held to `answersOnly`,
+   * `asksEveryTime` or `ownFolderOnly`.
+   */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     const executable = await findClaude(input.env, this.#options.claudePath);
     if (input.answersOnly === true) {
@@ -140,6 +186,18 @@ export class ClaudeAdapter implements AgentAdapter {
       const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
       if (managed || !answersOnlyOn(await this.#readVersion(executable, input)))
         throw new CantAnswerOnlyError();
+    }
+    if (input.ownFolderOnly === true) {
+      const held = input.asksEveryTime === true && input.permissionMode === "ask";
+      // An administrator's tool servers start in every session, whatever it is started with.
+      if (!held || (await hasManagedToolServers(this.#options.managedToolServersPath)))
+        throw new CantAskEveryTimeError();
+    }
+    if (input.asksEveryTime === true) {
+      // Asked of the program each time: one started through another file may be another version
+      // while that file stays the same.
+      input.beforeActing?.();
+      if (!(await this.#readAsks(executable, input))) throw new CantAskEveryTimeError();
     }
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
@@ -167,6 +225,7 @@ export class ClaudeAdapter implements AgentAdapter {
     if (executable === undefined) return { found: false };
     const start = this.#options.startProgram ?? spawnProgram;
     const env = claudeEnv(input.env, input.home);
+    const stamp = stampOf(executable);
     const status = await readClaudeStatus(
       executable,
       async (command, args, waitMs) => {
@@ -187,6 +246,7 @@ export class ClaudeAdapter implements AgentAdapter {
       },
       this.#options.platform,
     );
+    this.#keepVersion(executable, stamp, status.version);
     if (status.signedIn === null) return COULD_NOT_LOOK;
     const seen = {
       ...(status.version === undefined ? {} : { version: status.version }),

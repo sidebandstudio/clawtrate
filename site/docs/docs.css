@@ -212,9 +212,8 @@ kbd {
   color: var(--text-muted);
 }
 
-/* The page's first screen: its name, one sentence, and the reader's Claw. */
+/* The page's first screen: its name and one sentence. */
 .lead,
-.begin,
 .chapter,
 .docs-foot {
   max-width: calc(var(--wide) + 2 * var(--pad));
@@ -223,6 +222,7 @@ kbd {
   padding-right: var(--pad);
 }
 .lead {
+  max-width: calc(var(--measure) + 2 * var(--pad));
   padding-top: clamp(40px, 6vw, 84px);
 }
 .lead h1 {
@@ -232,139 +232,11 @@ kbd {
   letter-spacing: -0.04em;
 }
 .lead-say {
-  max-width: min(24em, 100% - 230px);
+  max-width: var(--measure);
   margin-top: 20px;
   font-size: var(--t-m);
   line-height: 1.35;
 }
-/* The reader's Claw stands on the band below, its feet just over the edge. */
-.lead-claw {
-  position: absolute;
-  z-index: 1;
-  right: calc(var(--pad) + clamp(20px, 4vw, 64px));
-  bottom: 100%;
-  --claw: clamp(104px, 12vw, 152px);
-  width: var(--claw);
-  margin-bottom: calc(var(--claw) * -0.13);
-}
-
-/* Where to begin: three situations across the band, and for the chosen one its steps beside
-   the screen it starts on. Without script the three follow one another, each under its own
-   heading, beside the first one's screen. */
-.begin {
-  position: relative;
-  margin-top: clamp(36px, 5vw, 60px);
-}
-.begin-band {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: clamp(20px, 2.6vw, 36px) clamp(24px, 3.4vw, 52px);
-  align-items: center;
-  padding: clamp(20px, 3vw, 40px);
-  border-radius: 28px;
-  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
-}
-.begin-head {
-  grid-column: 1 / -1;
-}
-.begin h2 {
-  font-size: var(--t-m);
-  line-height: 1.2;
-  letter-spacing: -0.015em;
-}
-.begin-tabs {
-  display: none;
-}
-.js .begin-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 16px;
-}
-.begin-tabs button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  padding: 0 20px 0 16px;
-  border: 0;
-  border-radius: 999px;
-  background: none;
-  color: var(--text-muted);
-  font-size: var(--t-b);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 160ms var(--ease),
-    color 160ms var(--ease);
-}
-.begin-tabs button::before {
-  content: "";
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--text-faint);
-  transition:
-    background-color 160ms var(--ease),
-    transform 160ms var(--ease);
-}
-.begin-tabs button:hover {
-  color: var(--text);
-}
-.begin-tabs button[aria-selected="true"] {
-  background: var(--bg);
-  color: var(--text);
-}
-.begin-tabs button[aria-selected="true"]::before {
-  background: var(--accent);
-  transform: scale(1.3);
-}
-.begin-way[hidden],
-.begin-pic[hidden] {
-  display: none;
-}
-.begin-way .steps {
-  margin-top: 0;
-}
-.begin-way h3 {
-  margin: 28px 0 12px;
-  font-size: var(--t-b);
-  letter-spacing: 0;
-}
-.begin-way:first-child h3 {
-  margin-top: 0;
-}
-.js .begin-way h3 {
-  position: absolute;
-  width: 1px;
-  height: 1px; /* taste-skill-ignore: read aloud, not shown */
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.begin-more {
-  margin-top: 16px;
-  font-size: var(--t-s);
-  color: var(--text-muted);
-}
-.begin-pics {
-  min-width: 0;
-}
-.begin-pic .shot {
-  width: 100%;
-  max-width: 560px;
-  border-radius: 18px;
-}
-html:not(.js) .begin-pic ~ .begin-pic {
-  display: none;
-}
-.js .begin-way .steps,
-.js .begin-way .begin-more,
-.js .begin-pic {
-  animation: arrive 320ms var(--ease) both;
-}
-
 /* A screen of the app, in the theme the page is in. */
 .shot {
   max-width: 100%;
@@ -563,38 +435,6 @@ html:not(.js) .begin-pic ~ .begin-pic {
 .sec li > ul,
 .sec li > p {
   margin-top: 8px;
-}
-
-/* A note beside the text: plain, a tip on the accent, a caution on the warning tone, and what
-   is not in the beta yet behind an open dot. */
-.note {
-  margin-top: 20px;
-  padding: 16px 20px;
-  border-radius: 18px;
-  background: var(--bg-bubble);
-}
-.note > :first-child {
-  margin-top: 0;
-}
-.note-tip {
-  background: var(--accent-soft);
-}
-.note-warn {
-  background: var(--warn-soft);
-}
-.note-soon {
-  position: relative;
-  padding-left: 44px;
-}
-.note-soon::before {
-  content: "";
-  position: absolute;
-  left: 20px;
-  top: 25px;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1.5px var(--text-faint); /* taste-skill-ignore: an open dot for what is coming */
 }
 
 /* A command to copy, as on the home page. */
@@ -1058,9 +898,6 @@ html:not(.js) .begin-pic ~ .begin-pic {
   .js .bar-find {
     display: grid;
   }
-  .begin-band {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 /* At the narrowest widths the bar keeps the logo and drops the name beside it, which the
    link's own label still gives, so Search, the theme and Download all fit. */
@@ -1083,19 +920,6 @@ html:not(.js) .begin-pic ~ .begin-pic {
   }
 }
 @media (max-width: 640px) {
-  .js .begin-tabs {
-    flex-direction: column;
-  }
-  /* The Claw keeps a place of its own above the band, clear of the sentence. */
-  .lead-say {
-    max-width: none;
-  }
-  .begin {
-    margin-top: 92px;
-  }
-  .lead-claw {
-    --claw: 88px;
-  }
   /* A command's tool sits over it, so the command has the whole width. */
   .js .sec .cmd-box {
     flex-wrap: wrap;
@@ -1104,8 +928,7 @@ html:not(.js) .begin-pic ~ .begin-pic {
   .js .sec .cmd-tool {
     flex: 0 0 100%;
   }
-  .fig-stage,
-  .begin-band {
+  .fig-stage {
     border-radius: 22px;
   }
   .find {
@@ -1122,55 +945,13 @@ html:not(.js) .begin-pic ~ .begin-pic {
   }
 }
 
-/* Existing section links open the guide that owns them. */
-[data-switch-guide] {
-  display: none;
-}
-.js [data-switch-guide] {
-  display: block;
-  background: var(--bg-bubble);
-  font-size: 15px;
-  margin: 16px 0;
-  padding: 12px 16px;
-  border-radius: 28px;
-  border: 0;
-  cursor: pointer;
-}
-[data-switch-guide]:hover {
-  color: var(--accent);
-}
-.js:not([data-earlier])
-  :is(
-    .legacy-guide,
-    .begin,
-    .chapter:not(#local-engine),
-    .rail-bot:not([data-chapter="local-engine"])
-  ),
-.js[data-earlier] :is(#local-engine, [data-chapter="local-engine"], .lead-say) {
-  display: none;
-}
 #local-engine {
   padding-top: 48px;
   scroll-margin-top: -24px;
 }
-.legacy-guide {
-  margin: 48px auto 0;
-  max-width: calc(var(--wide) + 2 * var(--pad));
-  padding: 0 var(--pad) 120px;
-}
-.legacy-guide p {
-  margin-top: 18px;
-  max-width: 42em;
-}
 #local-engine .engine-shot {
   width: min(100%, 560px);
   margin: 32px auto;
-}
-.js:not([data-earlier]) .lead {
-  max-width: calc(var(--measure) + 2 * var(--pad));
-}
-.docs-page .lead-say {
-  max-width: var(--measure);
 }
 @media (max-width: 400px) {
   .docs-page .brand span {

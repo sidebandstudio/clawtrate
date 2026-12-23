@@ -135,6 +135,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.week": "read",
   // The bot teams, and what deleting one bot for good would take from them.
   "botTeams.list": "read",
+  "botTeam.entries": "read",
+  "botTeam.asked": "read",
   "bot.teams": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",
@@ -195,6 +197,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // Slack and Discord (`chat/service.ts`), which also asks whose device it is: the original owner's
   // or an Owner's, and for a link that is there, the person's who made it.
   "serviceLinks.start": "manage",
+  "serviceLinks.channel": "manage",
   "serviceLinks.finish": "manage",
   "serviceLinks.confirm": "manage",
   "serviceLinks.cancel": "manage",
@@ -244,10 +247,12 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "agent.ask": "operate",
   "agent.ask.stop": "operate",
   "agent.ask.subscriptions": "operate",
-  // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
+  // A person's file, a piece at a time, for a message to carry; and one put and not sent, kept for
+  // its message or removed.
   "file.put.begin": "operate",
   "file.put.piece": "operate",
   "file.put.end": "operate",
+  "file.keep": "operate",
   "file.drop": "operate",
   "agents.look": "read",
   // Usage opened: each signed-in program whose plan's limits were last read a while ago is asked.
@@ -271,6 +276,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.here": "read",
   "device.rename": "manage",
   "device.owner.set": "owner",
+  // The calling device asks to be marked as the owner's own; only the owner can mark it.
+  "device.owner.ask": "read",
   // A work code lets a machine run bots: made only on a connection with `manage`, never by the
   // control socket, which any program of this user on this computer can open.
   "machine.code.create": "manage",

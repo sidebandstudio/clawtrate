@@ -6,7 +6,7 @@
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
@@ -82,6 +82,11 @@ export type Retry = {
   send: () => void;
   busy: boolean;
   error: string | null;
+  /** Its refusal at the bot's weekly limit, with what the person can do about it. */
+  atLimit?: ReactNode;
+  /** That refusal still stands: sent again, it would only be refused again. */
+  refusing?: boolean;
+  button?: RefObject<HTMLButtonElement | null>;
   /** Nothing is written now: the connection is away, or this chat hasn't caught up on it. */
   held?: boolean;
 };
@@ -155,10 +160,12 @@ export function UsedUp({
           {refused}
         </p>
       )}
-      {(canRetry || other || movedTo === undefined) && (
+      {canRetry && retry.atLimit}
+      {((canRetry && !retry.refusing) || other || movedTo === undefined) && (
         <div className="fr-acts">
           {canRetry ? (
             <button
+              ref={retry.button}
               type="button"
               className="button"
               data-size="sm"

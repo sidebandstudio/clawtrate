@@ -10,10 +10,16 @@ import {
   TOO_MUCH_WAITING,
 } from "../wire/frames.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-/** The files put and not sent with a message add up to at most this many bytes, across the engine. */
+/**
+ * The files put and not sent with a message add up to at most this many bytes, across the engine.
+ * One kept for its message (`file.keep`, or a message taken back) isn't counted: it was the task's
+ * already, and `MAX_TASK_FILE_BYTES` bounds those of each task.
+ */
 export const MAX_UNSENT_FILE_BYTES = 512 * 1024 * 1024;
 /** A file put and not sent with a message is removed after this long. */
 export const PUT_FILE_KEEP_MINUTES = 60;
+/** A file kept for its message, which was taken back or refused, is removed after this long. */
+export const KEPT_FILE_DAYS = 30;
 /** The files of one email add up to at most this many bytes. */
 export const MAX_MAIL_FILE_BYTES = 25 * 1024 * 1024;
 
@@ -81,7 +87,9 @@ export function putView(
     },
     unsentFileBytes() {
       const row = db
-        .prepare(`SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE ${UNSENT}`)
+        .prepare(
+          `SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE ${UNSENT} AND kept_at IS NULL`,
+        )
         .get();
       return Number(row?.bytes ?? 0);
     },
@@ -89,10 +97,14 @@ export function putView(
       const row = db.prepare("SELECT * FROM files WHERE id = ?").get(id);
       return row === undefined ? undefined : toStored(row);
     },
-    unsentFiles(before) {
+    unsentFiles(before, keptBefore) {
       return db
-        .prepare(`SELECT * FROM files WHERE ${UNSENT} AND created_at < ? ORDER BY rowid`)
-        .all(before)
+        .prepare(
+          `SELECT * FROM files WHERE ${UNSENT}
+             AND CASE WHEN kept_at IS NULL THEN created_at < ? ELSE kept_at < ? END
+           ORDER BY rowid`,
+        )
+        .all(before, keptBefore)
         .map(toStored);
     },
   };
@@ -302,9 +314,25 @@ export const PUT_DECIDERS: Record<string, Decider> = {
     return { events: [event], effects: [] };
   },
 
-  /** Each file put before `before` and not sent, removed. */
+  /**
+   * The files of a message that was refused, put and not sent: kept with its words from now, as a
+   * taken-back message's are.
+   */
+  "file.keep"(state, command) {
+    const { taskId, fileIds } = command.payload;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    if (task === undefined) return { refused: "That task does not exist." };
+    const named = messageFiles(state, task.id, fileIds);
+    if ("refused" in named) return named;
+    if (named.files.length === 0) return { events: [], effects: [] };
+    const payload = { fileIds: named.files.map((file) => file.id) };
+    return { events: [{ kind: "files.kept", taskId: task.id, payload }], effects: [] };
+  },
+
+  /** Each file not sent and put before `before`, or kept for its message before `keptBefore`, removed. */
   "files.expire"(state, command) {
-    const events = state.unsentFiles(Number(command.payload.before)).map((file) => ({
+    const { before, keptBefore } = command.payload;
+    const events = state.unsentFiles(Number(before), Number(keptBefore)).map((file) => ({
       kind: "file.dropped",
       taskId: file.taskId,
       payload: { fileId: file.id },
@@ -336,10 +364,13 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
   },
   /** A taken-back message's files, put and not sent again under the same ids, kept from now. */
   "files.returned"(db, event) {
-    db.prepare("UPDATE files SET message_id = NULL, created_at = ? WHERE message_id = ?").run(
-      event.occurredAt,
-      String(event.payload.messageId),
-    );
+    db.prepare(
+      "UPDATE files SET message_id = NULL, created_at = ?1, kept_at = ?1 WHERE message_id = ?2",
+    ).run(event.occurredAt, String(event.payload.messageId));
+  },
+  "files.kept"(db, event) {
+    const keep = db.prepare("UPDATE files SET kept_at = ? WHERE id = ? AND message_id IS NULL");
+    for (const id of event.payload.fileIds as string[]) keep.run(event.occurredAt, id);
   },
   "file.dropped"(db, event) {
     db.prepare("DELETE FROM files WHERE id = ? AND message_id IS NULL").run(
@@ -372,9 +403,8 @@ export function copyFiles(db: DatabaseSync, event: StoredEvent): void {
 /** The message's files are its own from now on, kept with it until it or its task is removed. */
 export function linkFiles(db: DatabaseSync, messageId: string, files: readonly TaskFile[]): void {
   for (const file of files) {
-    db.prepare("UPDATE files SET message_id = ? WHERE id = ? AND message_id IS NULL").run(
-      messageId,
-      file.id,
-    );
+    db.prepare(
+      "UPDATE files SET message_id = ?, kept_at = NULL WHERE id = ? AND message_id IS NULL",
+    ).run(messageId, file.id);
   }
 }

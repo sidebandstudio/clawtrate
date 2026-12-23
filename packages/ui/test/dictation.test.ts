@@ -4,6 +4,7 @@
 // cancelled exactly once on every way out, and nothing it reports after one is ever inserted.
 import {
   dictationScript,
+  RECORDING_KEPT,
   refusedScript,
   scriptedSpeech,
   settledAfter,
@@ -550,5 +551,174 @@ describe("the line after a dictation that couldn't go on", () => {
     expect(DICTATION_WORDS.failed("Nothing was heard.", true)).toBe(
       "Dictation stopped. Nothing was heard.",
     );
+  });
+});
+
+describe("with a speech service of the person's own", () => {
+  const WORDS: SpeechStep[] = [
+    { after: 0, event: { kind: "sending" } },
+    { after: 0, event: { kind: "words", text: "Clear the cache.", final: true } },
+  ];
+  const REFUSED: SpeechStep[] = [
+    { after: 0, event: { kind: "sending" } },
+    {
+      after: 0,
+      event: {
+        kind: "failed",
+        message: "OpenAI refused the key. Check it in Settings › Voice.",
+        kept: true,
+        key: true,
+      },
+    },
+  ];
+  function record(after: readonly SpeechStep[], more: readonly SpeechStep[] = []) {
+    const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }, ...more], {
+      stepped: true,
+      onFinish: () => after,
+      onAgain: () => WORDS,
+    });
+    source.services = {
+      now: () => ({ dictation: "openai", offered: ["openai"], keys: ["openai"] }),
+    } as unknown as NonNullable<SpeechSource["services"]>;
+    let clock = 1_000;
+    const inserted: string[] = [];
+    const dictation = createDictation(
+      source,
+      () => {},
+      (words) => inserted.push(words),
+      { now: () => clock },
+    );
+    dictation.start();
+    return { source, dictation, inserted, advance: (ms: number) => (clock += ms) };
+  }
+
+  it("#4658: the bar knows from the press where the recording goes, and Done waits as long as it takes", () => {
+    const { source, dictation, inserted } = record(WORDS);
+    expect(dictation.view()).toMatchObject({ phase: "starting", service: "openai" });
+    source.step();
+    dictation.done();
+    source.step();
+    vi.advanceTimersByTime(FINAL_WAIT_MS * 100);
+    expect(dictation.view()).toMatchObject({ phase: "finishing", service: "openai" });
+    source.step();
+    expect(inserted).toEqual(["Clear the cache."]);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+  });
+
+  it("#4658: words that don't come leave a line, and Try again brings them, once", () => {
+    const { source, dictation, inserted, advance } = record(REFUSED);
+    source.step();
+    advance(4_000);
+    dictation.done();
+    source.step();
+    advance(9_000);
+    source.step();
+    expect(inserted).toEqual([]);
+    const line = {
+      kind: "failed",
+      message: "OpenAI refused the key. Check it in Settings › Voice.",
+      started: true,
+      language: undefined,
+      key: true,
+      kept: { service: "openai", ms: 4_000, sent: true },
+    };
+    expect(dictation.view()).toEqual({ phase: "off", line: null, kept: line });
+    dictation.again();
+    expect(dictation.view()).toMatchObject({ phase: "finishing", service: "openai" });
+    source.step();
+    source.step();
+    expect(inserted).toEqual(["Clear the cache."]);
+    dictation.again();
+    expect(source.kept.agains).toBe(1);
+  });
+
+  it("#4658: leaving, while it records or while its words are on their way, keeps the recording for that draft", () => {
+    for (const [sent, ways] of [
+      [false, () => {}],
+      [true, (dictation: ReturnType<typeof createDictation>) => dictation.done()],
+    ] as const) {
+      const { source, dictation, inserted, advance } = record(WORDS);
+      source.step();
+      advance(2_000);
+      ways(dictation);
+      expect(dictation.leave()).toBe("");
+      expect(source.kept.keeps).toBe(1);
+      expect(source.cancels).toBe(0);
+      expect(source.step()).toBe(false);
+      const left = dictation.view();
+      expect(left).toMatchObject({
+        kept: { message: RECORDING_KEPT, kept: { service: "openai", sent } },
+      });
+      // Another composer of the same draft shows it again.
+      const other = record([]);
+      other.dictation.discard();
+      if (left.phase === "off" && left.kept) other.dictation.restore(left.kept);
+      expect(other.dictation.view()).toEqual(left);
+      expect(inserted).toEqual([]);
+    }
+  });
+
+  it("#4658: before the microphone is on, leaving keeps nothing", () => {
+    const { source, dictation } = record(WORDS);
+    expect(dictation.leave()).toBe("");
+    expect([source.cancels, source.kept.keeps]).toEqual([1, 0]);
+    expect(dictation.view()).toEqual({ phase: "off", line: null });
+  });
+
+  it("#4658: Discard counts also after Done, and on the line it lets the recording go", () => {
+    const late = record(WORDS);
+    late.source.step();
+    late.dictation.done();
+    late.source.step();
+    late.dictation.discard();
+    expect(late.source.cancels).toBe(1);
+    expect(late.source.step()).toBe(false);
+    const line = record(REFUSED);
+    line.source.step();
+    line.dictation.done();
+    line.source.step();
+    line.source.step();
+    line.dictation.clearLine();
+    line.dictation.start();
+    expect(line.source.kept.drops).toBe(0);
+    expect(line.source.listens).toBe(1);
+    expect(line.dictation.view()).toMatchObject({ kept: { kept: { service: "openai" } } });
+    line.dictation.drop();
+    expect(line.source.kept.drops).toBe(1);
+    expect(line.dictation.view()).toEqual({ phase: "off", line: null });
+    expect([late.inserted, line.inserted]).toEqual([[], []]);
+  });
+
+  it("#4658: a dictation on the device beside a waiting recording leaves it there, however it ends", () => {
+    for (const how of ["done", "discard", "leave"] as const) {
+      const { source, dictation } = record(REFUSED);
+      source.step();
+      dictation.done();
+      source.step();
+      source.step();
+      const before = dictation.view();
+      source.services = {
+        now: () => ({ dictation: "device", offered: ["openai"], keys: ["openai"] }),
+      } as unknown as NonNullable<SpeechSource["services"]>;
+      dictation.start();
+      expect(source.listens, how).toBe(2);
+      dictation[how]();
+      expect(dictation.view(), how).toEqual(before);
+      expect(source.kept.drops, how).toBe(0);
+    }
+  });
+
+  it("#4658: a recording as long as it can be is sent without a press of Done, and says so", () => {
+    const { source, dictation, inserted } = record(
+      [],
+      [{ after: 0, event: { kind: "limit" } }, ...WORDS],
+    );
+    source.step();
+    source.step();
+    expect(dictation.view()).toMatchObject({ phase: "finishing", full: true });
+    source.step();
+    source.step();
+    expect(inserted).toEqual(["Clear the cache."]);
+    expect(source.finishes).toBe(0);
   });
 });

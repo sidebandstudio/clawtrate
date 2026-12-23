@@ -8,6 +8,7 @@ import {
   contextFor,
   expect,
   openFixture,
+  openRunActions,
   OTTO_DISK,
   paintedFinal,
   settingsPage,
@@ -23,6 +24,8 @@ const looseCards = (page: Page) =>
   transcript(page).locator("details.card.action:not(.run-line details)");
 const runLine = (page: Page) => transcript(page).getByTestId("run-line").last();
 const runLines = (page: Page) => transcript(page).getByTestId("run-line");
+/** The cards in a run's block: under its line, or under its working line (#4730). */
+const blockCards = (page: Page) => transcript(page).locator(".run-actions details.card.action");
 /** "1 failed", or any other count of failed actions. */
 const FAILED_COUNT = /\b\d+ failed\b/;
 
@@ -168,6 +171,25 @@ test.describe("the default conversation (7.11)", () => {
     await expect(transcript(page)).toBeFocused();
   });
 
+  test("#4730: with commands shown, a focused action waiting for the person that is then refused gives focus to the closed working line that now holds it", async ({
+    page,
+  }) => {
+    await open(page, "actions-running", "&commands=show");
+    const status = (value: string) =>
+      changeRun(
+        page,
+        `return { ...run, steps: run.steps.map((s) => s.toolCallId === "call_l3"
+           ? { ...s, status: "${value}" } : s) };`,
+      );
+    await status("waiting");
+    const card = transcript(page).locator('details.card.action[data-call="call_l3"]');
+    await expect(card).toBeVisible();
+    await card.locator(":scope > summary").focus();
+    await status("failed");
+    await expect(card).toBeHidden();
+    await expect(page.getByTestId("status-line")).toBeFocused();
+  });
+
   test("F-532: a message that repeats the reply beside it leaves its text out, with commands shown or not", async ({
     page,
   }) => {
@@ -183,6 +205,7 @@ test.describe("the default conversation (7.11)", () => {
         await expect(card).toHaveCount(0);
         continue;
       }
+      await openRunActions(page);
       await expect(card.locator(":scope > summary")).toHaveAccessibleName(
         "Message on a conversation, sent",
       );
@@ -204,20 +227,22 @@ test.describe("the default conversation (7.11)", () => {
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(await page.evaluate(() => localStorage.getItem("clawtrate.commands"))).toBe("show");
     await page.keyboard.press("Escape");
-    await expect(looseCards(page)).toHaveCount(2);
+    // Each action is a card in its run's block (#4730), none among the bot's words.
+    await expect(blockCards(page)).toHaveCount(2);
+    await expect(looseCards(page)).toHaveCount(0);
     // The command is back, its program named once: "Ran tail -n 2 logs/…".
-    await expect(looseCards(page).nth(1).locator(":scope > summary")).toHaveAttribute(
+    await expect(blockCards(page).nth(1).locator(":scope > summary")).toHaveAttribute(
       "aria-label",
       /^Ran tail -n 2 logs\/backup-2026-11-15\.log\b/,
     );
     // Kept: a reload opens with the cards.
     await page.reload();
-    await expect(looseCards(page)).toHaveCount(2);
+    await expect(blockCards(page)).toHaveCount(2);
     await page.keyboard.press("ControlOrMeta+,");
     await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await settings.getByRole("switch", { name: "Show commands" }).click();
     await page.keyboard.press("Escape");
-    await expect(looseCards(page)).toHaveCount(0);
+    await expect(transcript(page).locator("details.card.action")).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem("clawtrate.commands"))).toBeNull();
   });
 
@@ -233,7 +258,7 @@ test.describe("the default conversation (7.11)", () => {
     await expect(page.getByText("I'll check its size before suggesting anything.")).toHaveCount(0);
   });
 
-  test("F-551 #3888: a failed action is never in the conversation with commands hidden, and nothing counts it; with commands shown it is in place and the run line counts no failed action", async ({
+  test("F-551 #3888: a failed action is never in the conversation with commands hidden, and nothing counts it; with commands shown it is in the run's block and the run line counts no failed action", async ({
     page,
   }) => {
     await open(page, "actions-failed");
@@ -246,10 +271,10 @@ test.describe("the default conversation (7.11)", () => {
       /^Worked( for [^·]+)? · \d+ actions?( · \d+ (unavailable|stopped))*$/,
     );
     await expect(runLine(page)).not.toContainText(FAILED_COUNT);
-    await expect(looseCards(page).and(page.locator('[data-status="failed"]'))).toHaveCount(2);
+    await expect(blockCards(page).and(page.locator('[data-status="failed"]'))).toHaveCount(2);
   });
 
-  test("F-551: while the run works and after it ends, a failed action stays out of the conversation; with commands shown it is in place", async ({
+  test("F-551: while the run works and after it ends, a failed action stays out of the conversation; with commands shown it is in the run's block", async ({
     page,
   }) => {
     for (const shown of [false, true]) {
@@ -261,10 +286,9 @@ test.describe("the default conversation (7.11)", () => {
            : s) };`,
       );
       const card = transcript(page).locator('details.card.action[data-call="call_l3"]');
-      const loose = transcript(page).locator(
-        'details.card.action[data-call="call_l3"]:not(.run-line details)',
-      );
-      await expect(loose).toHaveCount(shown ? 1 : 0);
+      const inBlock = blockCards(page).and(page.locator('[data-call="call_l3"]'));
+      await expect(card).toHaveCount(shown ? 1 : 0);
+      await expect(inBlock).toHaveCount(shown ? 1 : 0);
       if (shown) await expect(card).toHaveAttribute("data-status", "failed");
       // The run's next message streams its reply: a new item of the `assistant` stream.
       await changeRun(
@@ -273,7 +297,7 @@ test.describe("the default conversation (7.11)", () => {
       );
       // Its words wait behind the dots until the reply is whole.
       await expect(transcript(page).getByTestId("reply-writing")).toBeVisible();
-      await expect(loose).toHaveCount(shown ? 1 : 0);
+      await expect(inBlock).toHaveCount(shown ? 1 : 0);
       await changeRun(
         page,
         `return { ...run, state: "completed", endedAt: Date.now(), textComplete: true };`,
@@ -282,7 +306,7 @@ test.describe("the default conversation (7.11)", () => {
       // A run line only with commands shown, and never a failed count (#3888).
       await expect(runLines(page)).toHaveCount(shown ? 1 : 0);
       await expect(transcript(page)).not.toContainText(FAILED_COUNT);
-      await expect(loose).toHaveCount(shown ? 1 : 0);
+      await expect(inBlock).toHaveCount(shown ? 1 : 0);
       await expect(card).toHaveCount(shown ? 1 : 0);
     }
   });

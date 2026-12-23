@@ -632,9 +632,15 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       );
     const same = (key: string) =>
       plain((given as Payload)[key]) === plain((checkIn as unknown as Payload)[key]);
-    const reworded = ["text", "purpose", "reads"].some((key) => key in given && !same(key));
+    const reworded = ["name", "text", "purpose", "reads"].filter(
+      (key) => key in given && !same(key),
+    );
     const event = changed(checkIn, fields);
-    if (reworded) event.payload.speaker = SENDER;
+    if (reworded.length > 0) {
+      const rest = !(reworded.includes("name") && reworded.includes("text"));
+      const named = reworded.join() === "name";
+      event.payload.speaker = { ...SENDER, ...(rest && { rest }), ...(named && { named }) };
+    }
     return { events: [event, ...(receipt ? [receipt.event] : [])], effects: [] };
   },
 

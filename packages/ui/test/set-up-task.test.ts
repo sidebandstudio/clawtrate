@@ -66,6 +66,19 @@ describe("Set up a task: what is missing", () => {
     expect(missingFor(stale, PIP, "draft", OFFER)).toEqual([
       { ability: "draft", line: ACCESS_WORDS.renew("Pip"), renew: true, add: null },
     ]);
+    const reads = account("desk", holding(["draft"], { renew: ["read"] }));
+    expect(missingFor(reads, PIP, "draft", OFFER)).toEqual([
+      { ability: "read", line: ACCESS_WORDS.renewRead("Pip"), renew: true, add: null },
+    ]);
+  });
+
+  it("#4249: with several people on the engine, a missing read says that it asks each time", () => {
+    const lines = (more: Partial<GoogleAccount>) =>
+      missingFor(account("desk", more), PIP, "calendar", OFFER).map(({ line }) => line);
+    expect(lines({})).toEqual(["Reads events without asking each time."]);
+    expect(lines({ readsAsk: true })).toEqual([
+      "Asks each time, because several people use this engine.",
+    ]);
   });
 
   it("#4249: sending on Ask or turned off neither counts nor is listed", () => {

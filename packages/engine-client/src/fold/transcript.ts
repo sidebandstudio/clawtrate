@@ -1,5 +1,6 @@
 // A followed task's record as the transcript an open task draws.
 import {
+  CHAT_SERVICES,
   type AnsweredQuestion,
   boundHistoryBriefs,
   type BriefRow,
@@ -173,6 +174,20 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
           : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
       return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
     }
+    case "bot-team-proposed": {
+      const { kind, botId, proposalId, teamId, revision, team, receipt } = line;
+      const { name, goal, example, leadBotId } = team;
+      const members = team.members.map((each) => ({
+        botId: each.botId,
+        name: each.name,
+        role: each.role,
+      }));
+      return {
+        ...{ kind, botId, proposalId, teamId, revision },
+        team: { name, goal, example, leadBotId, members },
+        receipt: receipt && { did: receipt.did, teamId: receipt.teamId, name: receipt.name },
+      };
+    }
     case "runs-on-changed": {
       const { botId, changeId, bot, from, to, undone } = line;
       return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
@@ -266,16 +281,16 @@ function briefOf(record: TaskRecord): string | null {
     : null;
 }
 
-/** A bot's own change to its daily run limit, as its line is drawn. */
+/** A bot's own change to its daily run limit or its weekly limit, as its line is drawn. */
 const loweredOf = ({ kind, botId, changeId, from, to, undone }: Lowered): LimitLowered => ({
   kind,
   botId,
   changeId,
-  ...(from === null ? {} : { from }),
+  ...(from === null ? {} : { from: typeof from === "number" ? from : from.tokens }),
   to,
   undone,
 });
-type Lowered = NonNullable<Message["limitLowered"]>;
+type Lowered = NonNullable<Message["limitLowered"] | Message["weekLowered"]>;
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
@@ -538,6 +553,7 @@ function itemOf(
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
+  const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {
     id: message.id,
     role,
@@ -554,6 +570,7 @@ function itemOf(
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
+    ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -565,9 +582,7 @@ function itemOf(
     ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
-    ...(message.limitLowered === undefined
-      ? {}
-      : { limitLowered: loweredOf(message.limitLowered) }),
+    ...(lowered === undefined ? {} : { limitLowered: loweredOf(lowered) }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),

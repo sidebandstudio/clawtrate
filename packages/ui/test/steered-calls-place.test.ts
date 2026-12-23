@@ -1,6 +1,6 @@
-// A finished turn's calls, with commands shown, each drawn once between the bot's messages the
-// engine recorded them between, also when the person steered the turn before its first words: the
-// steer then stands between the turn's message and the bot's, so each message is matched to its run
+// A finished turn's calls, with commands shown, each drawn once in the run's line, under the bot's
+// messages (#4730), also when the person steered the turn before its first words: the steer then
+// stands between the turn's message and the bot's, so each message is matched to its run
 // by the run it names. The same when the turn ended stopped with no reply, and when the task is read
 // again. The run is the engine client's fold of a turn it saw happen, or of a read of it. Every name
 // and text is invented.
@@ -178,20 +178,20 @@ function draw(transcript: Transcript): string {
   );
 }
 
-describe("a turn's calls between the bot's messages, commands shown", () => {
+describe("a turn's calls between the bot's messages, commands shown (#4730)", () => {
   for (const steer of [true, false])
     for (const ending of ["replied", "stopped"] as const)
       for (const reread of [false, true])
-        it(`are each drawn once, in place (${steer ? "steered first" : "no steer"}, ${ending}, ${reread ? "read again" : "as it ended"})`, () => {
+        it(`are each drawn once, in order, in the run's line under its messages (${steer ? "steered first" : "no steer"}, ${ending}, ${reread ? "read again" : "as it ended"})`, () => {
           const html = draw(scene({ steer, ending, reread }));
           const calls = ['data-call="i1"', 'data-call="i2"'];
           for (const call of calls) expect(html.split(call)).toHaveLength(2);
           const order = [
             FIRST,
-            calls[0]!,
             SECOND,
-            calls[1]!,
             ...(ending === "replied" ? [REPLY] : []),
+            `data-testid="run-line"`,
+            ...calls,
           ];
           const at = order.map((words) => html.indexOf(words));
           expect(at.every((each) => each > -1)).toBe(true);

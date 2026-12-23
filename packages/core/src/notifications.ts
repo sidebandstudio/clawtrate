@@ -6,6 +6,7 @@
 // gateway: the bot's name, the task's name and one of four fixed sentences. During quiet hours,
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
+import { openServiceWaits, serviceWaitId } from "./service-waits.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
@@ -249,6 +250,12 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   return null;
 }
 
+/** What began to wait from Slack or Discord since `before`: a late message, or a reply to post. */
+const newWaits = (before: Task | undefined, after: Task) => {
+  const had = before && openServiceWaits(before).map(({ seq }) => seq);
+  return openServiceWaits(after).filter(({ seq }) => !had?.includes(seq));
+};
+
 /** Whether `read` was a read on the connection open now. */
 function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolean {
   const { connection } = state;
@@ -294,7 +301,8 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
  * queued while any request of it is open, so one at work settles it only when its row lists every
  * open request (`openRequests`) and this one isn't among them. A row without that list, from an
  * engine before it or with too many to list, may still have this one open. False for a notice with
- * no request, and while the rows aren't read on the connection open now.
+ * no request, and while the rows aren't read on the connection open now. What waits from Slack or
+ * Discord goes by its own list, whatever its task does.
  */
 export function requestSettled(
   notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
@@ -304,6 +312,8 @@ export function requestSettled(
   const task = state.tasksByBot[notice.botId]?.find(
     (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
   );
+  if (notice.requestId.startsWith(serviceWaitId("")))
+    return !openServiceWaits(task ?? {}).some(({ seq }) => serviceWaitId(seq) === notice.requestId);
   if (task === undefined || !["waiting", "running", "queued"].includes(task.status)) return true;
   return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
 }
@@ -311,7 +321,8 @@ export function requestSettled(
 /**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
  * moved to an event, while both show task rows read on the same connection of the same gateway;
- * none for a task first seen, a task without a session, a task switched off (its own setting, else
+ * none for a task first seen (but one that a late message from Slack or Discord made, which waits
+ * for the person), a task without a session, a task switched off (its own setting, else
  * its bot's switch, `taskNotifies`), or the bot on screen while the window is focused.
  */
 export function noticesBetween(
@@ -343,34 +354,43 @@ export function noticesBetween(
       if (task.sessionId === null) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
       const was = earlier.find((each) => each.key === task.key);
-      if (!was || was.sessionId !== task.sessionId) continue;
-      const event = noticeEvent(was, task);
-      // The reply is heard on this window's call. A question, approval or failure still matters.
-      if (!event || (event === "finished" && view.calling === task.key)) continue;
-      const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
-      const name = task.isMain
-        ? null
-        : noticeName(
-            task.title,
-            Math.min(MAX_NOTICE_LINE_CHARS, MAX_NOTICE_BODY_CHARS - 1 - sentence.length),
-          );
-      notices.push({
-        event,
-        gatewayId,
-        botId,
-        taskKey: task.key,
-        sessionId: task.sessionId,
-        card: event === "question" || event === "approval" ? event : null,
-        title: named
-          ? (noticeName(after.bots.find((each) => each.id === botId)?.name ?? "") ??
-            noticeName(botId) ??
-            "Clawtrate")
-          : "Clawtrate",
-        body: name ? `${name}\n${sentence}` : sentence,
-        ...((event === "question" || event === "approval") && task.asking
-          ? { requestId: task.asking.requestId }
-          : {}),
-      });
+      if (was && was.sessionId !== task.sessionId) continue;
+      const event = was ? noticeEvent(was, task) : null;
+      const wait = newWaits(was, task)[0];
+      const notice = (event: NoticeEvent, requestId: string | undefined): TaskNotice => {
+        const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
+        const name = task.isMain
+          ? null
+          : noticeName(
+              task.title,
+              Math.min(MAX_NOTICE_LINE_CHARS, MAX_NOTICE_BODY_CHARS - 1 - sentence.length),
+            );
+        return {
+          event,
+          gatewayId,
+          botId,
+          taskKey: task.key,
+          sessionId: task.sessionId!,
+          card: event === "question" || event === "approval" ? event : null,
+          title: named
+            ? (noticeName(after.bots.find((each) => each.id === botId)?.name ?? "") ??
+              noticeName(botId) ??
+              "Clawtrate")
+            : "Clawtrate",
+          body: name ? `${name}\n${sentence}` : sentence,
+          ...(requestId === undefined ? {} : { requestId }),
+        };
+      };
+      // The reply is heard on this window's call. A question, approval or failure still matters. A
+      // run that ended with its reply waiting says that alone.
+      if (event && !(event === "finished" && (wait || view.calling === task.key)))
+        notices.push(
+          notice(
+            event,
+            event === "question" || event === "approval" ? task.asking?.requestId : undefined,
+          ),
+        );
+      if (wait) notices.push(notice("approval", serviceWaitId(wait.seq)));
     }
   }
   return notices;

@@ -31,6 +31,8 @@ export interface HeardFile {
   size: number;
   url: string;
 }
+/** One on a message that another one answers: only named. */
+export type QuotedFile = Pick<HeardFile, "id" | "filename">;
 /** A mention of the app in a server, or a direct message to it. */
 export interface Heard {
   id: string;
@@ -38,9 +40,13 @@ export interface Heard {
   channel: string;
   /** Null for a direct message. */
   server: string | null;
+  /** That channel is a thread already, so none can be opened in it. */
+  thread?: true;
   /** Without the mention of the app itself. */
   text: string;
   files: HeardFile[];
+  /** The files of the message it answers, and whether the same person wrote that one. */
+  quoted?: { own: boolean; files: QuotedFile[] };
   /** The words and files are of a message the person forwarded, so they are someone else's. */
   forwarded?: true;
 }
@@ -102,14 +108,17 @@ export const snowflake = (value: unknown): value is string =>
 const text = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length <= max;
 
+const cut = (value: unknown, max: number): string =>
+  typeof value === "string" ? value.slice(0, max) : "";
+
 function fileOf(value: unknown): HeardFile[] {
   const { id, filename, content_type, size, url } = record(value) ?? {};
   if (!snowflake(id) || !Number.isSafeInteger(size) || !text(url, 2_048)) return [];
   return [
     {
       id,
-      filename: typeof filename === "string" ? filename.slice(0, 255) : "",
-      content_type: typeof content_type === "string" ? content_type.slice(0, 127) : "",
+      filename: cut(filename, 255),
+      content_type: cut(content_type, 127),
       size: size as number,
       url,
     },
@@ -118,18 +127,31 @@ function fileOf(value: unknown): HeardFile[] {
 export const filesOf = (value: unknown): HeardFile[] =>
   Array.isArray(value) ? value.slice(0, CHAT_FILES_MAX).flatMap(fileOf) : [];
 
+export const quotedOf = (value: unknown): QuotedFile[] =>
+  Array.isArray(value)
+    ? value.slice(0, CHAT_FILES_MAX).flatMap((one) => {
+        const { id, filename } = record(one) ?? {};
+        return snowflake(id) ? [{ id, filename: cut(filename, 255) }] : [];
+      })
+    : [];
+
 export function heardOf(value: unknown): Heard | null {
-  const { id, user, channel, server, text: words, files, forwarded } = record(value) ?? {};
+  const heard = record(value) ?? {};
+  const { id, user, channel, server, thread, text: words, files, forwarded } = heard;
   if (!snowflake(id) || !snowflake(user) || !snowflake(channel) || !text(words, TEXT_MAX))
     return null;
   if (server !== null && !snowflake(server)) return null;
+  const answered = record(heard.quoted);
+  const named = quotedOf(answered?.files);
   return {
     id,
     user,
     channel,
     server,
+    ...(thread === true && { thread }),
     text: words,
     files: filesOf(files),
+    ...(named.length > 0 && { quoted: { own: answered?.own === true, files: named } }),
     ...(forwarded === true && { forwarded }),
   };
 }

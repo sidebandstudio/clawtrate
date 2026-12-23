@@ -15,6 +15,7 @@ export {
   KEPT_OWN_COMMANDS,
   type OfferedCommand,
 } from "./commands.ts";
+export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export {
@@ -45,6 +46,9 @@ export {
 } from "./engine-tools.ts";
 export {
   CantAnswerOnlyError,
+  CantAskEveryTimeError,
+  isProgram,
+  pathOf,
   ProgramNotFoundError,
   programOnPath,
   SignInNeededError,

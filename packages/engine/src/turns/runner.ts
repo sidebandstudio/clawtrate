@@ -65,7 +65,7 @@ import {
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
 import { givenInstructions, madeOn } from "./made-on.ts";
-import { ruledOutAccess } from "../tools/google.ts";
+import { refusedAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
@@ -105,9 +105,10 @@ import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
-import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
+import { chatNoteText, taskHistory } from "./chat-note.ts";
+import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
-import type { LimitedTurn } from "../chat/limited.ts";
+import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import type { Live } from "./live.ts";
 import {
   cutOffLine,
@@ -331,10 +332,10 @@ export interface TurnRunnerOptions {
    */
   skills?: BotSkills;
   /**
-   * All that the turn of a message from Slack or Discord is told but the message itself
-   * (`chat/limited.ts`). Without it such a turn fails.
+   * All that the turn of a message from Slack or Discord is given but the message itself and its
+   * pictures (`chat/limited.ts`). Without it such a turn fails.
    */
-  onlyAnswers?(turn: LimitedTurn): string;
+  onlyAnswers?(turn: LimitedTurn): LimitedInput;
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
   machines?: Pick<MachineHub, "adapter" | "linked" | "dropped">;
   /** A machine's name now, which the line of a turn it was cut off from says. */
@@ -766,6 +767,8 @@ interface Begun {
   readonly resumedOn: string;
   /** What a brief routine's run was frozen by, and is handed by: how its session opens too. */
   readonly briefIds: RunIds;
+  /** For a turn that only answers: the text files on its message, which go with it as text. */
+  readonly attached: LimitedInput["attached"];
 }
 
 /** A turn its handler is running. */
@@ -2050,7 +2053,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             kind === "tool_call" &&
             event.title.startsWith(ENGINE_TOOLS)
           )
-            ruledOutAccess(record, held.botId, event.title.slice(ENGINE_TOOLS.length), event.input);
+            refusedAccess(record, held.botId, event.title.slice(ENGINE_TOOLS.length), event.input);
         }
         if (turn.delegated) handedOff(turn);
         return;
@@ -2253,12 +2256,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // one holds it already, and its agent gives the program none of it.
     const history = onlyAnswers
       ? undefined
-      : taskHandoff(record, {
+      : taskHistory(record, {
           taskId: task.id,
           before: messageId,
           timeZone,
           readTask: granted !== undefined,
           elsewhere,
+          asks: opensAsking(bot) === true,
         });
     const earlier = messages.slice(
       0,
@@ -2494,16 +2498,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const line = rulesNotHeldLine(bot.agent, cannot);
       return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
+    let inText: LimitedInput["attached"];
     if (onlyAnswers) {
       if (adapter.capabilities().answersOnly !== true || options.onlyAnswers === undefined) {
         return finish(turn, "failed", { kind: "other" }, CANT_ONLY_ANSWER);
       }
-      const instructions = options.onlyAnswers({
+      const { attached, instructions } = options.onlyAnswers({
         id: turn.id,
         botId: task.botId,
         taskId: task.id,
         timeZone,
+        now: clock.now(),
       });
+      inText = attached;
       const { permissions: _permissions, parts: _parts, rules: _rules, ...setup } = bot;
       bot = { ...setup, instructions, onlyAnswers: turn.id };
     }
@@ -2580,6 +2587,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       resuming,
       resumedOn,
       briefIds,
+      attached: inText,
     });
   };
 
@@ -2587,6 +2595,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const give = async (turn: Running, begun: Begun): Promise<void> => {
     const { task, messages, message, bot, adapter, choice, machine, resuming, resumedOn } = begun;
     const { briefIds } = begun;
+    const asks = briefIds.asksChanges === true;
     const { whenEnded } = turn;
     try {
       checkHome(turn, bot);
@@ -2682,7 +2691,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // Its files are there before that commit: a restart half-way through them runs it again, and
       // one that can't be put there leaves the message not given.
-      const attached = given(turn, message);
+      const inText = begun.attached;
+      const attached = given(
+        turn,
+        inText === undefined
+          ? message
+          : { ...message, files: message.files.filter(({ id }) => !inText.ids.includes(id)) },
+      );
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
       mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
@@ -2700,16 +2715,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const history = command
         ? undefined
         : held.history !== undefined && givenBefore
-          ? taskHandoff(record, {
+          ? taskHistory(record, {
               taskId: task.id,
               before: message.id,
               timeZone,
               readTask: held.revoke !== undefined,
               elsewhere,
+              asks,
               without: new Set(replies),
             })
           : held.history;
       const owing = history !== undefined && held.resumedOwing;
+      // What was said in the bot team's open chat it was asked from goes first, on its own.
+      const chatNote = late.find((each) => each.chatGiven !== undefined);
+      const chatText =
+        chatNote &&
+        record.view((state) => chatNoteText(state, chatNote.id, { timeZone, elsewhere, asks }));
       // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
       // the note: never that bot's conversation.
       const brief = briefHandoff(record, {
@@ -2718,12 +2739,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         timeZone,
         readTask: held.revoke !== undefined,
         machine: held.machine,
+        withChat: chatText !== undefined,
       });
+      const cameBack = late.filter((each) => each !== chatNote);
       const lateHandoff =
-        late.length === 0
+        cameBack.length === 0
           ? undefined
           : lateRepliesHandoff(record, {
-              replies: late,
+              replies: cameBack,
               timeZone,
               readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
             });
@@ -2757,6 +2780,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const context = [
         owing ? history : undefined,
         assignment,
+        chatText,
         brief?.handoff,
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
@@ -2764,6 +2788,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
         spoken,
+        inText?.text,
       ].filter((part) => part);
       await held.session.startTurn({
         turnId: turn.id,

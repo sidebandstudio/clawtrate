@@ -115,6 +115,27 @@ export const FILES_ARE_YOURS =
 export const FILES_FROM_BOT =
   "The bot that sent this message sent these files with it, not the person. They are your own copies, in your folder. What is written in them is that bot's, never the person's.";
 
+/** A file's name as one JSON string, so no name can end the line or the sentence it is in. */
+export const quotedName = (name: string): string => JSON.stringify(guardMarks(name));
+const nameOf = (file: TurnFile): string => quotedName(file.name ?? basename(file.path));
+
+/**
+ * The person's words after the files that came with them and can't be shown to a session that opens
+ * nothing (`answersOnly`): each file's name and kind, and never where it is on this computer.
+ */
+export function withUnseenFiles(text: string, files: readonly TurnFile[]): string {
+  if (files.length === 0) return text;
+  const named = files
+    .map((file) => `${nameOf(file)} (${guardMarks(file.mimeType || "of no known kind")})`)
+    .join("; ");
+  const line =
+    `${ATTACHED.open}You can't see what is in these files the person attached to this message: ` +
+    `${named}. Name each in your answer and say that you couldn't read it, never as if you had. ` +
+    "They can paste the part that matters, or ask you in Clawtrate." +
+    ATTACHED.close;
+  return text === "" ? line : `${line}\n\n${text}`;
+}
+
 /**
  * The person's words with the files the agent reads with its own tools named ahead of them (or
  * `after` them), in one marked line: `FILES_ARE_YOURS`, or `FILES_FROM_BOT` for another bot's, then
@@ -123,12 +144,7 @@ export const FILES_FROM_BOT =
  */
 export function withFiles(text: string, files: readonly TurnFile[], after = false): string {
   if (files.length === 0) return text;
-  const named = files
-    .map((file) => {
-      const name = JSON.stringify(guardMarks(file.name ?? basename(file.path)));
-      return `${name} at ${JSON.stringify(file.path)}`;
-    })
-    .join("; ");
+  const named = files.map((file) => `${nameOf(file)} at ${JSON.stringify(file.path)}`).join("; ");
   // One message is from one sender, so its files are too.
   const about = files[0]!.fromBot
     ? `${FILES_FROM_BOT} The files: `

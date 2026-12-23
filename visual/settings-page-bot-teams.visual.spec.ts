@@ -17,7 +17,7 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`;
 
 /** What another window, or the engine, changed while the page is open. */
-type Changed = "pip-removed" | "teams-unknown" | "keeps-none";
+type Changed = "pip-removed" | "teams-unknown" | "keeps-none" | "member" | "no-proposals";
 const changes = (page: Page, what: Changed) =>
   page.evaluate((what) => {
     type Fixture = { setState: (update: (state: ClawtrateState) => ClawtrateState) => void };
@@ -27,6 +27,10 @@ const changes = (page: Page, what: Changed) =>
       if (what === "teams-unknown") return rest;
       if (what === "keeps-none")
         return { ...rest, connection: { ...state.connection, botTeams: false } };
+      if (what === "member")
+        return { ...state, connection: { ...state.connection, canManage: false } };
+      if (what === "no-proposals")
+        return { ...state, connection: { ...state.connection, botTeamProposals: false } };
       return {
         ...state,
         bots: state.bots.filter((bot) => bot.id !== "pip"),
@@ -334,6 +338,93 @@ test.describe("bot teams, one size", () => {
     await make("Third");
     await settings.getByTestId("choose-team").click();
     await expect(page.getByRole("menuitemradio")).toHaveText(["Second", "Third"]);
+  });
+
+  test("#4322: Describe a team opens the last chat with the start of a sentence, unsent, the cursor at its end", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    await settings.getByTestId("describe-team").click();
+    await expect(settings).toHaveCount(0);
+    // Otto's chat was open under Settings: the bot the person was with.
+    await expect(page.locator(".conversation h1")).toContainText("Otto");
+    const box = page.locator(".composer-input");
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Set up a bot team to ");
+    await page.keyboard.type("find a flat");
+    await expect(box).toHaveValue("Set up a bot team to find a flat");
+  });
+
+  test("#4322: Describe a team keeps a draft and sends nothing", async ({ page }) => {
+    const settings = await open(page, "dark", "one");
+    await settings.getByTestId("describe-team").click();
+    const box = page.locator(".composer-input");
+    await box.fill("Half a thought");
+    const said = await page.getByTestId("transcript").innerText();
+    await page.keyboard.press("ControlOrMeta+,");
+    await page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("button", { name: "Bot teams", exact: true })
+      .click();
+    await settings.getByTestId("ask-team-change").click();
+    await expect(box).toHaveValue("Half a thought");
+    expect(await page.getByTestId("transcript").innerText()).toBe(said);
+  });
+
+  test("#4322: Ask a bot to change this team names the team in the message box", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "many");
+    await settings.getByRole("button", { name: "Ask a bot to change this team" }).click();
+    await expect(page.locator(".composer-input")).toHaveValue(
+      "Change the bot team Real estate so that ",
+    );
+  });
+
+  test("#4322: the page's own unfinished words give way to those for another team, and a sentence begun stays", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "many");
+    const box = page.locator(".composer-input");
+    const again = async () => {
+      await page.keyboard.press("ControlOrMeta+,");
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("button", { name: "Bot teams", exact: true })
+        .click();
+    };
+    await settings.getByTestId("describe-team").click();
+    await expect(box).toHaveValue("Set up a bot team to ");
+    await again();
+    await settings.getByTestId("ask-team-change").click();
+    await expect(box).toHaveValue("Change the bot team Real estate so that ");
+    await again();
+    await settings.getByTestId("choose-team").click();
+    await page.getByRole("menuitemradio", { name: "Release check" }).click();
+    await settings.getByTestId("ask-team-change").click();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Change the bot team Release check so that ");
+    await page.keyboard.type("Pip leads");
+    await again();
+    await settings.getByTestId("describe-team").click();
+    await expect(box).toHaveValue("Change the bot team Release check so that Pip leads");
+  });
+
+  test("#4322: neither shows to someone who may not manage teams, nor on an engine whose bots can't propose", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    const describe = settings.getByTestId("describe-team");
+    const ask = settings.getByTestId("ask-team-change");
+    await expect(describe).toBeVisible();
+    await changes(page, "no-proposals");
+    await expect(describe).toHaveCount(0);
+    await expect(ask).toHaveCount(0);
+    await expect(settings.getByTestId("new-team")).toBeVisible();
+    await changes(page, "member");
+    await expect(settings.getByTestId("new-team")).toHaveCount(0);
+    await expect(describe).toHaveCount(0);
+    await expect(ask).toHaveCount(0);
   });
 
   test("#4322: deleting a team's lead says what the team loses, the same with the folder kept or removed", async ({

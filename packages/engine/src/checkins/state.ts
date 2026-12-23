@@ -236,7 +236,9 @@ export function checkInView(db: DatabaseSync): CheckInView {
     );
   return {
     checkInSpeaker: (id) =>
-      speakerFrom(db.prepare("SELECT person_id, allowed FROM check_ins WHERE id = ?").get(id)),
+      speakerFrom(
+        db.prepare("SELECT person_id, allowed, unproven FROM check_ins WHERE id = ?").get(id),
+      ),
     checkIn: (id) =>
       one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
     removedCheckIn: (id) =>
@@ -412,8 +414,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
          chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed,
-         asked_for)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         unproven, asked_for)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -448,8 +450,14 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     setFields(db, idOf(event), event.payload.fields as Payload);
     // Only a change of its words says who they are from now (`SENDER` in `turns/speaker.ts`).
     if (event.payload.speaker !== undefined) {
-      db.prepare("UPDATE check_ins SET person_id = ?, allowed = ? WHERE id = ?").run(
+      const { rest, named } = event.payload.speaker as Payload;
+      db.prepare(
+        `UPDATE check_ins SET person_id = iif(?5, person_id, ?1), allowed = iif(?5, allowed, ?2),
+           unproven = ?3 OR (?4 AND (unproven IS NOT 0 OR person_id IS NOT ?1)) WHERE id = ?6`,
+      ).run(
         ...speakerColumns(db, event.payload.speaker),
+        Number(rest === true),
+        Number(named === true),
         idOf(event),
       );
     }

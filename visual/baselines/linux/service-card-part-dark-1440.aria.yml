@@ -1,0 +1,9 @@
+- 'region "Only part of this was posted in #desk"':
+  - 'heading "Only part of this was posted in #desk" [level=2]'
+  - status: Slack asked Clawtrate to slow down. Try again sends only what isn't there yet.
+  - article "The reply":
+    - paragraph: "Each disk on the rack, the fullest first: - Disk 1: 88% full - Disk 2: 86% full - Disk 3: 84% full - Disk 4: 82% full - Disk 5: 80% full - Disk 6: 78% full - Disk 7: 76% full - Disk 8: 74% full - Disk 9: 72% full - Disk 10: 70% full - Disk 11: 68% full - Disk 12: 66% full - Disk 13: 64% full - Disk 14: 62% full - Disk 15: 60% full…"
+    - paragraph:
+      - text: This is only the start.
+      - button "Show all of it"
+  - button "Try again"

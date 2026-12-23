@@ -1,3 +1,4 @@
+import { BOT_TEAM_CHAT_READERS } from "./bots/team-chat-reads.ts";
 import { BOT_COMMANDS_READERS } from "./bots/agent-commands.ts";
 import { LEARNED_READERS } from "./bots/learned.ts";
 import { OWN_SETTING_READERS } from "./bots/own-settings.ts";
@@ -22,6 +23,7 @@ export const READERS: Record<string, Reader> = {
   ...TASK_READERS,
   ...TOOL_READERS,
   ...EXCHANGE_READERS,
+  ...BOT_TEAM_CHAT_READERS,
   ...CHECKIN_READERS,
   "connection.log": readAccess,
   ...BRIEF_READERS,

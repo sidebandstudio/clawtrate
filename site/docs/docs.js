@@ -1,7 +1,6 @@
 // The docs page's script: the rail that follows the reading, the chapters' sheet on a narrow
-// window, Search, the three ways to begin, and Copy. ../theme.js is the theme switch and
-// ../claws.js the Claws. The page reads fully without any of them: every chapter open in the
-// rail, the three ways to begin one after another, and no Search.
+// window, Search, old links and Copy. ../theme.js is the theme switch and ../claws.js the Claws.
+// The page reads fully without any of them: every chapter open in the rail, and no Search.
 
 (function () {
   const root = document.documentElement;
@@ -27,46 +26,77 @@
     });
   });
 
-  // Where to begin: three tabs over the three ways, each with its steps and its screen.
-  const begin = document.querySelector("[data-begin]");
-  if (begin) {
-    const tabs = [...begin.querySelectorAll("[role=tab]")];
-    const choose = (tab) => {
-      tabs.forEach((each) => {
-        const on = each === tab;
-        each.setAttribute("aria-selected", String(on));
-        each.tabIndex = on ? 0 : -1;
-        document.getElementById(each.getAttribute("aria-controls")).hidden = !on;
-        begin.querySelector(`.begin-pic[data-way="${each.dataset.way}"]`).hidden = !on;
-      });
-    };
-    tabs.forEach((tab, index) => {
-      tab.addEventListener("click", () => choose(tab));
-      tab.addEventListener("keydown", (event) => {
-        const last = tabs.length - 1;
-        const to = {
-          ArrowUp: index - 1,
-          ArrowLeft: index - 1,
-          ArrowDown: index + 1,
-          ArrowRight: index + 1,
-          Home: 0,
-          End: last,
-        }[event.key];
-        if (to === undefined) return;
-        event.preventDefault();
-        const next = tabs[(to + tabs.length) % tabs.length];
-        choose(next);
-        next.focus();
-      });
-    });
-    choose(tabs[0]);
+  // Places this page used to have, each with the one that says it today. An old link whose place
+  // isn't here either opens the page at its top.
+  const MOVED = {
+    "getting-started": "local-engine",
+    "what-you-need": "start-local",
+    "first-launch": "start-local",
+    "update-clawtrate": "update-mac",
+    "remove-clawtrate": "where-your-data-goes",
+    "connecting-to-openclaw": "import-bots",
+    "set-up-openclaw-here": "import-bots",
+    "openclaw-on-this-mac": "import-bots",
+    "another-computer": "other-machines",
+    "setup-codes": "iphone-beta",
+    "permissions-and-approval": "daily-work",
+    "name-or-leave-a-gateway": "other-machines",
+    "provider-accounts": "start-local",
+    "how-sign-ins-work": "how-credentials-are-stored",
+    "sign-in-with-a-subscription": "start-local",
+    "add-an-api-key": "start-local",
+    "manage-or-disconnect-accounts": "where-settings-live",
+    bots: "make-a-bot",
+    "your-first-bot": "make-a-bot",
+    "create-and-dress-a-bot": "make-a-bot",
+    "organize-your-sidebar": "navigation-and-viewer-keys",
+    "instructions-and-model": "make-a-bot",
+    "where-a-bot-runs-commands": "other-machines",
+    "duplicate-export-and-delete": "import-bot-file",
+    "tasks-and-conversations": "daily-work",
+    "the-main-window": "daily-work",
+    "start-and-manage-tasks": "daily-work",
+    "send-steer-queue-and-stop": "daily-work",
+    "action-cards-and-activity": "daily-work",
+    "approvals-and-questions": "daily-work",
+    "bot-to-bot-cards": "daily-work",
+    "bot-to-bot-and-t3-code-cards": "daily-work",
+    "the-work-pane": "daily-work",
+    "open-and-resize-work": "daily-work",
+    "files-and-the-file-reader": "daily-work",
+    "routines-and-check-ins": "daily-work",
+    "view-routines-on-a-calendar": "daily-work",
+    "create-and-edit-routines": "daily-work",
+    "pause-run-and-check-history": "daily-work",
+    "set-up-check-ins": "daily-work",
+    "usage-and-budgets": "where-settings-live",
+    "view-usage-by-bot": "where-settings-live",
+    "set-warning-budgets": "where-settings-live",
+    "breakdowns-and-task-context": "where-settings-live",
+    "search-across-your-gateway": "search",
+    "openclaw-models-and-settings": "where-settings-live",
+    "conversation-and-quiet-hours": "where-settings-live",
+    "advanced-display-switches": "where-settings-live",
+  };
+  // A smaller heading's id began with its section's, so the longest part that is known decides.
+  function moved(id) {
+    for (let part = id; part; part = part.slice(0, Math.max(0, part.lastIndexOf("-")))) {
+      if (Object.hasOwn(MOVED, part)) return MOVED[part];
+      if (document.getElementById(part)?.matches(".chapter, .sec")) return part;
+    }
+    return null;
+  }
+  function redirect() {
+    const id = location.hash.slice(1);
+    const to = id && !document.getElementById(id) && moved(id);
+    if (to) location.replace(`#${to}`);
   }
 
   // The rail follows the reading: the chapter on screen opens to its sections, and the section
   // being read is marked. On a narrow window the strip under the bar names the same place.
   const rail = document.getElementById("rail");
   const here = document.querySelector("[data-here]");
-  const allPlaces = [...document.querySelectorAll(".chapter-head, .sec")].map((el) => {
+  const places = [...document.querySelectorAll(".chapter-head, .sec")].map((el) => {
     const chapter = el.closest(".chapter");
     const section = el.classList.contains("sec") ? el : null;
     return {
@@ -77,36 +107,15 @@
       section: section ? section.querySelector("h3").firstChild.textContent.trim() : "",
     };
   });
-  // Keep older links working without mixing gateway instructions into engine searches.
-  const switcher = rail.querySelector("[data-switch-guide]");
-  const local = document.getElementById("local-engine");
-  const earlier = document.getElementById("earlier");
-  let places = [];
   let entries = null;
   let at;
-  function guideFor(target) {
-    const legacy =
-      !!target && (target === earlier || !!target.closest(".begin, .chapter:not(#local-engine)"));
-    if (places.length && legacy === root.hasAttribute("data-earlier")) return;
-    root.toggleAttribute("data-earlier", legacy);
-    switcher.textContent = legacy ? "Current Mac beta" : "Earlier gateway builds";
-    places = allPlaces.filter((place) => local.contains(place.el) !== legacy);
-    entries = null;
-    at = undefined;
-    asked = null;
-    if (target) target.scrollIntoView({ behavior: "instant" });
-  }
-  switcher.addEventListener("click", () => {
-    sheet(false);
-    location.hash = root.hasAttribute("data-earlier") ? local.id : earlier.id;
-  });
   // The place a link asked for. Near the end of the page a heading cannot reach the line the
   // reading is judged by, so a link's place stays the current one while it is on screen, until
   // the reader scrolls by hand.
   let asked = null;
   function follow() {
     const line = window.innerHeight * 0.3;
-    let now = root.hasAttribute("data-earlier") ? null : places[0];
+    let now = places[0];
     for (const place of places) {
       if (place.el.getBoundingClientRect().top > line) break;
       now = place;
@@ -122,15 +131,11 @@
     if (now === at) return;
     at = now;
     rail.querySelectorAll(".rail-bot").forEach((bot) => {
-      bot.toggleAttribute("data-on", !!now && bot === now.bot);
-      bot.querySelector(".rail-fold").inert = !now || bot !== now.bot;
+      bot.toggleAttribute("data-on", bot === now.bot);
+      bot.querySelector(".rail-fold").inert = bot !== now.bot;
     });
     rail.querySelectorAll("[aria-current]").forEach((a) => a.removeAttribute("aria-current"));
-    if (here)
-      here.innerHTML = now
-        ? now.chapter + (now.section ? ` <span>· ${now.section}</span>` : "")
-        : "";
-    if (!now) return;
+    if (here) here.innerHTML = now.chapter + (now.section ? ` <span>· ${now.section}</span>` : "");
     const link = rail.querySelector(`.rail-tasks a[href="#${now.id}"]`);
     if (link) link.setAttribute("aria-current", "location");
     // Keep the open chapter in view inside the rail, without moving the page.
@@ -151,7 +156,6 @@
   window.addEventListener("resize", onScroll);
   for (const byHand of ["wheel", "touchmove", "keydown"])
     window.addEventListener(byHand, () => (asked = null), { passive: true });
-  guideFor(document.getElementById(location.hash.slice(1)));
   follow();
 
   // The chapters' sheet on a narrow window.
@@ -178,7 +182,6 @@
   let arriving = null;
   function arrive() {
     const target = location.hash && document.getElementById(location.hash.slice(1));
-    guideFor(target);
     if (!target) return;
     // A chapter's link names the chapter itself, whose first place is its heading.
     asked = places.find((place) => place.el.contains(target) || target.contains(place.el)) || null;
@@ -207,7 +210,9 @@
     arriving.observe(heading);
   }
   window.addEventListener("hashchange", arrive);
+  window.addEventListener("hashchange", redirect);
   arrive();
+  redirect();
 
   // Pictures rise once as they come into view.
   const figures = [...document.querySelectorAll(".fig")];
@@ -280,8 +285,6 @@
   function index() {
     entries = [];
     document.querySelectorAll(".chapter").forEach((chapter) => {
-      if (chapter === local && root.hasAttribute("data-earlier")) return;
-      if (chapter !== local && !root.hasAttribute("data-earlier")) return;
       const name = chapter.querySelector("h2").firstChild.textContent.trim();
       entries.push({
         id: chapter.id,

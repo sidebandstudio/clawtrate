@@ -1969,6 +1969,31 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(lines).toEqual([carriedOnLine("codex")]);
   });
 
+  it("#4322: a bot there asked from a bot team's open chat is given what was said in it", async () => {
+    const agent = scripted([{ type: "say", pieces: ["There."] }]);
+    let chat = "";
+    const at = await machineAndHome(agent, undefined, async (me, _taskId, botId) => {
+      const make = async (kind: string, payload: Frame) =>
+        ((await command(me, kind, payload)).made as string[])[0]!;
+      const lead = await make("bot.create", { name: "Ada", job: "Leads.", agent: "codex" });
+      await settle(async () => expect(await botNow(me, "Ada")).toMatchObject({ status: "ready" }));
+      const members = [{ botId: lead }, { botId }];
+      const team = { name: "Homes", leadBotId: lead, members, route: "open" };
+      chat = await make("botTeam.chat", { teamId: await make("botTeam.create", team) });
+      await make("message.send", { taskId: chat, text: "The launch is on Friday." });
+      await settle(async () =>
+        expect((await snapshot(me, chat)).turns).toMatchObject([{ status: "finished" }]),
+      );
+    });
+    const asked = { taskId: chat, botId: at.botId, text: "Is it ready?" };
+    expect(await command(at.me, "task.handTo", asked)).toMatchObject({ ok: true });
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const { text, context } = agent.started[0]!;
+    expect(text).toBe("Is it ready?");
+    expect(context).toMatch(/\[The person, [^\]]+\]\n> The launch is on Friday\./u);
+    expect(context).toMatch(/\[The bot Ada, [^\]]+\]\n> At home/u);
+  });
+
   it("#4332: a turn there whose conversation is too long goes on in a new one there, handed what was said", async () => {
     const capabilities = { permissionModes: [...MODES] };
     const full = new ScriptedAgent({

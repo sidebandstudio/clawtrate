@@ -39,7 +39,12 @@ function show(dialog: HTMLDialogElement) {
   if (!dialog.open) dialog.showModal();
   if (!opened.includes(dialog)) opened.push(dialog);
   markUnder();
-  focusInside(dialog);
+  if (dialog.getClientRects().length > 0) return focusInside(dialog);
+  // Opened in a pane that is shown just after it, as a Settings page is where one pane shows at a
+  // time: nothing in it can take focus until that is drawn.
+  requestAnimationFrame(() => {
+    if (dialog.open && dialog === opened.at(-1)) focusInside(dialog);
+  });
 }
 
 /** Before it closes, so the one under it can take the keyboard back. */

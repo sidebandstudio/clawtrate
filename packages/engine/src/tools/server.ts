@@ -44,8 +44,9 @@ import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
-import { googleTools, ruledOutAccess } from "./google.ts";
+import { googleTools, refusedAccess } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
+import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
 import { DECLINE } from "../turns/commands.ts";
@@ -72,6 +73,7 @@ import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { COMPUTERS_TOOLS } from "./computers.ts";
+import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import { createTurnReads } from "./turn-reads.ts";
@@ -117,6 +119,8 @@ export const TOOLS: readonly Tool[] = [
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
   makeBot,
+  listBotTeams,
+  proposeBotTeam,
   startBrief,
   publishBrief,
   proposeBrief,
@@ -135,14 +139,16 @@ export const TOOLS: readonly Tool[] = [
 
 /**
  * A session on another machine: only its own model, none of this engine's subscriptions or
- * sign-ins, no make_bot, whose bot would work here with this engine's reach, no send_file, which
- * can't take a file from its folder there (`botFile`), and its own memory without the person's
- * profile.
+ * sign-ins, no make_bot, whose bot would work here with this engine's reach, nothing of the bot
+ * teams, whose list names every bot and its job, no send_file, which can't take a file from its
+ * folder there (`botFile`), and its own memory without the person's profile.
  */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
   ...TOOLS.filter(
     (tool) =>
       tool !== makeBot &&
+      tool !== listBotTeams &&
+      tool !== proposeBotTeam &&
       tool !== sendFile &&
       tool !== signInAgent &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
@@ -187,6 +193,8 @@ export interface ToolEndpointOptions {
   programs?: ToolPrograms;
   /** The owner's apps that carry out a change to their computers, for the Computers tools. */
   computers?: ComputerRequests;
+  /** How T3 Code is reached on this computer, for its tools; absent, they aren't offered (#49). */
+  t3Code?: T3CodeReach;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
@@ -197,6 +205,11 @@ export interface ToolEndpointOptions {
 
 export interface ToolEndpoint extends ToolGrants {
   readonly computer?: Record<string, DirectRequest | DirectCall>;
+  /** The task whose bot waits while someone uses the engine's Mac, and each change of it. */
+  readonly personAtMac?: {
+    task(): string | undefined;
+    subscribe(listener: () => void): () => void;
+  };
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
@@ -557,13 +570,29 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownerOnly,
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
     turnReads,
   });
 
-  /** The tools a session is given: all this server registers for it. */
-  const offered = (elsewhere: boolean): readonly Tool[] =>
-    elsewhere ? TOOLS_ELSEWHERE : [...TOOLS, ...(computer ? [computer.tool] : []), ...google];
+  /**
+   * The tools a session is given: all this server registers for it. T3 Code's only at home, and a
+   * send or a start only to a bot whose rules let it run commands, as they are now.
+   */
+  const offered = (elsewhere: boolean, botId: string): readonly Tool[] =>
+    elsewhere
+      ? TOOLS_ELSEWHERE
+      : [
+          ...TOOLS,
+          ...(computer ? [computer.tool] : []),
+          ...google,
+          ...(options.t3Code === undefined ? [] : t3CodeTools(botId)),
+        ];
+  const t3CodeTools = (botId: string): readonly Tool[] => {
+    const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
+    const commands = denyingRule(deny, "Bash") === undefined;
+    return T3_CODE_TOOLS.filter((tool) => commands || !T3_CODE_CHANGES.has(tool));
+  };
 
   /** The task's running turn, by the record; undefined for none. */
   const runningTurnOf = (taskId: string): string | undefined =>
@@ -581,7 +610,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (rule === undefined) return;
     const what = deniedWords(rule);
     commit("turn.notice", { taskId, blocked: what, rule: denyRule(rule) });
-    if (input !== undefined) ruledOutAccess(record, botId, tool, input);
+    if (input !== undefined) refusedAccess(record, botId, tool, input);
     throw new ToolRefusal(refusalText(what));
   };
 
@@ -674,7 +703,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
-          if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
+          if (!grant.started?.handedOff) return;
+          refusedAccess(record, grant.botId, tool.name, input);
+          throw new ToolRefusal("This turn handed off its work.");
         };
         try {
           // Between acceptance and the program reporting the completed call, a parallel
@@ -715,6 +746,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWords(tool, turnId);
           let approved: ToolContext["approved"];
+          let unasked = false;
           if (grant.asks) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =
@@ -730,13 +762,15 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 heldToRules(grant, tool.name, input);
                 heldToWords(tool, turnId);
               };
-              approved = await askPerson(tool, input, call, held);
+              unasked = tool.allowed?.(input, call) === true;
+              if (!unasked) approved = await askPerson(tool, input, call, held);
             }
           }
-          const result: ToolResult = await tool.run(
-            input as never,
-            approved === undefined ? call : { ...call, approved },
-          );
+          const result: ToolResult = await tool.run(input as never, {
+            ...call,
+            ...(approved !== undefined && { approved }),
+            ...(unasked && { unasked }),
+          });
           ({ text, startedTaskId, png, title, existed, placed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
@@ -744,6 +778,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (error instanceof ToolRefusal) {
             text = error.message;
             title = error.title;
+            placed = error.placed;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -784,7 +819,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
         // The call's work item, to a tool that keeps what it did by it: now with a ticket, else as
         // its receipt is taken.
-        const told = isError ? undefined : placed;
+        // A refused call tells it only when the refusal kept what it did (`ToolRefusal.placed`).
+        const told = placed;
         if (claim !== undefined) tell(told, claim.itemId);
         const receipt =
           answering === undefined
@@ -854,7 +890,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call);
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
-    for (const tool of offered(grant.elsewhere)) register(server, tool, context, grant, madeIn);
+    for (const tool of offered(grant.elsewhere, grant.botId))
+      register(server, tool, context, grant, madeIn);
     // Plain JSON, but for a call that asks for its progress: an event stream, so there is something
     // to send while it waits, and its program doesn't give it up. A machine's link carries one
     // whole answer, so nothing is sent there before it (`remote.ts`).
@@ -907,7 +944,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             };
       return {
         toolServer: { url, bearerToken: token, ...ticket },
-        ...(grant.asks && { asks: offered(grant.elsewhere).map((tool) => tool.name) }),
+        ...(grant.asks && {
+          asks: offered(grant.elsewhere, grant.botId).map((tool) => tool.name),
+        }),
         revoke: () => {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
         },
@@ -927,7 +966,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiter?.resolve(answer);
       return waiter !== undefined;
     },
-    ...(computer && options.computerHost && { computer: computer.callers(commit, record) }),
+    ...(computer &&
+      options.computerHost && {
+        computer: computer.callers(commit, record),
+        personAtMac: computer.person,
+      }),
     readers: () => ({ "task.file": taskFileReader(record, files) }),
     listening(address) {
       url = address;

@@ -41,13 +41,7 @@ import {
 } from "../tasks/commands.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
-import {
-  mailFiles,
-  MAX_UNSENT_FILE_BYTES,
-  messageFiles,
-  type NamedFile,
-  ownFiles,
-} from "../tools/put.ts";
+import { mailFiles, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   AGENT_NAMES,
   AGENTS,
@@ -76,7 +70,6 @@ import {
   REPLY_PREVIEW_CHARS,
   RULES_CHOICE,
   type RequestAction,
-  TOO_MUCH_WAITING,
   isReaction,
   type TaskLine,
   toolsShadowedText,
@@ -1447,10 +1440,6 @@ const PERSON: Record<string, Decider> = {
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     if (message.quotes?.length && command.payload.replyQuotes !== true)
       return { refused: "Edit this message on a device that supports reply quotes." };
-    const bytes = message.files.reduce((sum, file) => sum + file.size, 0);
-    if (bytes > 0 && state.unsentFileBytes() + bytes > MAX_UNSENT_FILE_BYTES) {
-      return { refused: TOO_MUCH_WAITING };
-    }
     const returned = {
       kind: "files.returned",
       taskId: turn.taskId,
@@ -2096,7 +2085,7 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    const { text: given, textCut, ownerOnly, stopAsking, files } = command.payload;
+    const { text: given, textCut, ownerOnly, byOwner, stopAsking, files } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2134,6 +2123,7 @@ const RUNNER: Record<string, Decider> = {
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
+      ...(byOwner === true && { byOwner }),
       ...(stopAsking === "asked" && { stopAsking }),
       ...(Array.isArray(files) && { files }),
     };

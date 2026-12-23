@@ -61,6 +61,9 @@ const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "su
   "connection.log": { list: "entries", by: "agent" },
   "messages.search": { list: "hits", by: "botId" },
   "checkins.list": { list: "checkIns", by: "botId" },
+  // What the bots asked from a bot team's chat said and asked for, and where each stands.
+  "botTeam.entries": { list: "entries", by: "botId" },
+  "botTeam.asked": { list: "asked", by: "botId" },
   // Every routine's runs, each with its routine's bot.
   "checkins.runs": { list: "runs", by: "botId" },
   // The runs counted by bot, routine and source, each row with its bot.
@@ -111,8 +114,14 @@ export function answerForKinds(
     return kept.length === items.length ? value : { ...value, [listed.list]: kept };
   }
   const gone = listed.by === "botId" ? left() : undefined;
-  const kept = items.filter((item) =>
-    gone === undefined ? kinds.has(keyOf(item)) : !gone.has(keyOf(item)),
+  // A line of an account's log about a device names no agent: it is anyone's to read.
+  const kept = items.filter(
+    (item) =>
+      (kind === "connection.log" &&
+        typeof item === "object" &&
+        item !== null &&
+        !Object.hasOwn(item, listed.by)) ||
+      (gone === undefined ? kinds.has(keyOf(item)) : !gone.has(keyOf(item))),
   );
   return kept.length === items.length ? value : { ...value, [listed.list]: kept };
 }

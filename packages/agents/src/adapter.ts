@@ -34,6 +34,19 @@ export interface AgentCapabilities {
    * by a program recent enough. Not given: it can't.
    */
   readonly answersOnly?: true;
+  /**
+   * A session in the `ask` mode can be held to ask before every change
+   * (`OpenSessionInput.asksEveryTime`). Not given: it can't. Of a program whose
+   * version decides it, as it was last looked at: "needs-update" where it can't because it is an
+   * older version than one that can, and "unknown" before a look and once it has changed since,
+   * when `asksEveryTimeNow` asks it.
+   */
+  readonly asksEveryTime?: boolean | "unknown" | "needs-update";
+  /**
+   * A session that asks every time can be kept to the bot's folder too
+   * (`OpenSessionInput.ownFolderOnly`). Not given: it can't.
+   */
+  readonly ownFolderOnly?: true;
 }
 
 export interface ToolServer {
@@ -76,14 +89,32 @@ export interface OpenSessionInput {
   readonly permissionMode?: PermissionMode;
   /**
    * The session answers from what it is given alone: `instructions` are all its instructions, and a
-   * turn's text reaches it as written. Its program gets no tool of any kind, no tool server, skill
-   * or plugin, and nothing of the person's own hooks, settings, instructions or memory, in `cwd`, an
-   * empty folder of the caller's. Hooks an administrator set for the computer still run. It saves
-   * nothing, so the session says no id to resume. A turn is one answer, and none is given where the
-   * program says it was started with more. Only for an agent whose capabilities say `answersOnly`:
-   * opening fails with `CantAnswerOnlyError` when its program, as it is then, can't be held to it.
+   * turn's text reaches it as written. A picture sent with a turn goes in its message; any other
+   * file is named there and nothing more, never by its path. Its program gets no tool of any kind,
+   * no tool server, skill or plugin, and nothing of the person's own hooks, settings, instructions
+   * or memory, in `cwd`, an empty folder of the caller's. Hooks an administrator set for the
+   * computer still run. It saves nothing, so the session says no id to resume. A turn is one
+   * answer, and none is given where the program says it was started with more. Only for an agent
+   * whose capabilities say `answersOnly`: opening fails with `CantAnswerOnlyError` when its
+   * program, as it is then, can't be held to it.
    */
   readonly answersOnly?: true;
+  /**
+   * In the `ask` mode, every call is put to the person, whatever the program's own settings say, but
+   * for the engine's own tools and those known only to read or keep notes. Nothing is left to run
+   * later by the program itself, and the hooks set up there don't run. Only for an agent whose
+   * capabilities say `asksEveryTime`: opening fails with `CantAskEveryTimeError` when its program,
+   * as it is then, can't be held to it.
+   */
+  readonly asksEveryTime?: boolean;
+  /**
+   * With `asksEveryTime`: every web address and search is put to the person too, no file outside
+   * `cwd` and no skill but the bot's own is read, only a file in `filesFolder`, and a turn's text
+   * reaches the program as written. The person's own settings, instructions, memory and connectors
+   * aren't there, nor any tool server but `toolServer`. Only for an agent whose capabilities say
+   * `ownFolderOnly`: opening fails with `CantAskEveryTimeError` when it can't be held to it.
+   */
+  readonly ownFolderOnly?: true;
   /**
    * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
    * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them. One about the
@@ -204,6 +235,9 @@ export type AskOnceAnswer =
         | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };
     };
 
+/** Where an agent's program runs for a short question to the program itself. */
+export type ProgramInput = Pick<OpenSessionInput, "env" | "cwd" | "home">;
+
 export interface AgentAdapter {
   readonly kind: string;
   /** Only programs that can report when a reply starts can use the long wait. */
@@ -211,6 +245,13 @@ export interface AgentAdapter {
   /** This question call takes previews without enabling any tools. */
   readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
+  /**
+   * For an agent whose `asksEveryTime` goes by its program's version: whether it holds of the
+   * program as it is now. Only a yes of the same file is answered without asking its version
+   * again: one started through another program stays the same file when it is updated. Never
+   * rejects.
+   */
+  asksEveryTimeNow?(input: ProgramInput): Promise<boolean>;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,

@@ -16,6 +16,7 @@
     "setBotModel": "set_bot_model",
     "setBotPermissions": "set_asking",
     "setBotRunLimit": "set_run_limit",
+    "setBotWeekLimit": "set_week_limit",
     "signInAgent": "sign_in_agent",
     "writeBotInstruction": "set_instructions",
     "writeMemory": "replace_memory"
@@ -101,6 +102,7 @@
     "readBotReference",
     "readBotRuns",
     "readBotSkill",
+    "readBotWeek",
     "readGoogleActivity",
     "readGoogleSendActivity",
     "readMemory",
@@ -130,6 +132,7 @@
     "googleRemovalAsk",
     "googleSignIn",
     "googleSignInCancel",
+    "linkServiceChannel",
     "machineUse",
     "openBotTeamChat",
     "otherComputerUse",
@@ -215,6 +218,8 @@
     "change_routine_message",
     "remove_routine",
     "make_bot",
+    "list_bot_teams",
+    "propose_bot_team",
     "start_brief",
     "publish_brief",
     "propose_brief",
@@ -271,6 +276,8 @@
       "notifications.showing",
       "notifications.subscribe",
       "speechLanguage.read",
+      "speechServices.now",
+      "speechServices.subscribe",
       "spokenReplies.forCall",
       "spokenReplies.get",
       "spokenReplies.names"
@@ -295,6 +302,9 @@
       "appearance.uninstallTheme",
       "dictate.set",
       "speechLanguage.choose",
+      "speechServices.disconnect",
+      "speechServices.leave",
+      "speechServices.use",
       "spokenReplies.chooseSpeed",
       "spokenReplies.chooseVoice"
     ]

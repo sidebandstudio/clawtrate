@@ -42,7 +42,7 @@ import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
-import { useServiceLinks, type ServiceApp } from "./ServiceLinks.tsx";
+import { useServiceLinks, type AskedService, type ServiceApp } from "./ServiceLinks.tsx";
 import { GetStarted, SetUpTaskDialog } from "./SetUpTask.tsx";
 import { turnOn } from "./task-access.ts";
 import {
@@ -129,12 +129,17 @@ export function useConnectionsSection({
   back,
   announce,
   shown,
+  asked,
+  onServiceShown,
   notYet,
 }: {
   bots: readonly Bot[];
   back: ReactNode;
   announce: (text: string) => void;
   shown: boolean;
+  /** What a link opened Settings for (`initialService`). */
+  asked: AskedService | null;
+  onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
   /** This Mac's background bots can't use accounts yet: that line is all it has. */
   notYet: boolean;
 }): SectionView {
@@ -148,7 +153,21 @@ export function useConnectionsSection({
   const sendOffered = useContext(SendAskOffered);
 
   const [page, setPage] = useState<Page>({ page: "list" });
-  const services = useServiceLinks({ bots, announce, shown });
+  // The list by app or by bot, kept while Settings is open.
+  const [by, setBy] = useState<By>("app");
+  // The bot whose page was opened last from the list by bot: By bot's own for setting up a task or
+  // linking.
+  const [byBotOwn, setByBotOwn] = useState<string | null>(null);
+  // Else the one whose chat is open behind Settings.
+  const cameFrom = (by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "");
+  const services = useServiceLinks({
+    bots,
+    first: cameFrom,
+    announce,
+    shown,
+    asked,
+    onServiceShown,
+  });
   // The account a page was opened on stays its account while it is listed; while it isn't, the
   // page shows another, and comes back to it when it is listed again.
   const account =
@@ -160,10 +179,6 @@ export function useConnectionsSection({
   // The bot chosen stays while the page is open, whatever changes.
   const [botId, setBotId] = useState<string | null>(null);
   const bot = bots.find((each) => each.id === botId) ?? bots[0];
-  // The list by app or by bot, kept while Settings is open.
-  const [by, setBy] = useState<By>("app");
-  // The bot whose page was opened last from the list by bot: By bot's own for setting up a task.
-  const [byBotOwn, setByBotOwn] = useState<string | null>(null);
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
@@ -717,7 +732,14 @@ export function useConnectionsSection({
       back: crumb,
       backTo: ACCESS_WORDS.section,
       actions: <ActivityFilter bots={bots} value={of} onChange={setFilter} />,
-      body: <ActivityPage bots={bots} accounts={accounts} filter={of} shown={shown} />,
+      body: (
+        <ActivityPage
+          bots={bots}
+          accounts={state.connections?.accounts}
+          filter={of}
+          shown={shown}
+        />
+      ),
       foot: null,
     };
   }
@@ -854,6 +876,11 @@ export function useConnectionsSection({
 
   // Only once the engine has said there are none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0;
+  // Other services can be linked, and no Google account can.
+  const notHere =
+    offersServices && accounts.length === 0 && !connects
+      ? (state.connection.computer ?? "this computer")
+      : undefined;
   const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
     <GetStarted onOpen={() => setOver("task")} />
   );
@@ -862,8 +889,8 @@ export function useConnectionsSection({
     back,
     actions: (
       <>
-        {/* Activity is the accounts': with services alone it has nothing to read. */}
-        {!(offersServices && accounts.length === 0) && (
+        {/* Activity is Google's: with services alone it has nothing to read. */}
+        {notHere === undefined && (
           <button
             type="button"
             className="button cx-activity-button"
@@ -892,7 +919,7 @@ export function useConnectionsSection({
     body: (
       <>
         {none ? (
-          <NoConnections onAdd={() => setOver("add-app")} />
+          <NoConnections notHere={notHere} onAdd={() => setOver("add-app")} />
         ) : (
           <div className="cx-by">
             <ByChoice by={by} onChoose={setBy} />
@@ -913,6 +940,7 @@ export function useConnectionsSection({
                 offer={offer}
                 onOpen={(id) => go({ page: "account", provider: "google", id })}
                 rows={services.rows}
+                notHere={notHere}
               >
                 {starts}
               </ConnectionsList>
@@ -923,7 +951,7 @@ export function useConnectionsSection({
           <SetUpTaskDialog
             accounts={accounts}
             bots={bots}
-            first={(by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "")}
+            first={cameFrom}
             offer={offer}
             reviewed={reviewed}
             stamp={stamp}

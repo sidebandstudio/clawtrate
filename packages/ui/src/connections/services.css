@@ -82,6 +82,22 @@
   margin-top: 4px;
 }
 
+/* A channel only Slack can show, beside when it was linked, or under that where there is no room. */
+.cx-open {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+.sp-title:has(> .cx-open) {
+  flex-wrap: wrap;
+}
+
+.cx-link-card > .cx-open {
+  justify-self: start;
+}
+
 .cx-lock-line {
   display: inline-flex;
   align-items: flex-start;

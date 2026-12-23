@@ -9,7 +9,6 @@
     - text: Your direct messages with Clawtrate Clawtrate was removed in Slack, so Otto no longer answers there. Slack will ask to let Clawtrate view your direct messages with it. Clawtrate gets each new one as you send it, and never looks back at older ones.
     - button "Add to Slack, Your direct messages with Clawtrate": Add to Slack
     - button "Unlink, Your direct messages with Clawtrate": Unlink
-    - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
   - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
   - status
 - status

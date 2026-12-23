@@ -38,6 +38,8 @@ import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
+import { createFileStore } from "../src/tools/files.ts";
+import { createUploads } from "../src/tools/uploads.ts";
 import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { manualClock, SECRET, serve } from "./socket.ts";
 
@@ -1210,6 +1212,71 @@ describe.each(ROWS)(
   },
 );
 
+// The card proposing a bot team is a line kind no released app draws, and its receipt an event none
+// knows: each leaves the card out, in a snapshot and live, and shows the bot's own words.
+describe.each(ROWS)(
+  "$tag, given a card proposing a bot team",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4322: an older app shows the bot's words and leaves the card out, saved or not", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      e.ok("bot.create", { name: "Bo", job: "", agent: "codex" });
+      const worker = e.record().startWorker({
+        handlers: botEffectHandlers(e.record(), tempDir("older-clients-bots-")),
+      });
+      await worker.drain();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const team = { leadBotId: "ada", members: [{ botId: "ada" }, { botId: "bo" }] };
+      /** A turn that proposes a bot team and says so. */
+      const proposing = (name: string) => {
+        e.ok("message.send", { taskId, text: "Set up a bot team" });
+        const { id: turnId } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("botTeam.propose", { botId: "ada", taskId, turnId, name, ...team });
+        const messageId = randomUUID();
+        e.ok("turn.message", { turnId, messageId, text: "I can set that up.", whole: true });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return messageId;
+      };
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const card = (each: (typeof messages)[number]) => each.line?.kind === "bot-team-proposed";
+        return {
+          cards: messages.filter(card),
+          rest: messages.filter((each) => !card(each)).map((each) => each.id),
+        };
+      };
+      const said = proposing("Homes");
+      expect(held().cards).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const all = (seen: Look) => held().rest.every((id) => seen.history.includes(id));
+      const kept = await older.look(all);
+      expect(kept.history).toEqual(held().rest);
+      expect(kept.history).toContain(said);
+
+      // Live: the card is saved, then another is proposed.
+      const card = held().cards[0]!;
+      const { proposalId } = card.line as { proposalId: string };
+      e.ok("botTeam.create", {
+        name: "Homes",
+        ...team,
+        proposal: { messageId: card.id, proposalId },
+      });
+      expect(held().cards[0]!.line).toMatchObject({ receipt: { did: "created" } });
+      proposing("Flats");
+      const live = await older.look(all);
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A bot's own change to what it runs on, its Undo, and its check of a subscription are line kinds
 // no released app draws: each leaves them out, in a snapshot and live, and draws the rest as before.
 describe.each(ROWS)(
@@ -2263,6 +2330,63 @@ describe.each(CARDS)(
   },
 );
 
+// A released app knows nothing of how long the engine keeps the files of a message taken back
+// (#4791): it takes one back and sends it as it always did, and the file is there days later.
+describe.each(CARDS)(
+  "$tag, taking back a message with a file",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4791: sends it with its file days later, as it always sent one at once", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      // The engine's own uploads, on a clock this test moves: its look for files to remove runs then.
+      const home = tempDir("older-files-");
+      const files = createFileStore(home);
+      let ahead = 0;
+      const timers = new Set<() => void>();
+      const clock = {
+        now: () => Date.now() + ahead,
+        after(_ms: number, fn: () => void) {
+          timers.add(fn);
+          return () => void timers.delete(fn);
+        },
+      };
+      const record = e.record();
+      const uploads = createUploads({ record, files, sweep() {}, home, clock });
+      onTestFinished(() => uploads.close());
+      const { port } = await serve(record, { callers: uploads.callers });
+      const older = await app(dir, port, taskId);
+      await older.look((seen) => seen.status === "ready");
+      const attached = await older.ask("attach seeds.txt");
+      expect(attached).toEqual({ sent: { messageId: expect.any(String) }, thrown: [] });
+      const { sent } = attached as { sent: { messageId: string } };
+      expect(await older.ask(`takeback ${sent.messageId}`)).toEqual({
+        text: "Read it",
+        files: ["seeds.txt"],
+        thrown: [],
+      });
+      const rows = () => {
+        const db = new DatabaseSync(e.path);
+        try {
+          return db.prepare("SELECT name, message_id AS messageId FROM files").all();
+        } finally {
+          db.close();
+        }
+      };
+      expect(rows()).toEqual([{ name: "seeds.txt", messageId: null }]);
+
+      // Two days on.
+      ahead = 2 * 24 * 3_600_000;
+      for (const look of [...timers]) look();
+      const again = (await older.ask("resend")) as { sent: { messageId: string }; thrown: [] };
+      expect(again.thrown).toEqual([]);
+      expect(rows()).toEqual([{ name: "seeds.txt", messageId: again.sent.messageId }]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief asked for in chat has no routine. Every client must keep the whole reply, including
 // when three full briefs exceed the 48 rows a client that understands briefs keeps in history.
 describe.each(PINNED)(
@@ -2537,6 +2661,46 @@ describe.each(PINNED)(
         text: "And the beans?",
       });
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+
+    it("#4322: shows a bot team's open chat, and a bot's task it started, as ordinary tasks, and sends there", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const members = [{ botId: "ada" }, { botId: "bo" }];
+      const team = { name: "Garden", leadBotId: "ada", members, route: "open" };
+      const teamId = e.ok("botTeam.create", team).receipt.made[0];
+      const chat = e.ok("botTeam.chat", { teamId }).receipt.made[0]!;
+      e.ok("message.send", { taskId: chat, text: "Plan the beds" });
+      const lead = e.turns(chat)[0]!.id;
+      e.ok("turn.begin", { turnId: lead, subscriptionId: "codex" });
+      const [asked] = e.ok("task.start", {
+        botId: "bo",
+        text: "Which soil?",
+        startedBy: { botId: "ada", taskId: chat, turnId: lead, tool: "message_bot" },
+        replyBack: true,
+      }).receipt.made;
+      const line = e.record().snapshot(asked!).messages.at(-1)!;
+      expect(line.chatGiven).toMatchObject({ messages: 1 });
+      const { port } = await serve(e.record());
+      for (const taskId of [chat, asked!]) {
+        const older = await app(dir, port, taskId);
+        const all = e.record().snapshot(taskId).messages;
+        const last = taskId === chat ? all[0]! : line;
+        await older.look((seen) => [...seen.history, ...seen.outbox].includes(last.id));
+        const { words } = (await older.ask("words")) as { words: { role: string; text: string }[] };
+        expect(words.at(-1)).toEqual({
+          role: last.role === "system" ? "system" : "user",
+          text: last.text,
+        });
+        const { sent } = (await older.ask("send And the beans?")) as {
+          sent?: { messageId: string };
+        };
+        expect(e.record().snapshot(taskId).messages.at(-1)).toMatchObject({
+          ...{ id: sent?.messageId, text: "And the beans?" },
+        });
+        expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+      }
     });
   },
 );

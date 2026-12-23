@@ -37,6 +37,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "Clawtrate isn't installed on studio. Put it in the Applications folder there and open it once, then ask again.",
     "Clawtrate isn't installed on the bot's computer. Put it in the Applications folder there and open it once, then ask again.",
   ],
+  old: [
+    "Clawtrate on studio is too old for this. Update it there, then ask again.",
+    "Clawtrate on the bot's computer is too old for this. Update it there, then ask again.",
+  ],
   outside: [
     "Clawtrate has to be in the Applications folder before a bot can use studio. Move it there, open it, then ask again.",
     "Clawtrate has to be in the Applications folder before a bot can use the bot's computer. Move it there, open it, then ask again.",
@@ -57,6 +61,18 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "A person needs to answer the dialog on studio.",
     "A person needs to answer the dialog on the bot's computer.",
   ],
+  meanwhile: [
+    "The person used studio meanwhile, so this wasn't sent.",
+    "The person used the bot's computer meanwhile, so this wasn't sent.",
+  ],
+  meanwhileRest: [
+    "The person used studio meanwhile, so the rest wasn't sent.",
+    "The person used the bot's computer meanwhile, so the rest wasn't sent.",
+  ],
+  busy: [
+    "You're using studio. Tell me when I can go on.",
+    "You're using the bot's computer. Tell me when I can go on.",
+  ],
   // Of a bot that works on another computer: with no name, never "the bot's computer".
   otherBot: ["This bot can't use studio.", "This bot can't use that Mac."],
   otherTask: ["This task isn't on studio.", "This task isn't on that computer."],
@@ -74,8 +90,10 @@ it.each([
 });
 
 it("#4747: the bot is told to pass on that Clawtrate isn't installed, and never to install it", () => {
-  expect(COMPUTER_RULES).toContain("If computer says that Clawtrate isn't installed,");
-  expect(COMPUTER_RULES).toContain("Never install, delete, move or open a copy yourself.");
+  expect(COMPUTER_RULES).toContain(
+    "If computer says that Clawtrate isn't installed or is too old,",
+  );
+  expect(COMPUTER_RULES).toContain("Never install, update, delete, move or open a copy yourself.");
 });
 
 it("#4488: the bot is told of the background engine in the words the tool says", () => {

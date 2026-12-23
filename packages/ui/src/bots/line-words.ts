@@ -96,7 +96,7 @@ type Undoable =
 
 /**
  * What a learned skill's row, a bot's move to another model, or its change to its own settings,
- * effort, fast mode or run limit shows. `pressed` is this view's Undo of this line (its `changeId`'s), or
+ * effort, fast mode or one of its limits shows. `pressed` is this view's Undo of this line (its `changeId`'s), or
  * null; `canChange` `canChangeBots`. Undo goes while it runs and once the record says it is undone;
  * a refusal is said after the row, and Undo goes, unless pressing it `again` may work. A skill's
  * row whose line has `noUndo` offers none.

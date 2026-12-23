@@ -325,7 +325,13 @@ vi.mock("electron", () => {
     },
     Menu: {
       getApplicationMenu: () => ({ popup: recorded.popup }),
-      buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
+      buildFromTemplate: (items: MenuItemConstructorOptions[]) => {
+        const listeners = new Map<string, () => void>();
+        return Object.defineProperties(items, {
+          on: { value: (name: string, listener: () => void) => listeners.set(name, listener) },
+          emit: { value: (name: string) => listeners.get(name)?.() },
+        });
+      },
       setApplicationMenu(items: MenuItemConstructorOptions[] | null) {
         recorded.menu = items ?? [];
       },
@@ -594,33 +600,15 @@ describe("this Mac's background engine as the app starts", () => {
     expect(computers.mock.calls[0]![0].left).toBe(left);
   });
 
-  it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and the first quit asks once", async () => {
+  it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and a quit asks nothing", async () => {
     recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     const { engine, stop } = await switchedOn(true, true, true);
     expect(engine).not.toHaveBeenCalled();
-    const last = () => recorded.tray?.at(-1)?.label;
-    expect(last()).toBe("Quit Clawtrate");
-    // Cancel is no quit. The background engine isn't answering here, so nothing says its bots work.
-    recorded.ask.mockReturnValue(2);
-    const preventDefault = vi.fn();
-    emit("before-quit", { preventDefault });
-    expect(preventDefault).toHaveBeenCalledOnce();
-    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith({
-      message: "Quit Clawtrate?",
-      detail: "Notifications on this Mac stop until you open Clawtrate again.",
-      buttons: ["Keep in menu bar", "Quit", "Cancel"],
-      defaultId: 0,
-      cancelId: 2,
-    });
-    expect(stop).not.toHaveBeenCalled();
-    // Quit is held until the engines were heard, then begins again and asks no more.
-    recorded.ask.mockReturnValue(1);
-    const quits = recorded.quits;
-    emit("before-quit", { preventDefault });
-    await vi.waitFor(() => expect(recorded.quits).toBe(quits + 1));
-    emit("before-quit", { preventDefault });
+    // It isn't answering here, so it may have bots to tell of.
+    expect(recorded.tray?.at(-1)?.label).toBe("Quit and stop notifications on this Mac");
+    emit("before-quit", { preventDefault: vi.fn() });
     await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
-    expect(recorded.ask).toHaveBeenCalledTimes(2);
+    expect(recorded.ask).not.toHaveBeenCalled();
   });
 });
 
@@ -1845,6 +1833,105 @@ describe("a Mac session in the menu bar", () => {
     expect(recorded.trayCreated).toBe(1);
     expect(recorded.quits).toBe(0);
     expect(perform).not.toHaveBeenCalled();
+  });
+
+  /** The person opens the item's menu, or it closes, as macOS tells it. */
+  const menu = (event: "menu-will-show" | "menu-will-close") => {
+    (recorded.tray as unknown as { emit(name: string): void }).emit(event);
+    return new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  it("#4626: the menu a person has open stays as it is while a bot's wait begins and ends, and is right once closed", async () => {
+    const { host } = await session();
+    const stop = vi.fn();
+    const actor = { kind: "bot", name: "Otto", stop } as const;
+    host.activity!(actor);
+    const open = recorded.tray;
+    const updates = recorded.trayUpdates;
+    await menu("menu-will-show");
+    host.activity!({ ...actor, waiting: true });
+    host.activity!(actor);
+    host.activity!({ ...actor, waiting: true });
+    recorded.store!.update((state) => ({
+      ...state,
+      tasksByBot: { a: [{ key: "now", botId: "a", status: "running" } as Task] },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(recorded.tray).toBe(open);
+    expect(recorded.trayUpdates).toBe(updates);
+    await menu("menu-will-close");
+    expect(recorded.trayUpdates).toBe(updates + 1);
+    expect(labels()!.slice(0, 4)).toEqual([
+      "Waiting while you use the Mac",
+      "Stop computer use",
+      "—",
+      "1 bot working on this Mac",
+    ]);
+    expect(recorded.trayCount).toBe("1");
+    // With the menu closed each change shows at once, as before.
+    host.activity!(actor);
+    expect(labels()![0]).toBe("Otto is using this Mac");
+    // Nothing changed while it was open, so nothing is built again.
+    const last = recorded.trayUpdates;
+    await menu("menu-will-show");
+    await menu("menu-will-close");
+    expect(recorded.trayUpdates).toBe(last);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("#4626: Stop in a menu that was open as the wait began stops the bot, though macOS closes the menu first", async () => {
+    const { host, end } = await session();
+    const stop = vi.fn();
+    const actor = { kind: "bot", name: "Otto", stop } as const;
+    host.activity!(actor);
+    await menu("menu-will-show");
+    const press = click("Stop computer use");
+    host.activity!({ ...actor, waiting: true });
+    void menu("menu-will-close");
+    press();
+    expect(end).toHaveBeenCalledBefore(stop);
+    expect(stop).toHaveBeenCalledOnce();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(labels()).not.toContain("Stop computer use");
+  });
+
+  it("#4626: a session that ends while the menu is open ends at once, and Stop there is never for nothing", async () => {
+    const { host, end, perform } = await session();
+    const usual = labels()!;
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    await menu("menu-will-show");
+    host.activity!(null);
+    expect(end).toHaveBeenCalledOnce();
+    expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
+      status: "failed",
+    });
+    expect(perform).not.toHaveBeenCalled();
+    // Another bot began while the person was on their way to Stop.
+    const next = vi.fn();
+    host.activity!({ kind: "bot", name: "Pip", stop: next });
+    click("Stop computer use")();
+    expect(next).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    await menu("menu-will-close");
+    expect(labels()).toEqual(usual);
+  });
+
+  it("#4626: with no menu but the session's, its end takes the item away though its menu is open", async () => {
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    const { createMenuBarItem } = await import("../src/main/menu-bar-item.ts");
+    const ended = vi.fn();
+    const item = createMenuBarItem(() => false, ended);
+    item.activity({ kind: "bot", name: "Otto", stop: vi.fn() });
+    await menu("menu-will-show");
+    item.activity(null);
+    expect(recorded.tray).toBeNull();
+    await Promise.resolve();
+    expect(ended).toHaveBeenCalledOnce();
+    // The next session's item is not taken for the open one.
+    item.activity({ kind: "bot", name: "Pip", stop: vi.fn() });
+    item.activity({ kind: "bot", name: "Pip", stop: vi.fn(), waiting: true });
+    expect(labels()![0]).toBe("Waiting while you use the Mac");
   });
 
   it("#3348: Stop ends a local bot while the window shows another machine", async () => {

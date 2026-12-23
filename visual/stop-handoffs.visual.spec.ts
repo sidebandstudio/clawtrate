@@ -64,7 +64,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await open(page);
       const lines = page.getByTestId("stop-note").getByTestId("stopped-with");
       await expect(lines.getByRole("listitem")).toHaveText([
-        "Stopped with it: Marlow's run for this message and Pip's run for this message.",
+        "Also stopped: Marlow and Pip.",
         "Cancelled Quartermaster of the Family Calendar and Errands's run for this message before it started.",
         "Juniper's run for this message had already ended.",
       ]);
@@ -95,18 +95,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         ],
         [
           ["pending", "stopped", "pending"],
-          [
-            "Stopped with it: Pip's run for this message.",
-            "Asked Pip to stop.",
-            "Asked Pip to stop.",
-          ],
+          ["Also stopped: Pip.", "Asked Pip to stop.", "Asked Pip to stop."],
         ],
         [
           ["pending", "stopped", "stopped"],
-          [
-            "Stopped with it: Pip's run for this message and Pip's run for this message.",
-            "Asked Pip to stop.",
-          ],
+          ["Also stopped: Pip (2 runs).", "Asked Pip to stop."],
         ],
       ];
       for (const [stops, words] of steps) {
@@ -115,15 +108,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           stops.map((stop, n) => pip(`task-${n + 1}`, stop)),
         );
         await expect(page.getByTestId("stopped-with").getByRole("listitem")).toHaveText(words);
-        await expect(outcomes).toHaveCount(stops.length);
+        await expect(outcomes).toHaveCount(words.length);
       }
       await expect(outcomes.nth(0)).toHaveAttribute("data-outcome", "stopped");
-      await expect(outcomes.nth(1)).toHaveAttribute("data-outcome", "stopped");
-      await expect(outcomes.nth(2)).toHaveAttribute("data-outcome", "pending");
+      await expect(outcomes.nth(1)).toHaveAttribute("data-outcome", "pending");
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`stop-handoffs-one-bot-dark-${size.name}.png`);
 
-      // Opened anew on the same record: each run once.
+      // Opened anew on the same record: the same two lines.
       await open(page);
       await change(page, [
         pip("task-1", "pending"),
@@ -131,7 +123,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         pip("task-3", "stopped"),
       ]);
       await expect(page.getByTestId("stopped-with").getByRole("listitem")).toHaveText(steps[2]![1]);
-      await expect(outcomes).toHaveCount(3);
+      await expect(outcomes).toHaveCount(2);
     });
 
     test("beside a failed run: its card as ever, the runs once, nothing says it was stopped", async ({
@@ -151,7 +143,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         "Couldn't confirm whether Pip's run for this message stopped.",
       ]);
       await expect(note.locator(".glyph")).toHaveCount(0);
-      await expect(note).not.toContainText("Stopped with it");
+      await expect(note).not.toContainText("Also stopped");
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`stop-handoffs-failed-dark-${size.name}.png`);
 

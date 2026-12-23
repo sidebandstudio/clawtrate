@@ -155,10 +155,11 @@ export const CALL_COMMANDS = {
   async sendSpoken(command, { client, mine }) {
     const taskId = mine(command.key);
     calling(client);
-    const { callId, text } = command;
+    const { callId, text, pastWeekLimit } = command;
     const shown = { text, attachments: [], files: [], callId };
     const messageId = await client.sending(taskId, shown, async (outgoing) => {
-      const payload = { taskId, text, call: { id: callId } };
+      const past = pastWeekLimit && { pastWeekLimit };
+      const payload = { taskId, text, call: { id: callId }, ...past };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
     });

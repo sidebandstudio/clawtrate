@@ -2,7 +2,7 @@
 // the renderer. The host owns the gateway connection; the renderer receives state
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
-import type { ChatServiceName } from "./chat-service.ts";
+import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
@@ -41,6 +41,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
   type AttachmentStore,
+  validateAttachmentMeta,
 } from "./attachments.ts";
 import { MAX_MESSAGE_CHARS } from "./send-size.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
@@ -120,6 +121,7 @@ import {
   BOT_TEAM_MAX_BOTS,
   BOT_TEAM_NAME_MAX_CHARS,
   BOT_TEAM_ROLE_MAX_CHARS,
+  type BotTeamPress,
   type BotTeamSettings,
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
@@ -153,6 +155,9 @@ import type {
   AskableSubscriptions,
   BotClosedTo,
   BotRuns,
+  BotWeek,
+  WeekLimitAsked,
+  WeekLimitRefused,
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
@@ -178,8 +183,10 @@ import type {
   GoogleSignInAsk,
   GoogleSignInCancel,
   ServiceLinkChannel,
+  ServiceWaitCard,
+  ServiceWaitDecision,
 } from "./types.ts";
-import { GOOGLE_ABILITIES, GOOGLE_GROUPS } from "./types.ts";
+import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type SetupCodeAnswer,
@@ -465,6 +472,12 @@ export type BridgeCommand =
       text: string;
       mode: "auto" | "queue";
       attachmentIds: string[];
+      /**
+       * On an engine, from a composer that keeps files with its draft: those of `attachmentIds` the
+       * engine holds, by its ids, and what each is. With it, none included, a refusal says what
+       * became of the files (`refusedFiles`).
+       */
+      engineFiles?: AttachmentInfo[];
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
       quotes?: ReplyQuote[];
@@ -484,6 +497,11 @@ export type BridgeCommand =
        * goes straight to, from this task, instead of to the task's own bot. Only words and links.
        */
       handTo?: string;
+      /**
+       * Sent once though its bot has used its tokens for the week (`refusedWeekLimit`), as each
+       * command below that has it: a send of its own, never the refused one's `sendId` again.
+       */
+      pastWeekLimit?: true;
     }
   /**
    * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message,
@@ -559,7 +577,7 @@ export type BridgeCommand =
   /** Hang up the task's call; `incomplete` when it was cut mid-sentence. */
   | { type: "endCall"; key: string; callId: string; incomplete?: true }
   /** Send what the person said on the call as the task's message, said in that call. */
-  | { type: "sendSpoken"; key: string; callId: string; text: string }
+  | { type: "sendSpoken"; key: string; callId: string; text: string; pastWeekLimit?: true }
   /**
    * How much of a bot's reply spoken on the call the person heard before its playback was cut: a
    * place in its text, in UTF-16 units.
@@ -568,8 +586,14 @@ export type BridgeCommand =
   /** Good call or Bad call, or null to take it back. */
   | { type: "callFeedback"; key: string; callId: string; feedback: "good" | "bad" | null }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
-  | { type: "sendAgain"; key: string; messageId: string }
-  | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
+  | { type: "sendAgain"; key: string; messageId: string; pastWeekLimit?: true }
+  | {
+      type: "retryNotRun" | "dismissNotRun";
+      key: string;
+      runId: string;
+      stamp?: GatewayStamp;
+      pastWeekLimit?: true;
+    }
   | {
       type: "changeNotRunComputerUse";
       key: string;
@@ -587,6 +611,7 @@ export type BridgeCommand =
       label: string | null;
       /** As for `sendMessage`. */
       linkKeys?: string[];
+      pastWeekLimit?: true;
     }
   | { type: "stopRun"; key: string; runId: string }
   /**
@@ -875,7 +900,13 @@ export type BridgeCommand =
       listedOn: number;
       stamp: GatewayStamp;
     }
-  | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
+  | {
+      type: "runRoutineNow";
+      id: string;
+      listedOn: number;
+      stamp: GatewayStamp;
+      pastWeekLimit?: true;
+    }
   | { type: "removeRoutine"; id: string; ifChange?: string; listedOn: number; stamp: GatewayStamp }
   /**
    * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
@@ -1138,6 +1169,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       /** An ask's own message id (#1750), the same for every press of that ask or offer. */
       id?: string;
+      pastWeekLimit?: true;
     }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
   | { type: "undoNewBot"; run: string; stamp: GatewayStamp }
@@ -1265,6 +1297,10 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
+  /** On the engine: how many tokens the bot may use in a week; null for no limit. */
+  | { type: "setBotWeekLimit"; botId: string; limit: WeekLimitAsked | null; stamp: GatewayStamp }
+  /** On the engine: the bot's tokens this week, counted now. */
+  | { type: "readBotWeek"; botId: string; stamp: GatewayStamp }
   /**
    * On the engine: which other bots may not message the bot; null opens it to every bot. `seen` is
    * what the screen showed, as `setBotRules` has it.
@@ -1318,8 +1354,8 @@ export type BridgeCommand =
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
-   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or its daily
-   * run limit, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
+   * On the engine: undo a change the bot made to how hard it thinks, its fast mode or one of its
+   * limits, its line's `changeId` (`run-setting-changed`, or an item's `limitLowered`): what was
    * there before is put back. Refused once the
    * setting changed again, even back to what this change set, or for an effort its model no
    * longer offers.
@@ -1671,15 +1707,29 @@ export type BridgeCommand =
     }
   /** The person's answer to that question, once, from the page that asked it. */
   | { type: "googleRemovalAnswer"; id: string; yes: boolean }
-  /** An account's attempts since `since`, newest first, without its attempts to send email. */
-  | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
-  /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
-  | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
+  /**
+   * An account's attempts since `since`, newest first, without its attempts to send email. With
+   * null for the account, those on one that isn't connected.
+   */
+  | { type: "readGoogleActivity"; connectionId: string | null; since: number; stamp: HelloStamp }
+  /** Each attempt to send email since `since`, with its outcome, newest first; the account as above. */
+  | {
+      type: "readGoogleSendActivity";
+      connectionId: string | null;
+      since: number;
+      stamp: HelloStamp;
+    }
   /**
    * An Owner starts linking a bot to Slack or Discord: the service opens in the browser. One at a
    * time: what comes back is read from `serviceLinks.linking`.
    */
   | { type: "startServiceLink"; service: ChatServiceName; stamp: HelloStamp }
+  /**
+   * Starts linking a channel in Slack, for the person's own conversation there (`linkId`): the
+   * engine waits for them to mention the app in it. Where the channel service can't do that yet,
+   * Slack opens in the browser, as `startServiceLink` opens it.
+   */
+  | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
   /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
   | { type: "cancelServiceLink"; stamp: HelloStamp }
   /**
@@ -1737,15 +1787,37 @@ export type BridgeCommand =
   | { type: "retryServiceLinks"; stamp: HelloStamp }
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
+  /** What waits for the person from Slack and Discord in a task, and what became of it. */
+  | { type: "readServiceWaits"; key: string; stamp: HelloStamp }
+  /**
+   * What the person chose on one of them. `digest` names the exact reply a Post was pressed under;
+   * null for every other choice, which names only the one it is about.
+   */
+  | {
+      type: "decideServiceWait";
+      seq: number;
+      decision: ServiceWaitDecision;
+      digest: string | null;
+      stamp: HelloStamp;
+    }
   // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
-  /** Makes a bot team, and answers with its id. */
-  | { type: "createBotTeam"; team: BotTeamSettings; stamp: GatewayStamp }
+  /**
+   * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
+   * its receipt and is saved once; so for `updateBotTeam`.
+   */
+  | {
+      type: "createBotTeam";
+      team: BotTeamSettings;
+      proposal?: BotTeamPress;
+      stamp: GatewayStamp;
+    }
   /** Changes one as it was read at `revision`: refused after any other change to it. */
   | {
       type: "updateBotTeam";
       teamId: string;
       revision: number;
       team: BotTeamSettings;
+      proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
@@ -1753,6 +1825,8 @@ export type BridgeCommand =
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
   /** The chat to go on with, a task of its lead's: made when the team has none. */
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
+  /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
+  | { type: "stopBotTeam"; key: string }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -2156,6 +2230,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotPermissions: void;
   setBotRunLimit: void;
   readBotRuns: BotRuns;
+  setBotWeekLimit: void;
+  readBotWeek: BotWeek;
   setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
@@ -2257,6 +2333,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readGoogleActivity: GoogleActivity[];
   readGoogleSendActivity: GoogleSendActivity[];
   startServiceLink: void;
+  linkServiceChannel: void;
   cancelServiceLink: void;
   confirmServiceLink: void;
   changeServiceLinkBot: void;
@@ -2266,12 +2343,15 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeServiceLinkPlace: void;
   retryServiceLinks: void;
   unlinkService: void;
+  readServiceWaits: ServiceWaitCard[];
+  decideServiceWait: void;
   createBotTeam: { teamId: string };
   updateBotTeam: void;
   removeBotTeam: void;
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
+  stopBotTeam: void;
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -2586,10 +2666,14 @@ export type BridgeServerMessage =
        * of a bot's own setting or skill that failed and may work next time (`refusedUndoUnfinished`).
        */
       kind?: RefusedKind;
+      /** New work refused at its bot's weekly limit (`refusedWeekLimit`). */
+      weekLimit?: WeekLimitRefused;
       /** A send that went, whose answer never came (`unansweredSend`). */
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
       taskMade?: true;
+      /** What became of a refused message's files (`refusedFiles`). */
+      files?: RefusedFiles;
     };
 
 /**
@@ -2663,6 +2747,26 @@ export function refusedOwnSkill(error: unknown): boolean {
   );
 }
 
+/**
+ * New work refused because its bot has used its tokens for the week: whose limit, how many, until
+ * when, and whether this person may change it. Said by the error's own field, never by its words;
+ * null for any other error, and for one whose fields don't say all of it.
+ */
+export function refusedWeekLimit(error: unknown): WeekLimitRefused | null {
+  if (typeof error !== "object" || error === null) return null;
+  const said = (error as { weekLimit?: unknown }).weekLimit;
+  if (typeof said !== "object" || said === null) return null;
+  const { botId, botName, tokens, resetsAt, mayChange } = said as Record<string, unknown>;
+  return typeof botId === "string" &&
+    BOT_ID_PATTERN.test(botId) &&
+    typeof botName === "string" &&
+    typeof tokens === "number" &&
+    typeof resetsAt === "number" &&
+    typeof mayChange === "boolean"
+    ? { botId, botName, tokens, resetsAt, mayChange }
+    : null;
+}
+
 /** What a refusal is about, as a field that crosses a host with it. */
 export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished" | "own-skill";
 
@@ -2689,17 +2793,53 @@ export function newTaskMade(error: unknown): boolean {
   return unansweredSend(error) && (error as { taskMade?: unknown }).taskMade === true;
 }
 
+/** What became of a refused message's files, for the draft they go back to. */
+export type RefusedFiles = {
+  /** The files the engine keeps with the draft now: the id the send named, and the file there. */
+  kept: { id: string; file: AttachmentInfo }[];
+  /** The files nothing is left of: `sent` when another message of the task took it. */
+  missing: { id: string; why: "gone" | "sent" }[];
+};
+
+/**
+ * What became of the files of a message that was refused, when the host says so (on an engine, for
+ * a composer that keeps files with its draft); null for any other error.
+ */
+export function refusedFiles(error: unknown): RefusedFiles | null {
+  const files =
+    typeof error === "object" && error !== null ? (error as { files?: unknown }).files : null;
+  if (typeof files !== "object" || files === null) return null;
+  const { kept, missing } = files as Partial<RefusedFiles>;
+  try {
+    return {
+      kept: attachmentList(kept, ({ id: named, file }) => ({
+        id: id(named, "attachment id"),
+        file: attachmentInfoOf(file),
+      })),
+      missing: attachmentList(missing, ({ id: named, why }) => ({
+        id: id(named, "attachment id"),
+        why: why === "sent" ? "sent" : "gone",
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A refusal's task and, with it, its link state, whether it is an archive refused for a working
- * task, an Undo something is in the way of or one that may work next time, and whether it is an
- * unanswered send (and of a task made), as fields to copy onto what crosses a host.
+ * task, an Undo something is in the way of or one that may work next time, whether it is an
+ * unanswered send (and of a task made) or new work refused at a weekly limit, and what became of a
+ * refused message's files, as fields to copy onto what crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
   linkState?: RefusedLinkState;
   kind?: RefusedKind;
+  weekLimit?: WeekLimitRefused;
   unanswered?: true;
   taskMade?: true;
+  files?: RefusedFiles;
 } {
   const unanswered = !unansweredSend(error)
     ? {}
@@ -2715,7 +2855,14 @@ export function refusalFields(error: unknown): {
         : refusedOwnSkill(error)
           ? "own-skill"
           : null;
-  const others = kind === null ? unanswered : { kind, ...unanswered };
+  const files = refusedFiles(error);
+  const weekLimit = refusedWeekLimit(error);
+  const others = {
+    ...(kind !== null && { kind }),
+    ...(weekLimit !== null && { weekLimit }),
+    ...unanswered,
+    ...(files !== null && { files }),
+  };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
   const linkState = refusedLinkState(error);
@@ -2733,14 +2880,17 @@ export type CrossedRefusal = {
     taskId?: string;
     linkState?: RefusedLinkState;
     kind?: RefusedKind;
+    weekLimit?: WeekLimitRefused;
     unanswered?: true;
     taskMade?: true;
+    files?: RefusedFiles;
   };
 };
 
 /**
- * On such a host: a refusal that names its task, an archive refused for a working task, or an
- * unanswered send, as a value; any other error thrown as it is.
+ * On such a host: a refusal that names its task, an archive refused for a working task, new work
+ * refused at a weekly limit, an unanswered send, or one that says what became of its files, as a
+ * value; any other error thrown as it is.
  */
 export function crossedRefusal(error: unknown): CrossedRefusal {
   const fields = refusalFields(error);
@@ -2750,7 +2900,8 @@ export function crossedRefusal(error: unknown): CrossedRefusal {
 
 /**
  * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
- * it is an unanswered send (and of a task made), and what its refusal is about (`RefusedKind`).
+ * it is an unanswered send (and of a task made), what its refusal is about (`RefusedKind`), what
+ * became of a message's files (`refusedFiles`), and the weekly limit it was refused at.
  */
 export function bridgeError(
   error: string,
@@ -2759,8 +2910,18 @@ export function bridgeError(
   unanswered?: unknown,
   taskMade?: unknown,
   kind?: unknown,
+  files?: unknown,
+  weekLimit?: unknown,
 ): Error {
-  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind });
+  const fields = refusalFields({
+    taskId,
+    linkState,
+    unanswered,
+    taskMade,
+    kind,
+    files,
+    weekLimit,
+  });
   return Object.keys(fields).length === 0
     ? new Error(error)
     : Object.assign(new Error(error), fields);
@@ -3157,10 +3318,39 @@ function botTeamSettings(value: unknown): BotTeamSettings {
   };
 }
 
+/** The card a bot team was reviewed on, for a command that names one. */
+function botTeamPress(value: unknown): { proposal?: BotTeamPress } {
+  if (value === undefined) return {};
+  const { messageId, proposalId, ...rest } = record(value, "proposal");
+  if (Object.keys(rest).length > 0) throw new Error("invalid proposal");
+  return {
+    proposal: {
+      messageId: id(messageId, "proposal message"),
+      proposalId: id(proposalId, "proposal"),
+    },
+  };
+}
+
 /** The most runs a day a bot's limit can be, as the engine holds it. */
 export const MAX_RUNS_A_DAY = 1000;
 export const isRunsADay = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_RUNS_A_DAY;
+
+/** A number of tokens a bot's weekly limit can be, as the engine takes it. */
+export const isWeekTokens = (value: unknown): value is number =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= WEEK_TOKENS_MIN &&
+  (value as number) <= WEEK_TOKENS_MAX;
+
+const pastWeekLimitOf = (value: unknown): { pastWeekLimit?: true } =>
+  value === true ? { pastWeekLimit: true } : {};
+
+function weekLimitOf(value: unknown): WeekLimitAsked {
+  const { tokens, pause, once } = (value ?? {}) as Partial<WeekLimitAsked>;
+  if (!isWeekTokens(tokens) || typeof pause !== "boolean" || typeof once !== "boolean")
+    throw new Error("invalid weekly limit");
+  return { tokens, pause, once };
+}
 
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
@@ -3397,6 +3587,23 @@ function sidebarChange(value: unknown): SidebarChange {
   }
 }
 
+/** What a file is, as a window or a kept draft names it. Throws on anything else. */
+export function attachmentInfoOf(value: unknown): AttachmentInfo {
+  const file = record(value, "attachment");
+  return {
+    id: id(file.id, "attachment id"),
+    ...validateAttachmentMeta(file.fileName, file.mimeType),
+    sizeBytes: count(file.sizeBytes, Number.MAX_SAFE_INTEGER, "file size"),
+  };
+}
+
+/** Each of a message's files, as many as it may carry. */
+function attachmentList<T>(value: unknown, each: (file: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS_PER_MESSAGE)
+    throw new Error("invalid attachments");
+  return value.map((file: unknown) => each(record(file, "attachment")));
+}
+
 function replyQuotes(value: unknown): ReplyQuote[] {
   if (!Array.isArray(value) || value.length > MAX_QUOTES) throw new Error("invalid quotes");
   return value.map((entry: unknown) => {
@@ -3602,6 +3809,8 @@ function drawnOf(value: unknown): BackgroundEngineDrawn {
   };
 }
 
+const SERVICE_WAIT_DECISIONS = ["answer", "post", "again", "dismiss"] as const;
+
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
   return value as T;
@@ -3804,8 +4013,6 @@ function exchangePlace(value: unknown): ExchangePlace {
   if (!Number.isSafeInteger(at) || !Number.isSafeInteger(n)) throw new Error("invalid place");
   return { at, n };
 }
-
-const CHAT_SERVICES: readonly ChatServiceName[] = ["slack", "discord"];
 
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
@@ -4015,6 +4222,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "readRoutine":
       return {
@@ -4397,6 +4605,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotWeekLimit":
+      return {
+        type: "setBotWeekLimit",
+        botId: botId(command.botId),
+        limit: command.limit === null ? null : weekLimitOf(command.limit),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readBotWeek":
+      return {
+        type: "readBotWeek",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotClosedTo":
       return {
         type: "setBotClosedTo",
@@ -4757,6 +4978,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         stamp: gatewayStampOf(command.stamp),
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "readBotJob":
       return { type: "readBotJob", botId: botId(command.botId) };
@@ -5075,6 +5297,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         mode: command.mode === "queue" ? "queue" : "auto",
         attachmentIds: ids as string[],
+        ...(command.engineFiles !== undefined && {
+          engineFiles: attachmentList(command.engineFiles, attachmentInfoOf),
+        }),
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
@@ -5082,6 +5307,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
         ...linkKeysOf(command.linkKeys),
         ...(command.handTo !== undefined && { handTo: id(command.handTo, "bot id") }),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     }
     case "answerLateQuestion": {
@@ -5206,6 +5432,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         runId: id(command.runId, "run id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "retryMessage":
     case "deleteMessage":
@@ -5219,6 +5446,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message id"),
         ...(command.type === "takeBackMessage" &&
           command.replyQuotes === true && { replyQuotes: true as const }),
+        ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
       };
     case "unlinkThread":
       return {
@@ -5256,6 +5484,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         callId: id(command.callId, "call id"),
         text: messageText(command.text),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "heard":
       return {
@@ -5293,6 +5522,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         label: label ?? null,
         ...linkKeysOf(command.linkKeys),
+        ...pastWeekLimitOf(command.pastWeekLimit),
       };
     }
     case "stopRun":
@@ -5870,6 +6100,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
     case "updateBotTeam":
@@ -5878,8 +6109,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         teamId: id(command.teamId, "team"),
         revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "stopBotTeam":
+      return { type: command.type, key: sessionKey(command.key) };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":
@@ -5931,7 +6165,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readGoogleSendActivity":
       return {
         type: command.type,
-        connectionId: id(command.connectionId, "account"),
+        connectionId: command.connectionId === null ? null : id(command.connectionId, "account"),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "since"),
         stamp: phoneStampOf(command.stamp),
       };
@@ -5977,6 +6211,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "linkServiceChannel":
     case "readServiceChannels":
       only(command, ["type", "linkId", "stamp"]);
       return {
@@ -6004,6 +6239,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
+    case "readServiceWaits":
+      only(command, ["type", "key", "stamp"]);
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        stamp: phoneStampOf(command.stamp),
+      };
+    case "decideServiceWait": {
+      only(command, ["type", "seq", "decision", "digest", "stamp"]);
+      const decision = oneOf(command.decision, SERVICE_WAIT_DECISIONS, "decision");
+      // A Post names what it was pressed under, and nothing else does.
+      if ((decision === "post") !== (command.digest !== null)) throw new Error("invalid digest");
+      return {
+        type: command.type,
+        seq: count(command.seq, Number.MAX_SAFE_INTEGER, "message"),
+        decision,
+        digest: command.digest === null ? null : id(command.digest, "digest"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":
@@ -6237,6 +6492,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
 export type ServicePage = {
   url: string;
   request: string;
+  service: ChatServiceName;
+  /** The id of the engine that began it, where the question that follows stands. */
+  engine: string;
+  /**
+   * Where the engine last said it stands: `waiting` for the browser, also while the engine can't be
+   * reached; `on`, past that; `over`, with nothing linked, or another in its place.
+   */
+  stands(): "waiting" | "on" | "over";
   /** Goes to the engine that began it, from the device that did. */
   finish(code: string): Promise<void>;
 };

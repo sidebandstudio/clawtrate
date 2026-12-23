@@ -33,7 +33,7 @@ import { refusalNow, STOP_TASKS_WAIT_MS, UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
-import { isPicture } from "../files.ts";
+import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
 import { addTokens, NO_TOKENS } from "../usage.ts";
@@ -226,6 +226,8 @@ export class ClaudeSession implements AgentSession {
       engineServer(input),
       input.rules,
       input.workSettings,
+      input.asksEveryTime,
+      input.ownFolderOnly,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -873,7 +875,8 @@ export class ClaudeSession implements AgentSession {
       if (picture === undefined) others.push(file);
       else pictures.push(picture);
     }
-    const text = turnText(input, others);
+    const limited = this.#input.answersOnly === true;
+    const text = turnText(input, others, limited ? withUnseenFiles : withFiles);
     const content: SDKUserMessage["message"]["content"] =
       pictures.length === 0
         ? text

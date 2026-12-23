@@ -174,7 +174,7 @@ describe("The listener and the service", () => {
             text: "",
             files: [],
           });
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(8_000);
       }
       const most = Math.max(
         ...sent.map((from) => sent.filter((at) => at >= from && at <= from + 60_000).length),
@@ -331,6 +331,9 @@ describe("The listener and the service", () => {
       value: { outcome: "uncertain" },
     });
     expect(server.gateway.files).toHaveLength(1);
+    // Neither side keeps or says what it is called.
+    const kept = [server.world.host.everything(), server.world.lines];
+    expect(JSON.stringify(kept)).not.toContain("plan.pdf");
     // Another one goes through after the one that was cut.
     expect(await post("send-4")).toEqual({ status: 200, value: { outcome: "posted" } });
     expect(server.gateway.files).toHaveLength(2);

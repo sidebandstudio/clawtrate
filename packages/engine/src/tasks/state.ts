@@ -22,6 +22,7 @@ import {
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
+import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
@@ -361,10 +362,15 @@ function setTask(db: DatabaseSync, event: StoredEvent, columns: Record<string, u
 
 export const TASK_PROJECTORS: Record<string, Projector> = {
   "task.titled"(db, event) {
-    const { title, source } = event.payload as { title: string; source: string };
+    const { title, source, titledBy } = event.payload as {
+      title: string;
+      source: string;
+      titledBy?: unknown;
+    };
     // A person's name is the person's doing: the task is read.
     const read = source === "person" ? { unread: 0 } : {};
-    setTask(db, event, { title, title_source: source, ...read });
+    const title_person = titlePerson(db, titledBy);
+    setTask(db, event, { title, title_source: source, title_person, ...read });
   },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0, unread: 0 });
@@ -420,6 +426,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       "skill_changes",
       "setting_changes",
       "conversation_usage",
+      "t3_calls",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }

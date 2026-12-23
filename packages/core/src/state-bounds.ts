@@ -292,6 +292,7 @@ import type {
   TaskAskingAction,
   TaskContext,
   TaskRoutine,
+  TaskServiceWait,
   TaskStarter,
   TaskCreation,
   ToolResult,
@@ -313,6 +314,7 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  WeekLimit,
 } from "./types.ts";
 import {
   BOT_TEAM_GOAL_MAX_CHARS,
@@ -322,6 +324,9 @@ import {
   MAX_BOT_TEAMS,
   type BotTeam,
   type BotTeamMember,
+  type BotTeamReceipt,
+  type ProposedBotTeam,
+  type TeamChat,
 } from "./bot-teams.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
@@ -413,6 +418,8 @@ export const MAX_ASKING_PROMPT_CHARS = 512;
 export const MAX_ASKING_CALL_CHARS = 256;
 /** A task's open requests, as the engine lists them; the client keeps no longer list. */
 export const MAX_OPEN_REQUEST_IDS = 16;
+/** What waits in a task from Slack or Discord: the engine takes no more than 5 at once for a link. */
+export const MAX_SERVICE_WAITS = 8;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 /** The longest setup id or device id kept from the gateway. */
@@ -667,8 +674,9 @@ export const STEP: Bound = flagged<Step>()({
   }),
   startedTask: ID,
   // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
-  // letters (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client drops a longer
-  // one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at most 122.
+  // letters and digits (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client
+  // drops a longer one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at
+  // most 122.
   engineTool: id(66),
   engineTitle: text(128),
   existed: FLAG,
@@ -1144,6 +1152,32 @@ const engineLine = union<EngineLine, "kind">("kind")({
       timeZone: PROPOSED_ZONE,
     }),
   }),
+  "bot-team-proposed": object<Extract<EngineLine, { kind: "bot-team-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    teamId: BRIEF_ID,
+    revision: NUMBER,
+    team: object<ProposedBotTeam>()({
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      example: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      leadBotId: BRIEF_ID,
+      members: list(
+        BOT_TEAM_MAX_BOTS,
+        object<ProposedBotTeam["members"][number]>()({
+          botId: BRIEF_ID,
+          name: LINE_NAME,
+          role: text(BOT_TEAM_ROLE_MAX_CHARS * 2 + 2),
+        }),
+      ),
+    }),
+    receipt: object<BotTeamReceipt>()({
+      did: ENUM,
+      teamId: BRIEF_ID,
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+    }),
+  }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
     kind: ENUM,
     botId: ID,
@@ -1320,6 +1354,7 @@ const item = flagged<TranscriptItem>()({
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
+  via: ENUM,
   engineLine,
   missedRun,
   runsUsed: NUMBER,
@@ -1478,6 +1513,7 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   pushKinds: FLAG,
   botTeams: FLAG,
+  botTeamProposals: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,
@@ -1490,6 +1526,7 @@ const connection = object<ConnectionState>()({
   briefRoutines: FLAG,
   proposalReceipts: FLAG,
   google: object<GoogleOffer>()({ groups: list(2, ENUM), disconnect: FLAG }),
+  unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
   queueSends: FLAG,
@@ -1626,6 +1663,7 @@ const bot = flagged<Bot>()({
   keptAlways: list(8, ENUM),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   runsADay: NUMBER,
+  weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
@@ -1776,6 +1814,16 @@ const task = flagged<Task>()({
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
+  serviceWaits: list(
+    MAX_SERVICE_WAITS,
+    object<TaskServiceWait>()({
+      seq: NUMBER,
+      stands: ENUM,
+      service: ENUM,
+      place: NAME,
+      at: NUMBER,
+    }),
+  ),
   unreadMarker: NUMBER,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
@@ -1791,6 +1839,12 @@ const task = flagged<Task>()({
   cutOff: FLAG,
   waitsFor: ID,
   activityAt: NUMBER,
+  teamChat: object<TeamChat>()({
+    teamId: ID,
+    route: ENUM,
+    botIds: list(BOT_TEAM_MAX_BOTS, ID),
+    atWork: FLAG,
+  }),
   routine: object<TaskRoutine>()({
     id: ID,
     name: text(MAX_TASK_LINE_CHARS),
@@ -1798,6 +1852,7 @@ const task = flagged<Task>()({
     deleted: FLAG,
     named: FLAG,
   }),
+  personAtMac: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2414,6 +2469,7 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,
+  notRun: ENUM,
   lastFailure: ENUM,
   lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
@@ -2582,6 +2638,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           }),
         ),
         revokePending: FLAG,
+        readsAsk: FLAG,
         scopeLoss: list(
           3,
           object<NonNullable<GoogleAccount["scopeLoss"]>[number]>()({
@@ -2604,6 +2661,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         botId: ID,
         by: NAME,
         linkedAt: NUMBER,
+        // Room for what a newer engine may offer.
+        offers: list(8, ENUM),
         use: ENUM,
         read: ENUM,
         trouble: ENUM,
@@ -2639,6 +2698,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         step: ENUM,
         service: ENUM,
         linkId: ID,
+        appId: ID,
       }),
       ended: object<Extract<ServiceLinking, { step: "ended" }>>()({
         step: ENUM,

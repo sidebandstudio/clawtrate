@@ -142,6 +142,7 @@ export const RULE_TESTS = [
   "test/run-temp.test.ts",
   "test/sandboxed-launches.test.ts",
   "test/send-marker-sources.test.ts",
+  "test/site-docs.test.ts",
   "apps/desktop/test/no-home-paths.test.ts",
   "apps/desktop/test/secret-box.test.ts",
   "apps/desktop/test/site-workflow.test.ts",

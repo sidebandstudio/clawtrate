@@ -58,6 +58,8 @@ export type ToldTeam = { readonly name: string; readonly goal: string | null } &
         /** The lead can't message it from here. */
         readonly away?: true;
       }[];
+      /** A bot it messages is also given what was said in the chat. */
+      readonly open?: true;
     }
   | { readonly lead: string; readonly role: string }
 );
@@ -193,6 +195,10 @@ function othersText(others: readonly OtherBot[]): string {
   );
 }
 
+/** What the lead of a bot team's open chat is told of it, once. */
+export const OPEN_CHAT_TEXT =
+  "A bot you message from this chat is also given what was said in it, so say only what you need.";
+
 /** What a task is told of its bot team, a line for each thing; none outside one. */
 function teamText(team: ToldTeam | undefined): string {
   if (team === undefined) return "";
@@ -211,6 +217,7 @@ function teamText(team: ToldTeam | undefined): string {
       const who = `${value(name)}${away ? " (you can't message it from here)" : ""}`;
       return `- ${cutBytes(role === "" ? who : `${who}: ${data(role)}`, TEAM_VALUE_MAX_BYTES)}`;
     }),
+    ...(team.open ? [OPEN_CHAT_TEXT] : []),
   );
   return lines.join("\n");
 }
@@ -294,8 +301,8 @@ export function buildSituation(facts: SituationFacts): string {
   return lines.join("\n");
 }
 
-/** The date, the time to the minute and the zone, as the note says them. */
-function when(now: number, timeZone: string): string {
+/** The date, the time to the minute and the zone, as a bot is told them. */
+export function when(now: number, timeZone: string): string {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone,
@@ -371,7 +378,7 @@ export function buildTurnNote(input: {
  */
 export const SPOKEN_NOTE = [
   NOTE_OPEN,
-  "The person said this aloud on a call, and your reply's words will be read aloud to them. Answer in short, plain spoken sentences: no tables, code blocks, lists or links. What you do and the files you send still show in the chat as usual.",
+  "The person said this aloud on a call, and your reply's words will be read aloud to them. Answer in short, plain spoken sentences: no tables, code blocks, lists or links. Put the answer in the first sentence, and keep to three sentences unless more is asked for. What you do and the files you send still show in the chat as usual.",
   NOTE_CLOSE,
 ].join("\n");
 
@@ -472,7 +479,9 @@ export function createSituation(options: {
       const away = !reached.some((bot) => bot.id === botId);
       return [{ name: other, role, ...(away && { away: true as const }) }];
     });
-    return { name, goal, others };
+    // Only from the chat itself: a task under it hands on nothing but its words.
+    const open = chat.open === true && chat.taskId === task.id;
+    return { name, goal, others, ...(open && { open }) };
   };
   const told = (task: Task, machine: string | undefined): Told => {
     const bots = record.view((state) => state.bots());

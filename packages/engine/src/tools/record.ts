@@ -16,6 +16,7 @@ import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  nextOrdinal,
   replyRun,
   sendToTask,
   whyCommandRefused,
@@ -41,6 +42,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, newFiles, type NamedFile } from "./put.ts";
+import { chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { carried, chatOfTurn, speakerColumns } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
@@ -686,6 +688,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
           },
         ]
       : [];
+    // Asked from a bot team's open chat, it is given what was said there.
+    const chatNote =
+      tool !== "message_bot"
+        ? []
+        : chatNoteEvents(
+            state,
+            {
+              ...{ source: parent, target, taskId },
+              ordinal: Number(message.payload.ordinal) + 1,
+              chatOrdinal: nextOrdinal(state, parent.id),
+            },
+            newId,
+          );
     const events: NewEvent[] = [
       {
         kind: "task.created",
@@ -718,6 +733,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
       ...leftLine,
+      ...chatNote,
       {
         kind: "task.titled",
         taskId,
@@ -1069,8 +1085,8 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     };
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal,
-         from_task, person_id, allowed)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?)`,
+         from_task, person_id, allowed, unproven)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       messageId,
       event.taskId,

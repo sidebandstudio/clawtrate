@@ -21,6 +21,7 @@ import {
   type MemoryChange,
   type BotReferences,
   type BotRuns,
+  type BotWeek,
   type ReferenceNow,
   type MemoryEntry,
   type MemoryItems,
@@ -308,6 +309,15 @@ export const BOT_COMMANDS = {
   async readBotRuns(command, { client }) {
     heldTo(client, command.stamp);
     return (await client.read("bot.runs", { botId: command.botId })) as BotRuns;
+  },
+  async setBotWeekLimit(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, limit: weekLimit } = command;
+    await client.command("bot.update", { botId, weekLimit });
+  },
+  async readBotWeek(command, { client }) {
+    heldTo(client, command.stamp);
+    return (await client.read("bot.week", { botId: command.botId })) as BotWeek;
   },
   async setBotClosedTo(command, { client }) {
     heldTo(client, command.stamp);

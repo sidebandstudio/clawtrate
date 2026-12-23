@@ -23,7 +23,7 @@ import { stateView } from "../state.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
-import type { ChatService, TaskFile } from "../wire/frames.ts";
+import type { ChatService, TaskFile, Turn } from "../wire/frames.ts";
 import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import { forgetRemovedPeople } from "./tables.ts";
@@ -136,6 +136,12 @@ export type ChatReceived =
   /** `waiting`: it came late, and waits for Start. */
   | { result: "running" | "waiting"; seq: number };
 
+/**
+ * Where something its person decides on stands: a late message waits for Start, a shared reply waits
+ * for approval or is going out, and after that what became of the reply.
+ */
+export type ChatStands = "start" | "post" | "posting" | ChatOutcome;
+
 /** What waits for its person: a late message for Start, or a shared reply for approval. */
 export interface ChatWaiting extends ChatPlace {
   seq: number;
@@ -143,10 +149,36 @@ export interface ChatWaiting extends ChatPlace {
   botId: string;
   taskId: string;
   messageId: string;
+  /** The turn whose answer it is about; null before Start. */
+  turnId: string | null;
+  stands: ChatStands;
+  /** When the message was sent, as far as the provider proves, and when it got here. */
+  sentAt: number;
+  cameAt: number;
   question: string;
-  /** The exact reply, and what an approval of it must name. */
-  reply?: { text: string; files: TaskFile[]; digest: string };
+  /**
+   * The exact reply as it is now, and what an approval of it must name. `again`: what surely didn't
+   * go would be taken once more.
+   */
+  reply?: { text: string; files: TaskFile[]; digest: string; again?: true };
 }
+
+/** One thing that waits for a person, or is going out for them, with no word of it. */
+export interface ChatWaits {
+  seq: number;
+  personId: string;
+  linkId: string;
+  botId: string;
+  taskId: string;
+  stands: "start" | "post" | "posting";
+  /** When its message got here. */
+  at: number;
+  /** When its approval is over by itself. */
+  until: number | null;
+}
+
+/** At most this many of a task's events are told of, the settled ones last. */
+const TOLD_MAX = 50;
 
 /**
  * What the message's person is told of: that it waits for Start or its reply for an approval, or
@@ -170,6 +202,11 @@ export interface ChatOptions {
   postMs?: number;
   /** What became of a reply an earlier process was posting; uncertain when left out. */
   left?: (seq: number) => ChatOutcome;
+  /**
+   * What is known of a reply's posts, whatever became of the reply: `all` of them are there, or it
+   * is `unsure` of one whether it is. Undefined for any other, and when left out.
+   */
+  there?: (seq: number) => "all" | "unsure" | undefined;
   /** Brings a message's files into its task; without it none comes. */
   files?: Pick<ChatFiles, "take" | "drop">;
   /** `personId` is whose it is; undefined once their link is gone. */
@@ -192,9 +229,12 @@ interface Live {
   place: ChatPlace;
   eventId: string;
   state: string;
+  outcome: ChatOutcome | null;
   messageId: string;
   turnId: string | null;
   digest: string | null;
+  sentAt: number;
+  cameAt: number;
   replyUntil: number | null;
 }
 
@@ -628,18 +668,22 @@ export class Chat {
       .run(linkId, chatIn(toLink(row), threadId));
   }
 
-  /** What waits for the person whose command this is, oldest first. */
-  waiting(from: From): ChatWaiting[] {
+  /**
+   * What waits for the person whose command this is, oldest first. Of one task also each reply they
+   * were asked about that is going out or settled, while its link and its bot are still the same.
+   */
+  waiting(from: From, taskId?: string): ChatWaiting[] {
     this.sweep();
     const personId = this.personOf(from);
-    return this.#open().flatMap((seq) => {
-      const live = this.#live(seq);
-      if (live === undefined || live.link.personId !== personId || live.state === "running")
-        return [];
-      if (live.state === "waiting" && this.#filesOf(seq)?.begun === true) return [];
-      const { digest, link, messageId, place } = live;
+    return (taskId === undefined ? this.#open() : this.#decided(taskId)).flatMap((seq) => {
+      const live = this.#live(seq, "state <> 'running'");
+      const stands = live && this.#stands(live, seq);
+      if (live === undefined || stands === undefined || live.link.personId !== personId) return [];
+      const { cameAt, link, messageId, place, sentAt, turnId } = live;
       const message = this.#state.message(messageId)!;
-      const answer = this.#answerOf(live.turnId);
+      const answer = stands === "start" ? undefined : this.#answerOf(turnId);
+      const digest = answer && digestOf(live, answer);
+      const again = stands === "failed" && digest === live.digest && !this.#expired(live);
       return [
         {
           ...place,
@@ -648,11 +692,70 @@ export class Chat {
           botId: link.botId,
           taskId: message.taskId,
           messageId,
+          turnId,
+          stands,
+          sentAt,
+          cameAt,
           question: message.text,
-          ...(answer !== undefined && digest !== null && { reply: { ...answer, digest } }),
+          ...(answer &&
+            digest !== undefined && {
+              reply: { ...answer, digest, ...(again && { again: true as const }) },
+            }),
         },
       ];
     });
+  }
+
+  /** What waits for anyone now or is going out for them, oldest first. Changes nothing. */
+  waits(): ChatWaits[] {
+    return this.#db
+      .prepare("SELECT seq FROM chat_events WHERE state <> 'settled' ORDER BY seq")
+      .all()
+      .flatMap((row): ChatWaits[] => {
+        const seq = Number(row.seq);
+        const live = this.#live(seq, "state <> 'settled'");
+        const stands = live && this.#stands(live, seq);
+        if (live === undefined || (stands === "post" && this.#expired(live))) return [];
+        if (stands !== "start" && stands !== "post" && stands !== "posting") return [];
+        const { cameAt: at, link, messageId, replyUntil } = live;
+        const { botId, id: linkId, personId } = link;
+        const { taskId } = this.#state.message(messageId)!;
+        const until = stands === "post" ? replyUntil : null;
+        return [{ seq, personId, linkId, botId, taskId, stands, at, until }];
+      });
+  }
+
+  /** The events of a task that aren't running: all that are open and the last settled, by age. */
+  #decided(taskId: string): number[] {
+    return this.#db
+      .prepare(
+        `SELECT e.seq FROM chat_events e JOIN messages m ON m.id = e.message_id
+         WHERE m.task_id = ? AND (e.state IN ('waiting', 'asking', 'claimed')
+           OR (e.state = 'settled' AND e.answer_digest IS NOT NULL))
+         ORDER BY e.state = 'settled', e.seq DESC LIMIT ?`,
+      )
+      .all(taskId, TOLD_MAX)
+      .map((row) => Number(row.seq))
+      .sort((a, b) => a - b);
+  }
+
+  /** Where it stands for its person; undefined for what they decide nothing about. */
+  #stands({ digest, outcome, place, state }: Live, seq: number): ChatStands | undefined {
+    // One that only waits for its files starts by itself.
+    if (state === "waiting") return this.#filesOf(seq)?.begun === true ? undefined : "start";
+    if (state === "running" || digest === null || place.audience !== "shared") return undefined;
+    if (state === "asking") return "post";
+    if (state === "claimed") return "posting";
+    return outcome === null ? undefined : this.#became(place, seq, outcome);
+  }
+
+  /**
+   * What became of a reply others there see, as its person is told of it: not as gone wrong while
+   * one of its posts may be there, whatever the rest did. A private one they can look at themselves.
+   */
+  #became({ audience }: ChatPlace, seq: number, outcome: ChatOutcome): ChatOutcome {
+    const there = audience === "shared" ? this.#options.there?.(seq) : undefined;
+    return there === "unsure" ? "uncertain" : there === "all" ? "posted" : outcome;
   }
 
   /** Start on a message that waits. False when it is refused. */
@@ -752,16 +855,20 @@ export class Chat {
 
   /**
    * A message that waits goes, never run. A reply that waits is not posted, and its answer stays in
-   * its task. A turn is stopped as any other is.
+   * its task. A turn is stopped as any other is. False when it ended nothing, as when the reply is
+   * on its way already.
    */
-  dismiss(from: From, seq: number): void {
+  dismiss(from: From, seq: number): boolean {
     const live = this.#theirs(from, seq);
-    if (live !== undefined && live.state !== "running") this.#end(seq);
+    if (live === undefined || live.state === "running") return false;
+    this.#end(seq);
+    return true;
   }
 
   /**
-   * Posts a shared reply its person approved, naming the digest they were shown. Undefined when
-   * this approval posted nothing.
+   * Posts a shared reply its person approved in Clawtrate, naming the digest they were shown there
+   * (`waiting`): of the answer as it is now, also when it changed since they were first asked.
+   * Undefined when this approval posted nothing.
    */
   approve(from: From, seq: number, digest: string): Promise<ChatOutcome | undefined> {
     return this.#deliver(seq, { from, digest });
@@ -806,6 +913,23 @@ export class Chat {
       this.#end(Number(row.seq));
   }
 
+  /**
+   * The same Stop, pressed while this engine was away: an answer that is ready doesn't go either. One
+   * whose card they have already seen still waits for them.
+   */
+  stopped(linkId: string, threadId: string): void {
+    for (const row of this.#db
+      .prepare(
+        `SELECT seq, state FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE link_id = ? AND thread_id IS ?
+           AND (state IN ('running', 'claimed') OR (state = 'waiting' AND begun = 1)
+             OR (state = 'asking' AND seq NOT IN (SELECT seq FROM chat_cards)))`,
+      )
+      .all(linkId, threadId))
+      if (row.state === "claimed") this.#posting(Number(row.seq), "ended");
+      else this.#end(Number(row.seq));
+  }
+
   /** The link, when it is there, this is its place and its person's, and they may still have it. */
   hears(place: ChatPlace, linkId: string): ChatLink | undefined {
     const link = this.#on() ? this.#linkOf(linkId) : undefined;
@@ -847,7 +971,8 @@ export class Chat {
 
   /**
    * Posts what of a reply surely didn't go, for the person who linked it. An uncertain part never
-   * goes again (`post`). Undefined when it is refused.
+   * goes again (`post`), and of a reply others see nothing does while a part of it is uncertain.
+   * Undefined when it is refused.
    */
   again(from: From, seq: number): Promise<ChatOutcome | undefined> {
     return this.#deliver(seq, { from });
@@ -857,6 +982,31 @@ export class Chat {
   outcome(seq: number): ChatOutcome | undefined {
     const row = this.#db.prepare("SELECT outcome FROM chat_events WHERE seq = ?").get(seq);
     return (row?.outcome ?? undefined) as ChatOutcome | undefined;
+  }
+
+  /**
+   * Why the person of a settled message reads no answer there, while its link is the one it came by.
+   * `kept`: some of the answer is in Clawtrate alone. Else its run ended without one, and not by a
+   * Stop. Undefined for every other end.
+   */
+  unanswered(seq: number): "kept" | Turn | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT e.outcome, e.turn_id, ifnull(e.audience, l.audience) AS heard_as
+         FROM chat_events e JOIN chat_links l ON l.id = e.link_id AND l.linked_at <= e.received_at
+         WHERE e.seq = ?`,
+      )
+      .get(seq);
+    if (row === undefined || row.turn_id === null) return undefined;
+    // One for a place others read was on its card.
+    if (row.outcome === "failed" || row.outcome === "uncertain")
+      return row.heard_as === "private" ? "kept" : undefined;
+    const turn = this.#state.turn(String(row.turn_id));
+    if (row.outcome !== "ended" || turn === undefined) return undefined;
+    if (turn.failureKind === "engine-restarted") return turn;
+    if (turn.stopRequested) return undefined;
+    const answered = this.#answerOf(turn.id) !== undefined;
+    return turn.status === "failed" || (turn.status === "finished" && !answered) ? turn : undefined;
   }
 
   /**
@@ -975,17 +1125,18 @@ export class Chat {
 
   /**
    * Everything that must hold, read now. Synchronous, so a claim made with it can rest on it.
-   * `where` is which events may: the open ones, unless a reply on its way is looked at again.
+   * `where` is which events may: the open ones, unless a reply on its way is looked at again. None
+   * from before its link went to the bot it is with now, also when that bot had it before.
    */
   #live(seq: number, where = OPEN): Live | undefined {
     if (!this.#on()) return undefined;
     const row = this.#db
       .prepare(
-        `SELECT l.*, e.event_id, e.message_id, e.turn_id, e.state, e.answer_digest, e.provider_at,
-           e.reply_until, e.thread_id AS to_thread,
+        `SELECT l.*, e.event_id, e.message_id, e.turn_id, e.state, e.outcome, e.answer_digest,
+           e.provider_at, e.received_at, e.reply_until, e.thread_id AS to_thread,
            ifnull(e.audience, l.audience) AS heard_as
          FROM chat_events e
-         JOIN chat_links l ON l.id = e.link_id
+         JOIN chat_links l ON l.id = e.link_id AND l.linked_at <= e.received_at
          JOIN bots b ON b.id = l.bot_id AND b.status = 'ready'
          JOIN messages m ON m.id = e.message_id
          JOIN tasks t ON t.id = m.task_id AND t.archived_at IS NULL AND t.bot_id = l.bot_id
@@ -1010,9 +1161,12 @@ export class Chat {
       place,
       eventId: String(row.event_id),
       state: String(row.state),
+      outcome: row.outcome as ChatOutcome | null,
       messageId: String(row.message_id),
       turnId: row.turn_id === null ? null : String(row.turn_id),
       digest: row.answer_digest === null ? null : String(row.answer_digest),
+      sentAt: Number(row.provider_at),
+      cameAt: Number(row.received_at),
       replyUntil: row.reply_until === null ? null : Number(row.reply_until),
     };
   }
@@ -1070,6 +1224,7 @@ export class Chat {
       const answer = live && this.#answerOf(live.turnId);
       if (live === undefined || answer === undefined || this.#expired(live)) return undefined;
       const { digest, link, place } = live;
+      if (retried && this.#became(place, seq, "failed") !== "failed") return undefined;
       if (
         approval !== undefined &&
         "from" in approval &&
@@ -1078,7 +1233,10 @@ export class Chat {
         return undefined;
       const named =
         approval && ("pressed" in approval ? approval.pressed : (approval.digest ?? digest));
-      if (place.audience === "shared" && (named !== digest || digestOf(live, answer) !== digest))
+      const current = digestOf(live, answer);
+      // A card in the place itself, and a reply sent again, are about the answer first asked about.
+      const first = approval === undefined || "pressed" in approval || retried;
+      if (place.audience === "shared" && (named !== current || (first && current !== digest)))
         return undefined;
       db.prepare("UPDATE chat_events SET state = 'claimed', outcome = NULL WHERE seq = ?").run(seq);
       const { eventId, messageId } = live;
@@ -1105,7 +1263,7 @@ export class Chat {
       sent === true ? "posted" : sent === false ? "failed" : sent === "ended" ? sent : "uncertain";
     this.#posting(seq, outcome);
     if (outcome !== "posted") this.#tell("here", claimed.messageId);
-    return outcome;
+    return this.#became(claimed.reply, seq, outcome);
   }
 
   /** What the service answered to the post; undefined when it may have gone, or for no answer. */

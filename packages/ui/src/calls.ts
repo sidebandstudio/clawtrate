@@ -10,6 +10,7 @@ import {
   type Run,
   type TaskActivity,
   type TaskCall,
+  type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
 import type { CallPhase } from "./call-session.ts";
@@ -214,8 +215,8 @@ export const CALL_SCREEN_WORDS = {
 } as const;
 
 /**
- * The reply each stopped or failed run left off in, by its id. A call reads aloud only what its bot
- * finished saying. The record keeps such a reply as it keeps any other, so its run says it.
+ * The reply each stopped or failed run left off in, by its id. A call reads nothing more of it. The
+ * record keeps such a reply as it keeps any other, so its run says it.
  */
 export function cutReplies(transcript: {
   items: readonly TranscriptItem[];
@@ -232,9 +233,23 @@ export function cutReplies(transcript: {
   return cut;
 }
 
+/** A reply said in a call while it is being written: the engine has stored `storedUpTo` of it. */
+export type LiveReply = { messageId: string; callId: string; text: string; storedUpTo: number };
+
 /**
- * The replies of a run that goes on, by their ids. The engine marks a reply as a note on the way to
- * the answer only once an action follows it, and never after the run. So a call reads them then.
+ * The call's reply being written now, or undefined with none. Nothing more is read of a run the
+ * person asked to stop, so its reply isn't given.
+ */
+export function liveReply(transcript: { runs: Transcript["runs"] }): LiveReply | undefined {
+  const run = transcript.runs.findLast((each) => isActive(each.state) && each.state !== "stopping");
+  if (!run?.textCall || !run.textItemId) return undefined;
+  const { id: callId, storedUpTo } = run.textCall;
+  return { messageId: run.textItemId, callId, text: run.text, storedUpTo };
+}
+
+/**
+ * The replies of a run that goes on, by their ids. Until it is over, the last of them can still be
+ * cut short, so a call reads only its finished sentences.
  */
 export function unfinishedReplies(transcript: {
   items: readonly TranscriptItem[];
@@ -246,6 +261,31 @@ export function unfinishedReplies(transcript: {
       item.messageId && item.runId && going.has(item.runId) ? [item.messageId] : [],
     ),
   );
+}
+
+/**
+ * Whether a run started from the call `callId` is queued or goes, also one waiting on the person:
+ * one whose own message was said in the call, or the one going that something said in it was
+ * steered into. Any other run of the chat, such as a routine's or one typed on another device,
+ * keeps the call listening.
+ */
+export function callWorking(
+  transcript: Pick<Transcript, "items" | "runs" | "outbox">,
+  callId: string,
+): boolean {
+  const { items, runs, outbox } = transcript;
+  const said = new Set<string>();
+  for (const item of items) if (item.role === "user" && item.callId === callId) said.add(item.id);
+  for (const sent of outbox) if (sent.callId === callId) said.add(sent.id);
+  return runs.some((run) => {
+    if (run.state !== "queued" && !isActive(run.state)) return false;
+    if (run.anchorItemId !== null && said.has(run.anchorItemId)) return true;
+    if (outbox.some((sent) => sent.runId === run.id && said.has(sent.id))) return true;
+    if (!isActive(run.state)) return false;
+    // A steer comes after the message that started its run.
+    const from = items.findIndex((item) => item.id === run.anchorItemId);
+    return items.some((item, at) => at > from && item.steered === true && said.has(item.id));
+  });
 }
 
 /** Whether the task's record holds a question or an approval still open, whatever its run's state. */
