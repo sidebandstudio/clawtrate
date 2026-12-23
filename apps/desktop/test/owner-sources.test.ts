@@ -64,8 +64,22 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
     "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-remove.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-remove.may":
+    "static, the fields a request may have",
   "packages/core/src/ssh-machines.ts:AFTER_SERVICE":
     "static, the steps of a removal once the service there is off",
+  "apps/desktop/src/host/computer-requests.ts:carryOn>asks":
+    "one entry for each of an engine's requests that asks the person, at most one of which waits, gone once it ended",
+  "apps/desktop/src/host/computer-asks.ts:computerAsking>listeners":
+    "one per follower, removed by its unfollow",
+  "apps/desktop/src/main/notifications.ts:startNotifications>own":
+    "the notification of the one question that waits, gone with that question, and all at stop",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",
@@ -466,6 +480,7 @@ describe("the source keeps no collection outside the registry", () => {
   );
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
   found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/computer-asks.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

@@ -39,7 +39,9 @@ const AGAIN = "Connect mini-2 again";
 const RENAME = "Call mini-2 Office";
 const ADD = "Add my mini-2";
 /** What an app of this release says it carries. */
-const ACTIONS = ["list", "connect-again", "rename", "find", "add", "removal", "remove"];
+const HERE_ACTIONS = ["list", "connect-again", "rename", "find", "add", "removal", "remove"];
+/** What it says to an engine on another computer. */
+const ACTIONS = [...HERE_ACTIONS, "ask-add", "ask-remove"];
 const platform = process.platform;
 
 const SIGNED_IN: AgentLook = {
@@ -1159,19 +1161,6 @@ describe("#3873: a bot adds one of the person's computers", () => {
     }
   });
 
-  it("#3873: asked from an app on another computer than the bot's, it says where the person adds one", async () => {
-    const e = await told();
-    const { device: laptop, id } = await e.pairDevice();
-    await markOwn(e.peer, laptop, id);
-    const says = { computers: true, computerActions: ACTIONS };
-    expect(await send(laptop, "call", "connection.understands", says)).toMatchObject({ ok: true });
-    await e.say(ADD, laptop);
-    expect(replies(await e.ended(1))).toEqual([
-      "A computer is added in Clawtrate on Laptop, under Settings › Computers. A bot on another computer can't add one yet.",
-    ]);
-    expect([laptop, e.app].some(askedEver)).toBe(false);
-  });
-
   it("#3873: a paired device's words add nothing, and no client writes the line itself", async () => {
     const e = await told();
     const { device } = await e.pairDevice();
@@ -1232,19 +1221,10 @@ describe("#3873: a bot removes one of the person's computers", () => {
       .map(({ action }) => action);
 
   /** Ada, who has listed the computers of `by`'s app and removes mini-2 when she is told to. */
-  async function listed(carries: string[] | null = ACTIONS, elsewhere = false) {
+  async function listed(carries: string[] | null = ACTIONS) {
     const plays: Record<string, ScriptStep[]> = { [LIST]: [tool("list", "list_computers")] };
     const e = await engineWith(plays);
-    let app: Peer;
-    if (elsewhere) {
-      const { device, id } = await e.pairDevice();
-      await markOwn(e.peer, device, id);
-      const says = { computers: true, computerActions: ACTIONS };
-      expect(await send(device, "call", "connection.understands", says)).toMatchObject({
-        ok: true,
-      });
-      app = device;
-    } else app = await carrier(e.engine.port, carries);
+    const app = await carrier(e.engine.port, carries);
     await e.say(LIST);
     const mini = { id: "home-1", name: "mini-2", kind: "ssh", connected: true };
     await answers(app, { listed: [mini] });
@@ -1433,16 +1413,11 @@ describe("#3873: a bot removes one of the person's computers", () => {
     ]);
   });
 
-  it("#3873: an app from before it is sent none, and one on another computer than the bot's is asked nothing", async () => {
+  it("#3873: an app from before it is sent none", async () => {
     const older = await listed(["list", "connect-again", "rename", "find", "add"]);
     await older.say(REMOVE);
     expect(replies(await older.ended(2)).at(-1)).toBe("Update Clawtrate on Studio to change this.");
-    const away = await listed(ACTIONS, true);
-    await away.say(REMOVE);
-    expect(replies(await away.ended(2)).at(-1)).toBe(
-      "A computer is removed in Clawtrate on Laptop, under Settings › Computers. A bot on another computer can't remove one yet.",
-    );
-    for (const { app } of [older, away]) expect(actions(app)).toEqual(["list"]);
+    expect(actions(older.app)).toEqual(["list"]);
   });
 
   it("#3873: a paired device's words remove nothing, an unknown id asks no app, and no client writes the line", async () => {
@@ -1459,6 +1434,170 @@ describe("#3873: a bot removes one of the person's computers", () => {
       expect(await send(e.peer, "command", kind, forged), kind).toMatchObject({
         ...{ ok: false, reason: "unknown command" },
       });
+  });
+});
+
+describe("#3873: a change to the computers an app on another computer asks the person about", () => {
+  const ADD_PI = "Add my pi";
+  const REMOVE = "Remove my mini-2";
+  const lines = (shown: Frame) =>
+    (shown.messages as Frame[]).filter((each) => each.role === "system").map((each) => each.text);
+  const requests = (peer: Peer) =>
+    peer.texts
+      .map((text) => JSON.parse(text) as Frame)
+      .filter(({ t }) => t === "computers.request")
+      .map(({ t: _, requestId: __, ...asked }) => asked);
+  const answer = async (app: Peer, value: Frame, at?: Frame) => {
+    const { requestId } = at ?? (await requestOf(app));
+    const said = await send(app, "call", "computers.answer", { requestId, answer: value });
+    expect(said).toMatchObject({ ok: true });
+  };
+
+  /** Ada on Studio, whose owner uses Clawtrate on Laptop, a device marked as theirs. */
+  async function told(carries: string[] = ACTIONS, permissions = "full") {
+    const plays: Record<string, ScriptStep[]> = {
+      [ADD_PI]: [tool("add", "add_computer", { computer: "pi" })],
+      [REMOVE]: [tool("remove", "remove_computer", { computer: "mini-2" })],
+      [LIST]: [tool("list", "list_computers")],
+    };
+    const e = await engineWith(plays, permissions);
+    const { device: app, id } = await e.pairDevice();
+    await markOwn(e.peer, app, id);
+    const says = { computers: true, computerActions: carries };
+    expect(await send(app, "call", "connection.understands", says)).toMatchObject({ ok: true });
+    return { ...e, app, plays };
+  }
+
+  it.each([
+    [ADD_PI, "ask-add", "pi", "Ada added pi.", ""],
+    [
+      REMOVE,
+      "ask-remove",
+      "mini-2",
+      "Ada removed mini-2 from your computers.",
+      " It can't be undone.",
+    ],
+  ] as const)(
+    "#3873: %s: only the name goes to that app, no card is shown here, and a line says it was done",
+    async (words, action, found, said, more) => {
+      // Also for a bot that asks before changes: the person is asked once, there.
+      const e = await told(ACTIONS, "ask");
+      await e.say(words, e.app);
+      await answer(e.app, { asked: "done" });
+      const shown = await e.ended(1);
+      expect(requests(e.app)).toEqual([{ action, found }]);
+      expect(replies(shown)).toEqual([`${said} The task shows a line saying so.${more}`]);
+      expect(lines(shown)).toEqual([said]);
+      expect(shown.requests).toEqual([]);
+    },
+  );
+
+  it("#3873: every other end is said in plain words, and only what was allowed leaves a line", async () => {
+    const e = await told();
+    const NOT_ADDED = "pi wasn't added. Clawtrate on Laptop said why.";
+    const NOT_FINISHED = "Removing mini-2 didn't finish. Clawtrate on Laptop said why.";
+    const ends: [string, Frame, string, string[]][] = [
+      [ADD_PI, { asked: "declined" }, "This wasn't allowed. Nothing was done.", []],
+      [ADD_PI, { asked: "not-done" }, NOT_ADDED, [NOT_ADDED]],
+      [REMOVE, { asked: "not-done" }, NOT_FINISHED, [NOT_FINISHED]],
+      [
+        ADD_PI,
+        { refused: "not-found" },
+        "Clawtrate on Laptop finds no computer called pi that it can add. It may be on their list already.",
+        [],
+      ],
+      [
+        REMOVE,
+        { refused: "not-found" },
+        "Clawtrate on Laptop has no computer called mini-2 to remove, or more than one.",
+        [],
+      ],
+      [
+        ADD_PI,
+        { refused: "asking" },
+        "Clawtrate on Laptop is already asking about a computer.",
+        [],
+      ],
+      [
+        ADD_PI,
+        { refused: "too-soon" },
+        "Clawtrate on Laptop takes one request a minute. Try again in a minute.",
+        [],
+      ],
+      [ADD_PI, { refused: "busy" }, COMPUTERS_WORDS.busy("Laptop"), []],
+      // Anything more than the one word is no answer.
+      [ADD_PI, { asked: "done", address: "pi.example" }, COMPUTERS_WORDS.gone("Laptop"), []],
+    ];
+    const allLines: string[] = [];
+    for (const [n, [words, value, said, line]] of ends.entries()) {
+      await e.say(words, e.app);
+      await answer(e.app, value);
+      const shown = await e.ended(n + 1);
+      expect(replies(shown).at(-1)).toBe(said);
+      allLines.push(...line);
+      expect(lines(shown)).toEqual(allLines);
+    }
+  });
+
+  it("#3873: a Stop takes the question away; what was allowed by then is said on a line once it ended", async () => {
+    for (const [value, said] of [
+      [{ asked: "declined" }, []],
+      [{ asked: "done" }, ["Ada added pi."]],
+      [{ asked: "not-done" }, ["pi wasn't added. Clawtrate on Laptop said why."]],
+    ] as [Frame, string[]][]) {
+      const e = await told();
+      await e.say(ADD_PI, e.app);
+      const asked = await requestOf(e.app);
+      const [turn] = (await snapshotWhen(e.peer, e.taskId, () => true)).turns as Frame[];
+      await send(e.peer, "command", "turn.stop", { turnId: turn!.id });
+      const withdrawn = await requestOf(e.app);
+      expect(withdrawn).toEqual({
+        ...{ t: "computers.request", requestId: asked.requestId, action: "withdraw" },
+      });
+      await e.ended(1);
+      await answer(e.app, value, asked);
+      const shown = await snapshotWhen(
+        e.peer,
+        e.taskId,
+        (each) => lines(each).length >= said.length,
+      );
+      expect(lines(shown)).toEqual(said);
+    }
+  });
+
+  it("#3873: a computer it listed is named to that app by its own id and as it called it, and an id that has gone asks nothing", async () => {
+    const e = await told();
+    await e.say(LIST, e.app);
+    const mini = { id: "home-1", name: "Office", kind: "ssh", connected: true };
+    await answer(e.app, { listed: [mini] });
+    const [said] = replies(await e.ended(1)) as string[];
+    const computer = /id (c[0-9a-f]{12})/u.exec(said!)![1]!;
+    e.plays[REMOVE] = [tool("remove", "remove_computer", { computer })];
+    await e.say(REMOVE, e.app);
+    await answer(e.app, { asked: "done" });
+    expect(replies(await e.ended(2)).at(-1)).toContain("Ada removed Office from your computers.");
+    e.plays[REMOVE] = [tool("gone", "remove_computer", { computer: "c0123456789ab" })];
+    await e.say(REMOVE, e.app);
+    expect(replies(await e.ended(3)).at(-1)).toBe(COMPUTERS_WORDS.listAgain);
+    expect(requests(e.app)).toEqual([
+      { action: "list" },
+      { action: "ask-remove", found: "Office", computer: "home-1" },
+    ]);
+  });
+
+  it("#3873: an app from before it is sent nothing and is told to update, and another's words ask nobody", async () => {
+    const older = await told(HERE_ACTIONS);
+    for (const [n, words] of [ADD_PI, REMOVE].entries()) {
+      await older.say(words, older.app);
+      expect(replies(await older.ended(n + 1)).at(-1)).toBe(
+        "Update Clawtrate on Laptop to change this.",
+      );
+    }
+    const e = await told();
+    const { device } = await e.pairDevice();
+    await e.say(ADD_PI, device);
+    expect(replies(await e.ended(1)).at(-1)).toBe(COMPUTERS_WORDS.notTheOwner("Studio", false));
+    for (const { app } of [older, e]) expect(askedEver(app)).toBe(false);
   });
 });
 
@@ -1708,6 +1847,18 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     ] as const)
       expect(checkedAnswer(action, wrong), JSON.stringify(wrong)).toBeUndefined();
     expect(checkedAnswer("rename", { refused: "elsewhere" })).toBeUndefined();
+    for (const asked of ["done", "declined", "not-done"])
+      expect(checkedAnswer("ask-add", { asked })).toEqual({ asked });
+    for (const [action, wrong] of [
+      ["ask-add", { asked: "waiting" }],
+      ["ask-add", { asked: "done", name: "pi" }],
+      ["ask-add", added],
+      ["ask-remove", removed],
+      ["ask-remove", { refused: "changed" }],
+      ["add", { asked: "done" }],
+      ["remove", { refused: "asking" }],
+    ] as const)
+      expect(checkedAnswer(action, wrong), JSON.stringify(wrong)).toBeUndefined();
     expect(checkedAnswer("connect-again", { outcome: "needs-person", name: "mini-2" })).toEqual({
       outcome: "needs-person",
       name: "mini-2",

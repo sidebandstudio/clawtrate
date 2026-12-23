@@ -110,7 +110,12 @@ export async function dragUntil(
   return null;
 }
 
-/** What has shown of each choice's row (`question-option-<letter>`), over layouts in order. */
+const OWN = "question-own";
+
+/**
+ * What has shown of each choice's row (`question-option-<letter>`) and of Own answer's, over layouts
+ * in order.
+ */
 export class ChoiceRows {
   readonly #name: string;
   readonly #letters: string;
@@ -123,15 +128,15 @@ export class ChoiceRows {
 
   /** Adds what one layout shows. Fails when part of a row went by between it and the last. */
   add(at: LayoutMap, { top, bottom }: Shown) {
-    for (const letter of this.#letters) {
-      const row = at.get(`question-option-${letter}`)?.[0];
+    for (const each of [...this.#letters, OWN]) {
+      const row = at.get(each === OWN ? OWN : `question-option-${each}`)?.[0];
       const from = Math.max(row?.y1 ?? 0, top);
       const to = Math.min(row?.y2 ?? 0, bottom);
       if (!row || to <= from) continue;
-      const was = this.#seen.get(letter);
+      const was = this.#seen.get(each);
       if (was && from - row.y1 > was.to + 1)
-        throw new Error(`${this.#name}: skipped part of ${letter}`);
-      this.#seen.set(letter, {
+        throw new Error(`${this.#name}: skipped part of ${each}`);
+      this.#seen.set(each, {
         text: row.text,
         height: row.y2 - row.y1,
         from: Math.min(was?.from ?? Infinity, from - row.y1),
@@ -140,16 +145,24 @@ export class ChoiceRows {
     }
   }
 
-  /** The letters of the rows that have shown, whole or not. */
+  /** The letters of the choices that have shown, whole or not. */
   get letters() {
-    return [...this.#seen.keys()].join("");
+    return [...this.#letters].filter((letter) => this.#seen.has(letter)).join("");
+  }
+
+  /** The row's words once every part of it has shown, in one layout or over several, else null. */
+  #whole(each: string): string | null {
+    const row = this.#seen.get(each);
+    return row && row.from <= 1 && row.to >= row.height - 1 ? row.text : null;
   }
 
   /** Each choice's words once every part of its row has shown, else null. */
   whole(): (string | null)[] {
-    return [...this.#letters].map((letter) => {
-      const row = this.#seen.get(letter);
-      return row && row.from <= 1 && row.to >= row.height - 1 ? row.text : null;
-    });
+    return [...this.#letters].map((letter) => this.#whole(letter));
+  }
+
+  /** Whether every part of Own answer has shown. */
+  get ownAnswer() {
+    return this.#whole(OWN) !== null;
   }
 }

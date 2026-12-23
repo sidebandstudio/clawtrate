@@ -2068,6 +2068,11 @@ export interface AgentRequest {
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
   /**
+   * While it was open, the person's connected accounts were closed for its chat: a yes to it closes
+   * none (`closesAccounts` is gone), and the card that asked for one of them is closed.
+   */
+  accountsClosed?: true;
+  /**
    * On the engine's card for a computer to add: where `ssh` goes for it. Never sent as this field:
    * the owner's own devices have it as the last line of `prompt`, and no other connection is sent it.
    */
@@ -3921,8 +3926,10 @@ export interface BotPurged {
  * has the name, null for the computer's own, and its Undo the name that must still stand, `was`. An
  * add has the name the app's own list gave of a computer it finds, `found`, and where the person was
  * asked first, the `address` the app gave of it for the card. A removal has the `kind` of computer
- * it is, which says what a removal does. The app decides what it does, and answers with
- * `computers.answer`.
+ * it is, which says what a removal does. An app on another computer is sent `ask-add` or
+ * `ask-remove` with the name the bot gave, `found`, for a removal of a computer it listed also with
+ * its own id for it, `computer`, and `withdraw` with that request's own id once
+ * nobody waits for it. The app decides what it does, and answers with `computers.answer`.
  */
 export interface ComputersRequest {
   requestId: string;

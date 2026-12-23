@@ -193,6 +193,7 @@ import { onReadingSent } from "./work/reading-ask.ts";
 import { CoveredBot, openedOver, type Behind } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
+import { ComputerNotice } from "./joining/ComputerQuestion.tsx";
 import { JoinNotice } from "./joining/JoinQuestion.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
@@ -2624,7 +2625,12 @@ export function Shell({
                 // Another engine's welcome puts away a notice of the one before.
                 <EngineUpdatedNotice key={state.connection.gatewayId} />
               )}
-              {!(cover && onePane) && <JoinNotice />}
+              {!(cover && onePane) && (
+                <>
+                  <JoinNotice />
+                  <ComputerNotice />
+                </>
+              )}
             </>
           }
           onOpenSettings={onOpenSettings}

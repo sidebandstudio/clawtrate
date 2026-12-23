@@ -886,6 +886,53 @@ it("#3348: Allow on a saved Mac grant waits for the verified installation on tha
   expect(applyEvents(empty, [result]).requests).toEqual([]);
 });
 
+it("#4187: an open card whose chat's accounts were closed says so, and asks for what it did", () => {
+  const ids = { turnId: "u1", requestId: "a1" };
+  const action = { kind: "command", command: "ls" };
+  const asked = (given?: object) =>
+    event("request.changed", {
+      ...ids,
+      kind: "approval",
+      prompt: "ls",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+      status: "open",
+      ...(given && { action: given }),
+    });
+  const card = (given?: object) => {
+    const events = [asked(given), event("request.accounts-closed", ids)];
+    return transcriptOf("t1", applyEvents(empty, events), 5).approvals[0]!;
+  };
+  expect(card({ ...action, closesAccounts: true })).toMatchObject({
+    status: "pending",
+    accountsClosed: true,
+  });
+  expect(card({ ...action, closesAccounts: true }).action).toEqual(action);
+  expect(card()).toMatchObject({ status: "pending", accountsClosed: true });
+  expect(card()).not.toHaveProperty("action");
+});
+
+it("#4187: the card that asked for an account, closed with the accounts, keeps that it was", () => {
+  const ids = { turnId: "u1", requestId: "clawtrate:account:c1" };
+  const asked = event("request.changed", {
+    ...ids,
+    kind: "approval",
+    prompt: "Can Ada use ada@example.com for this request from Slack?",
+    options: [
+      { id: "allow_request", label: "Allow for this request" },
+      { id: "decline", label: "Don't allow" },
+    ],
+    status: "open",
+    action: { kind: "access" },
+  });
+  const closed = [event("request.accounts-closed", ids), event("request.closed", ids)];
+  const { approvals, questions } = transcriptOf("t1", applyEvents(empty, [asked, ...closed]), 5);
+  expect(approvals).toEqual([]);
+  expect(questions).toMatchObject([{ status: "closed", raw: { accountsClosed: true } }]);
+});
+
 describe("steps", () => {
   const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
     id: "i1",

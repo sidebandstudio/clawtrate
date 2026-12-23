@@ -1,6 +1,6 @@
-import type { ApprovalCard, Bot } from "@clawtrate/core";
+import type { ApprovalCard, Bot, QuestionCard } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { approvalView } from "../src/cards/model.ts";
+import { approvalView, questionNote } from "../src/cards/model.ts";
 
 const card = (prompt: string, action?: ApprovalCard["action"]) =>
   ({
@@ -59,6 +59,28 @@ describe("F-721: the desktop's approval card on the engine", () => {
     );
     expect(ends(command)).toBeNull();
     expect(ends(undefined)).toBeNull();
+  });
+
+  it("#4187: says that the chat can't use the accounts once they were closed under the card", () => {
+    const line = "This chat can't use your accounts any more.";
+    const closed = (action: ApprovalCard["action"]) => ({
+      ...card("ls", action),
+      accountsClosed: true as const,
+    });
+    const command = { kind: "command", command: "ls" } as const;
+    // Also where an engine left the sentence it replaces.
+    for (const action of [command, { ...command, closesAccounts: true } as const, undefined])
+      expect(approvalView(closed(action), [], ada, "this Mac").ends).toBe(line);
+  });
+
+  it("#4187: says the same on the card that asked for an account, closed with the accounts", () => {
+    const note = (raw: unknown, state: "running" | "completed") =>
+      questionNote({ status: "closed", raw } as QuestionCard, { state });
+    for (const state of ["running", "completed"] as const)
+      expect(note({ kind: "approval", accountsClosed: true }, state)).toBe(
+        "This chat can't use your accounts any more.",
+      );
+    expect(note({ kind: "approval" }, "completed")).toBe("Closed: the run ended");
   });
 
   it("reads a request without an action as before", () => {

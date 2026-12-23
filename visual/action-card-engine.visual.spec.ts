@@ -328,6 +328,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(card, `approval-engine-closes-dark-${size.name}.png`);
     });
 
+    test("#4187: a command whose chat can't use the person's accounts any more says so before Allow", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      const { exact: _, ...once } = EXACT;
+      held.requests = [{ ...exactApproval("open", null), action: once, accountsClosed: true }];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText("This chat can't use your accounts any more.");
+      await expect(card).not.toContainText("If you allow this");
+      await picture(card, `approval-engine-closed-accounts-dark-${size.name}.png`);
+    });
+
     test("#3705: an older engine's connector approval asks only about this send", async ({
       page,
     }) => {

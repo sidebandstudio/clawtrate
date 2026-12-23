@@ -17,6 +17,8 @@ export const COMPUTER_ACTIONS = [
   "add",
   "removal",
   "remove",
+  "ask-add",
+  "ask-remove",
 ] as const;
 export type ComputerAction = (typeof COMPUTER_ACTIONS)[number];
 /** What an app that says it carries requests, and doesn't name which, carries: the first two. */
@@ -45,10 +47,14 @@ export const THIS_COMPUTER = "local";
  * gave of a computer it finds, which the app looks up in a list of its own. `address`, for an add
  * the person was asked about: what the app gave of it for the card, which must still be so. `kind`,
  * for a remove: how the computer was added, which decides what a removal does, as the card said it.
+ * An app on another computer gets only `ask-add` and `ask-remove` for a change like that, with the
+ * name the bot gave as `found`: it asks the person itself. For a removal of a computer that app
+ * listed, `computer` is its own id for it too. `withdraw`, with the id of such a request, says that
+ * nobody waits for it any more; it has no answer of its own.
  */
 export interface ComputerRequest {
   requestId: string;
-  action: ComputerAction;
+  action: ComputerAction | "withdraw";
   computer?: string;
   name?: string | null;
   was?: string | null;
@@ -157,9 +163,23 @@ export type ComputerAnswer =
    * one already running, to connect one again, one it tried for an engine elsewhere less than a
    * minute ago, to undo a rename, a name that was changed again since, an add of a computer whose
    * address isn't what the person was asked about, a removal that would do something else than they
-   * were told, or an add or a removal asked by an engine on another computer (`elsewhere`).
+   * were told, an add or a removal asked by an engine on another computer (`elsewhere`), or one the
+   * person would be asked about there while another question still waits (`asking`).
    */
-  | { refused: "not-allowed" | "not-found" | "busy" | "too-soon" | "changed" | "elsewhere" };
+  | { refused: Refused }
+  /** How an app's own question to the person ended, and nothing else of it. */
+  | { asked: AskedEnd };
+type Refused =
+  | "not-allowed"
+  | "not-found"
+  | "busy"
+  | "too-soon"
+  | "changed"
+  | "elsewhere"
+  | "asking";
+
+/** `not-done`: the person allowed it, and it didn't work. No answer in time is `declined` too. */
+export type AskedEnd = "done" | "declined" | "not-done";
 
 /** How a request ended, for the tool to word. `mac` names the computer of the app asked, if known. */
 export type ComputerOutcome =
@@ -251,6 +271,23 @@ export interface ComputerRequests {
    * As an add, once it was sent only its answer or its connection's end settles it.
    */
   remove(computer: string, kind: ComputerKind): Promise<ComputerOutcome>;
+  /**
+   * Whether the app a change to `computer` would go to is on another computer than this engine: such
+   * an app asks the person itself (`askThere`). `computer`: an id of the engine's own; anything else
+   * goes by `words`, as an add does.
+   */
+  isElsewhere(words: readonly string[], computer?: string): boolean;
+  /**
+   * Has that app ask the person to add or remove the computer `named`: an id of the engine's own, or
+   * a name. Once it was sent, only its answer or its connection's end settles it; `signal` takes a
+   * question away that isn't answered yet, and it is answered as declined.
+   */
+  askThere(
+    action: "ask-add" | "ask-remove",
+    named: string,
+    words: readonly string[],
+    signal: AbortSignal,
+  ): Promise<ComputerOutcome>;
   /** Where the computer is kept that the engine's own id `computer` stands for, as `nameOf` finds it. */
   placeOf(computer: string): ComputerPlace | undefined;
   /**
@@ -329,15 +366,24 @@ const removalOf = (value: unknown): ComputerRemoval | undefined => {
 /** An app's answer to `action`, checked and cleaned, with the app's own ids; undefined for anything else. */
 export function checkedAnswer(action: ComputerAction, value: unknown): ComputerAnswer | undefined {
   if (!isRecord(value)) return undefined;
+  const asks = action === "ask-add" || action === "ask-remove";
   if (keysAre(value, ["refused"])) {
     const { refused } = value;
     return refused === "not-allowed" ||
       refused === "not-found" ||
       refused === "busy" ||
-      (refused === "too-soon" && action === "connect-again") ||
+      (refused === "too-soon" && (asks || action === "connect-again")) ||
+      (refused === "asking" && asks) ||
       (refused === "changed" && ["rename", "add", "remove"].includes(action)) ||
       (refused === "elsewhere" && ["find", "add", "removal", "remove"].includes(action))
       ? { refused }
+      : undefined;
+  }
+  if (asks) {
+    const { asked } = value;
+    return keysAre(value, ["asked"]) &&
+      (asked === "done" || asked === "declined" || asked === "not-done")
+      ? { asked }
       : undefined;
   }
   if (action === "list") {
@@ -510,10 +556,15 @@ export function createComputerRequests(): ComputerRequests {
       : undefined;
   };
 
+  /**
+   * Sends one, until it is answered or its app goes. `signal` ends it first, or with `withdraws` has
+   * the app take its question away.
+   */
   const send = (
     carrier: ComputerCarrier,
-    asked: Omit<ComputerRequest, "requestId">,
+    asked: Omit<ComputerRequest, "requestId"> & { action: ComputerAction },
     signal?: AbortSignal,
+    withdraws = false,
   ): Promise<ComputerOutcome> => {
     const { action } = asked;
     lastName = carrier.name() ?? lastName;
@@ -521,7 +572,8 @@ export function createComputerRequests(): ComputerRequests {
       return Promise.resolve({ kind: "no-app", mac: carrier.name(), older: true });
     const requestId = randomUUID();
     return new Promise<ComputerOutcome>((resolve) => {
-      const ended = () => settle({ kind: "ended" });
+      const ended = () =>
+        withdraws ? carrier.send({ requestId, action: "withdraw" }) : settle({ kind: "ended" });
       const settle = (outcome: ComputerOutcome) => {
         // Whatever comes later for it is refused: it is answered at most once.
         if (!waiting.delete(requestId)) return;
@@ -544,16 +596,17 @@ export function createComputerRequests(): ComputerRequests {
   const cantAdd = (words: readonly string[]): ComputerOutcome | undefined => {
     const carrier = pick(words);
     if (carrier === undefined) return noApp();
-    const mac = carrier.name();
-    // Only the app beside this engine adds one for its bots. The app holds to that too.
-    if (!carrier.local) return { kind: "answered", answer: { refused: "elsewhere" }, mac };
-    return carrier.carries("add") ? undefined : { kind: "no-app", mac, older: true };
+    // Only the app beside this engine adds one at a bot's word. The app holds to that too.
+    if (!carrier.local) return { kind: "no-app", mac: undefined };
+    return carrier.carries("add")
+      ? undefined
+      : { kind: "no-app", mac: carrier.name(), older: true };
   };
 
   /** Sends the app that listed `computer` what `asked` says of it, if that app is beside this engine. */
   const sendBeside = (
     computer: string,
-    asked: Pick<ComputerRequest, "action" | "kind">,
+    asked: Pick<ComputerRequest, "kind"> & { action: ComputerAction },
     signal?: AbortSignal,
   ): Promise<ComputerOutcome> => {
     if (signal?.aborted) return Promise.resolve({ kind: "ended" });
@@ -563,11 +616,7 @@ export function createComputerRequests(): ComputerRequests {
     const { carrier, own } = held;
     return carrier.local
       ? send(carrier, { ...asked, computer: own }, signal)
-      : Promise.resolve({
-          kind: "answered",
-          answer: { refused: "elsewhere" },
-          mac: carrier.name(),
-        });
+      : Promise.resolve({ kind: "no-app", mac: undefined });
   };
 
   return {
@@ -650,6 +699,24 @@ export function createComputerRequests(): ComputerRequests {
       return carrier === undefined
         ? Promise.resolve({ kind: "no-app", mac: undefined })
         : send(carrier, { action: "rename", computer, name, was });
+    },
+    isElsewhere: (words, computer) => (heldBy(computer)?.carrier ?? pick(words))?.local === false,
+    askThere(action, named, words, signal) {
+      if (signal.aborted) return Promise.resolve({ kind: "ended" });
+      const held = heldBy(named);
+      const carrier = held?.carrier ?? pick(words);
+      return carrier === undefined
+        ? Promise.resolve(noApp())
+        : send(
+            carrier,
+            {
+              ...{ action, found: held?.name ?? named },
+              // Both, so the app sees that they belong together: another may be called that by now.
+              ...(held !== undefined && action === "ask-remove" && { computer: held.own }),
+            },
+            signal,
+            true,
+          );
     },
     placeOf(computer) {
       const held = heldBy(computer);

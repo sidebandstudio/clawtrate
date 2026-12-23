@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
 import { ASK_MS, DAY_REQUESTS, FULL_AT } from "../../src/day.ts";
-import { DAY, MINUTE } from "../../src/room.ts";
+import { DAY, KEEP_MS, MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
-import type { StandInEngine } from "../stand-ins.ts";
+import { engineKey, type StandInEngine } from "../stand-ins.ts";
 import { APP, FACE, ORIGIN } from "../world.ts";
 import { ME } from "./gateway-stand-in.ts";
 import {
@@ -1095,8 +1095,8 @@ describe("A line whose message Discord never told of", () => {
     await server.world.host.settled();
   };
   /** A direct message whose working line `turn` happens to. */
-  const direct = async (turn: Server["gateway"]["next"][number]) => {
-    const engine = await server.engine();
+  const direct = async (turn: Server["gateway"]["next"][number], own = engineKey()) => {
+    const engine = await server.world.engine({}, own);
     await server.link(engine, "direct");
     const listener = server.listen();
     await server.ready(listener);
@@ -1239,6 +1239,90 @@ describe("A line whose message Discord never told of", () => {
     server.world.pass(5 * MINUTE);
     await server.send(engine, delivery, answer);
     expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
+  });
+
+  const offer = { as: "offer", card: "offer-1", text: "canary-offer" };
+  const settled = { as: "card-gone", card: "offer-1", text: "canary-settled" };
+  const buttons = () => JSON.stringify([...server.gateway.shown.values()]);
+  /** An offer of a new chat in the direct conversation, whose own message stays unknown. */
+  const lostOffer = async () => {
+    const { engine, delivery } = await direct(null);
+    await server.world.host.settled();
+    // The line goes first, and nobody hears what became of the offer.
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    server.gateway.next.push("taken-and-gone");
+    expect(await server.send(engine, delivery, offer)).toMatchObject({
+      value: { outcome: "uncertain" },
+    });
+    expect(texts()).toEqual(["canary-offer"]);
+    return { engine, delivery };
+  };
+
+  it("#4187: the service stops while Discord's answer to an offer of a new chat is on its way, and once it is settled elsewhere no offer stands there", async () => {
+    const own = engineKey();
+    const { engine, delivery, listener } = await direct(null, own);
+    await server.world.host.settled();
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    server.gateway.next.push(promise);
+    void server.send(engine, delivery, offer).catch(() => {});
+    await soon(() => expect(texts()).toEqual(["canary-offer"]));
+    expect(buttons()).toContain("new-chat offer-1");
+    const before = server.opened.length;
+    await server.world.restart();
+    resolve();
+    await soon(() => expect(server.opened.length).toBeGreaterThan(before));
+    await server.ready(listener);
+    const again = await server.world.engine({}, own);
+    await soon(async () =>
+      expect(await server.send(again, delivery, settled)).toMatchObject({
+        value: { outcome: "posted" },
+      }),
+    );
+    expect(texts()).toEqual(["canary-settled"]);
+    expect(buttons()).not.toContain("new-chat");
+  });
+
+  it("#4187: an offer of a new chat whose message nobody told of stands no more once it is settled elsewhere", async () => {
+    const { engine, delivery } = await lostOffer();
+    const at = expect.any(Number);
+    const asked = { nonce: expect.stringMatching(/^[A-Za-z0-9_-]{16}$/), at };
+    // No word of it is kept.
+    const unknown = { linkId: "link-1", thread: DIRECT, message: null, asked, at };
+    expect(kept("offer:")).toEqual([unknown]);
+    expect(await server.send(engine, delivery, settled)).toMatchObject({
+      value: { outcome: "posted" },
+    });
+    expect(texts()).toEqual(["canary-settled"]);
+    expect(buttons()).not.toContain("new-chat");
+    expect([kept("offer:"), kept("untold:")]).toEqual([[], []]);
+  });
+
+  it("#4187: an offer of a new chat that nobody pressed is forgotten in the end", async () => {
+    const { engine, delivery } = await direct(null);
+    await server.world.host.settled();
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    server.world.pass(10 * MINUTE);
+    await server.send(engine, delivery, offer);
+    await minute();
+    // What came before the offer is gone first, so nothing else wakes the room when it is due.
+    server.world.pass(KEEP_MS - 5 * MINUTE);
+    await server.world.host.tick();
+    expect(kept("offer:")).toHaveLength(1);
+    server.world.pass(5 * MINUTE);
+    await server.world.host.tick();
+    expect(kept("offer:")).toEqual([]);
+  });
+
+  it("#4187: such an offer goes a minute later where Discord didn't answer as it was settled", async () => {
+    const { engine, delivery } = await lostOffer();
+    server.gateway.next.push("drop", "drop");
+    await server.send(engine, delivery, settled);
+    expect(texts()).toEqual(["canary-offer"]);
+    expect(kept("offer:")).toEqual([]);
+    await minute();
+    expect(texts()).toEqual([]);
+    expect(kept("untold:")).toEqual([]);
   });
 
   it("#4187: such a card is found by the alarm, and goes with a post long after", async () => {

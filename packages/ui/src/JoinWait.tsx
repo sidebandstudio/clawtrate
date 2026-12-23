@@ -11,6 +11,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { OnTopSince } from "./bots/on-top.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { JOIN_WORDS } from "./join-words.ts";
@@ -56,13 +57,17 @@ export function JoinWaiting({
 /** A press meant for what was there before comes within this. */
 const SETTLE_MS = 500;
 
-/** Whether what draws this has been there for half a second: until then a press isn't meant for it. */
+/**
+ * Whether what draws this has been there for half a second, and its dialog on top of any other for
+ * as long: until then a press isn't meant for it.
+ */
 export function useSettled(): () => boolean {
   const at = useRef(Infinity);
+  const onTop = useContext(OnTopSince);
   useLayoutEffect(() => {
     at.current = performance.now();
   }, []);
-  return () => performance.now() - at.current >= SETTLE_MS;
+  return () => performance.now() - Math.max(at.current, onTop()) >= SETTLE_MS;
 }
 
 /**

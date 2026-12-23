@@ -36,6 +36,7 @@ import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import type { MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
+import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
 
 export type ConnectionStatus =
@@ -2192,6 +2193,8 @@ export type ClawtrateState = {
   engineWork?: EngineWork;
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
+  /** On the desktop app: a bot on another computer asks for a change to its computers. */
+  computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
   connections?: ConnectionsState;
   /** On the engine, to an Owner: Slack and Discord, where the engine offers them (`ServiceLinksState`). */
