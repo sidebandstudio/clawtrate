@@ -554,6 +554,10 @@ export function useServiceLinks({
     live.length > 0 && live.every((each) => each.direct && each.audience === "private");
   const asked = (id: string) => group.links.find((each) => each.id === id);
 
+  const set = (which: "use" | "read", linkId: string, on: boolean) =>
+    which === "use"
+      ? bridge.invoke({ type: "setServiceLinkUse", linkId, on, reviewed, stamp })
+      : bridge.invoke({ type: "setServiceLinkRead", linkId, on, reviewed, stamp });
   // Either switch. Turning it on asks first; turning it off asks nothing.
   const flip = (which: "use" | "read", link: ServiceLink, on: boolean) => {
     const { id: linkId, botId, placeId } = link;
@@ -561,14 +565,7 @@ export function useServiceLinks({
     if (busy) return;
     if (on) return setOver({ turnOn: which, link: linkId, botId, placeId });
     void run(
-      () =>
-        bridge.invoke({
-          type: which === "use" ? "setServiceLinkUse" : "setServiceLinkRead",
-          linkId,
-          on,
-          reviewed,
-          stamp,
-        }),
+      () => set(which, linkId, on),
       which === "use"
         ? SERVICE_WORDS.ownToolsOff(bot, service)
         : SERVICE_WORDS.readOff(bot, placeName(link)),
@@ -755,14 +752,7 @@ export function useServiceLinks({
   const answered = () => setOver((now) => (now === over ? null : now));
   const turnItOn = (which: "use" | "read", { id: linkId, botId }: ServiceLink) =>
     void run(
-      () =>
-        bridge.invoke({
-          type: which === "use" ? "setServiceLinkUse" : "setServiceLinkRead",
-          linkId,
-          on: true,
-          reviewed,
-          stamp,
-        }),
+      () => set(which, linkId, true),
       // Read channel's is said once Slack has answered, by the switch itself.
       which === "use" ? SERVICE_WORDS.ownToolsOn(botName(botId), service) : null,
     ).then(answered);

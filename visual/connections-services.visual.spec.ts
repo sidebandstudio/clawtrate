@@ -4,8 +4,8 @@
 // link ended, with what repairs it; linking from Slack, step by step, and how it can end; the
 // command Discord asks for, and the place it confirms. Wide and at phone width, dark and light.
 
-import type { BridgeCommand, ClawtrateState } from "@clawtrate/core";
 import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   escapeSettings,
