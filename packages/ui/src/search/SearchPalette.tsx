@@ -248,6 +248,7 @@ export function settingRow(engine: boolean, section: SettingsSection, query: str
 const NONE_SHOWN: SettingsShown = {
   access: false,
   computerUse: false,
+  skills: false,
   notifications: false,
   voice: false,
 };
@@ -1170,6 +1171,7 @@ export function SearchPalette({
     const settingRows: Row[] = settingEntries(engineHere, {
       access: connectionsListed(engineHere, state.connection.google, state.connections?.accounts),
       computerUse,
+      skills: state.connection.library === true,
       notifications: bridge.notifications !== undefined,
       voice: bridge.speech?.choice !== undefined,
     })
@@ -1470,6 +1472,7 @@ export function SearchPalette({
     state.discovery,
     state.connection.engine,
     state.connection.google,
+    state.connection.library,
     state.connections?.accounts,
     computerUse,
     bridge.notifications,

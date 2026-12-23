@@ -147,7 +147,7 @@ import { connectionsCommand } from "./connections.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
-import { SKILL_COMMANDS, skillCommands } from "./skills.ts";
+import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
@@ -698,6 +698,8 @@ export function createFixtureBridge(
     accounts?: AccountParams;
     routines?: RoutineParams;
     usage?: UsageParams;
+    /** An engine that keeps the skills bots share (`skills.ts`). */
+    skills?: SkillsParam | null;
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
     settings?: SettingsParam;
     machines?: MachineParams;
@@ -1026,6 +1028,7 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
+  if (options.skills) state = { ...state, connection: { ...state.connection, library: true } };
   const gatewaySettings = fixtureGatewaySettings(
     options.settings ?? null,
     now,
@@ -1204,7 +1207,11 @@ export function createFixtureBridge(
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const memoryItems = memoryItemCommands(now);
-  const skills = skillCommands(() => Date.now());
+  const skills = skillCommands(
+    () => Date.now(),
+    options.skills,
+    (botId) => state.bots.find((bot) => bot.id === botId)?.name,
+  );
   const outside = outsideList(now, routineParams);
   const routineCommand = routineCommands(now, routineParams, outside);
   const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
@@ -1390,10 +1397,14 @@ export function createFixtureBridge(
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
       if (writes && !state.connection.canManage)
         throw new Error("Changing skills requires admin access.");
-      const answer = await skills(command as Parameters<typeof skills>[0]);
+      const answer = await skills.run(command as Parameters<typeof skills.run>[0]);
       if (command.type === "addBotSkill" || command.type === "removeBotSkill")
         references.noteSkill(command);
       return answer;
+    }
+    if (LIBRARY_COMMANDS.includes(command.type)) {
+      sent.push(command);
+      return skills.library(command as Parameters<typeof skills.library>[0]);
     }
     if (REFERENCE_COMMANDS.includes(command.type)) {
       sent.push(command);

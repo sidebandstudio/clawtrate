@@ -209,6 +209,11 @@ export type ConnectionState = {
    */
   handTo?: boolean;
   /**
+   * The engine keeps skills bots share and lets this connection read them (its welcome's
+   * `library`). False on an engine from before, where Settings has no Skills page.
+   */
+  library?: boolean;
+  /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
    */

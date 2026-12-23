@@ -1,0 +1,187 @@
+/* Settings › Skills, on the shared parts (parts.css). */
+
+/* The faces of the bots a skill is on. */
+.sk-faces {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sk-faces .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.sk-page .sp-icon .avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.sk-page .sp-icon:has(.avatar) {
+  width: 32px;
+}
+
+/* A press still on its way, or waiting for the one before it. */
+.sk-page .b-switch[aria-busy="true"] {
+  opacity: 0.5;
+}
+
+.sk-lead {
+  margin: 0 2px 14px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.sk-find {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.sk-find > .icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 16px;
+  height: 16px;
+  color: var(--text-faint);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.sk-find .input {
+  width: 100%;
+  height: 40px;
+  padding-left: 40px;
+  border-radius: var(--radius-md);
+}
+
+.sk-find .input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* A refusal under the bots stands as far off as the sentence it is above. */
+.sk-page .sp-card + .b-field-error {
+  margin: 10px 0 0;
+}
+
+/* What a press just did, with its Undo: it stays until the next press. */
+.sk-told {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 2px 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  animation: rise var(--dur-quick) var(--ease-out) both;
+}
+
+.sk-told > span {
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.sk-told > .button {
+  flex: none;
+}
+
+.sk-page > .sp-page > .sk-told {
+  margin: 0 2px 14px;
+}
+
+.sk-says {
+  padding: 18px 22px;
+  overflow-wrap: anywhere;
+}
+
+.sk-says .md {
+  font-size: var(--text-md);
+  line-height: 1.55;
+}
+
+.sk-says .md > :first-child {
+  margin-top: 0;
+}
+
+.sk-says .md > :last-child {
+  margin-bottom: 0;
+}
+
+.sk-when {
+  margin: 0 0 12px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.sk-files {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.sk-edit .b-field:first-child {
+  margin-top: 0;
+}
+
+.sk-edit .b-field .input {
+  border-radius: var(--radius-md);
+  padding-inline: 12px;
+}
+
+/* What the skill says now, over what is being typed. */
+.sk-since {
+  margin-bottom: 18px;
+}
+
+.sk-since > p {
+  margin: 0 4px 8px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.sk-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.sk-save > p {
+  flex: 1;
+  margin: 0 4px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+@media (max-width: 687px) {
+  .sk-says {
+    padding: 16px;
+  }
+
+  .sk-save {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .sk-save > p {
+    flex: 1 1 100%;
+  }
+
+  .sk-faces {
+    gap: 3px;
+  }
+
+  .sk-faces .avatar {
+    width: 20px;
+    height: 20px;
+  }
+}

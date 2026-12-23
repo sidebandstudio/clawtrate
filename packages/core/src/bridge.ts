@@ -1342,6 +1342,38 @@ export type BridgeCommand =
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
   | { type: "removeBotSkill"; botId: string; name: string; stamp: GatewayStamp }
   | { type: "restoreBotSkill"; botId: string; archived: string; stamp: GatewayStamp }
+  /** On an engine with shared skills (`connection.library`): those, and each bot's own. */
+  | { type: "listSharedSkills" }
+  /** One shared skill's text, as its current version has it. */
+  | { type: "readSharedSkill"; skillId: string }
+  /**
+   * Shares a skill and turns it on for `botIds`: one written here, or the bot `from`'s own, which
+   * stays on for it. Refused (`own-skill`) when one of them has its own skill of that name.
+   */
+  | {
+      type: "shareSkill";
+      name: string;
+      from: { botId: string } | { description: string; text: string };
+      botIds: string[];
+      stamp: GatewayStamp;
+    }
+  /** A shared skill's description and instructions; refused once it changed since `versionId`. */
+  | {
+      type: "saveSharedSkill";
+      skillId: string;
+      versionId: string;
+      description: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /** Turns a shared skill on or off for one bot, refused as `shareSkill` is. */
+  | {
+      type: "switchSharedSkill";
+      skillId: string;
+      botId: string;
+      on: boolean;
+      stamp: GatewayStamp;
+    }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
@@ -2013,6 +2045,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   saveBotSkill: void;
   removeBotSkill: { archived: string };
   restoreBotSkill: void;
+  listSharedSkills: SkillLibrary;
+  readSharedSkill: SharedSkillRead;
+  shareSkill: { skillId: string; versionId: string };
+  saveSharedSkill: { versionId: string };
+  switchSharedSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -2457,8 +2494,20 @@ export function refusedUndoUnfinished(error: unknown): boolean {
   );
 }
 
+/**
+ * A shared skill not turned on for a bot because the bot has its own of that name. Said by the
+ * error's own field, never by its words.
+ */
+export function refusedOwnSkill(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "own-skill"
+  );
+}
+
 /** What a refusal is about, as a field that crosses a host with it. */
-export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished";
+export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished" | "own-skill";
 
 /**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
@@ -2506,7 +2555,9 @@ export function refusalFields(error: unknown): {
       ? "undo-blocked"
       : refusedUndoUnfinished(error)
         ? "undo-unfinished"
-        : null;
+        : refusedOwnSkill(error)
+          ? "own-skill"
+          : null;
   const others = kind === null ? unanswered : { kind, ...unanswered };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
@@ -2704,6 +2755,8 @@ const MAX_FILE_PATH_CHARS = 4096;
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
 const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+/** Bots one share may name at once. */
+const MAX_BOTS_SHARED_WITH = 200;
 
 /** The longest file a person gives a bot to use (#3857), as the engine takes it. */
 export const MAX_REFERENCE_BYTES = 1024 * 1024;
@@ -2732,10 +2785,21 @@ const originOf = (value: unknown): { from?: ReferenceOrigin } => {
   throw new Error("invalid reference origin");
 };
 
+/** Whether a skill can have this name. */
+export const isSkillName = (value: string): boolean =>
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value);
+
 const skillName = (value: unknown): string => {
-  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value))
-    throw new Error("invalid skill name");
+  if (typeof value !== "string" || !isSkillName(value)) throw new Error("invalid skill name");
   return value;
+};
+
+/** Whose skill is shared: a bot's own, or one written here. */
+const sharedFrom = (value: unknown): { botId: string } | { description: string; text: string } => {
+  const from = record(value, "skill to share");
+  return from.botId === undefined
+    ? { description: skillDescription(from.description), text: skillFileText(from.text) }
+    : { botId: botId(from.botId) };
 };
 
 const skillDescription = (value: unknown): string => {
@@ -2795,6 +2859,45 @@ export type BotSkillRead = {
   hash: string;
   editable: boolean;
 };
+
+/** How a shared skill stands with one bot. */
+export type SkillStanding = {
+  botId: string;
+  on: boolean;
+  /** Its folder has the current version; until then it follows it from its next run. */
+  current: boolean;
+  /** It changed the skill for itself; null when the engine doesn't know. */
+  changed: boolean | null;
+};
+
+/** A skill several bots follow. `hash` is alike for skills alike in every file. */
+export type SharedSkill = {
+  id: string;
+  name: string;
+  description: string;
+  versionId: string;
+  hash: string;
+  files: { path: string; executable: boolean }[];
+  /** The bots it is on for, or whose folder still has it. */
+  bots: SkillStanding[];
+};
+
+/**
+ * A bot's own skill, no copy of a shared one. `editable` for one in its `skills/`, which can be
+ * shared and changed here. `description` and `hash` are null when the engine couldn't read them.
+ */
+export type OwnSkill = {
+  botId: string;
+  name: string;
+  editable: boolean;
+  description: string | null;
+  hash: string | null;
+};
+
+export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[] };
+
+/** A shared skill's description and instructions apart, and the version a save names. */
+export type SharedSkillRead = { versionId: string; description: string; text: string };
 
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
 
@@ -4201,6 +4304,37 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         archived: skillName(command.archived),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "listSharedSkills":
+      return { type: command.type };
+    case "readSharedSkill":
+      return { type: command.type, skillId: id(command.skillId, "skill") };
+    case "shareSkill":
+      if (!Array.isArray(command.botIds) || command.botIds.length > MAX_BOTS_SHARED_WITH)
+        throw new Error("invalid bots");
+      return {
+        type: command.type,
+        name: skillName(command.name),
+        from: sharedFrom(command.from),
+        botIds: command.botIds.map(botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "saveSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        versionId: id(command.versionId, "version"),
+        description: skillDescription(command.description),
+        text: skillFileText(command.text),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "switchSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        botId: botId(command.botId),
+        on: flag(command.on),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":
