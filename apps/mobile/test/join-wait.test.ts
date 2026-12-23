@@ -174,7 +174,7 @@ describe("#4647: a phone that joins waits for a yes", () => {
     await untold.codes.cancel();
   });
 
-  it("#4647: each end of the wait, a no, one that ran out and a socket that closed, leaves a code that no longer works", async () => {
+  it("#4124: each end of the wait, a no, one that ran out and a socket that closed, says how it ended and that the code is used up", async () => {
     const set = await engine();
     const phone = await connectedPhone(set);
     asking(phone);
@@ -182,12 +182,12 @@ describe("#4647: a phone that joins waits for a yes", () => {
 
     const declined = await waitingJoin(set, phoneCodes().codes);
     (await nextAlert(count + 1)).press(JOIN_WORDS.no);
-    expect(await declined.outcome).toBe("code-refused");
+    expect(await declined.outcome).toBe("join-declined");
 
     const expired = await waitingJoin(set, phoneCodes().codes);
     await until(() => phone.client.state.joining?.requests.length === 1, "the second request");
     set.clock.advance(JOIN_WAIT_MS);
-    expect(await expired.outcome).toBe("code-refused");
+    expect(await expired.outcome).toBe("join-expired");
     // Its alert, already up, is answered still: the engine's own words say it stopped waiting.
     const late = await nextAlert(count + 2);
     late.press(JOIN_WORDS.letIn);
@@ -198,9 +198,15 @@ describe("#4647: a phone that joins waits for a yes", () => {
     await connectedPhone(stopping);
     const closed = await waitingJoin(stopping, phoneCodes().codes);
     await stopping.server.close();
-    expect(await closed.outcome).toBe("code-refused");
-    expect(codeProblemWords("code-refused", set.at)).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+    expect(await closed.outcome).toBe("join-closed");
+
+    const used = "That code is used up. Make a new one on your computer.";
+    expect(codeProblemWords("join-declined", set.at)).toBe(
+      `The request to connect was turned down.\n${used}`,
+    );
+    expect(codeProblemWords("join-expired", set.at)).toBe(`No one answered in time.\n${used}`);
+    expect(codeProblemWords("join-closed", set.at)).toBe(
+      `The connection closed before anyone answered.\n${used}`,
     );
   });
 
@@ -225,7 +231,7 @@ describe("#4647: a phone that joins waits for a yes", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(ended).toBe(false);
     set.clock.advance(JOIN_WAIT_MS);
-    expect(await outcome).toBe("code-refused");
+    expect(await outcome).toBe("join-expired");
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(joiner.dials()).toBe(1);
   });
@@ -251,7 +257,7 @@ describe("#4647: a phone already connected lets a new device in", () => {
 
     const no = await waitingJoin(set, phoneCodes().codes);
     (await nextAlert(count + 2)).press(JOIN_WORDS.no);
-    expect(await no.outcome).toBe("code-refused");
+    expect(await no.outcome).toBe("join-declined");
     await until(() => phone.client.state.joining === undefined, "no device waiting");
     expect(alerts).toHaveLength(count + 2);
   });
@@ -274,6 +280,36 @@ describe("#4647: a phone already connected lets a new device in", () => {
     );
     expect(owner.state.joining?.letIn).toBe(false);
     asked.press(JOIN_WORDS.no);
-    expect(await join.outcome).toBe("code-refused");
+    expect(await join.outcome).toBe("join-declined");
+  });
+
+  it("#4124: an answer that didn't go says to try again, and the device is asked about again", async () => {
+    const set = await engine();
+    const phone = await connectedPhone(set);
+    let lost = true;
+    asking({
+      client: phone.client,
+      session: {
+        apply: (command) => {
+          if (!lost) return phone.session.apply(command);
+          lost = false;
+          return Promise.reject(new Error("The connection dropped."));
+        },
+      },
+    });
+    const count = alerts.length;
+
+    const join = await waitingJoin(set, phoneCodes().codes);
+    (await nextAlert(count + 1)).press(JOIN_WORDS.letIn);
+    const failed = await nextAlert(count + 2);
+    expect(failed).toMatchObject({
+      title: "Couldn't send your answer. Try again.",
+      buttons: ["OK"],
+    });
+    failed.press("OK");
+    const again = await nextAlert(count + 3);
+    expect(again).toMatchObject({ title: "Let a new device in?", buttons: ["No", "Let it in"] });
+    again.press(JOIN_WORDS.letIn);
+    expect(await join.outcome).toBe("paired");
   });
 });

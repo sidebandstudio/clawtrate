@@ -33,6 +33,8 @@ export type SetupCodeProblem =
   | "unavailable"
   /** The code went, and the connection dropped before the engine let the phone in. */
   | "join-dropped"
+  /** The engine held the code for a yes, and the wait ended without one. */
+  | `join-${NonNullable<JoinWait["ended"]>}`
   | "failed";
 
 export type SetupCodeReview = {
@@ -197,7 +199,13 @@ export function engineCodes(join: EngineJoin): SetupCodes {
             ),
           );
         } else if (status === "error")
-          end(error?.code === PAIR_CODE_REFUSED ? "code-refused" : "failed");
+          end(
+            wait?.ended
+              ? `join-${wait.ended}`
+              : error?.code === PAIR_CODE_REFUSED
+                ? "code-refused"
+                : "failed",
+          );
         // Not dialled again: a code works once, so a lost welcome means a new one.
         else if (status === "reconnecting") end(sent ? "join-dropped" : "unreachable");
         else if (wait && !wait.ended && !waited) {

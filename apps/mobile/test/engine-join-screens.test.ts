@@ -423,6 +423,24 @@ describe("joining an engine, on screen", () => {
     expect(ids(renderer)).not.toContain("setup-code-advanced");
   });
 
+  it.each([
+    ["join-declined", "The request to connect was turned down."],
+    ["join-expired", "No one answered in time."],
+    ["join-closed", "The connection closed before anyone answered."],
+  ] as const)(
+    "#4124: a wait for a yes that ended as %s says how, and under it that the code is used up",
+    async (problem, line) => {
+      const { renderer } = await pasteAndReview(problem);
+      await press(renderer, "connect-setup-code");
+      expect(
+        renderer.root.find(
+          (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+        ).children,
+      ).toEqual([`${line}\nThat code is used up. Make a new one on your computer.`]);
+      expect(ids(renderer)).toContain("review-setup-code");
+    },
+  );
+
   it("names the computer it couldn't reach as the review showed it, not as a URL parser rewrites it", async () => {
     // A parser would lower-case this host and drop its 443.
     const host = "Studio.example.com:443";
