@@ -106,8 +106,6 @@ export class EngineRecord {
       stop?: () => void;
     }
   >();
-  /** The turns a tool gave words from Slack or Discord of another chat (`tools/turn-reads.ts`). */
-  readonly gaveService = new Set<string>();
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -143,6 +141,16 @@ export class EngineRecord {
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
     this.engineId = readMeta(db, ENGINE_ID) ?? "";
+  }
+
+  /**
+   * `view`, for a call that may give a turn words from Slack or Discord of another chat: `mark`
+   * keeps on the turn that it was given them, in the same transaction. One it can't keep throws,
+   * so the call gives nothing.
+   */
+  viewMarking<T>(read: (state: StateView, mark: (turnId: string) => void) => T): T {
+    const mark = this.#db.prepare("UPDATE turns SET read_service = 1 WHERE id = ?");
+    return this.view((state) => read(state, (turnId) => void mark.run(turnId)));
   }
 
   /**
@@ -481,7 +489,7 @@ export class EngineRecord {
   view<T>(read: (state: StateView) => T): T {
     return transaction(
       this.#db,
-      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail, this.gaveService)),
+      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
       "DEFERRED",
     );
   }
@@ -637,7 +645,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const state = stateView(db, this.#botsRoot, this.pendingMail, this.gaveService);
+    const state = stateView(db, this.#botsRoot, this.pendingMail);
     const decision = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);

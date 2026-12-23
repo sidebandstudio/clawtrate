@@ -261,14 +261,8 @@ export const chatsOf = (state: StateView, sources: readonly HandedSource[]): str
  * Whether the turn, or one it runs again, was given words from Slack or Discord of another chat: by
  * a tool, or in the list a brief's run was handed.
  */
-const readService = (state: StateView, turn: Turn): boolean =>
-  [...retriedTurns(state, turn), turn.id].some(
-    (id) =>
-      state.gaveService(id) ||
-      chatsOf(state, state.briefHandoff(id)?.sources ?? []).some((taskId) =>
-        holdsService(state, taskId),
-      ),
-  );
+export const readService = (state: StateView, turn: Turn): boolean =>
+  [...retriedTurns(state, turn), turn.id].some((id) => state.readService(id));
 
 /**
  * Who `words`, a turn's, are from. Where it counts (`chatCounts`), everyone else who wrote in the

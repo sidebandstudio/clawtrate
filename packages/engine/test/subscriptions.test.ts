@@ -1157,13 +1157,14 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      // Migration 35's, 45's and 55's columns, at their defaults, come with them.
+      // Migration 35's, 45's and 55's columns and `read_service`, at their defaults, come with them.
       before.map((row) => ({
         ...row,
         subscription_id: null,
         failure_choice: null,
         works_on: null,
         recovery_json: null,
+        read_service: 0,
       })),
     );
     after

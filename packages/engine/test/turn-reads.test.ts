@@ -16,10 +16,12 @@ import { readLine } from "../src/briefs/commands.ts";
 import { freezeBrief } from "../src/briefs/state.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
 import { localPerson } from "../src/connections/record.ts";
-import { createToolEndpoint } from "../src/index.ts";
+import { createToolEndpoint, type StoredEvent } from "../src/index.ts";
+import { viewEvent } from "../src/older-view.ts";
 import {
   accountsLeftOut,
   carriedFrom,
+  SEVERAL,
   chatMayUseProfile,
   ownersTurn,
   turnAsks,
@@ -48,43 +50,53 @@ const LEFT_OUT = " Say in your reply what you left out.";
 const unasked = (who: string, then = "To allow it, turn on Ask before changes for this bot.") =>
   `This run changes things without asking, so it can't read a chat ${who} wrote in. ${then}`;
 
+/** What an engine leaves for the next one on its home. */
+interface Before {
+  remote: Awaited<ReturnType<typeof googleServer>>;
+  path: string;
+  home: string;
+  at: number;
+}
+
 /**
  * A bot that may read the owner's Calendar, and its tools called as its sessions call them. It asks
- * before changes, unless `asks` is false.
+ * before changes, unless `asks` is false. `before`: opened again on that home.
  */
-async function engine({ asks = true } = {}) {
-  const remote = await googleServer();
-  onTestFinished(remote.close);
-  const path = recordPath();
-  const record = testRecord(path);
+async function engine({ asks = true, before }: { asks?: boolean; before?: Before } = {}) {
+  const remote = before?.remote ?? (await googleServer());
+  if (before === undefined) onTestFinished(remote.close);
+  const path = before?.path ?? recordPath();
+  const record = testRecord(path, before && { newId: randomUUID });
   const db = new DatabaseSync(path);
-  onTestFinished(() => db.close());
+  onTestFinished(() => void (db.isOpen && db.close()));
   const setAsks = (on: boolean) =>
     db.exec(`UPDATE bots SET permissions = '${on ? "ask" : "full"}'`);
-  setAsks(asks);
+  if (before === undefined) setAsks(asks);
   const accounts = googleAccounts(record, remote.google);
   onTestFinished(accounts.close);
   const server = await serve(record, { callers: accounts.callers });
   const me = await owner(server.port);
   remote.fake.address = DESK;
-  await signInGoogle(
-    {
-      async call(kind: string, payload: Frame) {
-        const id = randomUUID();
-        me.send({ t: "call", kind, payload, id });
-        for (;;) {
-          const answer = await me.next();
-          if (answer.id === id) return answer.value;
-        }
+  const signIn = () =>
+    signInGoogle(
+      {
+        async call(kind: string, payload: Frame) {
+          const id = randomUUID();
+          me.send({ t: "call", kind, payload, id });
+          for (;;) {
+            const answer = await me.next();
+            if (answer.id === id) return answer.value;
+          }
+        },
       },
-    },
-    { kind: "connection.connect", groups: ["mail", "calendar"] },
-    { remote: false },
-    new AbortController().signal,
-    remote.browser,
-  );
+      { kind: "connection.connect", groups: ["mail", "calendar"] },
+      { remote: false },
+      new AbortController().signal,
+      remote.browser,
+    );
+  if (before === undefined) await signIn();
   const desk = record.shell().connections![0]!.id;
-  let at = 5000;
+  let at = before?.at ?? 5000;
   const commit = (kind: string, payload: Frame, from?: From) => {
     const id = randomUUID();
     const result = record.commit({ id, kind, payload, at: ++at, ...(from && { from }) });
@@ -93,10 +105,11 @@ async function engine({ asks = true } = {}) {
   };
   const reviewed = record.shell().sequence;
   const grant = { connectionId: desk, botId: BOT, capability: "calendar-read", mode: "allow" };
-  commit("grant.set", { ...grant, reviewed });
+  if (before === undefined) commit("grant.set", { ...grant, reviewed });
+  else commit("turns.recover", {});
   remote.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
 
-  const home = tempDir("turn-reads-");
+  const home = before?.home ?? tempDir("turn-reads-");
   const endpoint = createToolEndpoint({ record, botsRoot: home, home, google: accounts.use! });
   onTestFinished(() => endpoint.close());
   const http = createServer((request, response) => endpoint.handle(request, response));
@@ -206,8 +219,19 @@ async function engine({ asks = true } = {}) {
     commit("turn.request", { turnId, requestId, ...card });
     return requestId;
   };
+  /** The engine closes, and another opens on its home. */
+  const restart = async () => {
+    endpoint.close();
+    http.closeAllConnections();
+    accounts.close();
+    await server.close();
+    db.close();
+    record.close();
+    return engine({ before: { remote, path, home, at } });
+  };
   return {
     ...remote,
+    restart,
     record,
     db,
     me,
@@ -922,6 +946,9 @@ for (const team of [false, true]) {
     const members = [BOT, "bot-2"].map((botId) => ({ botId, role: "" }));
     const homes = { name: "Homes", goal: null, leadBotId: BOT, members };
     const teamId = e.commit("botTeam.create", homes, OWNERS).receipt.made[0]!;
+    return onTeam(e, teamId);
+  };
+  const onTeam = (e: Awaited<ReturnType<typeof engine>>, teamId: string) => {
     const lead = async () => {
       const taskId = e.commit("botTeam.chat", { teamId }, OWNERS).receipt.made[0]!;
       const turnId = e.begin(e.send(taskId, OWNERS));
@@ -943,7 +970,24 @@ for (const team of [false, true]) {
         wordsMayManage(state, turnId),
         ownersTurn(state, turnId),
       ]);
-    return { ...e, lead, ask, may };
+    /** The run stops at its plan's limit, the engine starts again on its home, and it is tried again. */
+    const limited = async ({ taskId, turnId }: { taskId: string; turnId: string }) => {
+      e.end(turnId, { status: "failed", failureKind: "usage-limit", resetsAt: 9_000 });
+      e.commit("turn.retry.schedule", { turnId }, OWNERS);
+      const next = onTeam(await e.restart(), teamId);
+      next.commit("turn.retry", { turnId });
+      const again = next.record.view((state) => state.activeTurns(taskId))[0]!;
+      expect(again.retryOf).toBe(turnId);
+      next.commit("turn.begin", { turnId: again.id, subscriptionId: "codex", canSteer: true });
+      return { e: next, run: { taskId, turnId: again.id } };
+    };
+    /** The turns the record keeps as given words from there. */
+    const marked = () =>
+      e.db
+        .prepare("SELECT id FROM turns WHERE read_service = 1")
+        .all()
+        .map(({ id }) => id);
+    return { ...e, lead, ask, may, limited, marked };
   };
   const OWNS = [true, true, true, true];
   const NOTHING = [false, false, false, false];
@@ -1019,10 +1063,110 @@ for (const team of [false, true]) {
     const sent = events.find((event) => event.kind === "message.sent")!;
     const [taskId, turnId] = [String(sent.taskId), e.begin(String(sent.payload.messageId))];
     const ids = { botId: BOT, taskId, turnId, asksChanges: true };
-    freezeBrief(e.record, ids, (given) => e.commit("brief.hand", given));
+    let handed: StoredEvent | undefined;
+    freezeBrief(e.record, ids, (given) => {
+      [handed] = e.commit("brief.hand", given).events;
+    });
+    // It is the engine's own to know: no app is sent it.
+    const view = { retries: true, recovery: true, quotes: true, mail: true, files: true };
+    expect(handed!.payload.readService).toBe(true);
+    expect(viewEvent(handed!, { ...view, progress: true }).payload).not.toHaveProperty(
+      "readService",
+    );
     const { sources } = e.record.view((state) => state.briefHandoff(turnId))!;
     expect(sources).toContainEqual(expect.objectContaining({ kind: "task", id: slack }));
     expect(e.may(e.ask({ taskId, turnId }))).toEqual(NOTHING);
+    // Also once the chat it was made from is gone.
+    e.commit("task.delete", { taskId: slack }, OWNERS);
+    expect(e.may(e.ask({ taskId, turnId }))).toEqual(NOTHING);
+    expect(await (await e.session(taskId)).calendar()).toMatchObject({ refused: true });
+  });
+
+  it(`#4187: ${when}, a run tried again after a restart hands on the words from Slack its first try read as not the owner's, and can't use their accounts`, async () => {
+    const before = await inTeam();
+    const slack = before.linked();
+    const lead = await before.lead();
+    expect(await lead.read(slack)).toMatchObject(OK);
+    const { e, run } = await before.limited(lead);
+    const several = { several: true, allowed: "operate" };
+    expect(e.record.view((state) => carriedFrom(state, run.turnId))).toEqual(several);
+    expect(e.may(e.ask(run))).toEqual(NOTHING);
+    expect(await (await e.session(run.taskId)).calendar()).toEqual(
+      refused(readBy("someone in Slack or Discord")),
+    );
+    expect(e.fake.api).toEqual([]);
+    const routine = {
+      ...{ botId: BOT, taskId: run.taskId, turnId: run.turnId, name: "Tide", text: "Look" },
+      schedule: { kind: "every", ms: 3_600_000 },
+    };
+    const made = e.commit("checkin.schedule", routine).receipt.made[0]!;
+    expect(e.record.view((state) => state.checkInSpeaker(made))).toEqual({
+      person: SEVERAL,
+      allowed: "operate",
+    });
+  });
+
+  it(`#4187: ${when}, an answer to a team's chat from a run tried again after a restart is not the owner's once its first try read words from Slack`, async () => {
+    const before = await inTeam();
+    const slack = before.service("slack", undefined, { botId: "bot-2" });
+    before.end(before.begin(slack.messageId));
+    const lead = await before.lead();
+    const asked = before.ask(lead);
+    before.end(lead.turnId);
+    const june = await before.session(asked.taskId, "bot-2");
+    expect(await june.read(slack.taskId)).toMatchObject(OK);
+    const { e, run } = await before.limited(asked);
+    const answer = { turnId: run.turnId, messageId: randomUUID(), text: "Here.", whole: true };
+    e.commit("turn.message", answer);
+    const { events } = e.commit("turn.end", { turnId: run.turnId, status: "finished" });
+    const back = events.find(({ kind }) => kind === "message.sent")!;
+    expect([back.taskId, back.payload.text]).toEqual([lead.taskId, "Here."]);
+    const said = e.record.view((state) => state.speakerOf(String(back.payload.messageId)));
+    expect(said).toEqual({ person: SEVERAL, allowed: "operate" });
+  });
+
+  it(`#4187: ${when}, a run tried again after a restart that read nothing from Slack goes by its own words as ever`, async () => {
+    const before = await inTeam();
+    before.linked();
+    const lead = await before.lead();
+    expect(await lead.read(before.wrote(OWNERS))).toMatchObject(OK);
+    const { e, run } = await before.limited(lead);
+    expect(e.may(e.ask(run))).toEqual(OWNS);
+    expect(await (await e.session(run.taskId)).calendar()).toMatchObject(OK);
+    expect(e.marked()).toEqual([]);
+  });
+
+  it(`#4187: ${when}, that a run read words from Slack is kept until its own task is deleted, and nothing of it after`, async () => {
+    const e = await inTeam();
+    const slack = e.linked();
+    const lead = await e.lead();
+    expect(await lead.read(slack)).toMatchObject(OK);
+    e.commit("task.delete", { taskId: slack }, OWNERS);
+    expect(e.marked()).toEqual([lead.turnId]);
+    expect(e.may(e.ask(lead))).toEqual(NOTHING);
+    e.end(lead.turnId);
+    expect(e.marked()).toEqual([lead.turnId]);
+    e.commit("task.delete", { taskId: lead.taskId }, OWNERS);
+    expect(e.marked()).toEqual([]);
+  });
+
+  it(`#4187: ${when}, a run is given no words from Slack when that can't be kept with it`, async () => {
+    const e = await inTeam();
+    const slack = e.linked();
+    const lead = await e.lead();
+    e.db.exec(`CREATE TRIGGER full BEFORE UPDATE OF read_service ON turns
+      BEGIN SELECT RAISE(ABORT, 'full'); END`);
+    const failed = { refused: true, text: "The tool failed." };
+    expect(await lead.read(slack)).toEqual(failed);
+    expect(await lead.brief()).toEqual(failed);
+    expect(e.record.view((state) => state.briefHandoff(lead.turnId))).toBeUndefined();
+    // It read nothing, so it is held to nothing.
+    expect(e.may(e.ask(lead))).toEqual(OWNS);
+    expect(await lead.calendar()).toMatchObject(OK);
+    e.db.exec("DROP TRIGGER full");
+    const next = await e.lead();
+    expect(await next.read(slack)).toMatchObject(OK);
+    expect(e.marked()).toEqual([next.turnId]);
   });
 
   if (team)

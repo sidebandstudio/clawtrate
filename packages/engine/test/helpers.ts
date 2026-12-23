@@ -15,7 +15,8 @@ export const BEFORE_CHAT_SERVICE = `DROP TABLE chat_cards; DROP TABLE chat_posts
   ALTER TABLE chat_events DROP COLUMN others; ALTER TABLE chat_events DROP COLUMN audience;`;
 /** Before their migration (`CHAT_MIGRATION`), no record kept Slack or Discord chats. */
 export const BEFORE_CHATS = `${BEFORE_CHAT_SERVICE} DROP TABLE chat_events; DROP TABLE chat_threads; DROP TABLE chat_links;
-  DROP INDEX messages_by_service; ALTER TABLE messages DROP COLUMN via;`;
+  DROP INDEX messages_by_service; ALTER TABLE messages DROP COLUMN via;
+  ALTER TABLE turns DROP COLUMN read_service;`;
 /** No bot team was kept before its migration (`BOT_TEAMS_MIGRATION`). */
 export const BEFORE_BOT_TEAMS = `${BEFORE_CHATS}
   DROP TABLE bot_team_chats; DROP TABLE bot_team_members; DROP TABLE bot_teams;`;

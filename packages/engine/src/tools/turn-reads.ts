@@ -4,11 +4,19 @@
 // with a Member's words at all. A brief's list counts as reading the chats it is made from, also one
 // a routine's run was handed.
 // What a turn read or used is kept in memory: a turn a restart puts back was never given its input,
-// and one a retry runs again keeps what it did before. What a turn hands on once it read a chat with
-// words from Slack or Discord carries them (`carriedFrom`).
+// and one a retry runs again keeps what it did before. That a turn read words from Slack or Discord
+// is kept in the record with it, so it counts after a restart too, and in what it hands on
+// (`carriedFrom`).
 import { handedSources, type BriefMaterial } from "../briefs/state.ts";
 import type { EngineRecord } from "../record.ts";
-import { chatsOf, holdsService, memberIn, othersIn, turnAsks } from "../turns/speaker.ts";
+import {
+  chatsOf,
+  holdsService,
+  memberIn,
+  othersIn,
+  readService,
+  turnAsks,
+} from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { refuse, retriedTurns, type ToolContext } from "./tool.ts";
 
@@ -18,6 +26,9 @@ const LEFT_OUT = "Say in your reply what you left out.";
 const USED = `This run used the owner's connected accounts, so it can't read a chat someone else wrote in. ${NEXT}`;
 const read = (who: string): string =>
   `This run read a chat ${who} wrote in, so it can't use the owner's connected accounts. ${NEXT}`;
+
+/** Who wrote what a run read before a restart: which service is not kept. */
+const SOMEONE_THERE = "someone in Slack or Discord";
 
 /** `on`: the bot asks from its next run, as it was set to since this one began. */
 const DOES_NOT_ASK = (who: string, on: boolean): string =>
@@ -94,7 +105,7 @@ export function createTurnReads(record: EngineRecord): TurnReads {
   });
 
   const keep = (context: ToolContext, chats: (state: StateView) => readonly string[]): void => {
-    const refused = record.view((state) => {
+    const refused = record.viewMarking((state, marks) => {
       // The chat it is in is what its agent is given already, and counts by its words.
       const other = chats(state).filter((taskId) => taskId !== context.taskId);
       // Only where its program was opened to ask, which nothing since changes, and it still is to.
@@ -114,9 +125,9 @@ export function createTurnReads(record: EngineRecord): TurnReads {
         return done !== undefined && (done.used || done.using > 0);
       });
       if (used) return said(state, context, USED);
-      for (const done of mark(state, context)) done.read ??= who;
       if (other.some((taskId) => holdsService(state, taskId)))
-        for (const { id } of own(state, context)) record.gaveService.add(id);
+        for (const { id } of own(state, context)) marks(id);
+      for (const done of mark(state, context)) done.read ??= who;
       return undefined;
     });
     if (refused !== undefined) refuse(refused);
@@ -139,6 +150,8 @@ export function createTurnReads(record: EngineRecord): TurnReads {
           const who = turns.get(id)?.read ?? listed;
           if (who !== undefined) return { refused: said(state, context, read(who)) };
         }
+        if (own(state, context).some((turn) => readService(state, turn)))
+          return { refused: said(state, context, read(SOMEONE_THERE)) };
         const marked = mark(state, context);
         for (const done of marked) done.using += 1;
         return {

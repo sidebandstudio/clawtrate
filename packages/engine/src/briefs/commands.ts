@@ -7,6 +7,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BRIEF_READS, type CheckIn } from "../checkins/state.ts";
 import { usableTimeZone } from "../situation.ts";
+import { chatsOf, holdsService } from "../turns/speaker.ts";
 import type { Decider, Message, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
@@ -448,6 +449,9 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
       ...(checkInId === null ? { timeZone } : {}),
       sources,
       read,
+      ...(chatsOf(state, sources).some((id) => id !== taskId && holdsService(state, id)) && {
+        readService: true,
+      }),
     };
     return { events: [{ kind: "brief.handed", taskId, payload }], effects: [] };
   },
