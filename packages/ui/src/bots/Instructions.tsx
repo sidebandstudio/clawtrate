@@ -117,6 +117,26 @@ export function forgetInstructions(gatewayId: string | null, botId: string): voi
   store(key, null);
   told();
 }
+/** Drops what was typed for every bot of an engine, as its computer is removed, but those `there`. */
+export function forgetInstructionsOf(
+  gatewayId: string,
+  there: (botId: string) => boolean = () => false,
+): void {
+  const start = draftKey(gatewayId, "");
+  const goes = (key: string) => key.startsWith(start) && !there(key.slice(start.length));
+  for (const key of [...kept.keys()]) if (goes(key)) kept.delete(key);
+  try {
+    const names = Array.from(
+      { length: localStorage.length },
+      (_, at) => localStorage.key(at) ?? "",
+    );
+    for (const name of names)
+      if (name.startsWith(STORED) && goes(name.slice(STORED.length))) localStorage.removeItem(name);
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+  }
+  told();
+}
 /** Whether this bot has text typed and not saved: in `file`, or in either file. */
 export const hasUnsaved = (gatewayId: string | null, botId: string, file?: InstructionFile) => {
   const drafts = keptOf(draftKey(gatewayId, botId));

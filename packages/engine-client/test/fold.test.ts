@@ -673,6 +673,33 @@ describe("the transcript", () => {
     });
     expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
   });
+
+  it("#4124: a question that arrives in an open chat keeps its program's mark that the answer is a secret", () => {
+    const asked = (requestId: string, more: Record<string, unknown>) =>
+      event("request.changed", {
+        turnId: "u2",
+        requestId,
+        kind: "question",
+        prompt: "Which key?",
+        options: [],
+        status: "open",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      asked("key", { secret: true }),
+      asked("other", {}),
+    ]);
+    const { questions } = transcriptOf("t1", record, 5);
+    expect(questions.map((card) => card.questions[0]?.secret)).toEqual([true, undefined]);
+  });
 });
 
 describe("F-721: an approval's action and when it was answered", () => {

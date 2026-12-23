@@ -1,0 +1,96 @@
+// What was typed for a bot or a computer and not sent or saved goes with it: the message drafts of its
+// tasks, its answers and notes, and what was typed on the pages of its Settings.
+import type { Bot, BotHome } from "@clawtrate/core";
+import { draftKeys, forgetWords, readDraft, unkeptDrafts, writeDraft } from "../kept-drafts.ts";
+import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
+import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
+
+/** The bot was deleted, with those tasks. */
+export function forgetBot(
+  engineId: string | null,
+  botId: string,
+  taskKeys: readonly string[],
+): void {
+  forgetInstructions(engineId, botId);
+  forgetPageDrafts(engineId, botId);
+  for (const key of taskKeys) forgetWords(engineId, key);
+}
+
+const goneAt = (engineId: string) => `engine:${engineId}|gone:`;
+/** The same while Undo can bring it back: at the next start, unless it did (`endGone`). */
+export function forgetBotLater(
+  engineId: string | null,
+  botId: string,
+  taskKeys: readonly string[],
+): void {
+  if (engineId === null) return;
+  const key = goneAt(engineId) + botId;
+  writeDraft(key, JSON.stringify(taskKeys));
+  // The note is nobody's words: one the storage didn't take holds nothing back.
+  if (unkeptDrafts().has(key)) writeDraft(key, "");
+}
+/** The tasks such a note names, none for one that isn't a note of `forgetBotLater`. */
+function tasksIn(note: string): string[] {
+  try {
+    const tasks: unknown = JSON.parse(note);
+    return Array.isArray(tasks) ? tasks.filter((each) => typeof each === "string") : [];
+  } catch {
+    return [];
+  }
+}
+/** The tasks of an engine's bots with a reply typed in a thread, by the bot. */
+function repliedIn(engineId: string): Map<string, string[]> {
+  const bots = new Map<string, string[]>();
+  for (const key of draftKeys(`[${JSON.stringify(`engine:${engineId}`)},`)) {
+    const [, botId, task] = tasksIn(key);
+    if (botId && task) bots.set(botId, [...(bots.get(botId) ?? []), task]);
+  }
+  return bots;
+}
+
+/** The engines whose bots this start has read. */
+const read = new Set<string>();
+/**
+ * An engine's bots, first read in this start: what was typed for one that isn't there any more
+ * goes, also for one deleted on another device. Only then: later, Undo may still bring one back.
+ */
+export function endGone(engineId: string, bots: readonly Pick<Bot, "id">[]): void {
+  if (read.has(engineId)) return;
+  read.add(engineId);
+  const there = (botId: string) => bots.some((bot) => bot.id === botId);
+  const start = goneAt(engineId);
+  for (const key of draftKeys(start)) {
+    const botId = key.slice(start.length);
+    const tasks = tasksIn(readDraft(key));
+    writeDraft(key, "");
+    if (!there(botId)) forgetBot(engineId, botId, tasks);
+  }
+  const replied = repliedIn(engineId);
+  for (const botId of new Set([...botsTypedFor(engineId), ...replied.keys()]))
+    if (!there(botId)) forgetBot(engineId, botId, replied.get(botId) ?? []);
+  forgetInstructionsOf(engineId, there);
+}
+
+/** The engine of a computer in the list, for `forgetComputer` once it is removed. */
+export const engineToForget = (
+  homeId: string | undefined,
+  homes: readonly Pick<BotHome, "id" | "gatewayId" | "engineId">[] | undefined,
+  /** The engine in use, when that is the computer's and no list names it. */
+  current: string | null,
+): string | null => {
+  // One that ended this session, or is offline, says none itself: the one it was let in to last.
+  const engineOf = (each: Pick<BotHome, "gatewayId" | "engineId">) =>
+    each.gatewayId ?? each.engineId;
+  const home = homes?.find((each) => each.id === homeId);
+  const engineId = home ? engineOf(home) : current;
+  // The same engine added twice stays, and so does what was typed for it.
+  const again = homes?.some((each) => each.id !== homeId && engineOf(each) === engineId);
+  return engineId && !again ? engineId : null;
+};
+
+/** The computer was removed from this app: all that was typed for its engine goes with it. */
+export function forgetComputer(engineId: string | null): void {
+  if (engineId === null) return;
+  forgetWords(engineId);
+  forgetInstructionsOf(engineId);
+}

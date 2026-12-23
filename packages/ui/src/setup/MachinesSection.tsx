@@ -81,6 +81,7 @@ import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
+import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, botsNamed, botsOf, ComputersList } from "../settings/ComputersPage.tsx";
 
@@ -1206,7 +1207,11 @@ export function RemoveSheet({
   const name = calledOf(machine, here);
   const from = fromOf(machine, here);
   const ssh = machine.kind === "ssh";
-  const { connection, joining } = useClawtrateState();
+  const { connection, joining, botHomes } = useClawtrateState();
+  // What was typed for its bots goes with it, by its engine as the sheet opened on it.
+  const [engineId] = useState(() =>
+    engineToForget(machine.homeId, botHomes, machine.current ? connection.gatewayId : null),
+  );
   // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
   // so any more.
   const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
@@ -1240,7 +1245,7 @@ export function RemoveSheet({
       bridge.invoke({ type: "backgroundEngineRemove", drawn }).then(
         (answer) => {
           // Done: Clawtrate restarts on its own engine, and the sheet stays as it is meanwhile.
-          if (answer.kind === "done") return;
+          if (answer.kind === "done") return forgetComputer(engineId);
           setBusy(false);
           if (answer.kind === "busy" || answer.kind === "refused") setRefused(answer.message);
           else if (answer.kind === "working") setRefused(BACKGROUND_WORDS.working);
@@ -1259,9 +1264,10 @@ export function RemoveSheet({
         (result) => {
           setBusy(false);
           if (unchanged(result)) return;
-          if (result.state === "removed")
+          if (result.state === "removed") {
+            forgetComputer(engineId);
             onRemoved({ line: W.removedCode(name, from), lingerOffCommand: null });
-          else failedOn("remove", result);
+          } else failedOn("remove", result);
         },
         () => {
           setBusy(false);
@@ -1274,9 +1280,10 @@ export function RemoveSheet({
       (result) => {
         setBusy(false);
         if (unchanged(result)) return;
-        if (result.state === "removed")
+        if (result.state === "removed") {
+          forgetComputer(engineId);
           onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
-        else failedOn("remove", result);
+        } else failedOn("remove", result);
       },
       () => {
         setBusy(false);
@@ -1292,8 +1299,10 @@ export function RemoveSheet({
       (result) => {
         setBusy(false);
         if (unchanged(result)) return;
-        if (result.state === "removed") onClose();
-        else failedOn("forget", result);
+        if (result.state === "removed") {
+          forgetComputer(engineId);
+          onClose();
+        } else failedOn("forget", result);
       },
       () => {
         setBusy(false);

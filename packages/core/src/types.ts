@@ -2116,6 +2116,10 @@ export type BotHome = {
    */
   connecting?: true;
   gatewayId?: string | null;
+  /** The engine it was last let in to, by its id, where `gatewayId` says none: ended, or offline. */
+  engineId?: string;
+  /** `tasksByBot` is its engine's own list, read since it connected. */
+  tasksRead?: true;
   /** Its engine's version, as that engine says it, while it is connected. */
   engineVersion?: string;
   /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */

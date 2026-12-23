@@ -197,6 +197,10 @@ import { JoinNotice } from "./joining/JoinQuestion.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
+import { botRestored, listEngines } from "./unsent-here.ts";
+import { followGoneChats } from "./gone-chats.ts";
+import { endGone } from "./bots/forget-typed.ts";
+import { wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
@@ -300,6 +304,19 @@ export function Shell({
   const bridge = useBridge();
   const send = useCommand();
   const { botHomeId, botHomes } = state;
+  // What waits for a chat of a computer that isn't listed any more holds nothing back.
+  const { gatewayId } = read.connection;
+  useEffect(
+    () => listEngines(read.botHomes?.map((home) => home.gatewayId) ?? [gatewayId]),
+    [read.botHomes, gatewayId],
+  );
+  // Nor does what waits for a chat deleted on another device.
+  const { discovery, bots: readBots, tasksByBot: readTasks, botHomes: readHomes } = read;
+  useEffect(
+    () => followGoneChats(read, (botId) => bridge.invoke({ type: "listArchived", botId })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [read.connection.connectedAt, discovery.tasksRead, readBots, readTasks, readHomes, bridge],
+  );
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
   const interactive = canOperate(state.connection) && state.connection.saved === undefined;
   // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
@@ -796,6 +813,14 @@ export function Shell({
     const scope = offerScope(botsRead);
     if (scope && state.bots.length < MAX_BOTS) keepSetupOffers(scope, state.bots);
   }, [botsRead, state.bots]);
+  // What nothing ended goes once its time is over, wherever it was typed.
+  useEffect(() => void wordKeys(), []);
+  // What was typed for a bot deleted since goes at the first read of its engine's bots.
+  const allRead = read.discovery.botsRead?.gatewayId;
+  useEffect(() => {
+    if (allRead && allRead === gatewayId && read.bots.length < MAX_BOTS)
+      endGone(allRead, read.bots);
+  }, [allRead, gatewayId, read.bots]);
   const offersOn = offerScope(state.connection);
   useEffect(() => {
     if (offersOn) dropTakenOffers(offersOn, state.transcripts);
@@ -926,6 +951,7 @@ export function Shell({
           ...on,
           still,
         });
+      botRestored(stamp.gatewayId, gone.id);
       haptic("return");
       setChatNote(UNDO_DELETE.back(name));
       // The conversation that was open opens again.

@@ -293,7 +293,8 @@ function fitsEvent(event: Members): boolean {
         maybe(event.within, isText) &&
         maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
         maybe(event.textCut, (cut) => cut === true) &&
-        maybe(event.ruleAsked, (asked) => asked === true)
+        maybe(event.ruleAsked, (asked) => asked === true) &&
+        maybe(event.secret, (secret) => secret === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;

@@ -890,6 +890,7 @@ const questionItem = object<QuestionItem>()({
   optionsOmitted: NUMBER,
   multiSelect: FLAG,
   allowsOther: FLAG,
+  secret: FLAG,
 });
 /** A record the gateway sent that settled a request, and where it came from. */
 const settlingRecord = object<SettlingRecord>()({ via: NAME, record: json(MAX_RECORD_CHARS) });

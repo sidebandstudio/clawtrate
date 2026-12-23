@@ -1,7 +1,8 @@
 // New bot (bots.md sections 3 and 4): the picture, the name and what it is for, then the
-// Runs on step, then Create. What was entered is kept until the app quits, through a request for
-// access; Create clears it. First-bot setup names the bot, takes what it is for if the person gives
-// it, and chooses its subscription in one step, with the starter bots beside it.
+// Runs on step, then Create. What was entered is kept until the app quits, its words past that,
+// through a request for access; Create clears it. First-bot setup names the bot, takes what it is
+// for if the person gives it, and chooses its subscription in one step, with the starter bots
+// beside it.
 
 import type {
   ClawtrateState,
@@ -79,6 +80,9 @@ import {
   createWaits,
   DRAFT as KEPT,
   firstDraft,
+  keepTyped,
+  moveTyped,
+  takeTyped,
   holdCreate,
   type CreateChoices,
   CREATE,
@@ -152,8 +156,9 @@ const accountsReady = ({ accounts, connection }: ClawtrateState) =>
   sameShown(accounts.readOn, connection);
 
 /**
- * Kept until the app quits: closing the dialog does not lose what was entered. A draft kept on the
- * gateway's Connect page, by an earlier build, opens on Runs on.
+ * Kept until the app quits: closing the dialog does not lose what was entered. Its words are kept
+ * longer (`keepTyped`). A draft kept on the gateway's Connect page, by an earlier build, opens on
+ * Runs on.
  */
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 
@@ -172,7 +177,19 @@ type FirstDraft = {
 };
 
 function firstDraftFor(connection: ConnectionState): FirstDraft | null {
-  const kept = recall<FirstDraft>(firstDraft(connection.gatewayId));
+  const { gatewayId, target, gatewayUrl: url } = connection;
+  const at = firstDraft(gatewayId);
+  const typed = recall(at) === null ? takeTyped(gatewayId) : null;
+  if (typed !== null)
+    remember(at, {
+      ...typed,
+      name: typed.name || FIRST_BOT_NAME,
+      target,
+      url,
+      gatewayId,
+      account: null,
+    });
+  const kept = recall<FirstDraft>(at);
   // An engine is the same one by its id, on a new connection too.
   return kept !== null &&
     kept.gatewayId === connection.gatewayId &&
@@ -221,7 +238,10 @@ export function NewBot({
           jobs: firstDraftFor(connection)?.jobs,
           request: firstDraftFor(connection)?.request ?? "",
         }
-      : { ...freshDraft(botHomeId), ...openedDraft<Kept>()?.draft },
+      : {
+          ...freshDraft(botHomeId),
+          ...openedDraft<Kept>(bots, connection.gatewayId, botHomeId)?.draft,
+        },
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
   const [stepState, setStepState] = useState<"look" | "account" | "connect">(() =>
@@ -380,17 +400,32 @@ export function NewBot({
       ...(starters.length > 0 ? { starters } : {}),
       ...(request ? { request } : {}),
     });
+    keepTyped({ name, job, request }, openedOn);
   };
   const chooseFirstAccount = (account: string) => {
     if (stuck) attemptDone(stuck, first);
     setSignedIn(account);
     keepFirstDraft(draft, account);
   };
+  /** The engine of the computer a draft is for. */
+  const engineAt = (id: string | undefined) =>
+    (id === opening.homeId ? openedOn : null) ??
+    botHomes?.flatMap((each) => (each.id === id ? [each.gatewayId ?? each.engineId] : []))[0] ??
+    null;
+  // The engine its words are kept for. They go with it to another computer, once it is known
+  // which engine that one has.
+  const typedOn = useRef(engineAt(draft.homeId) ?? openedOn);
+  const keepFor = (typed: Draft, on: string | null, sent?: string) => {
+    typedOn.current = moveTyped(typed, typedOn.current, on, sent);
+  };
   const setDraft = (change: (draft: Draft) => Draft) =>
     setDraftState((was) => {
       const next = change(was);
       if (first) keepFirstDraft(next, signedIn);
-      else remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
+      else {
+        remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
+        keepFor(next, engineAt(next.homeId));
+      }
       return next;
     });
   const chooseHome = async (id: string) => {
@@ -821,6 +856,7 @@ export function NewBot({
             connectionKey(connection),
           );
     if (tried) setLoaded(tried.id);
+    keepFor(draft, openedOn, choices.name);
     try {
       const made =
         already ??
@@ -843,6 +879,7 @@ export function NewBot({
         attemptDone(tried, first);
       } else if (!sameDraft(bridge.getState())) return null;
       remember(first ? firstDraft(openedOn) : KEPT, null);
+      keepTyped(null, openedOn);
       announce(`Created ${name}`);
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
@@ -885,6 +922,7 @@ export function NewBot({
         }
       }
       if (tried || stands()) {
+        keepFor(draft, openedOn);
         if (first) setFirstRequestFailed(true);
         else {
           const said = error instanceof Error ? error.message : String(error);
@@ -1076,6 +1114,7 @@ export function NewBot({
       ref={jobRef}
       className="input b-job"
       id="b-job"
+      data-keeps-words=""
       rows={optional ? 1 : 2}
       maxLength={MAX_BOT_JOB_CHARS}
       placeholder={JOB_EXAMPLE}
@@ -1189,6 +1228,7 @@ export function NewBot({
               Name
               <input
                 className="input"
+                data-keeps-words=""
                 autoComplete="off"
                 maxLength={40}
                 placeholder={FIRST_BOT_NAME}
@@ -1328,6 +1368,7 @@ export function NewBot({
           className="input b-name"
           id="b-name"
           data-b-focus=""
+          data-keeps-words=""
           autoComplete="off"
           maxLength={40}
           placeholder={suggestedName || "Name"}

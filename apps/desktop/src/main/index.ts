@@ -362,8 +362,8 @@ let committedPage: {
   frame: WebFrameMain;
   /** The focused picture takes function keys while the person controls another computer. */
   computerKeys: boolean;
-  /** Its composers hold words or a file not yet sent: no update installs by itself. */
-  unsent: boolean;
+  /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
+  unsent: boolean | number;
 } | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
@@ -1724,9 +1724,9 @@ async function startInterface(): Promise<void> {
       count,
     );
   });
-  ipcMain.on("clawtrate:unsent", (event, holds: unknown) => {
+  ipcMain.on("clawtrate:unsent", (event, unsent: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
-    committedPage.unsent = holds === true;
+    committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
   });
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {

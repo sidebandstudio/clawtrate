@@ -2079,6 +2079,11 @@ export interface AgentRequest {
   address?: string;
   /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
   ruleAsked?: true;
+  /**
+   * A question whose answer the agent's program says is a secret, such as a key: an app keeps what
+   * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
+   */
+  secret?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**

@@ -601,6 +601,7 @@ describe("a machine reached over SSH", () => {
     expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual([
       "current",
       "device",
+      "engineId",
       "id",
       "name",
     ]);

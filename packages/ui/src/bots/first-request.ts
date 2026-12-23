@@ -22,8 +22,9 @@ import {
   type GatewayStamp,
   type StarterBotId,
 } from "@clawtrate/core";
+import { keepWords, keptWords } from "../kept-drafts.ts";
 import { recall, remember } from "./memory.ts";
-import { engineState, modelsOf } from "./words.ts";
+import { engineState, FIRST_BOT_NAME, modelsOf } from "./words.ts";
 import type { SetupAsk } from "./setup-ask.ts";
 
 export const FIRST_REQUEST = "First request";
@@ -201,10 +202,91 @@ function takeUp(typed: unknown): void {
   remember(DRAFT, typed);
 }
 
-/** New bot's draft as it opens. */
-export function openedDraft<T>(): T | null {
-  if (recall(DRAFT) === null) remember(DRAFT, putBy.pop() ?? null);
+/** New bot's draft as it opens on the engine `on`, the computer `homeId`, with those `bots`. */
+export function openedDraft<T>(
+  bots: readonly { name: string }[] = [],
+  on: string | null = null,
+  homeId?: string,
+): T | null {
+  if (recall(DRAFT) === null) {
+    const typed = putBy.pop() ?? null;
+    const before = typed === null ? takeTyped(on, bots) : null;
+    // Its computer's from here on, wherever New bot opens next.
+    remember(DRAFT, before === null ? typed : { draft: { ...before, homeId }, step: "look" });
+  }
   return recall<T>(DRAFT);
+}
+
+/**
+ * What was typed for a new bot on one engine, New bot's or first setup's, whichever was typed
+ * last: its words alone, kept across a restart or a quit (`keepWords`) until the bot is made, they
+ * are emptied, or that computer is removed. They come back on that engine alone. `sent`: the name a
+ * Create went out with, so one whose answer a quit cut off doesn't come back as a bot still to be
+ * made.
+ */
+type TypedBot = { name: string; job: string; request: string };
+const typedAt = (on: string) => `engine:${on}|new-bot`;
+const typedIn = (draft: unknown): TypedBot => {
+  const { name = "", job = "", request = "" } = (draft ?? {}) as Partial<TypedBot>;
+  return { name: name === FIRST_BOT_NAME ? "" : name, job, request };
+};
+const sameTyped = (a: TypedBot, b: TypedBot) =>
+  a.name === b.name && a.job === b.job && a.request === b.request;
+function readTyped(on: string): (TypedBot & { sent?: unknown }) | null {
+  try {
+    const typed = JSON.parse(keptWords(typedAt(on)) || "null") as TypedBot | null;
+    return [typed?.name, typed?.job, typed?.request].every((each) => typeof each === "string")
+      ? typed
+      : null;
+  } catch {
+    return null;
+  }
+}
+/** The engines whose words from an earlier start this one has read, or written over. */
+const taken = new Set<string>();
+/** Keeps what was typed for the engine `on`; null ends it. */
+export function keepTyped(draft: unknown, on: string | null, sent?: string): void {
+  if (on === null) return;
+  taken.add(on);
+  const typed = typedIn(draft);
+  const any = Object.values(typed).some((words) => words.trim() !== "");
+  const kept = any ? JSON.stringify(sent === undefined ? typed : { ...typed, sent }) : "";
+  keepWords(typedAt(on), kept);
+}
+/**
+ * Keeps what was typed for the engine `on` instead of `was`, and answers where it is kept: still
+ * for `was` while it isn't known which engine the computer has.
+ */
+export function moveTyped(
+  draft: unknown,
+  was: string | null,
+  on: string | null,
+  sent?: string,
+): string | null {
+  const at = on ?? was;
+  if (at !== was) keepTyped(null, was);
+  keepTyped(draft, at, sent);
+  return at;
+}
+/** The bot of `draft` was made on the engine `on`: its words go, unless others were typed since. */
+export function typedMade(draft: unknown, on: string): void {
+  const typed = readTyped(on);
+  if (typed && sameTyped(typed, typedIn(draft))) keepTyped(null, on);
+}
+/**
+ * What an earlier start left for the engine `on`, once: for the first form that opens there.
+ * `bots`: those it has now.
+ */
+export function takeTyped(
+  on: string | null,
+  bots: readonly { name: string }[] = [],
+): TypedBot | null {
+  if (on === null || taken.has(on)) return null;
+  taken.add(on);
+  const typed = readTyped(on);
+  if (typed && !bots.some((bot) => bot.name === typed.sent)) return typedIn(typed);
+  if (typed) keepTyped(null, on);
+  return null;
 }
 
 const creates = new Map<string, CreateAttempt>();
@@ -467,6 +549,8 @@ export function answeredAway(
     if (!given) return void attemptHeld(kept, first, made);
     attemptDone(kept, first);
     if (first) remember(firstDraft(kept.on), null);
+    const { typed } = kept as { typed?: { draft?: unknown } };
+    typedMade(typed?.draft ?? typed, kept.on);
     return;
   }
   const { error } = answer;
@@ -490,6 +574,7 @@ function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean 
   if (!createFailed.give({ why, on, first, typed })) return false;
   attemptDone(attempt, first);
   if (typed === undefined) return true;
+  keepTyped((typed as { draft?: unknown }).draft ?? typed, on);
   if (first) remember(firstDraft(on), typed);
   else putBy.push(typed);
   return true;

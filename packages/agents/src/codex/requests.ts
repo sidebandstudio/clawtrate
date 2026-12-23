@@ -30,6 +30,8 @@ export interface AskPart {
   readonly options: readonly RequestOption[];
   /** A typed answer is taken, not only an option. */
   readonly freeText: boolean;
+  /** Codex says its answer is a secret (`RequestEvent.secret`). */
+  readonly secret?: true;
   readonly action?: RequestAction;
   /** What a card for one of the engine's tools carries beside its words (`cardDetails`). */
   readonly details?: Pick<RequestEvent, "text" | "textCut" | "ownerOnly">;
@@ -344,6 +346,7 @@ export function describeAsk(
             { id: DECLINE, label: "Skip" },
           ],
           freeText: question.isOther || !question.options?.length,
+          ...(question.isSecret && { secret: true as const }),
         })),
         reply: (answers): ToolRequestUserInputResponse => ({
           answers: Object.fromEntries(
