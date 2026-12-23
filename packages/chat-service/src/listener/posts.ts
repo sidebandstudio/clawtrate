@@ -52,8 +52,11 @@ function requestOf(call: PlainCall, origin: string): [method: string, path: stri
       const body = { name: call.name, auto_archive_duration: THREAD_MINUTES };
       return ["POST", `${messages}/${call.message}/threads`, body];
     }
-    case "post":
-      return ["POST", messages, bodyOf(call.content, call.button)];
+    case "post": {
+      const { content, button, nonce } = call;
+      const once = nonce !== undefined && { nonce, enforce_nonce: true };
+      return ["POST", messages, { ...bodyOf(content, button), ...once }];
+    }
     case "edit":
       return ["PATCH", `${messages}/${call.message}`, bodyOf(call.content, call.button)];
     case "remove":

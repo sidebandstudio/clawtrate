@@ -1049,3 +1049,187 @@ describe("A direct message", () => {
     expect(engine.deliveries).toEqual([]);
   });
 });
+
+describe("A line whose message Discord never told of", () => {
+  const texts = () => server.gateway.texts(DIRECT);
+  const posts = () => server.gateway.asked.filter(({ body }) => body.nonce !== undefined);
+  const kept = (kind: string) =>
+    server.world.host
+      .everything()
+      .split("\n")
+      .flatMap((row) => {
+        const { key, value } = JSON.parse(row) as { key: string; value: string };
+        return key.startsWith(kind) ? [JSON.parse(value) as object] : [];
+      });
+  const minute = async () => {
+    server.world.pass(MINUTE);
+    await server.world.host.tick();
+    await server.world.host.settled();
+  };
+  /** A direct message whose working line `turn` happens to. */
+  const direct = async (turn: Server["gateway"]["next"][number]) => {
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    server.gateway.next.push(turn);
+    server.gateway.happen("MESSAGE_CREATE", server.direct("canary-question"));
+    const delivery = await engine.seen("event");
+    await soon(() => expect(server.gateway.next).toEqual([]));
+    return { engine, listener, delivery };
+  };
+  const answer = { as: "post", text: "canary-answer" };
+
+  it("#4187: what is kept to find it again holds no word and no name", async () => {
+    const { engine, delivery } = await direct("taken-and-gone");
+    await server.world.host.settled();
+    expect(texts()).toEqual([LINES.working(FACE.name)]);
+    const at = expect.any(Number);
+    const asked = { nonce: expect.stringMatching(/^[A-Za-z0-9_-]{16}$/), at };
+    const line = { linkId: "link-1", thread: DIRECT, message: null, asked, at };
+    expect(kept("line:")).toEqual([{ ...line, shows: "working", direct: true }]);
+    // Nobody hears of the second one either.
+    server.gateway.next.push(null, "drop");
+    await server.send(engine, delivery, answer);
+    expect(kept("line:")).toEqual([]);
+    expect(kept("untold:")).toEqual([{ ...line, remove: true }]);
+    await minute();
+    expect(texts()).toEqual(["canary-answer"]);
+    expect(kept("untold:")).toEqual([]);
+    expect(posts().at(-1)!.body.content).toBe(LINES.serverWorking());
+  });
+
+  it("#4187: a line that Discord refused leaves nothing kept, and isn't asked for again", async () => {
+    await direct(new Response("{}", { status: 403 }));
+    await server.world.host.settled();
+    expect(kept("line:")).toEqual([]);
+    await minute();
+    expect(posts()).toEqual([]);
+  });
+
+  it("#4187: a line whose message is known is never asked for again", async () => {
+    await direct(null);
+    await server.world.host.settled();
+    expect(kept("line:")).toMatchObject([{ message: expect.any(String) }]);
+    expect(kept("line:")[0]).not.toHaveProperty("asked");
+    await minute();
+    await minute();
+    expect(posts()).toHaveLength(1);
+    expect(texts()).toEqual([LINES.working(FACE.name)]);
+  });
+
+  it("#4187: while the bot still works, one that never arrived stands there after a minute, with Stop", async () => {
+    const { engine, delivery } = await direct("drop");
+    await server.world.host.settled();
+    expect(texts()).toEqual([]);
+    await minute();
+    expect(texts()).toEqual([LINES.working(FACE.name)]);
+    expect(JSON.stringify([...server.gateway.shown.values()])).toContain(`"stop ${DIRECT}"`);
+    await server.send(engine, delivery, answer);
+    expect(texts()).toEqual(["canary-answer"]);
+  });
+
+  it("#4187: once Discord may have forgotten it, it isn't posted a second time", async () => {
+    await direct("taken-and-gone");
+    await server.world.host.settled();
+    server.gateway.forgets();
+    server.world.pass(4 * MINUTE);
+    await server.world.host.tick();
+    await server.world.host.settled();
+    expect(posts()).toHaveLength(1);
+    expect(texts()).toEqual([LINES.working(FACE.name)]);
+  });
+
+  it("#4187: it still turns into another line, and one alone stands there", async () => {
+    const { engine, delivery } = await direct("taken-and-gone");
+    await server.send(engine, delivery, { as: "status", status: "waiting" });
+    expect(texts()).toEqual([LINES.waiting(FACE.name)]);
+    await server.send(engine, delivery, answer);
+    expect(texts()).toEqual(["canary-answer"]);
+  });
+
+  it("#4187: it is asked for once more after Discord's own wait, and then goes", async () => {
+    const { engine, delivery } = await direct("taken-and-gone");
+    const busy = new Response("{}", { status: 429, headers: { "retry-after": "0.05" } });
+    server.gateway.next.push(null, busy);
+    await server.send(engine, delivery, answer);
+    expect(texts()).toEqual(["canary-answer"]);
+    expect(kept("untold:")).toEqual([]);
+  });
+
+  it("#4187: it goes when its link ends", async () => {
+    const { engine } = await direct("taken-and-gone");
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    await server.world.host.settled();
+    expect(texts()).toEqual([]);
+  });
+
+  it("#4187: the alarm waits its turn while the same line is being asked for", async () => {
+    const { engine, delivery } = await direct("taken-and-gone");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    server.gateway.next.push(null, promise);
+    const sent = server.send(engine, delivery, answer);
+    await soon(() => expect(posts()).toHaveLength(2));
+    server.world.pass(MINUTE);
+    const ticked = server.world.host.tick();
+    // Long enough for a call that didn't wait.
+    await new Promise((done) => setTimeout(done, 200));
+    resolve();
+    await Promise.all([sent, ticked]);
+    await server.world.host.settled();
+    expect(posts()).toHaveLength(2);
+    expect(texts()).toEqual(["canary-answer"]);
+  });
+
+  /** In a server, where the line's and then its card's own message stay unknown. */
+  const lostCard = async () => {
+    server.gateway.next.push(null, "taken-and-gone");
+    const { engine, message, delivery } = await mentioned();
+    await soon(() => expect(server.gateway.next).toEqual([]));
+    // The line is asked for and goes before the card comes.
+    server.gateway.next.push(null, null, "taken-and-gone");
+    const card = { as: "card", card: "card-1", text: "canary-answer" };
+    expect(await server.send(engine, delivery, card)).toMatchObject({
+      value: { outcome: "uncertain" },
+    });
+    expect(server.gateway.texts(message.id)).toEqual([LINES.ready(PERSON)]);
+    return { engine, delivery, thread: message.id };
+  };
+
+  it("#4187: a card whose message nobody told of goes with the post", async () => {
+    const { engine, delivery, thread } = await lostCard();
+    await server.send(engine, delivery, { as: "card-gone", card: "card-1", posted: true });
+    await server.send(engine, delivery, answer);
+    expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
+  });
+
+  it("#4187: such a card says that no answer was posted, and a late post still takes it away", async () => {
+    const { engine, delivery, thread } = await lostCard();
+    await server.send(engine, delivery, { as: "card-gone", card: "card-1", posted: false });
+    expect(server.gateway.texts(thread)).toEqual([LINES.noAnswer()]);
+    server.gateway.forgets();
+    server.world.pass(5 * MINUTE);
+    await server.send(engine, delivery, answer);
+    expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
+  });
+
+  it("#4187: such a card is found by the alarm, and goes with a post long after", async () => {
+    const { engine, delivery, thread } = await lostCard();
+    await minute();
+    server.gateway.forgets();
+    for (let one = 0; one < 5; one += 1) await minute();
+    expect(server.gateway.texts(thread)).toEqual([LINES.ready(PERSON)]);
+    await server.send(engine, delivery, { as: "card-gone", card: "card-1", posted: true });
+    await server.send(engine, delivery, answer);
+    expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
+  });
+
+  it("#4187: a card sent again after its message was lost stands there once", async () => {
+    const { engine, delivery, thread } = await lostCard();
+    const card = { as: "card", card: "card-1", text: "canary-answer" };
+    expect(await server.send(engine, delivery, card)).toMatchObject({
+      value: { outcome: "posted" },
+    });
+    expect(server.gateway.texts(thread)).toEqual([LINES.ready(PERSON)]);
+  });
+});
