@@ -2657,6 +2657,7 @@ if (process.argv[2] === "serve") {
       "refresh_models",
       "add_subscription",
       "sign_in_agent",
+      "set_new_bots_start",
       "list_computers",
       "connect_computer_again",
     ]);
@@ -2683,14 +2684,16 @@ if (process.argv[2] === "serve") {
       "set_bot_model",
       "add_subscription",
       "sign_in_agent",
+      "set_new_bots_start",
       "connect_computer_again",
       "send_to_t3_thread",
       "start_t3_thread",
     ]);
     // Each says before its card why its call would be refused (#4168), as does one a bot can be set
-    // to ask about.
+    // to ask about. T3 Code's say so before their own card.
     for (const tool of offered) {
-      const asks = asksFirst(tool, 2) || ASK_FIRST_TOOLS.includes(tool.name);
+      const listed = ASK_FIRST_TOOLS.includes(tool.name) && tool.ownCard !== true;
+      const asks = asksFirst(tool, 2) || listed;
       expect(tool.refusal !== undefined, tool.name).toBe(asks);
     }
     for (const tool of offered) {

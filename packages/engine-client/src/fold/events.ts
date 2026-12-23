@@ -377,6 +377,7 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.chatStopped != null && {
         chatStopped: payload.chatStopped as NonNullable<Message["chatStopped"]>,
       }),
+      ...(payload.change != null && { change: payload.change as NonNullable<Message["change"]> }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -589,6 +590,45 @@ export const PROJECT: Record<string, Projector> = {
           ...message,
           line: { ...message.line!, receipt: event.payload.receipt } as Message["line"],
         }),
+      ),
+    };
+  },
+  // A newer write of the setting a bot's line changed: the line's Undo is gone.
+  "setting.replaced": (record, event) => {
+    const messageId = text(event.payload, "messageId");
+    const replacedBy = text(event.payload, "by");
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) => message.id === messageId && message.change !== undefined,
+        (message) => ({ ...message, change: { ...message.change!, replacedBy } }),
+      ),
+    };
+  },
+  // A bot's change to one of the person's settings, undone: its line says so, and the lines only
+  // that change or its Undo had replaced can be undone again, as the engine's projector keeps them.
+  "setting.undone": (record, event) => {
+    const changeId = text(event.payload, "changeId");
+    const by = new Set([changeId, event.commandId]);
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) =>
+          message.change !== undefined &&
+          (message.change.changeId === changeId ||
+            (message.change.replacedBy !== undefined && by.has(message.change.replacedBy))),
+        (message) => {
+          const { replacedBy: _, ...kept } = message.change!;
+          return {
+            ...message,
+            change:
+              kept.changeId === changeId
+                ? { ...kept, undone: true, undoneText: text(event.payload, "undoneText") }
+                : kept,
+          };
+        },
       ),
     };
   },

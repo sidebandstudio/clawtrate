@@ -5,6 +5,7 @@ import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
+import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
@@ -314,6 +315,9 @@ const toMessage = (
     ? {}
     : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
   ...(row.runs_used == null ? {} : { runsUsed: Number(row.runs_used) }),
+  ...(row.change_json == null
+    ? {}
+    : { change: JSON.parse(String(row.change_json)) as NonNullable<Message["change"]> }),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
   ...(row.quotes_json == null
@@ -735,6 +739,7 @@ export function stateView(
     ...subscriptionView(db),
     ...settingsView(db),
     ...t3View(db),
+    ...settingChangeView(db),
   };
 }
 
@@ -813,7 +818,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
-    const { missedRun, runsUsed } = event.payload;
+    const { missedRun, runsUsed, change } = event.payload;
     const weekLine = event.payload.weekLine as Message["weekLine"];
     const { chatGiven, chatNote } = event.payload;
     const line =
@@ -836,8 +841,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -869,6 +874,7 @@ export const PROJECTORS: Record<string, Projector> = {
       handed === undefined ? null : JSON.stringify(handed),
       typeof event.payload.via === "string" ? event.payload.via : null,
       typeof event.payload.work === "number" ? event.payload.work : null,
+      change == null ? null : JSON.stringify(change),
     );
     // Another task's words are someone else's there, its own bot's too: what it read isn't known here.
     // The engine's own word that a run there ended is nobody's.
@@ -975,6 +981,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...OWN_SETTING_PROJECTORS,
   ...MAC_LEVEL_PROJECTORS,
   ...RUN_SETTING_PROJECTORS,
+  ...SETTING_CHANGE_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,

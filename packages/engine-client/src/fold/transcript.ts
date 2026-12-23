@@ -524,6 +524,14 @@ function handedOfItem(
   };
 }
 
+/** A bot's change to one of the person's settings says, once undone, what Undo put back. */
+const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
+
+/** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
+const settingChangeOf = ({ changeId, undone, replacedBy }: NonNullable<Message["change"]>) => ({
+  settingChange: { changeId, undone, replaced: replacedBy !== undefined },
+});
+
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
@@ -575,7 +583,7 @@ function itemOf(
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: answer?.words ?? message.text },
+        : { kind: "text", text: answer?.words ?? settingWords(message) },
     ],
     model: null,
     messageId: message.id,
@@ -603,6 +611,7 @@ function itemOf(
         .map(({ botId, taskId, turnId, was }) => ({ botId, taskKey: taskId, runId: turnId, was })),
     }),
     ...(message.unfinished && message.fromTask && { unfinishedIn: message.fromTask }),
+    ...(message.change === undefined ? {} : settingChangeOf(message.change)),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),

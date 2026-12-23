@@ -144,6 +144,7 @@ import {
   readScope,
 } from "./wire/scopes.ts";
 import type { MachineHub, MachineLink } from "./remote.ts";
+import { cardSetting, settingCommand } from "./setting-changes.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -1080,6 +1081,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       roleRefusal(role, "computer.settings") === undefined
     );
   };
+  /** Whether a connection may change the setting `key` a bot asks to change: by its own command's right. */
+  const maySet = (key: string, scopes: readonly Scope[]): boolean => {
+    const command = settingCommand(key);
+    const needs = command === undefined ? undefined : commandScope(command);
+    return needs !== undefined && scopes.includes(needs);
+  };
   /** What `command` takes from `viewer` for the open request: its answer, or yes, and its no. */
   const takenFrom = (state: StateView, request: AgentRequest, viewer: Viewer) => {
     const { standing: role, scopes, person } = viewer;
@@ -1444,6 +1451,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           }
         }
       }
+      // A bot's change of a setting is undone with that setting's own right.
+      if (kind === "setting.undo" && typeof payload.changeId === "string") {
+        const { changeId } = payload;
+        const key = record.view((state) => state.settingChange(changeId))?.change.setting;
+        if (key !== undefined && !maySet(key, scopes))
+          return { t: "result", id, ok: false, reason: "not allowed" };
+      }
       if (kind === "request.skip") {
         const turnId = String(payload.turnId);
         if (!record.view((state) => maySettle(state, role, turnId, person)))
@@ -1483,6 +1497,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // "Always allow" changes what the bot does from now on, as its settings do.
         const always = (payload.answer as { always?: unknown } | null)?.always === true;
         if (always && !scopes.includes("manage"))
+          return { t: "result", id, ok: false, reason: "not allowed" };
+        // A setting's card: Allow, once, from whoever may make that change; anyone may decline.
+        const setting = request && cardSetting(request.id);
+        if (setting !== undefined && (always || (!declines && !maySet(setting, scopes))))
           return { t: "result", id, ok: false, reason: "not allowed" };
         if (request !== undefined) {
           // Only the owner may allow this one. Whoever may answer it may still decline it.

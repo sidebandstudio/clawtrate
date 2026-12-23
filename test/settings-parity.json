@@ -18,6 +18,7 @@
     "setBotPermissions": "set_asking",
     "setBotRunLimit": "set_run_limit",
     "setBotWeekLimit": "set_week_limit",
+    "setNewBotsStart": "set_new_bots_start",
     "signInAgent": "sign_in_agent",
     "writeBotInstruction": "set_instructions",
     "writeMemory": "replace_memory"
@@ -70,7 +71,6 @@
     "setBotComputer",
     "setBotRules",
     "setBotUsesProfile",
-    "setNewBotsStart",
     "setTurnLimit",
     "sharingOff",
     "stopAgentSignIn",

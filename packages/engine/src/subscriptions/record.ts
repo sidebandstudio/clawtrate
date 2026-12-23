@@ -42,6 +42,7 @@ import {
   type ShellSubscription,
 } from "../wire/frames.ts";
 import { ownPart, programNameOf } from "../wire/subscription-name.ts";
+import { settingKey, settingWritten } from "../setting-written.ts";
 
 export { SUBSCRIPTION_NAME_MAX_CHARS };
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
@@ -912,7 +913,12 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const { moveBotsTo } = command.payload;
         const bots = state.bots().filter((bot) => bot.subscription === found.id);
         const payload = { subscriptionId: found.id };
-        const removed = { kind: "subscription.removed", payload };
+        // New bots that started on it start on the agent's default again: a newer write of that.
+        const replaced =
+          state.newBotSubscription(found.agent) === found.id
+            ? settingWritten(state, settingKey("new-bots-start", found.agent), command.id)
+            : [];
+        const removed = [{ kind: "subscription.removed", payload }, ...replaced];
         // Its own folder is removed once it is gone, only if empty; a folder the person gave stays.
         const effects = found.homeMade
           ? [
@@ -931,7 +937,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
             const names = bots.map((bot) => bot.name).join(", ");
             throw new Refusal(`These bots run on it: ${names}. Move them first.`);
           }
-          return { events: [removed], effects };
+          return { events: removed, effects };
         }
         const to = typeof moveBotsTo === "string" ? state.subscription(moveBotsTo) : undefined;
         if (to === undefined) {
@@ -948,7 +954,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           ...cancelRetriesForMove(state, bot.id, to.id),
           { kind: "bot.subscribed", payload: { botId: bot.id, subscription: to.id } },
         ]);
-        return { events: [...moved, removed], effects };
+        return { events: [...moved, ...removed], effects };
       }),
 
     /**
@@ -980,7 +986,12 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (found.agent !== agent) throw new Refusal("That subscription is another agent's.");
         if ((state.newBotSubscription(agent as BotAgent) ?? agent) === found.id) return NOTHING;
         const payload = { agent, subscriptionId: found.id };
-        return { events: [{ kind: "subscription.default.set", payload }], effects: [] };
+        // A bot's line of an earlier change loses its Undo.
+        const replaced = settingWritten(state, settingKey("new-bots-start", agent), command.id);
+        return {
+          events: [{ kind: "subscription.default.set", payload }, ...replaced],
+          effects: [],
+        };
       }),
 
     /**

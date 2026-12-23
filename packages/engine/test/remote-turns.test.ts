@@ -796,6 +796,13 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(instructions).not.toContain("sign_in_agent");
   });
 
+  it("#3873: a remote session can't choose where this computer's new bots start, and isn't told of it", async () => {
+    const { client, instructions } = await reading();
+    const tools = (await client.listTools()).tools;
+    expect(JSON.stringify(tools)).not.toContain("set_new_bots_start");
+    expect(instructions).not.toContain("set_new_bots_start");
+  });
+
   it("#2531: a remote set_bot_model naming another bot is refused, and that bot keeps its model", async () => {
     const { call, me } = await reading();
     const ada = await botNow(me, "Ada");
@@ -1035,9 +1042,29 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       );
       return agent.opened.at(-1)!.instructions;
     };
-    const some = await started(own("make_bot", "message_bot", "send_file"), 1);
+    const t3 = own("send_to_t3_thread", "start_t3_thread");
+    const some = await started([...own("make_bot", "message_bot", "send_file"), ...t3], 1);
     expect(some).toContain("The person is asked before each use of message_bot: if they say no");
     expect(await started(own("make_bot", "send_file"), 2)).not.toContain("before each use of");
+  });
+
+  it("#4320: a bot that works there can't send to T3 Code or start a thread, also with both on its list: nobody is asked", async () => {
+    const calls = [
+      { tool: "send_to_t3_thread", input: { thread: "thread-a", message: "Hi." } },
+      { tool: "start_t3_thread", input: { project: "/work/site", message: "Hi." } },
+    ];
+    const at = await machineAndHome(
+      scripted(calls.map((each, n) => ({ type: "tool" as const, id: `t${n}`, ...each }))),
+    );
+    const askFirst = calls.map(({ tool }) => `mcp__clawtrate__${tool}`);
+    expect(
+      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask", askFirst }),
+    ).toMatchObject({ ok: true });
+    await at.send("Tell T3 Code.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const { items, requests } = await snapshot(at.me, at.taskId);
+    expect(items).toMatchObject([{ status: "failed" }, { status: "failed" }]);
+    expect(requests).toEqual([]);
   });
 
   it("#4320: a bot whose computer has a Clawtrate too old to ask before a connected tool doesn't run, and says to update it there", async () => {
