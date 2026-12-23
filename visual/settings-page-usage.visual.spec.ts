@@ -132,6 +132,30 @@ for (const size of SIZES.filter(({ name }) => name === "phone").concat(WIDE)) {
   }
 }
 
+for (const size of SIZES.filter(({ name }) => name === "phone").concat(SIZES[0]!)) {
+  test.describe(`Usage with nothing in it at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test(`#4654: Usage says nothing has been used yet before the first run, and to try another range or account after it (${size.name})`, async ({
+      page,
+    }) => {
+      const none = await openUsage(page, "dark", "historynone");
+      await expect(none.getByTestId("usage-empty")).toContainText("Nothing used yet");
+      await expect(none.getByTestId("usage-empty")).toContainText(
+        "What your bots use shows here after their first reply.",
+      );
+      await expect(none.getByTestId("usage-empty")).not.toContainText("Try a different");
+      await picture(page, `settings-page-usage-nothing-yet-dark-${size.name}.png`);
+
+      const empty = await openUsage(page, "dark", "historyempty");
+      await expect(empty.getByTestId("usage-empty")).toContainText("No recorded usage");
+      await expect(empty.getByTestId("usage-empty")).toContainText(
+        "Try a different account or date range.",
+      );
+    });
+  });
+}
+
 test.describe("Usage on the engine", () => {
   test.use(contextFor(WIDE));
 

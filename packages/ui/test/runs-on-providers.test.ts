@@ -472,27 +472,49 @@ describe("Settings › Providers", () => {
     );
   });
 
-  it("with no subscriptions: one grey line, and first run's page a press away", () => {
+  it("#4654: with no subscriptions: Claude Code and Codex under Subscriptions, each with its logo and Set up; one grey line where it can't be set up here", () => {
     const state = folded();
     const none = { ...state.accounts, accounts: [] };
-    const html = draw(
-      { ...state, accounts: none },
-      createElement(Settings, {
-        connection,
-        info,
-        accounts: none,
-        bots: BOTS,
-        waitingMessages: "",
-        initialSection: "accounts",
-        updateReading: {} as never,
-        onClose: () => {},
-      }),
-    );
-    expect(html).toContain(
+    const drawn = (manages: boolean) =>
+      draw(
+        { ...state, accounts: none },
+        createElement(Settings, {
+          connection: { ...connection, canManage: manages },
+          info,
+          accounts: none,
+          bots: BOTS,
+          waitingMessages: "",
+          initialSection: "accounts",
+          updateReading: {} as never,
+          onClose: () => {},
+        }),
+      );
+    const html = drawn(true);
+    expect(html).not.toContain("No subscriptions yet.");
+    expect(html).not.toContain("What your bots run on");
+    expect(html).not.toContain('data-testid="providers"');
+    expect(html).toContain(">Subscriptions</h4>");
+    const card = html.slice(html.indexOf('data-testid="no-subscriptions"'));
+    expect([...card.matchAll(/data-logo="([^"]+)"/g)].map(([, logo]) => logo)).toEqual([
+      "claude-code",
+      "codex",
+    ]);
+    expect([...card.matchAll(/-title">([^<]+)</g)].map(([, title]) => title)).toEqual([
+      "Claude Code",
+      "Codex",
+    ]);
+    expect(
+      [
+        ...card.matchAll(/data-page="agents" data-agent="([^"]+)" aria-label="([^"]+)">Set up</g),
+      ].map(([, agent, name]) => [agent, name]),
+    ).toEqual([
+      ["claude", "Set up Claude Code"],
+      ["codex", "Set up Codex"],
+    ]);
+    expect(drawn(false)).toContain(
       '<p class="b-hint" data-testid="no-subscriptions">No subscriptions yet.</p>',
     );
-    expect(html).toMatch(/data-page="agents"[\s\S]*?What your bots run on/);
-    expect(html).not.toContain('data-testid="providers"');
+    expect(drawn(false)).not.toContain(">Set up<");
   });
 
   /** The engine's agent rows the record has: the agents named, signed out or ready. */

@@ -367,6 +367,8 @@ export type UsageHistory = {
   starts: number[];
   /** When the engine began to keep what runs use: before it, use is not known. */
   countedFrom: number | null;
+  /** Whether anything ever ran on the engine, in any span; not there from an older engine. */
+  ran?: boolean;
   rows: UsageHistoryRow[];
   /** The engine had more rows than one answer holds: buckets that start before this are unknown. */
   cut?: number;

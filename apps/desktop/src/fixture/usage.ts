@@ -11,8 +11,9 @@
 //   &usage=routinesfail                                       the first read of the routines fails
 //   &usage=firstweek|countsonly                               on the engine, what used the plans is
 //                                                             kept for two days, or not at all
-//   &usage=nohistory|historyfail|historyempty                 on the engine, Usage's chart: an older
+//   &usage=nohistory|historyfail|historyempty|historynone     on the engine, Usage's chart: an older
 //                                                             engine without it, a failed read, no runs
+//                                                             in the range, no run ever
 //   &usage=historygaps|historywait                            the same, with work that reported nothing
 //                                                             or has no price, or 7d never answered
 //   &budget=none|warn|reached|daily|invalid                   Otto's budget
@@ -60,6 +61,7 @@ export type UsageParams = {
     | "nohistory"
     | "historyfail"
     | "historyempty"
+    | "historynone"
     | "historygaps"
     | "historywait"
     | null;
@@ -93,6 +95,7 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "nohistory",
       "historyfail",
       "historyempty",
+      "historynone",
       "historygaps",
       "historywait",
     ]),
@@ -526,7 +529,8 @@ function usageHistory(range: UsageRange, params: UsageParams, now: number): Usag
   }
   const countedFrom = now - 60 * 86_400_000;
   const rows: UsageHistoryRow[] = [];
-  if (params.usage === "historyempty") return { range, starts, countedFrom, rows };
+  if (params.usage === "historyempty") return { range, starts, countedFrom, ran: true, rows };
+  if (params.usage === "historynone") return { range, starts, countedFrom, ran: false, rows };
   const gaps = params.usage === "historygaps";
   const who: (readonly [string | null, "codex" | "claude", string | null, number])[] = [
     ["pip", "codex", "gpt-6.2-sol", 0.41],

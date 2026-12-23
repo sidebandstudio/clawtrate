@@ -2644,6 +2644,8 @@ export interface UsageBuckets {
   starts: number[];
   /** When the engine began to keep what runs use: before it, use is not known. */
   countedFrom: number | null;
+  /** Whether anything ever ran here, also before `countedFrom`: false before a bot's first run. */
+  ran: boolean;
   /** Newest bucket first. */
   rows: UsageBucketRow[];
   /**

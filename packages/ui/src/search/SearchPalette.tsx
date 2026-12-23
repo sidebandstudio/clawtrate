@@ -54,6 +54,7 @@ import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
+import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -235,11 +236,47 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["your plan", "usage", null],
   ["app access", "access", null],
   ["quiet hours", "notifications", "quiet-hours-switch"],
+  ["sound", "notifications", null],
   ["dictate", "voice", "dictate-switch"],
   ["dictation", "voice", "dictate-switch"],
   ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", "settings-your-phone"],
   ["your iPhone", "gateway", "settings-your-phone"],
+];
+
+/**
+ * Each page's own headings and rows, found by their names, as the page draws them on this
+ * engine's own computer. A row named by the computer itself names the computer: "This Mac".
+ */
+const PAGE_AT: typeof FOUND_AT = [
+  ["conversation", "general", null],
+  ["stop a reply that runs longer than", "general", null],
+  ["themes", "appearance", null],
+  ["studio", "appearance", null],
+  ["your messages", "appearance", null],
+  ["sidebar pictures", "appearance", null],
+  ...NOTIFICATIONS_DEVICE_LABELS.map((label): [string, SettingsSection, null] => [
+    label,
+    "notifications",
+    null,
+  ]),
+  ["privacy", "voice", null],
+  ["where speech goes", "voice", null],
+  ["show microphone", "voice", "dictate-switch"],
+  ["plan limits", "usage", null],
+  ["by bot", "usage", null],
+  ["connected apps", "access", null],
+  ["let bots use this Mac", "computer-use", null],
+  ["bots on this Mac", "computer-use", null],
+  ["Mac permissions", "computer-use", null],
+  ["during a session", "computer-use", null],
+  ["stop a session", "computer-use", null],
+  ["Clawtrate on this device", "updates", null],
+  ["your computers", "updates", null],
+  ["inside a run", "advanced", null],
+  ["show thinking", "advanced", null],
+  ["show commands", "advanced", null],
+  ["about Clawtrate", "advanced", null],
 ];
 
 /** Voice's rows of spoken replies, found by their own words where the page has them. */
@@ -255,7 +292,7 @@ const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];
 /** The row a section opens at for the words searched, when they are a row's words. */
 export function settingRow(engine: boolean, section: SettingsSection, query: string) {
   if (!engine && section === "gateway") return null;
-  return [...FOUND_AT, ...REPLIES_AT, ...LANGUAGE_AT].find(
+  return [...FOUND_AT, ...(engine ? PAGE_AT : []), ...REPLIES_AT, ...LANGUAGE_AT].find(
     ([word, at, row]) => at === section && row && findIn(word, query),
   )?.[2];
 }
@@ -280,7 +317,12 @@ export function settingEntries(
   aboutYou = false,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   const before = (section: SettingsSection) =>
-    [...FOUND_AT, ...(shown.replies ? REPLIES_AT : []), ...(shown.languages ? LANGUAGE_AT : [])]
+    [
+      ...FOUND_AT,
+      ...(engine ? PAGE_AT : []),
+      ...(shown.replies ? REPLIES_AT : []),
+      ...(shown.languages ? LANGUAGE_AT : []),
+    ]
       .filter(([, at]) => at === section && (engine || at !== "gateway"))
       .map(([word]) => word);
   if (!engine)
@@ -301,13 +343,16 @@ export function settingEntries(
           section,
           sectionNameOn(true, section, name),
           ENGINE_NAME_ONLY.has(section) || line === "" ? null : line,
-          section === "general"
-            ? [...GENERAL_FOUND_BY, ...(aboutYou ? ABOUT_YOU_FOUND_BY : [])]
-            : section === "allowed"
-              ? ALLOWED_FOUND_BY
-              : section === "computer-use"
-                ? COMPUTER_USE_FOUND_BY
-                : before(section),
+          [
+            ...(section === "general"
+              ? [...GENERAL_FOUND_BY, ...(aboutYou ? ABOUT_YOU_FOUND_BY : [])]
+              : section === "allowed"
+                ? ALLOWED_FOUND_BY
+                : section === "computer-use"
+                  ? COMPUTER_USE_FOUND_BY
+                  : []),
+            ...before(section),
+          ],
         ],
   );
 }
