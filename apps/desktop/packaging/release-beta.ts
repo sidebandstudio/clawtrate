@@ -1645,15 +1645,14 @@ const NET: Net = {
 /** How many times a new draft is read before its publishing stops. */
 const DRAFT_READS = 4;
 
-/** A file's bytes through its public address, following GitHub's redirect unless told not to, or why not. */
-async function download(
+/** Read the feed address itself. A 404 at the other end of a redirect proves nothing. */
+async function downloadFeed(
   net: Net,
   url: string,
   ms: number,
-  follow = true,
 ): Promise<{ ok: true; body: Buffer } | { ok: false; status: number | null; reason: string }> {
   try {
-    const response = await net.get(url, AbortSignal.timeout(ms), follow);
+    const response = await net.get(url, AbortSignal.timeout(ms), false);
     if (response.status >= 300 && response.status < 400)
       return { ok: false, status: response.status, reason: `a redirect (HTTP ${response.status})` };
     if (!response.ok)
@@ -1676,8 +1675,7 @@ export async function readSite(
   ms = net.requestMs,
   url = BETA_FEED_URL,
 ): Promise<SiteReading> {
-  // The configured address itself, with no redirect followed: a 404 elsewhere proves nothing.
-  const got = await download(net, url, ms, false);
+  const got = await downloadFeed(net, url, ms);
   if (!got.ok)
     return got.status === 404 ? { kind: "absent" } : { kind: "inconclusive", reason: got.reason };
   const text = got.body.toString("utf8");
@@ -1923,12 +1921,7 @@ export async function publish(
   console.log(`Published https://github.com/${REPOSITORY}/releases/tag/${plan.tag}`);
 
   for (const file of plan.files) {
-    const got = await download(net, `${releaseFolder(plan.tag)}${file.name}`, 10 * 60_000);
-    if (
-      !got.ok ||
-      got.body.length !== file.size ||
-      createHash("sha512").update(got.body).digest("base64") !== file.sha512
-    )
+    if (!(await checkPublicFile(net, plan.tag, file)))
       stop(
         `The public ${file.name} is not the prepared file. Withdraw ${version} and investigate.`,
       );
@@ -1950,6 +1943,51 @@ export async function publish(
     );
   console.log(`The Beta feed offers ${version}.`);
   await watchLegacy(runner, net, pin, isPrepared);
+}
+
+/** Count bytes as they arrive so a broken connection still leaves a useful record. */
+async function checkPublicFile(net: Net, tag: string, file: PlannedFile): Promise<boolean> {
+  const url = `${releaseFolder(tag)}${file.name}`;
+  const read = async (ms: number) => {
+    const hash = createHash("sha512");
+    let status = "no HTTP response";
+    let bytes = 0;
+    let reason: string;
+    try {
+      const response = await net.get(url, AbortSignal.timeout(ms), true);
+      status = `HTTP ${response.status}`;
+      if (response.body) {
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          hash.update(value);
+        }
+      }
+      if (!response.ok) reason = "request failed";
+      else if (bytes !== file.size) reason = "size differs";
+      else if (hash.digest("base64") !== file.sha512) reason = "SHA-512 differs";
+      else return true;
+    } catch {
+      // A network error can include a signed redirect URL. Keep only the measurements.
+      reason = "download interrupted";
+    }
+    console.log(`  ${file.name}: ${status}, ${bytes} of ${file.size} bytes, ${reason}.`);
+    return false;
+  };
+
+  if (await read(10 * 60_000)) return true;
+  // Only the failed download is repeated. The two minutes include time spent downloading.
+  const deadline = Date.now() + 120_000;
+  for (const delay of [15_000, 30_000, 60_000]) {
+    if (Date.now() + delay >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    if (await read(remaining)) return true;
+  }
+  return false;
 }
 
 /**
