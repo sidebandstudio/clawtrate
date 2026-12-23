@@ -1,0 +1,10 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: club@example.com Google account
+  - button "Switch, club@example.com": Switch
+  - text: Waiting to confirm this account No bot gets access to club@example.com until Google confirms whose account it is.
+  - status
+- status

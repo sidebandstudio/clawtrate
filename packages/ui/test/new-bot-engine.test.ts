@@ -209,7 +209,7 @@ describe("New bot on the engine", () => {
     const html = draw({ engine: true }, [unchecked]).replaceAll("&#x27;", "'");
     expect(radios(html)).toEqual([
       {
-        name: "Your ChatGPT plan, Through Codex, Couldn't check Codex.",
+        name: "Codex, Couldn't check Codex.",
         checked: false,
         disabled: true,
       },
@@ -262,17 +262,17 @@ describe("New bot on the engine", () => {
     const html = draw({ engine: true, chosen: "codex:codex" });
     expect(radios(html)).toEqual([
       {
-        name: "Your ChatGPT plan\u00a0·\u00a0Default, Through Codex on this Mac",
+        name: "Codex",
         checked: true,
         disabled: false,
       },
       {
-        name: "Your Claude plan, Through Claude Code on this Mac, Not on this Mac",
+        name: "Claude Code, Not on this Mac",
         checked: false,
         disabled: true,
       },
       {
-        name: "Your ChatGPT plan\u00a0·\u00a0Work, Through Codex on this Mac, Not signed in",
+        name: "Codex\u00a0·\u00a0Work, Not signed in",
         checked: false,
         disabled: true,
       },
@@ -288,10 +288,30 @@ describe("New bot on the engine", () => {
     expect(createLine(html)).toBeNull();
   });
 
+  it("#4656: each row's second line is its plan, seen and heard, and none where its agent reported none", () => {
+    const list = [
+      { ...CODEX, plan: "plus" },
+      CLAUDE,
+      { ...WORK, status: "ok" as const, plan: "pro" },
+    ];
+    const html = draw({ engine: true, chosen: "codex:codex" }, list);
+    expect(radios(html).map((each) => each.name)).toEqual([
+      "Codex, ChatGPT Plus",
+      "Codex\u00a0·\u00a0Work, ChatGPT Pro",
+      "Claude Code, Not on this Mac",
+      "Ask me first",
+      "Let it work without asking",
+    ]);
+    expect([...html.matchAll(/class="b-choice-sub">([^<]*)</g)].map(([, line]) => line)).toEqual([
+      "ChatGPT Plus",
+      "ChatGPT Pro",
+    ]);
+  });
+
   it("keeps a choice that stopped answering, with Create off and the line that says why", () => {
     const signedOut = draw({ engine: true, chosen: "codex:w1" });
     expect(radios(signedOut).find((each) => each.checked)?.name).toMatch(
-      /^Your ChatGPT plan\u00a0·\u00a0Work,/,
+      /^Codex\u00a0·\u00a0Work,/,
     );
     expect(create(signedOut)).toContain("disabled");
     expect(createLine(signedOut)).toBe(
@@ -308,7 +328,7 @@ describe("New bot on the engine", () => {
     expect(html).toContain("Choose the subscription Ada runs on.");
     expect(html).toContain('role="radiogroup" aria-label="Subscriptions"');
     expect(html).not.toContain(">Subscriptions</h4>");
-    expect(radios(html).find((each) => each.checked)?.name).toMatch(/^Your ChatGPT plan/);
+    expect(radios(html).find((each) => each.checked)?.name).toMatch(/^Codex/);
     // The plans that can't answer, after the one that can.
     expect(html).toMatch(/codex:codex[\s\S]*<h4 class="b-group">Other<\/h4>[\s\S]*claude:claude/);
     expect(create(html)).not.toContain("disabled");
@@ -329,12 +349,12 @@ describe("New bot on the engine", () => {
     const last = draw({ engine: true }, [CODEX, ready], {
       accounts: { bindings: [binding] as never },
     });
-    expect(radios(last).find((each) => each.checked)?.name).toMatch(/^Your Claude plan/);
+    expect(radios(last).find((each) => each.checked)?.name).toMatch(/^Claude Code/);
     // The last bot's plan signed out: the one that is signed in instead.
     const out = draw({ engine: true }, [CODEX, CLAUDE], {
       accounts: { bindings: [binding] as never },
     });
-    expect(radios(out).find((each) => each.checked)?.name).toMatch(/^Your ChatGPT plan/);
+    expect(radios(out).find((each) => each.checked)?.name).toMatch(/^Codex/);
     // None signed in: nothing chosen, as before.
     const none = draw({ engine: true }, [{ ...CODEX, status: "missing" }, CLAUDE]);
     expect(radios(none).some((each) => each.checked)).toBe(false);
@@ -409,17 +429,17 @@ describe("first-bot setup on the engine", () => {
     const html = draw({ engine: true, first: true });
     expect(radios(html)).toEqual([
       {
-        name: "Your ChatGPT plan\u00a0·\u00a0Default, Through Codex on this Mac",
+        name: "Codex",
         checked: true,
         disabled: false,
       },
       {
-        name: "Your Claude plan, Through Claude Code on this Mac, Not on this Mac",
+        name: "Claude Code, Not on this Mac",
         checked: false,
         disabled: true,
       },
       {
-        name: "Your ChatGPT plan\u00a0·\u00a0Work, Through Codex on this Mac, Not signed in",
+        name: "Codex\u00a0·\u00a0Work, Not signed in",
         checked: false,
         disabled: true,
       },
@@ -461,7 +481,7 @@ describe("first-bot setup on the engine", () => {
       radios(both)
         .filter((each) => each.checked)
         .map((each) => each.name),
-    ).toEqual(["Your Claude plan, Through Claude Code on this Mac"]);
+    ).toEqual(["Claude Code"]);
     expect(create(both)).not.toContain("disabled");
     // Claude signs out: its row stays chosen, Create is off, and Codex is not chosen instead.
     const out = draw({ engine: true, first: true, chosen: "claude:claude" }, [
@@ -472,14 +492,14 @@ describe("first-bot setup on the engine", () => {
       radios(out)
         .filter((each) => each.checked)
         .map((each) => each.name),
-    ).toEqual(["Your Claude plan, Through Claude Code on this Mac, Not signed in"]);
+    ).toEqual(["Claude Code, Not signed in"]);
     expect(create(out)).toContain("disabled");
     expect(createLine(out)).toBe(
       "Claude Code isn't signed in on this Mac, so it can't run this bot.",
     );
     // Back, the choice stands as it was.
     const back = draw({ engine: true, first: true, chosen: "claude:claude" }, [CODEX, ready]);
-    expect(radios(back).find((each) => each.checked)?.name).toMatch(/^Your Claude plan/);
+    expect(radios(back).find((each) => each.checked)?.name).toMatch(/^Claude Code/);
   });
 
   it("says nothing of the gateway's while the accounts load, fail or can't be used here", () => {
@@ -513,7 +533,7 @@ describe("first-bot setup on the engine", () => {
 
   it("#3706: starts on the plan signed in, and asks the person to choose among several other programs", () => {
     const plan = draw({ engine: true, first: true }, [CODEX, { ...WORK, status: "ok" }]);
-    expect(radios(plan).find((each) => each.checked)?.name).toMatch(/^Your ChatGPT plan/);
+    expect(radios(plan).find((each) => each.checked)?.name).toMatch(/^Codex/);
     expect(create(plan)).not.toContain("disabled");
     const opencode = (id: string) =>
       account(id, { title: id, detail: "Through OpenCode on this Mac." });
@@ -530,8 +550,8 @@ describe("first-bot setup on the engine", () => {
   it("with no account that can answer, shows why for each and offers nothing", () => {
     const html = draw({ engine: true, first: true }, [{ ...CODEX, status: "missing" }, CLAUDE]);
     expect(radios(html).map((each) => [each.name, each.disabled])).toEqual([
-      ["Your ChatGPT plan, Through Codex on this Mac, Not signed in", true],
-      ["Your Claude plan, Through Claude Code on this Mac, Not on this Mac", true],
+      ["Codex, Not signed in", true],
+      ["Claude Code, Not on this Mac", true],
     ]);
     expect(create(html)).toContain("disabled");
     expect(createLine(html)).toBe("No agent is ready on this Mac yet.");

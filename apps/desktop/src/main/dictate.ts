@@ -12,11 +12,31 @@ export type Helper = {
   once(event: "error" | "close", listener: (code: number | null) => void): unknown;
   kill(): unknown;
 };
-export type StartHelper = (mode: "--probe" | "--listen") => Helper;
-/** Every mode of the Mac's speech helper: Dictate's two, and a call's listening and voice. */
-export type StartSpeech = (
-  mode: "--probe" | "--listen" | "--call-probe" | "--call-listen" | "--voice" | "--speak",
+/** `language`: the one to check or listen for, instead of the Mac's own. */
+export type StartHelper = (
+  mode: "--probe" | "--listen" | "--record" | "--languages",
+  language?: string,
 ) => Helper;
+/** Every mode of the Mac's speech helper: Dictate's, and a call's listening and voice. */
+export type StartSpeech = (
+  mode:
+    | "--probe"
+    | "--listen"
+    | "--record"
+    | "--call-probe"
+    | "--call-listen"
+    | "--voice"
+    | "--voices"
+    | "--speak"
+    | "--languages",
+  language?: string,
+) => Helper;
+
+/** `start` for the chosen language, or for the Mac's own when none is. */
+export const inLanguage =
+  <M>(start: (mode: M, language?: string) => Helper, chosen: string | null) =>
+  (mode: M) =>
+    chosen === null ? start(mode) : start(mode, chosen);
 
 /**
  * How long a check may take. The first after an install or an update also has macOS load the Speech
@@ -43,9 +63,11 @@ function answer(value: unknown) {
 
 /**
  * Why this Mac can't dictate, from the one line `--probe` prints, or null when it can. A refusal
- * is no reason: the composer's line after the press makes it actionable.
+ * is no reason: the composer's line after the press makes it actionable. `chosen`: the language is
+ * the person's choice, so the reason leads to it. `records`: nothing is recognized here, so only a
+ * microphone is needed.
  */
-function unavailable(data: Buffer): SpeechEvent | null {
+function unavailable(data: Buffer, chosen: boolean, records: boolean): SpeechEvent | null {
   try {
     const line = new TextDecoder("utf-8", { fatal: true }).decode(data);
     if (line.indexOf("\n") !== line.length - 1) return problem();
@@ -61,14 +83,19 @@ function unavailable(data: Buffer): SpeechEvent | null {
       Object.keys(extra).length
     )
       return problem();
-    if (!onDevice) {
+    if (!onDevice && !records) {
       // The helper's own sentence for a language with no recognizer on this Mac.
       const names = new Intl.DisplayNames(["en"], {
         type: "language",
         languageDisplay: "standard",
       });
       const name = names.of(locale.replaceAll("_", "-"));
-      return name ? { kind: "failed", message: `This Mac can’t recognize ${name}.` } : problem();
+      if (!name) return problem();
+      return {
+        kind: "failed",
+        message: `This Mac can’t recognize ${name}.${chosen ? " Choose another language." : ""}`,
+        ...(chosen ? { language: true } : {}),
+      };
     }
     return input ? null : { kind: "failed", message: NO_MICROPHONE };
   } catch {
@@ -85,7 +112,10 @@ export function macSpeech(real: boolean, resources: string): StartSpeech | undef
   const file = join(resources, "..", "Helpers", SPEECH_HELPER);
   if (!existsSync(file)) return undefined;
   // What the helper writes on standard error goes nowhere: no log keeps anything it heard.
-  return (mode) => spawn(file, [mode], { stdio: ["pipe", "pipe", "ignore"] });
+  return (mode, language) =>
+    spawn(file, language === undefined ? [mode] : [mode, language], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
 }
 
 /** The kept switch: on only while its file holds exactly "on", so a write cut short reads off. */
@@ -98,12 +128,17 @@ export function readDictateSwitch(file: string): boolean {
 }
 
 /** Keep the switch on or off; false when it couldn't be kept, and the file is as it was. */
-export function writeDictateSwitch(file: string, on: boolean): boolean {
+export const writeDictateSwitch = (file: string, on: boolean): boolean =>
+  keep(file, on ? "on" : null);
+
+/** Keep `text` in `file`, or nothing; false when it couldn't be kept, and the file is as it was. */
+export function keep(file: string, text: string | Uint8Array | null): boolean {
   const next = `${file}.new`;
   try {
-    if (!on) rmSync(file, { force: true });
+    // Also what a crash part-way through writing it left behind.
+    if (text === null) for (const each of [file, next]) rmSync(each, { force: true });
     else {
-      writeFileSync(next, "on", { mode: 0o600 });
+      writeFileSync(next, text, { mode: 0o600 });
       renameSync(next, file);
     }
     return true;
@@ -188,16 +223,55 @@ export function parse(value: unknown, ready: boolean, finishing: boolean): Speec
   return { kind: "words", text, final: final !== undefined };
 }
 
+/** All a helper prints until it ends by itself, at most `max` bytes. Rejects at any other end. */
+export function printed(start: () => Helper, max: number, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const child = start();
+    let data = Buffer.alloc(0);
+    let over = false;
+    const end = () => {
+      over = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", fail);
+    };
+    const fail = () => {
+      if (over) return;
+      end();
+      child.kill();
+      reject(new Error("The speech helper didn’t answer."));
+    };
+    const timer = setTimeout(fail, CHECK_MS);
+    signal?.addEventListener("abort", fail, { once: true });
+    child.once("error", fail);
+    child.stdin.on("error", fail);
+    child.stdout.on("error", fail);
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (data.length + chunk.length > max) return fail();
+      data = Buffer.concat([data, chunk]);
+    });
+    child.once("close", (code) => {
+      if (over) return;
+      if (code !== 0) return fail();
+      end();
+      resolve(data.toString("utf8"));
+    });
+  });
+}
+
 /** What the system has answered so far: a press may still have it ask. */
 export type Granted = { microphone: string; speech: string };
 
 /**
  * The check before a listening, which asks the system for nothing. `done` gets why this Mac can't
- * listen, or null, and what the system has answered. The function it returns ends the check.
+ * listen, or null, and what the system has answered. `chosen`: it is for a language the person
+ * chose. `records`: it is for a recording. The function it returns ends the check.
  */
 export function check(
   start: () => Helper,
   done: (why: SpeechEvent | null, granted?: Granted) => void,
+  chosen = false,
+  records = false,
 ): () => void {
   let child: Helper | undefined;
   let over = false;
@@ -228,7 +302,7 @@ export function check(
     });
     child.once("close", (code) => {
       if (over) return;
-      const why = code === 0 ? unavailable(line) : problem();
+      const why = code === 0 ? unavailable(line, chosen, records) : problem();
       if (why) return fail(why);
       over = true;
       clearTimeout(timer);
@@ -242,15 +316,27 @@ export function check(
 }
 
 export type Report = SpeechEvent | { kind: "hidden" };
-export type Dictate = { finish(): void; cancel(): void; hide(): void; received(): void };
+/** `keep` ends it as the person leaves: a recording is held for them, and nothing is sent. */
+export type Dictate = {
+  finish(): void;
+  cancel(): void;
+  keep(): void;
+  hide(): void;
+  received(): void;
+};
 
 /**
  * One press. First a short check that asks the system for nothing, so a Mac that can't recognize
  * speech on the device is never asked for access; then the listening. Only one live update may be
  * in flight to a slow page. Keep just the newest words and level behind it. An end never waits for
- * a receipt, and carries any pending words first.
+ * a receipt, and carries any pending words first. `chosen`: the language, or null for the Mac's own.
  */
-export function listen(start: StartHelper, send: (event: Report) => void): Dictate {
+export function listen(
+  start: StartHelper,
+  send: (event: Report) => void,
+  chosen: string | null = null,
+): Dictate {
+  const run = inLanguage(start, chosen);
   let child: Helper | undefined;
   let ready = false;
   let closed = false;
@@ -309,7 +395,7 @@ export function listen(start: StartHelper, send: (event: Report) => void): Dicta
   }, fail);
   const begin = () => {
     try {
-      child = start("--listen");
+      child = run("--listen");
       child.once("error", fail);
       child.once("close", fail);
       child.stdin.on("error", fail);
@@ -321,8 +407,9 @@ export function listen(start: StartHelper, send: (event: Report) => void): Dicta
     }
   };
   stopCheck = check(
-    () => start("--probe"),
+    () => run("--probe"),
     (why) => (why ? end(why) : begin()),
+    chosen !== null,
   );
   return {
     received() {
@@ -340,6 +427,7 @@ export function listen(start: StartHelper, send: (event: Report) => void): Dicta
       }
     },
     cancel: () => end(),
+    keep: () => end(),
     hide: () => end({ kind: "hidden" }),
   };
 }

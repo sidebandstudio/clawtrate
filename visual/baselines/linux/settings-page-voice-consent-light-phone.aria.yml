@@ -1,0 +1,35 @@
+- status
+- region "Voice":
+  - button "Back to settings"
+  - heading "Voice" [level=3]
+  - group "Dictation":
+    - heading "Dictation" [level=4]
+    - button "Transcribe with OpenAI": Transcribe with Dictated audio goes to OpenAI. OpenAI
+    - text: Language
+    - combobox "Language":
+      - option "Detect automatically" [selected]
+      - option "Deutsch"
+      - option "English (UK)"
+      - option "English (US)"
+      - option "Español"
+      - option "Français"
+    - text: Show microphone In testing
+    - button "About Show microphone"
+    - text: Dictated text appears as a draft for review.
+    - switch "Show microphone" [checked]
+  - group "Privacy and billing":
+    - heading "Privacy and billing" [level=4]
+    - button "Use your own API OpenAI": Use your own API Choose where dictated audio goes. OpenAI
+    - button "Where speech goes": Where speech goes Dictated audio goes to OpenAI.
+  - dialog "Use ElevenLabs for dictation?":
+    - heading "Use ElevenLabs for dictation?" [level=2]
+    - button "Close"
+    - text: Sent to ElevenLabs Audio recorded for dictation. Paid by you Your ElevenLabs API account is billed separately. Key on this device Kept encrypted on this Mac. Bots and the engine never get it.
+    - paragraph: If the service fails, Clawtrate stops and says why.
+    - text: ElevenLabs API key
+    - textbox "ElevenLabs API key":
+      - /placeholder: Paste the key
+    - button "Back"
+    - button "Use ElevenLabs" [disabled]
+  - status
+- status

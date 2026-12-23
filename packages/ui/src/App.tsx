@@ -1,4 +1,5 @@
 import {
+  type ChatServiceName,
   connectionEnded,
   type ConnectionError,
   type HelpSubject,
@@ -8,6 +9,7 @@ import {
   machineView,
   OtherComputerCover,
   OtherComputerSheetProvider,
+  useHeldChatLink,
   TailscaleCheckProvider,
   WaitPressProvider,
 } from "./OtherComputer.tsx";
@@ -19,10 +21,12 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
+import { connectionsAsked } from "./chat-links.ts";
 import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
@@ -33,10 +37,12 @@ import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Shell } from "./Shell.tsx";
+import { Shell, type OpenBot } from "./Shell.tsx";
+import type { OpenTask } from "./settings/BotTeams.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
+import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { GetHelp } from "./GetHelp.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
@@ -87,7 +93,7 @@ function ShellContexts({
   children,
 }: {
   openClaw: () => void;
-  openSettings: (section?: SettingsSection) => void;
+  openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
   children: ReactNode;
 }) {
   return (
@@ -95,6 +101,33 @@ function ShellContexts({
       <OpenSettings.Provider value={openSettings}>{children}</OpenSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
+}
+
+/** Opens Settings › Connections for a link that asks for it (`connectionsAsked`). */
+function ConnectionsLink({
+  open,
+  settingsOpen,
+  shown,
+}: {
+  open: (asked: AskedService) => void;
+  settingsOpen: boolean;
+  /** The service whose page is on screen. */
+  shown: RefObject<ChatServiceName | null>;
+}) {
+  const { link, done } = useHeldChatLink();
+  const { connection, discovery, serviceLinks } = useClawtrateState();
+  useEffect(() => {
+    if (link?.status !== "connections") return;
+    const asked = connectionsAsked(
+      link,
+      { connection, discovery, ...(serviceLinks && { serviceLinks }) },
+      { settingsOpen, shown: shown.current },
+    );
+    if (asked === undefined) return;
+    done(link.id);
+    if (asked) open(asked);
+  }, [link, done, connection, discovery, serviceLinks, open, settingsOpen, shown]);
+  return null;
 }
 
 export function App({
@@ -135,10 +168,18 @@ export function App({
   );
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
+  // The row search found it by, opened at.
+  const [openRow, setOpenRow] = useState<string | null>(null);
   // With Providers: the subscription whose page it opens on.
   const [openAccount, setOpenAccount] = useState<string | null>(null);
   // With Machines: the machine whose page it opens on.
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
+  // With Connections: the service whose page a link opens, or none for one that came too late.
+  const [openService, setOpenService] = useState<AskedService | null>(null);
+  const serviceShown = useRef<ChatServiceName | null>(null);
+  const onServiceShown = useCallback((service: ChatServiceName | null) => {
+    serviceShown.current = service;
+  }, []);
   useInputAndMotion();
   const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
@@ -151,19 +192,31 @@ export function App({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsOpened, setSettingsOpened] = useState(0);
   const settingsOpener = useRef<HTMLElement | null>(null);
-  const openSettings = useCallback((section?: SettingsSection, openClaw = false) => {
-    setOpenSection(section ?? null);
-    setAtOpenClaw(openClaw);
-    setOpenAccount(null);
-    setOpenMachine(null);
-    const active = document.activeElement as HTMLElement | null;
-    // Asked for again while it is shown: it opens afresh, and Back still returns to where it was.
-    setSettingsOpen((open) => {
-      if (!open) settingsOpener.current = active && active !== document.body ? active : null;
-      return true;
-    });
-    setSettingsOpened((n) => n + 1);
-  }, []);
+  const openSettings = useCallback(
+    (section?: SettingsSection, openClaw = false, row: string | null = null) => {
+      setOpenSection(section ?? null);
+      setAtOpenClaw(openClaw);
+      setOpenRow(row);
+      setOpenAccount(null);
+      setOpenMachine(null);
+      setOpenService(null);
+      const active = document.activeElement as HTMLElement | null;
+      // Asked for again while it is shown: it opens afresh, and Back still returns to where it was.
+      setSettingsOpen((open) => {
+        if (!open) settingsOpener.current = active && active !== document.body ? active : null;
+        return true;
+      });
+      setSettingsOpened((n) => n + 1);
+    },
+    [],
+  );
+  const openConnections = useCallback(
+    (asked: AskedService) => {
+      openSettings("access");
+      setOpenService(asked);
+    },
+    [openSettings],
+  );
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     const opener = settingsOpener.current;
@@ -277,10 +330,21 @@ export function App({
     [updated, windowMenu, waitingMessages, openUpdates],
   );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
-  const botLink = useRef<((botId: string) => void) | null>(null);
+  const botLink = useRef<OpenBot | null>(null);
   const openBot = useCallback((botId: string) => {
     setSettingsOpen(false);
     botLink.current?.(botId);
+  }, []);
+  // A bot team's chat, from its page: that task of its lead.
+  const openTask = useCallback<OpenTask>((botId, key, words) => {
+    setSettingsOpen(false);
+    botLink.current?.(botId, { key, words });
+  }, []);
+  // Watch on the session that uses this Mac (#4657): its chat, with the Computer tab open.
+  const watchLink = useRef<((botId: string, key: string) => void) | null>(null);
+  const watch = useCallback((botId: string, key: string) => {
+    setSettingsOpen(false);
+    watchLink.current?.(botId, key);
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
@@ -305,9 +369,14 @@ export function App({
       initialSection={openSection}
       initialAccount={openAccount}
       initialMachine={openMachine}
+      initialService={openService}
+      onServiceShown={onServiceShown}
+      initialRow={openRow}
       atOpenClaw={atOpenClaw}
       onClose={closeSettings}
       onOpenBot={screen === "shell" ? openBot : null}
+      onOpenTask={screen === "shell" ? openTask : null}
+      onWatch={screen === "shell" ? watch : null}
     />
   );
   return (
@@ -349,6 +418,11 @@ export function App({
               {drawn !== "shell" && settings}
               {drawn === "shell" ? (
                 <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
+                  <ConnectionsLink
+                    open={openConnections}
+                    settingsOpen={settingsOpen}
+                    shown={serviceShown}
+                  />
                   <Shell
                     state={state}
                     {...(backgroundCover
@@ -378,6 +452,7 @@ export function App({
                     onCloseSettings={closeSettings}
                     inert={helpOpen}
                     botLinkRef={botLink}
+                    watchLinkRef={watchLink}
                   />
                 </ShellContexts>
               ) : (

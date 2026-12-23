@@ -17,13 +17,16 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { CLOSED_MS } from "../../../packages/engine/src/record-switch.ts";
 import { openDatabase } from "../../../packages/engine/src/schema.ts";
 import { BEFORE_LAST_MIGRATION } from "../../../packages/engine/test/helpers.ts";
+import { EARLY_GOOGLE_FILE } from "../../../packages/engine/src/connections/mac.ts";
+import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
+import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
+import { connect } from "../../../packages/engine/test/socket.ts";
 import {
   fileNotRemovedTo,
   serveEngine,
   type EngineFileNotRemoved,
   type EnginePortTaken,
   type EngineReady,
-  type FromThisComputer,
   type MainPort,
   type ParentPort,
 } from "../src/engine/utility.ts";
@@ -66,7 +69,7 @@ class FakeMainPort extends EventEmitter implements MainPort {
 /** Starts `serveEngine` on fake ports and hands it `start`, as the main process does. */
 function serve(
   start: object,
-  machine: () => FromThisComputer = () => ({}),
+  machine: Parameters<typeof serveEngine>[3] = () => ({}),
   main: FakeMainPort = new FakeMainPort(),
 ) {
   const parent = new EventEmitter();
@@ -219,9 +222,14 @@ describe("the engine's process", () => {
       const back = (await third.main.ready()).port;
       third.main.emit("close");
       await third.closed;
-      // Unless a test running beside this one took the port as the first engine let it go: then
-      // start over on another port. Five in a row is the engine's doing.
-      if (back !== port && round < 5) continue;
+      if (back !== port) {
+        // Free, the engine passed it by. Taken, a test running beside this one took it as the first
+        // engine let it go: start over on another port.
+        const probe = await listenOn(port);
+        if (probe !== undefined) await new Promise<void>((resolve) => probe.close(() => resolve()));
+        else if (round < 5) continue;
+        else throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
+      }
       expect(back).toBe(port);
       return;
     }
@@ -255,6 +263,22 @@ describe("the engine's process", () => {
     await vi.waitFor(() => expect(run).toHaveBeenCalled());
     main.emit("close");
     await closed;
+  });
+
+  it("#4249: offers a build's early Google client only when the engine's own home asks for it", async () => {
+    const where = home();
+    for (const groups of [[], ["calendar"]]) {
+      const owner = secret();
+      const { main, closed } = serve({ home: where, secret: owner }, (_reaches, _env, at) =>
+        googleFrom(EARLY_BUILD, at),
+      );
+      const peer = await connect((await main.ready()).port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: owner });
+      expect((await peer.next()).google).toEqual({ groups, disconnect: true });
+      main.emit("close");
+      await closed;
+      writeFileSync(join(where, EARLY_GOOGLE_FILE), "");
+    }
   });
 
   it("refuses a start without its home, its secret or the main process's port", async () => {

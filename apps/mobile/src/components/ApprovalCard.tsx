@@ -17,8 +17,9 @@ import {
   resolvedView,
   sendableDecisions,
 } from "../../../../packages/ui/src/cards/model.ts";
+import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
 import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
-import { allowedOn } from "../../../../packages/ui/src/format.ts";
+import { allowedOn, availableMac, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -64,8 +65,15 @@ export function ApprovalCard({
     );
   const asked = card.plugin?.title ?? "";
   const prompt = card.action?.computer === "consent" ? macAsk(asked, allowedOn(connection)) : asked;
-  const headline = card.action ? approvalHeadline(card.action, prompt) : null;
-  const asks = card.stopAsking && stopAskingWords(bot.name);
+  // What a bot asks to change is one of its settings: only who may change that may allow it.
+  const control = card.action?.macControl !== undefined;
+  const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
+  const mac = control ? engineMachine(connection) : undefined;
+  const asks = control
+    ? macControlWords(bot.name, mac)
+    : card.stopAsking && stopAskingWords(bot.name);
+  const mayChange = (now: ConnectionState) =>
+    control ? availableMac(now) !== undefined : now.canManage;
   const title = redact(asks?.title ?? headline?.words ?? prompt);
   const reason = asks?.line ?? card.action?.reason;
   const call = headline && redact(headline.call);
@@ -98,7 +106,7 @@ export function ApprovalCard({
     );
   }
   if (card.status !== "pending") {
-    const { tag, sentence } = resolvedView(card, [bot], bot, undefined);
+    const { tag, sentence } = resolvedView(card, [bot], bot, undefined, mac);
     const outcome = asks ? redact(sentence) : title;
     return (
       <RequestFrame
@@ -123,7 +131,7 @@ export function ApprovalCard({
       !enabled ||
       pending.current ||
       !state.connection.canApprove ||
-      (asks && decision !== "deny" && !state.connection.canManage) ||
+      (asks && decision !== "deny" && !mayChange(state.connection)) ||
       sendWait(opened, state) !== null
     )
       return;
@@ -193,9 +201,9 @@ export function ApprovalCard({
           {details && callText}
         </View>
       )}
-      {asks && !connection.canManage && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
+      {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-        {(!asks || connection.canManage) &&
+        {(!asks || mayChange(connection)) &&
           decisions.has("allow-once") &&
           answer("allow-once", allowLabel({ always }), "approval-approve", true)}
         {always && answer("allow-always", "Always allow", "approval-always")}

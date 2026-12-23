@@ -445,6 +445,21 @@ export async function escapeSettings(page: Page): Promise<void> {
 }
 
 /**
+ * Opens every run's actions, with commands shown: they are one block under the run's line, or under
+ * the working line while it goes on (#4730).
+ */
+export async function openRunActions(page: Page): Promise<void> {
+  await page.getByTestId("transcript").waitFor();
+  await page.evaluate(() => {
+    for (const line of document.querySelectorAll<HTMLElement>(
+      '.run-line:not([open]):has(> .run-actions) > summary, .status-line[aria-expanded="false"]',
+    ))
+      line.click();
+  });
+  await expect(page.locator(".transcript .run-actions").filter({ visible: false })).toHaveCount(0);
+}
+
+/**
  * Let layout, ResizeObservers and the follow-to-end logic settle: wait until the browser has
  * drawn two more frames. `page.clock` swaps the page's requestAnimationFrame for a timer that
  * fires whether or not anything was drawn, so a busy runner could reach the screenshot with

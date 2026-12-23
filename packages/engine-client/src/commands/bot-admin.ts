@@ -12,7 +12,9 @@ import {
   sameStamp,
   type BotDeleteOutcome,
   type BotDeleteRead,
+  type ChangedReason,
 } from "@clawtrate/core";
+import type { BotTeamLeft } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
 import { EngineRefusal } from "../requests.ts";
@@ -47,6 +49,29 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     sharedWith: [],
     sharedOmitted: 0,
   };
+}
+
+/** The same, with the bot teams it leads, which the engine is asked for. */
+async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
+  if (!read.listed || client.state.connection.botTeams !== true) return read;
+  const { teams } = (await client.read("bot.teams", { botId: read.botId })) as {
+    teams: BotTeamLeft[];
+  };
+  const leads = teams.filter((team) => team.leads);
+  return { ...read, leads: leads.map(({ name, chats }) => ({ team: name, chats })) };
+}
+
+/** Nothing was sent: the bot isn't as the dialog showed it, which shows it again. */
+async function changed(
+  client: EngineClient,
+  reason: ChangedReason,
+  read: BotDeleteRead,
+): Promise<BotDeleteOutcome> {
+  try {
+    return { kind: "changed", reason, read: await withTeams(client, read) };
+  } catch (error) {
+    return { kind: "unread", message: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 const answered = (
@@ -87,7 +112,7 @@ async function removal(
 
 export const BOT_ADMIN_COMMANDS = {
   async readBotDelete(command, { client }) {
-    return deleteRead(client, command.botId);
+    return withTeams(client, deleteRead(client, command.botId));
   },
   async deleteBot(command, { client }) {
     const { botId, deleteFiles, reviewed } = command;
@@ -95,10 +120,9 @@ export const BOT_ADMIN_COMMANDS = {
       return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING };
     }
     const read = deleteRead(client, botId);
-    if (!read.listed) return { kind: "changed", reason: "gone", read };
-    if (read.createdAt !== reviewed.createdAt) return { kind: "changed", reason: "replaced", read };
-    if (read.nameDigest !== reviewed.nameDigest)
-      return { kind: "changed", reason: "changed", read };
+    if (!read.listed) return changed(client, "gone", read);
+    if (read.createdAt !== reviewed.createdAt) return changed(client, "replaced", read);
+    if (read.nameDigest !== reviewed.nameDigest) return changed(client, "changed", read);
     if (!confirmMatches(command.typed, read.confirm))
       return { kind: "not-sent", message: NOT_CONFIRMED };
 

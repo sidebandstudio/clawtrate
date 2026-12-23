@@ -5,7 +5,12 @@
 // latest is held until the window takes it. The renderer gets its values, never
 // the raw link.
 
-import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
+import {
+  CHAT_LINK_SCHEME,
+  deliverChatLink,
+  OPEN_LINK,
+  type ChatLinkDelivery,
+} from "@clawtrate/core";
 import {
   engineLink,
   isEngineLink,
@@ -13,6 +18,7 @@ import {
   NEWER_LINK,
   parseEngineLink,
 } from "@clawtrate/engine-client";
+import type { ServiceBack, ServicePages } from "./service-pages.ts";
 
 /**
  * The link a launch was given, or null: what follows the first `--`, when it starts
@@ -55,6 +61,7 @@ export class LinkInbox {
   }
 
   receive(raw: string): void {
+    if (raw === OPEN_LINK) return;
     // Another computer's setup link goes to the window only as the host writes it again; of one
     // for a newer Clawtrate, the start alone, which the same sheet says to update for.
     const pair = isEngineLink(raw) ? parseEngineLink(raw) : null;
@@ -64,10 +71,23 @@ export class LinkInbox {
     this.arrived();
   }
 
+  /** The person is back from Slack or Discord: the window shows that service's page. */
+  back({ engine, service }: ServiceBack): void {
+    this.held = { id: this.next++, status: "connections", service, engine };
+    this.arrived();
+  }
+
   /** The waiting link, once. */
   take(): ChatLinkDelivery | null {
     const held = this.held;
     this.held = null;
     return held;
   }
+}
+
+/** A link from the system: the way back a linking waits for is `pages`', any other the inbox's. */
+export function receiveLink(raw: string, pages: Pick<ServicePages, "receive">, inbox: LinkInbox) {
+  const back = pages.receive(raw);
+  if (back) inbox.back(back);
+  else inbox.receive(raw);
 }

@@ -1,0 +1,693 @@
+import { chatFilePath, type ChatDelivery, type ChatStarted } from "@clawtrate/core";
+import { generateKeyPairSync } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toDiscordText } from "../src/discord.ts";
+import { LINES } from "../src/words.ts";
+import { HIDING } from "./links.ts";
+import { idAt } from "./listener/server.ts";
+import { engineKey, type EngineKey, type StandInEngine } from "./stand-ins.ts";
+import { APP, createWorld, FACE, ORIGIN, type World } from "./world.ts";
+
+const BEA = "800000000000000001";
+const TOKEN = "canary-command-token";
+let world: World;
+let own: EngineKey;
+let ids: number;
+beforeEach(async () => {
+  world = await createWorld();
+  own = engineKey();
+  ids = 0;
+});
+afterEach(() => world.close());
+
+const EDIT = `PATCH /webhooks/${APP}/T/messages/@original`;
+const FOLLOW = `POST /webhooks/${APP}/T`;
+const REMOVE = `DELETE /webhooks/${APP}/T/messages/@original`;
+const answers = () => world.discord.calls.filter(({ call }) => call.includes("/webhooks/"));
+
+const command = (data: object, more: object = {}, user = BEA) =>
+  world.discord.request(
+    "/discord/interactions",
+    {
+      id: `70000000000000000${(ids += 1)}`,
+      application_id: APP,
+      type: 2,
+      token: TOKEN,
+      channel_id: "600000000000000001",
+      guild_id: "500000000000000001",
+      member: { user: { id: user, username: "canary-name" } },
+      data,
+      ...more,
+    },
+    world.now(),
+  );
+const ask = (question: string, user = BEA) =>
+  command(
+    { type: 1, name: "ask", options: [{ type: 3, name: "question", value: question }] },
+    {},
+    user,
+  );
+/** What the engine needs to check a command on Discord's own word: every byte as it came. */
+const signedBy = ({ init }: { init: RequestInit }) => {
+  const headers = new Headers(init.headers);
+  return {
+    body: init.body,
+    signature: headers.get("x-signature-ed25519"),
+    timestamp: headers.get("x-signature-timestamp"),
+  };
+};
+const said = async (request: { path: string; init: RequestInit }) => {
+  const answer = await world.post(request);
+  // Null when it was refused.
+  const value = (answer.ok ? await answer.json() : null) as {
+    type: number;
+    data: { content: string; flags: number };
+  };
+  return { status: answer.status, value };
+};
+
+const signIn = async (engine: StandInEngine) => {
+  const started = await engine.call({ kind: "start", service: "discord" });
+  const { request, url } = (started as { value: ChatStarted }).value;
+  const browser = await world.open(url);
+  world.discord.people.set("code-1", { id: BEA, global_name: "Bea" });
+  const state = browser.there!.searchParams.get("state")!;
+  const back = await world.get(
+    `/discord/return?${new URLSearchParams({ code: "code-1", state })}`,
+    {
+      cookie: browser.cookie,
+    },
+  );
+  const code = /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
+  const finished = await engine.call({ kind: "finish", request, code });
+  return { request, finished, there: browser.there! };
+};
+const link = async (engine: StandInEngine, linkId = "link-1") => {
+  const { request } = await signIn(engine);
+  const given = { kind: "link", linkId, request, placeId: BEA, face: FACE };
+  expect(await engine.call(given)).toMatchObject({ ok: true });
+};
+const shared = async (engine: StandInEngine, linkId = "link-1") => {
+  const { request } = await signIn(engine);
+  const place = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+  expect((await said(command(place))).value.data.content).toBe(LINES.chosen());
+  expect(await engine.seen("place")).toMatchObject({
+    place: { placeId: "600000000000000001", workspaceId: "500000000000000001", audience: "shared" },
+  });
+  const given = { kind: "link", linkId, request, face: FACE };
+  expect(await engine.call({ ...given, placeId: "600000000000000001" })).toMatchObject({
+    ok: true,
+  });
+};
+const send = (engine: StandInEngine, delivery: ChatDelivery, what: object, more: object = {}) =>
+  engine.call({
+    kind: "send",
+    sendId: world.sendId(),
+    linkId: "link-1",
+    threadId: delivery.threadId,
+    at: world.now(),
+    reply: delivery.reply!.token,
+    what,
+    ...more,
+  });
+
+describe("Discord", () => {
+  it("#4187: tells who is linking once, and its sign-in is given back in the same step", async () => {
+    const engine = await world.engine({}, own);
+    const { finished, there } = await signIn(engine);
+    expect(there.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/discord/return`);
+    expect(finished).toMatchObject({
+      ok: true,
+      value: { person: "Bea", places: [{ place: { placeId: BEA, audience: "private" } }] },
+    });
+    expect(world.discord.calls.map(({ call }) => call)).toEqual([
+      "POST /oauth2/token",
+      "GET /users/@me",
+      "POST /oauth2/token/revoke",
+    ]);
+    expect(world.host.everything()).not.toMatch(/bearer|Bea"/);
+  });
+
+  it("#4187: the place of the first link command stays, and the engine hears once of a later one", async () => {
+    const engine = await world.engine();
+    const { request } = await signIn(engine);
+    const other = "600000000000000002";
+    const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+    const at = async (channel: string, user = BEA) =>
+      (await said(command(data, { channel_id: channel }, user))).value.data.content;
+    expect(await at("600000000000000001")).toBe(LINES.chosen());
+    expect(await at("600000000000000001")).toBe(LINES.chosen());
+    expect(await at(other, "800000000000000002")).toBe(LINES.notLinked());
+    expect(await at(other)).toBe(LINES.chosenElsewhere());
+    expect(await at(other)).toBe(LINES.chosenElsewhere());
+    // Refused, and its answer comes after every frame before it.
+    const given = { kind: "link", linkId: "link-1", request, face: FACE };
+    expect(await engine.call({ ...given, placeId: other })).toMatchObject({ ok: false });
+    const [first, ...more] = engine.frames.filter((frame) => frame.t === "place");
+    expect(first).toMatchObject({ request, place: { placeId: "600000000000000001" } });
+    expect(first).not.toHaveProperty("later");
+    expect(more).toEqual([{ ...first, later: true }]);
+    expect(JSON.stringify(engine.frames)).not.toContain(other);
+  });
+
+  it("#4187: a request it didn't sign, or signed long ago, is refused", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    const ping = { type: 1 };
+    const path = "/discord/interactions";
+    expect(await said(world.discord.request(path, ping, world.now()))).toEqual({
+      status: 200,
+      value: { type: 1 },
+    });
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const forged = world.discord.request(path, ping, world.now(), privateKey);
+    expect((await said(forged)).status).toBe(401);
+    const stale = world.discord.request(path, ping, world.now() - 6 * 60_000);
+    expect((await said(stale)).status).toBe(401);
+    const changed = ask("one thing");
+    changed.init.body = String(changed.init.body).replace("one", "two");
+    expect((await said(changed)).status).toBe(401);
+    expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#4187: /ask goes to the engine with what Discord signed, and only the person sees the answer", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    const asked = ask("What's next?");
+    expect(await said(asked)).toEqual({
+      status: 200,
+      value: { type: 5, data: { flags: 64 } },
+    });
+    const delivery = await engine.seen("event");
+    expect(delivery).toMatchObject({
+      kind: "message",
+      text: "What's next?",
+      audience: "private",
+      signed: signedBy(asked),
+      reply: { token: TOKEN },
+    });
+    await send(engine, delivery, { as: "post", text: "first" });
+    await send(engine, delivery, { as: "post", text: "@everyone second" });
+    expect(answers()).toMatchObject([
+      { call: EDIT, body: { content: "first", allowed_mentions: { parse: [] } } },
+      { call: FOLLOW, body: { content: "@everyone second", allowed_mentions: { parse: [] } } },
+    ]);
+    expect((answers()[1]!.body.flags as number) & 64).toBe(64);
+    // The same command again.
+    await world.post(asked);
+    await world.host.settled();
+    expect(engine.deliveries).toHaveLength(1);
+  });
+
+  it("#4187: in a server the person sees a card first, and Post makes it everyone's", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    expect(delivery.audience).toBe("shared");
+    await send(engine, delivery, { as: "card", card: "card-1", text: "the answer" });
+    const card = answers().at(-1)!;
+    expect(card.call).toBe(EDIT);
+    expect(JSON.stringify(card.body.components)).toContain('"custom_id":"post card-1"');
+    const press = { type: 3, data: { component_type: 2, custom_id: "post card-1" } };
+    const button = command({}, press);
+    expect((await said(button)).value).toEqual({ type: 6 });
+    const pressed = await engine.seen("event", (one) => one.kind === "press");
+    expect(pressed).toMatchObject({ card: "card-1", press: "post", signed: signedBy(button) });
+    await send(engine, pressed, { as: "post", text: "the answer" });
+    const post = answers().at(-1)!;
+    expect(post.call).toBe(FOLLOW);
+    expect((post.body.flags as number) & 64).toBe(0);
+    await send(engine, pressed, { as: "card-gone", card: "card-1" });
+    expect(answers().at(-1)!.call).toBe(REMOVE);
+  });
+
+  /** A press on a card in a message that was made then. */
+  const presses = async (custom_id: string, at?: number, more: object = {}) => {
+    const message = at !== undefined && { message: { id: idAt(at), flags: 64 } };
+    const data = { type: 3, data: { component_type: 2, custom_id }, ...message, ...more };
+    return (await said(command({}, data))).value;
+  };
+  const ended = (content: string) => ({ type: 4, data: { content, flags: 68 } });
+
+  it("#4187: a press on a card says so to its person once its link is gone", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    await world.host.settled();
+    const all = async () => {
+      for (const button of ["post card-1", "dont card-1"])
+        expect(await presses(button)).toMatchObject(ended(LINES.cardEnded()));
+    };
+    await all();
+    expect(await presses("new-chat card-1")).toMatchObject(ended(LINES.pressEnded()));
+    // A bot of their own conversation has nothing to do with a card of this channel.
+    await link(engine, "link-2");
+    await all();
+    await world.host.settled();
+    expect(engine.deliveries).toEqual([]);
+    expect(answers()).toEqual([]);
+  });
+
+  it("#4187: and once another bot is linked there, but a settled card still says that it was settled", async () => {
+    const engine = await world.engine({ got: () => "duplicate" }, own);
+    await shared(engine);
+    await link(engine, "link-2");
+    const before = world.now();
+    world.pass(60_000);
+    await shared(engine, "link-3");
+    await link(engine, "link-4");
+    await world.host.settled();
+    expect(await presses("post card-1", before)).toMatchObject(ended(LINES.cardEnded()));
+    const direct = { guild_id: undefined, member: undefined, user: { id: BEA } };
+    const offer = { ...direct, channel_id: "600000000000000009" };
+    expect(await presses("new-chat card-2", before, offer)).toMatchObject(
+      ended(LINES.pressEnded()),
+    );
+    expect(engine.deliveries.filter(({ kind }) => kind === "press")).toEqual([]);
+    // The two clocks may be a little apart.
+    expect(await presses("post card-3", world.now() - 2_000)).toEqual({ type: 6 });
+    await world.host.settled();
+    expect(engine.deliveries.at(-1)).toMatchObject({ linkId: "link-3", card: "card-3" });
+    expect(answers().map(({ body }) => body.content)).toEqual([LINES.settled()]);
+  });
+
+  it("#4187: nothing is posted for everyone once the person unlinked while 'thinking' was taken away", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    const release = world.discord.hold(REMOVE);
+    const sent = send(engine, delivery, { as: "post", text: "the answer" });
+    await vi.waitFor(() => expect(answers()).toMatchObject([{ call: REMOVE }]), { timeout: 5_000 });
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    release();
+    expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
+    await world.host.settled();
+    // That no bot is linked is theirs alone to read.
+    const [, line, ...more] = answers();
+    expect(line!.body.content).toBe(LINES.unlinked());
+    expect((line!.body.flags as number) & 64).toBe(64);
+    expect(more).toEqual([]);
+  });
+
+  it("#4187: nor is a file, when they unlinked while 'thinking' was taken away for it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("send it"));
+    const { threadId } = await engine.seen("event");
+    const release = world.discord.hold(REMOVE);
+    const given = {
+      name: "plan.pdf",
+      size: "5",
+      send: JSON.stringify({ sendId: "send-1", at: world.now(), threadId, reply: TOKEN }),
+    };
+    const sent = world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+    await vi.waitFor(() => expect(answers()).toMatchObject([{ call: REMOVE }]), { timeout: 5_000 });
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    release();
+    expect((await sent).status).toBe(400);
+    expect(world.discord.files).toEqual([]);
+  });
+
+  it("#4187: 'Ask' on a message says whose words they are, and only a file of their own is read", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    const file = {
+      id: "400000000000000001",
+      filename: "cat.png",
+      content_type: "image/png",
+      size: 9,
+      url: "https://cdn.discordapp.com/attachments/1/2/cat.png?ex=1",
+    };
+    const about = (author: string, id: string) =>
+      command({
+        type: 3,
+        name: "Ask my bot",
+        target_id: "9",
+        resolved: {
+          messages: {
+            9: { author: { id: author }, content: "look at this", attachments: [{ ...file, id }] },
+          },
+        },
+      });
+    const theirs = about("1", file.id);
+    await world.post(theirs);
+    expect(await engine.seen("event")).toMatchObject({
+      signed: signedBy(theirs),
+      kind: "ask",
+      own: false,
+      text: "look at this",
+      files: [{ id: file.id, name: "cat.png" }],
+    });
+    const refused = await world.file(own, "GET", chatFilePath("link-1", file.id));
+    expect(refused.status).toBe(404);
+    const mine = "400000000000000002";
+    await world.post(about(BEA, mine));
+    await engine.seen("event", (event) => "own" in event && event.own);
+    const read = await world.file(own, "GET", chatFilePath("link-1", mine));
+    expect(await read.text()).toBe("a picture");
+    expect(world.host.everything()).not.toContain("cat.png");
+  });
+
+  it("#4187: a file goes with its own post, once", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("send it"));
+    const delivery = await engine.seen("event");
+    const given = {
+      name: "plan.pdf",
+      size: "5",
+      send: JSON.stringify({
+        sendId: "send-1",
+        at: world.now(),
+        threadId: delivery.threadId,
+        reply: TOKEN,
+      }),
+    };
+    const post = () => world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+    expect(await (await post()).json()).toEqual({ outcome: "posted" });
+    expect(await (await post()).json()).toEqual({ outcome: "posted" });
+    expect(world.discord.files).toEqual([{ name: "plan.pdf", size: 5 }]);
+    expect(world.host.everything() + world.lines.join()).not.toContain("plan.pdf");
+  });
+
+  it("#4187: an answer takes the place of 'thinking' also after the service restarted", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("a long one"));
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    await world.restart();
+    const again = await world.engine({}, own);
+    await send(again, delivery, { as: "post", text: "done" });
+    expect(answers().map(({ call }) => call)).toEqual([EDIT]);
+  });
+
+  it("#4187: what one person alone may see after a press is new, and leaves the pressed message as it is", async () => {
+    const engine = await world.engine(
+      { got: (one) => (one.kind === "press" ? "full" : "running") },
+      own,
+    );
+    await shared(engine);
+    const press = { type: 3, data: { component_type: 2, custom_id: "post card-1" } };
+    await world.post(command({}, press));
+    const pressed = await engine.seen("event");
+    await world.host.settled();
+    await send(engine, pressed, { as: "card", card: "card-2", text: "the answer" });
+    await send(engine, pressed, { as: "status", status: "waiting" });
+    expect(
+      answers().map(({ call, body }) => [call, body.content, (body.flags as number) & 64]),
+    ).toEqual(
+      [LINES.busy("Otto"), "the answer", LINES.waiting("Otto")].map((line) => [FOLLOW, line, 64]),
+    );
+  });
+
+  it("#4187: a run that waits in Clawtrate says so with a way there, in one line until its answer comes", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("go"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "status", status: "waiting" });
+    await send(engine, delivery, { as: "status", status: "working" });
+    await send(engine, delivery, { as: "status", status: "waiting" });
+    await send(engine, delivery, { as: "post", text: "done" });
+    const button = { type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open` };
+    const waiting = [EDIT, LINES.waiting("Otto"), [{ type: 1, components: [button] }]];
+    expect(answers().map(({ call, body }) => [call, body.content, body.components])).toEqual([
+      waiting,
+      [EDIT, LINES.working("Otto"), []],
+      waiting,
+      [EDIT, "done", []],
+    ]);
+  });
+
+  it("#4187: an answer too long for its card says that to its person, and where to read it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("go"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "status", status: "waiting", why: "too-long" });
+    expect(answers().map(({ body }) => body.content)).toEqual([
+      "Otto's answer is too long to show here. Read it in Clawtrate before you post it.",
+    ]);
+  });
+
+  it("#4187: no post shows a preview, whatever kind it is", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    const text = "https://example.com/cat.png";
+    await send(engine, delivery, { as: "status", status: "waiting" });
+    await send(engine, delivery, { as: "card", card: "card-1", text });
+    await send(engine, delivery, { as: "post", text });
+    await send(engine, delivery, { as: "offer", card: "offer-1", text });
+    // The offer is a message of its own, so what is in the first answer stays.
+    expect(await send(engine, delivery, { as: "card-gone", card: "offer-1", text })).toMatchObject({
+      value: { outcome: "failed", why: "too-late" },
+    });
+    await send(engine, delivery, { as: "card-gone", card: "card-1", text });
+    const given = {
+      name: "cat.png",
+      size: "5",
+      send: JSON.stringify({
+        sendId: "send-1",
+        at: world.now(),
+        threadId: delivery.threadId,
+        reply: TOKEN,
+      }),
+    };
+    await world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+    expect(answers().map(({ call }) => call)).toEqual([EDIT, EDIT, FOLLOW, FOLLOW, EDIT, FOLLOW]);
+    for (const { body } of answers()) {
+      expect((body.flags as number) & 4).toBe(4);
+      expect(body).not.toHaveProperty("embeds");
+    }
+    // The service's own first line answers the command itself.
+    const stranger = await said(ask("let me in", "800000000000000002"));
+    expect(stranger.value.data.flags & 4).toBe(4);
+    expect(stranger.value.data).not.toHaveProperty("embeds");
+  });
+
+  it("#4187: a post for everyone doesn't end up where only the asking person sees it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "post", text: "for all" });
+    await send(engine, delivery, { as: "post", text: "and this" });
+    expect(answers().map(({ call }) => call)).toEqual([REMOVE, FOLLOW, FOLLOW]);
+    expect((answers()[1]!.body.flags as number) & 64).toBe(0);
+    // Where "thinking" can't be taken away, nothing is said to be posted.
+    await world.post(ask("And then?"));
+    const next = await engine.seen("event", ({ eventId }) => eventId !== delivery.eventId);
+    world.discord.next.push(new Response(null, { status: 500 }));
+    expect(await send(engine, next, { as: "post", text: "lost" })).toMatchObject({
+      value: { outcome: "failed" },
+    });
+    expect(answers().at(-1)!.call).toBe(REMOVE);
+  });
+
+  it("#4187: a file is read for ten minutes also after the service restarted, and its address is kept sealed", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    const url = "https://cdn.discordapp.com/attachments/1/2/canary.png?ex=1";
+    const file = { id: "400000000000000001", filename: "canary.png", size: 9, url };
+    const options = [
+      { type: 3, name: "question", value: "what is it?" },
+      { type: 11, name: "file", value: file.id },
+    ];
+    const resolved = { attachments: { [file.id]: file } };
+    await world.post(command({ type: 1, name: "ask", options, resolved }));
+    await engine.seen("event");
+    await world.host.settled();
+    await world.restart();
+    expect(world.host.everything()).not.toMatch(/canary|cdn\.discordapp/);
+    const path = chatFilePath("link-1", file.id);
+    expect(await (await world.file(own, "GET", path)).text()).toBe("a picture");
+    world.pass(10 * 60_000 + 1);
+    expect((await world.file(own, "GET", path)).status).toBe(404);
+  });
+
+  it("#4187: a link named like another address shows where it really goes, and the rest stays", async () => {
+    const real = "slack.com (<https://evil.example/a_(b)>)";
+    for (const link of [
+      "[slack.com](https://evil.example/a_(b))",
+      "[slack.com](<https://evil.example/a_(b)>)",
+      '[slack.com](https://evil.example/a_(b) "Slack")',
+    ])
+      expect(toDiscordText(`[1] see ${link}.`), link).toBe(`[1] see ${real}.`);
+    expect(toDiscordText("[[slack.com]](HTTPS://evil.example)")).toBe(
+      "[slack.com] (<HTTPS://evil.example>)",
+    );
+    for (const same of [
+      "https://example.com and <https://example.com>",
+      "[the plan](https://example.com) [example.com](https://www.example.com)",
+      "[the plan](https://example.com/a_(b_(c))) `npm i` and `cells[a.b](c)`",
+      "[1.2.3.4](https://1.2.3.4/a) [v1.2.3.4](https://example.com) [1.2.3](https://example.com)",
+      "[10:30:45](https://example.com) [std::vector](https://example.com)",
+      "`a` and **b**\n```md\n[slack.com](https://evil.example)\n```\n```\n[slack.com](https://evil.example)\n```",
+      "```\n[slack.com](https://evil.example)\n```",
+    ])
+      expect(toDiscordText(same)).toBe(same);
+    // Discord shows only ``` as code.
+    expect(toDiscordText("~~~ts\n[slack.com](https://evil.example)\n~~~\nso")).toBe(
+      "```ts\n[slack.com](https://evil.example)\n```\nso",
+    );
+    const began = performance.now();
+    for (const text of [
+      "[".repeat(1_900),
+      "[a](https://x".repeat(140),
+      "[a](https://x ".repeat(135),
+      "](https://".repeat(190),
+      "```\n".repeat(475),
+    ])
+      toDiscordText(text);
+    expect(performance.now() - began).toBeLessThan(300);
+
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("where?"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "post", text: "[slack.com](https://evil.example)" });
+    expect(answers().at(-1)!.body.content).toBe("slack.com (<https://evil.example>)");
+  });
+
+  it("#4187: nor does a link that touches code, has an odd address or an odd sign in its name hide where it goes, on the card and in the post", async () => {
+    for (const [markdown, there] of Object.entries(HIDING))
+      expect(toDiscordText(markdown), markdown).toBe(there);
+
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("where?"));
+    const delivery = await engine.seen("event");
+    const text = "[`slack.com`](https://evil.example) and ```\n[slack.com](https://evil.example)";
+    const there =
+      "`slack.com` (<https://evil.example>) and ```\nslack.com (<https://evil.example>)";
+    await send(engine, delivery, { as: "card", card: "card-1", text });
+    expect(answers().at(-1)!.body).toMatchObject({ content: there, components: [{ type: 1 }] });
+    await send(engine, delivery, { as: "post", text });
+    expect(answers().at(-1)!).toMatchObject({ call: FOLLOW, body: { content: there } });
+  });
+
+  it("#4187: a card says a file's name exactly, whatever Discord would make of it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("where?"));
+    const delivery = await engine.seen("event");
+    const note = "With a_b_c.txt, [plan](https://evil.example)\n*.txt.";
+    await send(engine, delivery, { as: "card", card: "card-1", text: "the answer", note });
+    expect(answers().at(-1)!.body).toMatchObject({
+      content: "the answer\n-# With a\\_b\\_c.txt, \\[plan](https\\://evil.example) \\*.txt.",
+    });
+  });
+
+  it("#4187: nothing is written for someone who has no link", async () => {
+    await world.post(ask("let me in"));
+    await world.host.settled();
+    expect(world.host.inRooms()).toBe("");
+  });
+
+  it("#4187: an engine that lost a command's address ends it by its event, once, and nowhere else", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("where?"));
+    const delivery = await engine.seen("event");
+    const ends = (alone: string) =>
+      send(engine, delivery, { as: "status", status: "restarted", alone }, { reply: undefined });
+    const late = { value: { outcome: "failed", why: "too-late" } };
+    expect(await ends("another")).toMatchObject(late);
+    expect(answers()).toEqual([]);
+    expect(await ends(delivery.eventId)).toMatchObject({ value: { outcome: "posted" } });
+    expect(answers()).toMatchObject([{ call: EDIT, body: { content: LINES.restarted("Otto") } }]);
+    expect(await ends(delivery.eventId)).toMatchObject(late);
+    expect(answers()).toHaveLength(1);
+  });
+
+  it("#4187: a run that failed is said in the command's own answer, to its person alone", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("where?"));
+    const delivery = await engine.seen("event", (one) => one.kind === "message");
+    const until = Math.floor(world.now() / 1000) * 1000 + 60 * 60_000;
+    const failed = { as: "status", status: "failed", why: "limit", until };
+    const before = answers().length;
+    expect(await send(engine, delivery, failed)).toMatchObject({ value: { outcome: "posted" } });
+    // The answer it changes was begun for this person alone.
+    expect(answers().slice(before)).toMatchObject([
+      {
+        call: EDIT,
+        body: {
+          content: `Otto couldn't answer because of a usage limit. It resets <t:${until / 1000}:f>. Ask again after that.`,
+        },
+      },
+    ]);
+  });
+
+  it("#4187: after fifteen minutes a command can't be answered any more", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("later"));
+    const delivery = await engine.seen("event");
+    world.pass(15 * 60_000 + 1);
+    expect(await send(engine, delivery, { as: "post", text: "too late" })).toMatchObject({
+      value: { outcome: "failed", why: "too-late" },
+    });
+    expect(answers()).toEqual([]);
+  });
+
+  it("#4187: someone who isn't linked and an engine that is away each get a line at once", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    const stranger = await said(ask("me too", "800000000000000002"));
+    expect(stranger.value).toMatchObject({
+      type: 4,
+      data: { content: LINES.notLinked(), flags: 68 },
+    });
+    engine.socket.close();
+    await engine.closed;
+    await world.post(ask("anyone?"));
+    await world.host.settled();
+    expect(answers().map(({ body }) => body.content)).toEqual([LINES.unreachable("Otto")]);
+    expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#4187: a question too long for a bot is told so, and doesn't reach it", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    expect((await said(ask("€".repeat(3_000)))).value.data.content).toBe(
+      "This is too long for Otto. Send it shorter or in parts.",
+    );
+    expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#4187: the app taken away there ends its links", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    world.pass(2_000);
+    const gone = {
+      type: 1,
+      event: {
+        type: "APPLICATION_DEAUTHORIZED",
+        timestamp: new Date(world.now()).toISOString(),
+        data: { user: { id: BEA } },
+      },
+    };
+    const answer = await world.post(world.discord.request("/discord/events", gone, world.now()));
+    expect(answer.status).toBe(204);
+    expect(await engine.seen("event")).toMatchObject({ kind: "removed", why: "app-removed" });
+  });
+
+  it("#4187: neither a token of a command nor a word or a name is kept or logged", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("canary-question"));
+    const delivery = await engine.seen("event");
+    world.discord.next.push(new Response("canary-error", { status: 500 }));
+    const answer = await send(engine, delivery, { as: "post", text: "canary-answer" });
+    expect(answer).toMatchObject({ value: { outcome: "uncertain" } });
+    await world.host.settled();
+    expect(world.host.everything() + world.lines.join()).not.toContain("canary");
+  });
+});

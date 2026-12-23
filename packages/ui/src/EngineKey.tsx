@@ -1,0 +1,141 @@
+// The engine's own key, which devices check, is gone or can't be read: what a screen that needs it
+// says, and Make a new key, which asks first. Only the person at this computer has one made here;
+// for another computer the sentence names it, and how a new one is made there.
+import type { ConnectionState, HostInfo, KeyMissing } from "@clawtrate/core";
+import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
+import { useEffect, useRef, useState } from "react";
+import { Dialog } from "./bots/Dialog.tsx";
+import { useBridge } from "./bridge.tsx";
+import { CommandLine } from "./ConnectScreen.tsx";
+
+const THERE =
+  "make a new key there, in Clawtrate or with clawtrate-engine pair --new-key in Terminal";
+
+export const KEY_WORDS = {
+  here: { gone: KEY_GONE, unreadable: KEY_UNREADABLE },
+  there: {
+    gone: (name: string) =>
+      `${name} lost the key your devices check. To add a device, ${THERE}. Devices that check the old one must then be connected again.`,
+    unreadable: (name: string) =>
+      `Clawtrate can't read the key your devices check on ${name}. Restart ${name} first. If that doesn't help, ${THERE}; every device then has to be added again.`,
+  },
+  make: "Make a new key",
+  title: "Make a new key?",
+  line: "Devices that check the old key stop connecting. Each needs a new setup code.",
+  making: "Making a new key…",
+  failed: "Couldn't make a new key. Press Try again.",
+  byHand: (here: string) =>
+    `Clawtrate can't move the old key. Run this in Terminal on ${here}, then press Try again.`,
+  copy: "Copy command",
+  tryAgain: "Try again",
+  cancel: "Cancel",
+} as const;
+
+/** Whether the bots are on this computer's own engine, with the desktop app as its owner. */
+export const ownsEngine = (
+  info: Pick<HostInfo, "kind"> | null | undefined,
+  connection: ConnectionState,
+): boolean =>
+  info?.kind === "desktop" &&
+  connection.engine === true &&
+  connection.status === "connected" &&
+  connection.scopes.includes("owner") &&
+  !connection.otherComputer?.current;
+
+type KeyAsk = "asking" | "busy" | "failed" | { command: string };
+
+/** Make a new key's question; `onMade` once there is one, for what needed it to be tried again. */
+export function MakeNewKey({
+  here,
+  onMade,
+  onClose,
+}: {
+  here: string;
+  onMade?: () => void;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const [state, setState] = useState<KeyAsk>("asking");
+  // Once it was closed, a key made meanwhile goes on with nothing.
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
+  }, []);
+  const make = () => {
+    if (state === "busy") return;
+    setState("busy");
+    bridge.invoke({ type: "engineKeyRenew" }).then(
+      (answer) => {
+        if (!open.current) return;
+        if (answer.kind !== "made")
+          return setState(answer.kind === "by-hand" ? { command: answer.command } : "failed");
+        onClose();
+        onMade?.();
+      },
+      () => setState("failed"),
+    );
+  };
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="new-key-title"
+      describedBy="new-key-line"
+      onClose={onClose}
+      testId="new-key"
+      role="alertdialog"
+    >
+      <MakeNewKeyBody here={here} state={state} onCancel={onClose} onMake={make} />
+    </Dialog>
+  );
+}
+
+/** The question's content; after a failure, what happened, the command for one by hand, and Try again. */
+export function MakeNewKeyBody({
+  here,
+  state,
+  onCancel,
+  onMake,
+}: {
+  here: string;
+  state: KeyAsk;
+  onCancel: () => void;
+  onMake: () => void;
+}) {
+  const byHand = typeof state === "object" ? state.command : null;
+  return (
+    <div className="b-confirm">
+      <h2 id="new-key-title" tabIndex={-1}>
+        {KEY_WORDS.title}
+      </h2>
+      <p id="new-key-line">{KEY_WORDS.line}</p>
+      {(state === "failed" || byHand !== null) && (
+        <p className="phone-stop" role="alert" data-testid="new-key-stop">
+          {byHand === null ? KEY_WORDS.failed : KEY_WORDS.byHand(here)}
+        </p>
+      )}
+      {byHand !== null && <CommandLine command={byHand} label={KEY_WORDS.copy} />}
+      <div className="b-actions">
+        <button type="button" className="button" data-b-focus onClick={onCancel}>
+          {KEY_WORDS.cancel}
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-disabled={state === "busy" || undefined}
+          onClick={onMake}
+        >
+          {state === "busy"
+            ? KEY_WORDS.making
+            : state === "asking"
+              ? KEY_WORDS.make
+              : KEY_WORDS.tryAgain}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A problem that is the engine's key, on this computer: its sentence. */
+export const keyLine = ({ why }: KeyMissing): string => KEY_WORDS.here[why];

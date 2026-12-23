@@ -1,16 +1,28 @@
 - status
-- region "Subscriptions":
+- region "Providers":
   - button "Back to settings"
-  - heading "Subscriptions" [level=3]
-  - list:
-    - listitem:
-      - button "Your Claude plan · Max, Claude Code · 1 bot · New bots start here, Signed in. Open.": Your Claude plan · Max Claude Code · 1 bot · New bots start here Signed in
-    - listitem:
-      - button "Your Claude plan · Work, Its folder has moved or changed. Open.": Your Claude plan · Work Its folder has moved or changed.
-      - button "Confirm"
-    - listitem:
-      - button "Your ChatGPT plan · Plus, Codex · 1 bot, Signed in. Open.": Your ChatGPT plan · Plus Codex · 1 bot Signed in
-    - listitem:
-      - button "Your ChatGPT plan · Side project, Codex · No bots yet. Open.": Your ChatGPT plan · Side project Codex · No bots yet
+  - heading "Providers" [level=3]
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Claude Code, Claude Max · 4 bots · New bots start here, Signed in. Open.": Claude Code Default Claude Max Signed in
+      - listitem:
+        - button "Claude Code · Work, Its folder has moved or changed. Open.": Claude Code · Work Its folder has moved or changed.
+        - button "Confirm"
+      - listitem:
+        - button "Codex, ChatGPT Plus · 1 bot, Signed in. Open.": Codex ChatGPT Plus Signed in
+      - listitem:
+        - button "Codex · Side project, No bots yet. Open.": Codex · Side project
+    - paragraph: The default applies to new bots. Each bot uses its own selected account.
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main Claude Code": main Answers on the gateway's own channels. Claude Code
+    - button "Juniper Claude Code": Juniper Helps me find things out and keeps the other bots on track. Claude Code
+    - button "Marlow Claude Code · Work": Marlow Edits what I write and keeps my drafts in one place. Claude Code · Work
+    - button "Otto Claude Code": Otto Looks after the home server and tells me when something needs me. Claude Code
+    - button "Pip Codex": Pip Plans my week and reminds me of what's coming up. Codex
+    - button "Quartermaster of the Family Calendar and Errands Claude Code": Quartermaster of the Family Calendar and Errands Keeps the family calendar and the errands list. Claude Code
+  - button "View all usage"
   - status
 - status

@@ -35,8 +35,11 @@ export function validToken(value: GoogleToken): boolean {
   );
 }
 
-/** The test server replaces every endpoint together. No URL comes from the socket. */
-export function googleProvider(clientId: string, testOrigin?: string) {
+/**
+ * The test server replaces every endpoint together. No URL comes from the socket. The client secret
+ * goes to the token endpoint alone.
+ */
+export function googleProvider(clientId: string, clientSecret: string, testOrigin?: string) {
   if (testOrigin !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(testOrigin))
     throw new Error();
   const request = (kind: keyof typeof endpoints, signal: AbortSignal, options: RequestInit) =>
@@ -53,7 +56,7 @@ export function googleProvider(clientId: string, testOrigin?: string) {
   ) {
     const response = await request("token", signal, {
       method: "POST",
-      body: new URLSearchParams({ client_id: clientId, ...fields }),
+      body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, ...fields }),
     });
     const data = (await response.json()) as Record<string, unknown>;
     if (!response.ok) {

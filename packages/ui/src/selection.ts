@@ -4,6 +4,10 @@ import {
   botMainConversation,
   tasksUnderBot,
   mapSessionRow,
+  pastFailures,
+  routinesUnder,
+  underRoutine,
+  waitsForPerson,
   type Bot,
   type BotHome,
   type ClawtrateState,
@@ -31,8 +35,10 @@ export function linkTarget(
   return listed?.some((task) => task.key === key) ? null : mapSessionRow({ key, agentId: botId });
 }
 
-/** Rows shown under an unfolded bot before "Show N more". */
+/** Rows shown under an unfolded bot before "Show N more", its routines' rows counted apart. */
 export const TASK_CAP = 4;
+/** The tasks last opened that a bot's list remembers, to keep the one just left in view. */
+const MAX_OPENED = 8;
 
 export type RunState =
   | "waiting"
@@ -64,6 +70,7 @@ function unseen(task: Task, seen: SeenMap): boolean {
 
 /** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
+  if (waitsForPerson(task)) return "waiting";
   switch (task.status) {
     case "running":
       return "working";
@@ -92,6 +99,20 @@ const URGENCY: RunState[] = [
   "stopped",
 ];
 
+/** The most urgent state among `tasks`, a routine's failure before a later good run left out. */
+export function urgentState(
+  tasks: readonly Task[],
+  seen: SeenMap,
+  onScreenKey: string | null,
+): RunState | null {
+  const past = pastFailures(tasks);
+  const states = new Set(
+    tasks.filter((task) => !past.has(task.key)).map((task) => taskState(task, seen, onScreenKey)),
+  );
+  // Failed and blocked share a place; failed is named first.
+  return URGENCY.find((state) => states.has(state)) ?? null;
+}
+
 /**
  * What a bot's row says about all of its tasks. The three signals are
  * independent, so a folded bot never hides work in an older task.
@@ -107,12 +128,10 @@ export function summarize(
   for (const task of tasks) {
     if (!latest || (task.updatedAt ?? 0) > (latest.updatedAt ?? 0)) latest = task;
   }
-  const states = new Set(tasks.map((task) => taskState(task, seen, onScreenKey)));
   return {
     latest,
     unread: tasks.some((task) => task.key !== onScreenKey && isUnread(task, unreadSeen)),
-    // Failed and blocked share a place; failed is named first.
-    state: URGENCY.find((state) => states.has(state)) ?? null,
+    state: urgentState(tasks, seen, onScreenKey),
   };
 }
 
@@ -138,8 +157,9 @@ export function botLabel(
   bot: Bot,
   count: number,
   summary: BotSummary,
-  extra: { primary?: boolean; label?: string | null; loading?: boolean } = {},
+  extra: { primary?: boolean; label?: string | null; loading?: boolean; routines?: number } = {},
 ): string {
+  const routines = extra.routines ?? 0;
   return (
     bot.name +
     (summary.state ? `, ${STATE_WORDS[summary.state]}` : "") +
@@ -149,6 +169,7 @@ export function botLabel(
       : count > 0
         ? `, ${count} ${count === 1 ? "task" : "tasks"}`
         : "") +
+    (routines > 0 ? `, ${routines} ${routines === 1 ? "routine" : "routines"}` : "") +
     (summary.unread ? ", unread" : "") +
     (extra.label ? `, ${extra.label}` : "") +
     (extra.primary ? ", primary bot" : "")
@@ -158,7 +179,8 @@ export function botLabel(
 /**
  * A bot's row's accessible name, from all of its conversations: the state and unread of every one,
  * its main conversation included, and the count of the tasks listed under it, which leaves the
- * main conversation out since the row itself opens it (docs/design/bot-opens-main.md).
+ * main conversation out since the row itself opens it (docs/design/bot-opens-main.md) and counts
+ * a routine's runs as the one row they stand under.
  */
 export function botRowLabel(
   bot: Bot,
@@ -166,7 +188,9 @@ export function botRowLabel(
   summary: BotSummary,
   extra: Parameters<typeof botLabel>[3] = {},
 ): string {
-  return botLabel(bot, tasksUnderBot(all).length, summary, extra);
+  const listed = tasksUnderBot(all);
+  const tasks = listed.filter((task) => !underRoutine(task));
+  return botLabel(bot, tasks.length, summary, { ...extra, routines: routinesUnder(listed).length });
 }
 
 /**
@@ -211,6 +235,12 @@ function readJson<T extends object>(key: string): T {
   }
 }
 
+/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
+export function chatBotId(home: string): string | null {
+  const first = readPreference("firstHome");
+  return readPreference(home && first && first !== home ? `bot:${home}` : "bot");
+}
+
 // A late reply updates only the selection it started on, even when two homes use the same keys.
 function useHomeValue<T>(home: string, initial: () => T) {
   const [values, setValues] = useState(() => new Map([[home, initial()]]));
@@ -228,6 +258,10 @@ function useHomeValue<T>(home: string, initial: () => T) {
   );
   return [value, set] as const;
 }
+
+/** A bot's list among every computer's: its id, with its computer's when several are listed. */
+export const listKey = (botId: string, homeId: string | null | undefined): string =>
+  homeId ? JSON.stringify([homeId, botId]) : botId;
 
 function readUnfolded(scope: string | null) {
   const key = `unfolded:${scope}`;
@@ -428,6 +462,15 @@ export function useSelection(
           : null,
       )
     : null;
+
+  // Under each bot, the tasks opened last, newest first: the one just left stays in view until
+  // another takes its place (#3011).
+  const [opened, setOpened] = useState(() => new Map<string, readonly string[]>());
+  const openedUnder = bot ? listKey(bot.id, state.botHomeId) : null;
+  if (openedUnder !== null && task && opened.get(openedUnder)?.[0] !== task.key) {
+    const before = (opened.get(openedUnder) ?? []).filter((key) => key !== task.key);
+    setOpened(new Map(opened).set(openedUnder, [task.key, ...before].slice(0, MAX_OPENED)));
+  }
 
   // Leaving a task marks it read as of its latest activity, so its dot only
   // returns for activity that happens after this viewer saw it.
@@ -642,6 +685,8 @@ export function useSelection(
   return useMemo(
     () => ({
       bot,
+      /** The bot on screen is the one opened last here, not the first there is. */
+      openedHere: bot !== undefined && bot.id === botId,
       listed,
       openingHome,
       setOpeningHome,
@@ -652,6 +697,7 @@ export function useSelection(
       seen,
       unreadSeen,
       showAll,
+      opened,
       isOpen,
       foldAll,
       selectBot,
@@ -665,6 +711,7 @@ export function useSelection(
     }),
     [
       bot,
+      botId,
       listed,
       openingHome,
       setOpeningHome,
@@ -674,6 +721,7 @@ export function useSelection(
       seen,
       unreadSeen,
       showAll,
+      opened,
       isOpen,
       foldAll,
       selectBot,

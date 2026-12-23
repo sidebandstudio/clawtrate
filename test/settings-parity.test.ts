@@ -7,13 +7,18 @@ import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { isBackgroundEngineCommand } from "../apps/desktop/src/main/background-engine-commands.ts";
+import { isGoogleCommand } from "../apps/desktop/src/main/google-commands.ts";
 import { isMachineCommand } from "../apps/desktop/src/main/machine-commands.ts";
 import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-commands.ts";
+import { isPhoneWifiCommand } from "../apps/desktop/src/main/phone-wifi-commands.ts";
+import { isPairedDeviceCommand } from "../apps/desktop/src/main/paired-device-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
+import { setMacLevel } from "../packages/engine/src/tools/mac-level.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
+import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/computers.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
@@ -26,11 +31,14 @@ const SETTINGS_TOOLS = [
   setJob,
   setInstructions,
   setAsking,
+  setMacLevel,
   ...RUN_SETTING_TOOLS,
   // What a person adds or changes in a bot's memory and in About you.
   rememberTool,
   replaceMemoryTool,
 ];
+/** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
+const OFFERED = [...TOOLS, setMacLevel];
 
 const ROOT = join(import.meta.dirname, "..");
 const UI = join(ROOT, "packages/ui/src");
@@ -59,13 +67,17 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 52;
+const NOT_YET = 50;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
-  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off.
+  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
+  // `set_week_limit` does the weekly one; `set_mac_level` puts it on View only at once, and asks the
+  // person for more.
   readonly tools: Readonly<Record<string, string>>;
+  /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
+  readonly hostTools: Readonly<Record<string, string>>;
   readonly notYet: readonly string[];
   readonly reads: readonly string[];
   readonly person: readonly string[];
@@ -82,6 +94,7 @@ const parity = JSON.parse(readFileSync(join(ROOT, LIST), "utf8")) as Parity;
 /** Every action the lists sort. */
 const LISTED = [
   ...Object.keys(parity.tools),
+  ...Object.keys(parity.hostTools),
   ...parity.notYet,
   ...parity.reads,
   ...parity.person,
@@ -261,8 +274,8 @@ function members(file: string, name: string, within?: string): string[] {
 }
 
 // What Settings changes on the device itself sends no bridge command: the app's own updates, the
-// device's notifications, Dictate's switch and the appearance, each read from its host's or store's
-// own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
+// device's notifications, Dictate's switch, the language it and calls listen for, how replies are
+// read and the appearance, each read from its host's or store's own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
 // list's `device`, so a new one shows up here as a screen's new command does. `bridge`: the part
 // of the host on the bridge it is.
 const DEVICE = [
@@ -286,14 +299,31 @@ const DEVICE = [
     bridge: "speech",
   },
   {
+    name: "speechLanguage",
+    file: "packages/core/src/speech.ts",
+    type: "SpeechSource",
+    within: "languages",
+  },
+  {
+    name: "speechServices",
+    file: "packages/core/src/speech.ts",
+    type: "SpeechSource",
+    within: "services",
+  },
+  {
+    name: "spokenReplies",
+    file: "packages/ui/src/voice-settings.ts",
+    type: "voiceSettings",
+  },
+  {
     name: "appearance",
     file: "packages/ui/src/appearance/store.ts",
     type: "createAppearanceStore",
   },
 ] as const;
-// The host's other parts on the bridge, which change no setting: what the host is, and what a call
-// listens and speaks with.
-const NOT_SETTINGS = ["callSpeech", "info", "voice"];
+// The host's other parts on the bridge, which change no setting: what the host is, what a call
+// listens and speaks with, and what macOS has given the app, which only the person changes there.
+const NOT_SETTINGS = ["callSpeech", "info", "macPermissions", "voice"];
 // How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
 const DEVICE_NOT_YET = 16;
 
@@ -363,7 +393,7 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
 
   it("#4093: each action's tool is a Settings tool the engine offers, and each one is used", () => {
     const settingsTools = new Set(SETTINGS_TOOLS.map((tool) => tool.name));
-    const offered = new Set(TOOLS.map((tool) => tool.name));
+    const offered = new Set(OFFERED.map((tool) => tool.name));
     for (const tool of Object.values(parity.tools)) {
       expect(settingsTools.has(tool), tool).toBe(true);
       expect(offered.has(tool), tool).toBe(true);
@@ -373,9 +403,18 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
 
   it("#4093: every engine tool is a Settings tool or one listed as something else", () => {
     const settingsTools = SETTINGS_TOOLS.map((tool) => tool.name);
-    expect(sorted(TOOLS.map((tool) => tool.name))).toEqual(
-      sorted([...settingsTools, ...parity.otherTools]),
+    expect(sorted(OFFERED.map((tool) => tool.name))).toEqual(
+      sorted([...settingsTools, ...Object.values(parity.hostTools), ...parity.otherTools]),
     );
+  });
+
+  it("#3873: each action the Mac app carries out for a bot has a Computers tool, and no engine answers it", () => {
+    const computers = COMPUTERS_TOOLS.map((tool) => tool.name);
+    for (const [action, tool] of Object.entries(parity.hostTools)) {
+      expect(computers, action).toContain(tool);
+      expect(action in ANSWERED, action).toBe(false);
+    }
+    expect(sorted(new Set(Object.values(parity.hostTools)))).toEqual(sorted(computers));
   });
 
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {
@@ -395,9 +434,37 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "retryBotHome",
       "useBotHome",
     ]);
+    // A new key for this computer's engine: a person there says yes to it, never a bot.
+    const keys = parity.person.filter(is(isPhoneWifiCommand));
+    expect(keys).toEqual(["engineKeyRenew"]);
+    // Which device is the owner's own: they say so themselves, never a bot.
+    const marks = parity.person.filter(is(isPairedDeviceCommand));
+    expect(marks).toEqual(["pairedDeviceMark"]);
     for (const action of parity.person) {
-      if (computers.includes(action)) continue;
-      expect(action in ANSWERED || is(isBackgroundEngineCommand)(action), action).toBe(true);
+      if ([...computers, ...keys, ...marks].includes(action)) continue;
+      expect(
+        action in ANSWERED || is(isBackgroundEngineCommand)(action) || is(isGoogleCommand)(action),
+        action,
+      ).toBe(true);
+    }
+  });
+
+  it("#4249: a bot never signs in to Google or takes an account away: a screen's press is the person's", () => {
+    const google = [...kinds].filter((kind) => isGoogleCommand({ type: kind } as BridgeCommand));
+    expect(sorted(google)).toEqual([
+      "googleRemovalAnswer",
+      "googleRemovalAsk",
+      "googleSignIn",
+      "googleSignInCancel",
+    ]);
+    for (const action of google) {
+      // No engine session answers one, and no list says a bot's tool makes one, now or later.
+      expect(action in ANSWERED, action).toBe(false);
+      expect(action in parity.tools, action).toBe(false);
+      for (const list of [parity.notYet, parity.reads, parity.gateway])
+        expect(list.includes(action), action).toBe(false);
+      // Once a screen sends it, it is on the person's list.
+      if (actions.has(action)) expect(parity.person.includes(action), action).toBe(true);
     }
   });
 

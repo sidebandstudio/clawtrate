@@ -2,7 +2,7 @@
 // closes it before any app is let in, so it never takes a Send. Its work waits here for an update
 // that has not decided (`activation.ts`): apps are in, and the turn the card belongs to has not yet
 // been taken up. Nothing reaches the stand-in for Gmail.
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
@@ -11,6 +11,7 @@ import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, openRecord, SESSION_OPEN_WAIT_MS, startEngine } from "../src/index.ts";
 import { writeSwitch } from "../src/record-switch.ts";
+import { createFileStore } from "../src/tools/files.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { googleServer } from "./google-server.ts";
@@ -117,9 +118,13 @@ function requestEvents(home: string): number {
 /**
  * A home whose engine stopped while its bot's turn ran with an email card waiting ("mail-waiting")
  * and, when `sending`, one approved and on its way ("mail-sending"). The account is connected by
- * the owner, with Send at Ask for the bot.
+ * the owner, with Send at Ask for the bot. With `files`, each card has a file of its own. With
+ * `ended`, it stopped instead right after each of four emails ended on its card (`ENDS`), and as a
+ * fifth had no card yet. Each email's entry in the account's history was still under way.
  */
-async function stoppedWithEmail(options: { sending?: boolean } = {}) {
+async function stoppedWithEmail(
+  options: { sending?: boolean; files?: boolean; ended?: boolean } = {},
+) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   remote.fake.address = DESK;
@@ -212,19 +217,53 @@ async function stoppedWithEmail(options: { sending?: boolean } = {}) {
   let n = 0;
   const commit = (kind: string, payload: Frame) =>
     record.commit({ id: `left-${++n}`, kind, payload, at: clock.now() }).receipt.status;
+  const store = createFileStore(home);
+  /** The card opened, with a file that holds its own id. */
+  const opens = (requestId: string, subject: string) => {
+    const bytes = Buffer.from(requestId);
+    const file = { name: "note.txt", type: "text/plain", size: bytes.length };
+    const mailFiles = options.files && [{ ...file, hash: store.hold(bytes) }];
+    record.beginConnectionAccess({ connectionId, botId, capability: "send", requestId });
+    return commit("turn.request", {
+      ...card(requestId, subject),
+      ...(mailFiles && { mailFiles }),
+    });
+  };
+  const fileOf = (requestId: string) =>
+    record.snapshot(taskId).requests.find(({ id }) => id === requestId)?.action?.mail?.files?.[0]
+      ?.id;
+  let files: { sending: string | undefined; waiting: string | undefined };
   try {
     expect(record.snapshot(taskId).turns.at(-1)?.status).toBe("running");
-    if (options.sending) {
-      expect(commit("turn.request", card("mail-sending", "Approved"))).toBe("accepted");
+    const approves = (requestId: string) => {
+      expect(opens(requestId, "Approved")).toBe("accepted");
       const approved = {
         turnId,
-        requestId: "mail-sending",
+        requestId,
         answer: { optionId: "send" },
         digest: "b".repeat(64),
       };
       expect(commit("request.answer", approved)).toBe("accepted");
-    }
-    expect(commit("turn.request", card("mail-waiting", "Hours"))).toBe("accepted");
+    };
+    if (options.sending) approves("mail-sending");
+    if (options.ended) {
+      const ends = (requestId: string, state: string, receipt?: string) => {
+        approves(requestId);
+        const ended = { turnId, requestId, state, ...(receipt && { receipt }) };
+        expect(commit("mail.state", ended)).toBe("accepted");
+      };
+      ends("mail-sent", "sent", "sent-1");
+      ends("mail-refused", "not-sent");
+      ends("mail-lost", "unconfirmed");
+      // Its call still lives as the owner turns sending off, which ends its card with the grant.
+      expect(opens("mail-off", "Hours")).toBe("accepted");
+      record.pendingMail.set("mail-off", { turnId, connectionId, digest: "b".repeat(64) });
+      const { sequence: reviewed } = record.shell();
+      expect(commit("grant.set", { ...ask, mode: "off", reviewed })).toBe("accepted");
+      const none = { connectionId, botId, requestId: "mail-none" };
+      record.beginConnectionAccess({ ...none, capability: "send" });
+    } else expect(opens("mail-waiting", "Hours")).toBe("accepted");
+    files = { sending: fileOf("mail-sending"), waiting: fileOf("mail-waiting") };
   } finally {
     record.close();
   }
@@ -244,7 +283,22 @@ async function stoppedWithEmail(options: { sending?: boolean } = {}) {
     onTestFinished(() => engine.close());
     return engine;
   };
-  return { remote, home, taskId, turnId, botId, connectionId, start };
+  return { remote, home, taskId, turnId, botId, connectionId, files, start };
+}
+
+/** Each email's entry in the account's history, oldest first, read while no engine holds the record. */
+function history(home: string) {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return db
+      .prepare(
+        "SELECT request_id, outcome, item_count, unconfirmed FROM connection_log ORDER BY id",
+      )
+      .all()
+      .map((row) => Object.values(row));
+  } finally {
+    db.close();
+  }
 }
 
 /** The owner's app, which reads emails, as the desktop app says as it connects. */
@@ -254,7 +308,7 @@ async function app(port: number): Promise<Peer> {
     t: "call",
     id: "reads-mail",
     kind: "connection.understands",
-    payload: { mail: true },
+    payload: { mail: true, mailFiles: true },
   });
   expect(await until(peer, (frame) => frame.id === "reads-mail")).toMatchObject({ ok: true });
   return peer;
@@ -358,5 +412,70 @@ it("#4348: a second restart changes nothing more about either email", async () =
   expect(cards(s.home)).toEqual(SETTLED);
   expect(requestEvents(s.home)).toBe(events);
   expect(s.remote.fake.sent).toEqual([]);
+  expect(s.remote.fake.api).toEqual([]);
+}, 60_000);
+
+it("#4176: an engine that stops with emails that carry files starts with the waiting one's copy gone, and that of the one on its way kept and opening", async () => {
+  const s = await stoppedWithEmail({ sending: true, files: true });
+  const engine = await s.start();
+  const me = await app(engine.port);
+  expect((await shownTo(me, s.taskId)).requests).toEqual(SETTLED);
+  const read = async (fileId: string | undefined) => {
+    const id = `read-${++ids}`;
+    me.send({ t: "read", id, kind: "task.file", payload: { taskId: s.taskId, fileId } });
+    return until(me, (frame) => frame.t === "answer" && frame.id === id);
+  };
+  expect(await read(s.files.sending)).toMatchObject({
+    ok: true,
+    value: { name: "note.txt", bytes: Buffer.from("mail-sending").toString("base64") },
+  });
+  expect(s.files.waiting).toEqual(expect.any(String));
+  expect(await read(s.files.waiting)).toMatchObject({
+    ok: false,
+    reason: "That file is not in the task.",
+  });
+  // Its bytes are gone too: the store holds the other's alone.
+  expect(readdirSync(join(s.home, "files"))).toHaveLength(1);
+}, 60_000);
+
+it("#4177: an engine that stops after an email ended on its card, and before its history did, starts with the history ended as the card: sent, not sent, not confirmed, or refused as sending was turned off", async () => {
+  const s = await stoppedWithEmail({ ended: true });
+  const ends = [
+    ["mail-sent", "sent"],
+    ["mail-refused", "not-sent"],
+    ["mail-lost", "unconfirmed"],
+    ["mail-off", "refused"],
+  ];
+  const states = () => cards(s.home).map(({ id, mail }) => [id, mail]);
+  expect(states()).toEqual(ends);
+  expect(history(s.home).map((row) => row[1])).toEqual(Array(5).fill("pending"));
+  const settled = [
+    ["mail-sent", "ok", 1, 0],
+    ["mail-refused", "failed", 0, 0],
+    ["mail-lost", "failed", 0, 1],
+    ["mail-off", "blocked", 0, 0],
+    // No card opened for it, so it never went.
+    ["mail-none", "failed", 0, 0],
+  ];
+  // The second start changes nothing more.
+  for (const _start of [1, 2]) {
+    const engine = await s.start();
+    await engine.close();
+    expect(history(s.home)).toEqual(settled);
+    expect(states()).toEqual(ends);
+  }
+  expect(s.remote.fake.sent).toEqual([]);
+  expect(s.remote.fake.api).toEqual([]);
+}, 60_000);
+
+it("#4177: an email on its way or waiting when its engine stopped ends in the history in the same start as its card", async () => {
+  const s = await stoppedWithEmail({ sending: true });
+  const engine = await s.start();
+  await engine.close();
+  expect(cards(s.home)).toEqual(SETTLED);
+  expect(history(s.home)).toEqual([
+    ["mail-sending", "failed", 0, 1],
+    ["mail-waiting", "asked", 0, 0],
+  ]);
   expect(s.remote.fake.api).toEqual([]);
 }, 60_000);

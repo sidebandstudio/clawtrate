@@ -16,7 +16,7 @@ describe("the composer's menus", () => {
       ],
     };
     expect(mentionRows([{ id: "otto", name: "Otto" }], cron)).toEqual([
-      { kind: "bot", name: "Otto", description: null, insert: "@Otto" },
+      { kind: "bot", name: "Otto", description: null, insert: "@Otto", botId: "otto" },
       {
         kind: "routine",
         name: "Morning disk check",

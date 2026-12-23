@@ -1,34 +1,25 @@
 // A bot's Notifications switch (docs/design/notifications.md, sections 5 and 6): on for every bot,
 // kept on this device. Shown only where the host shows system notifications (the desktop app).
 // The system's answer, when it has them off for Clawtrate, is a mark beside the name and words
-// behind the "i", here and beside quiet hours. Quiet hours (section 7), in Settings › Conversation,
-// and a task's own setting (section 8), in the Work pane's Details, are shown only there too.
+// behind the "i", here and in Settings › Notifications (`settings/NotificationsPage.tsx`). A task's
+// own setting (section 8), in the Work pane's Details, is shown only there too.
 
 import {
   MAX_TASK_NOTIFY_CHOICES,
   type Bot,
   type NotificationsSnapshot,
   type NotifyTask,
-  type QuietHours,
   type TaskNotify,
 } from "@clawtrate/core";
-import { useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useLayoutEffect, useReducer, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
-  clockText,
-  DEVICE_NOTIFY_LINE,
-  DEVICE_NOTIFY_NOTE,
   listenTaskSaves,
-  NOT_KEPT,
-  notificationsDeviceAnnouncement,
-  notificationsDeviceLabel,
   notificationsNote,
   notificationsOffLine,
-  parseClockText,
   pendingTaskChoice,
-  QUIET_HOURS_NOTE,
   saveTaskChoice,
   TASK_CHOICES_FULL,
   taskIdentity,
@@ -128,153 +119,6 @@ export function NotificationsRow({
         );
       }}
     />
-  );
-}
-
-/**
- * Notifications on this device and quiet hours (F-203, F-368, F-788), in Settings › General, under
- * Notifications. Each change is kept at once; one that isn't kept puts the row back and says so.
- */
-export function QuietHoursRow({ announce }: { announce: (text: string) => void }) {
-  const host = useBridge().notifications;
-  const snapshot = useNotificationsSnapshot(host);
-  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
-  const [pending, setPending] = useState<QuietHours | null>(null);
-  const [failed, setFailed] = useState(false);
-  // Only the newest change puts the row back or clears what it shows.
-  const enabledChanges = useRef(0);
-  const changes = useRef(0);
-  if (!host || !snapshot) return null;
-  const enabled = pendingEnabled ?? snapshot.enabled;
-  const quiet = pending ?? snapshot.quiet;
-  const deviceLabel = notificationsDeviceLabel(snapshot.platform);
-  const saveEnabled = (next: boolean) => {
-    const n = ++enabledChanges.current;
-    setFailed(false);
-    setPendingEnabled(next);
-    void host.setEnabled(next).then(
-      () => {
-        if (n !== enabledChanges.current) return;
-        setPendingEnabled(null);
-        announce(notificationsDeviceAnnouncement(snapshot.platform, next));
-      },
-      () => {
-        if (n !== enabledChanges.current) return;
-        setPendingEnabled(null);
-        setFailed(true);
-      },
-    );
-  };
-  const save = (next: QuietHours, said?: string) => {
-    const n = ++changes.current;
-    setFailed(false);
-    setPending(next);
-    void host.setQuiet(next).then(
-      () => {
-        if (n !== changes.current) return;
-        setPending(null);
-        if (said) announce(said);
-      },
-      () => {
-        if (n !== changes.current) return;
-        setPending(null);
-        setFailed(true);
-      },
-    );
-  };
-  const time = (which: "from" | "to", label: string) => (
-    <label className="quiet-hours-time">
-      <span>{label}</span>
-      <input
-        className="input"
-        type="time"
-        value={clockText(quiet[which])}
-        disabled={!enabled}
-        data-testid={`quiet-hours-${which}`}
-        onChange={(event) => {
-          const next = parseClockText(event.target.value);
-          if (next && clockText(next) !== clockText(quiet[which]))
-            save({ ...quiet, [which]: next });
-        }}
-      />
-    </label>
-  );
-  return (
-    <>
-      <h4 className="b-group">Notifications</h4>
-      <div className="facts settings-card" data-testid="quiet-hours">
-        <div className="b-row" data-testid="device-notifications">
-          <span className="b-row-main">
-            <span className="b-notify-name">
-              <span id="device-notify-label">{deviceLabel}</span>
-              {enabled && snapshot.system === "off" && (
-                <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
-              )}
-              <InfoTip id="device-notify-note" about={deviceLabel} />
-            </span>
-            <small>{DEVICE_NOTIFY_LINE}</small>
-          </span>
-          <button
-            type="button"
-            className="b-switch"
-            role="switch"
-            aria-checked={enabled}
-            aria-labelledby="device-notify-label"
-            aria-describedby="device-notify-note"
-            data-testid="device-notify-switch"
-            onClick={() => saveEnabled(!enabled)}
-          />
-        </div>
-        <InfoCard id="device-notify-note">
-          {notificationsNote({ ...snapshot, enabled }, DEVICE_NOTIFY_NOTE)}
-        </InfoCard>
-        <div className="b-row" data-inactive={enabled ? undefined : "true"}>
-          <span className="b-row-main">
-            <span className="b-notify-name">
-              <span id="quiet-hours-label">Quiet hours</span>
-              <InfoTip id="quiet-hours-note" about="Quiet hours" />
-            </span>
-            <small>
-              {enabled
-                ? "No notifications on this device between two times."
-                : notificationsOffLine(snapshot.platform)}
-            </small>
-          </span>
-          <button
-            type="button"
-            className="b-switch"
-            role="switch"
-            aria-checked={quiet.on}
-            aria-labelledby="quiet-hours-label"
-            aria-describedby="quiet-hours-note"
-            disabled={!enabled}
-            data-testid="quiet-hours-switch"
-            onClick={() =>
-              save({ ...quiet, on: !quiet.on }, quiet.on ? "Quiet hours off" : "Quiet hours on")
-            }
-          />
-        </div>
-        <InfoCard id="quiet-hours-note">
-          {notificationsNote({ ...snapshot, enabled }, QUIET_HOURS_NOTE)}
-        </InfoCard>
-        {quiet.on && (
-          <div
-            className="quiet-hours-times"
-            data-inactive={enabled ? undefined : "true"}
-            role="group"
-            aria-labelledby="quiet-hours-label"
-          >
-            {time("from", "From")}
-            {time("to", "To")}
-          </div>
-        )}
-      </div>
-      {failed && (
-        <div className="form-error" role="alert">
-          {NOT_KEPT}
-        </div>
-      )}
-    </>
   );
 }
 

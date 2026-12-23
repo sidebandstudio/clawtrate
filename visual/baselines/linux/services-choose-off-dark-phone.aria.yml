@@ -1,0 +1,35 @@
+- status
+- region "Slack":
+  - button "Back to Connections": Connections
+  - heading "Slack" [level=3]
+  - button "Manage Slack"
+  - text: Harbour Press Slack workspace
+  - group "Links":
+    - heading "Links" [level=4]
+    - button "Link a channel"
+    - text: Your direct messages with Clawtrate Goes to Otto.
+    - button "Change bot, Your direct messages with Clawtrate": Change bot
+    - button "Unlink, Your direct messages with Clawtrate": Unlink
+    - text: Let Otto use its tools and accounts
+    - button "About Let Otto use its tools and accounts"
+    - text: It asks on your own device before a change, a command, a web address or an email.
+    - switch "Let Otto use its tools and accounts"
+    - text: "#desk Goes to Quartermaster of the Family Calendar and Errands."
+    - 'button "Change bot, #desk"': Change bot
+    - 'button "Unlink, #desk"': Unlink
+    - text: Read channel
+    - button "About Read channel"
+    - text: "The last messages in #desk, only when you ask something that needs them."
+    - switch "Read channel"
+    - 'button "Choose channel #desk"': "Choose channel Only this channel is linked. #desk"
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Slack carry the bot's name. Post a reply You alone see each answer first, with Post and Don't post.
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - dialog "Which channel should Quartermaster of the Family Calendar and Errands answer in?":
+    - heading "Which channel should Quartermaster of the Family Calendar and Errands answer in?" [level=2]
+    - paragraph: Clawtrate can list channels only while Read channel is on. You can also link another channel by mentioning Clawtrate there.
+    - button "Done"
+    - button "Link a channel"
+  - status
+- status

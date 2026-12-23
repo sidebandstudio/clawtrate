@@ -1,4 +1,4 @@
-import { connect as connectTcp } from "node:net";
+import { connect as connectTcp, createServer, type Server } from "node:net";
 import { expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -14,11 +14,12 @@ export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
 
 export type Frame = Record<string, unknown>;
 
+/** Calls are on here, whatever `CALLS` says, so their tests run while no build has them. */
 export async function serve(
   record: EngineRecord,
   options: Partial<Omit<EngineServerOptions, "record">> = {},
 ) {
-  const server = await startEngineServer({ record, ownerSecret: SECRET, ...options });
+  const server = await startEngineServer({ record, ownerSecret: SECRET, calls: true, ...options });
   onTestFinished(() => server.close());
   return server;
 }
@@ -33,6 +34,11 @@ export async function connect(
     ...(origin === undefined ? {} : { origin }),
     ...(host === undefined ? {} : { headers: { host } }),
   });
+  return peerOf(socket);
+}
+
+/** What a client does with its socket, once it is open. */
+export async function peerOf(socket: WebSocket) {
   onTestFinished(() => socket.terminate());
   const texts: string[] = [];
   const queue: Frame[] = [];
@@ -63,7 +69,7 @@ export async function connect(
   };
 }
 
-export type Peer = Awaited<ReturnType<typeof connect>>;
+export type Peer = Awaited<ReturnType<typeof peerOf>>;
 
 /** A client that said hello with the owner's secret. */
 /**
@@ -98,6 +104,54 @@ export function rawRequest(port: number, request: string): Promise<string> {
     socket.on("close", () => resolve(text));
     socket.on("error", reject);
   });
+}
+
+/** A server on `port`, or undefined when another program has it. */
+export function listenOn(port: number) {
+  const server = createServer();
+  return new Promise<Server | undefined>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+// A hundred of its own for each test process: two that began one after the other share none.
+let nextPort = 20_000 + (process.pid % 100) * 100;
+/**
+ * A port nothing listens on, another each time, and below every system's range of ports handed out
+ * at random, as `DEFAULT_LAN_PORT` is. An engine lets its port go when it closes and takes it again
+ * at its next start: one from that range could go to any server a test starts in between (#4261).
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = nextPort++;
+    const server = await listenOn(port);
+    if (server === undefined) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
+}
+
+/**
+ * What `closed` gives, and another program of the test's on its `port` until `free` or the test's
+ * end. `closed` lets an engine's port go: it runs again, on a fresh home and port, when a test
+ * running beside this one took that port first and won't free it when told.
+ */
+export async function heldAfter<T extends { port: number }>(closed: () => Promise<T>) {
+  for (let round = 1; ; round += 1) {
+    const given = await closed();
+    const holder = await listenOn(given.port);
+    if (holder !== undefined) {
+      const free = () => new Promise<void>((resolve) => holder.close(() => resolve()));
+      onTestFinished(free);
+      return { ...given, free };
+    }
+    // Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${given.port} stayed taken after its engine closed, five in a row.`);
+  }
 }
 
 /** A clock that moves only when the test says; `jump` moves it without running its timers. */

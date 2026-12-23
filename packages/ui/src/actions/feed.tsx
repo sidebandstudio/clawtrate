@@ -3,9 +3,10 @@
 // engine's live run, goes through the engine's one grouping (`groupFeed`), so
 // a live run and a reload draw the same cards. The Messaged and T3 Code cards
 // take their call's place in the column, an approval follows the call it
-// names, and a question card takes its `ask_user` call's place. With "Show
-// commands" off (7.11) the action cards leave the conversation for the run
-// line's list, and the reasoning that led to them stays at their place. With
+// names, and a question card takes its `ask_user` call's place. On the engine
+// a run's action cards are one block under its line, while it works and once
+// it ends (#4730). With "Show commands" off (7.11) the action cards leave the
+// conversation, and the reasoning that led to them stays at their place. With
 // "Show thinking" off, no reasoning is drawn.
 
 import {
@@ -51,6 +52,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import {
@@ -64,17 +66,17 @@ import {
   useStepHandover,
   type CardRef,
 } from "../cards/index.ts";
-import { LIVE_FOLD, openLiveFold } from "../folds.ts";
+import { LIVE_FOLD, openLiveFold, runLine, runOfWorkingLine } from "../folds.ts";
 import { scrollToMessage } from "../reading-line.ts";
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MessageUnit, useMessageEnv } from "../Messages.tsx";
-import { ChevronIcon } from "../icons.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { WithLinkSites } from "../LinkSites.tsx";
 import { Pictures } from "../Pictures.tsx";
+import { StatusLine } from "../StatusLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "../SkillNotes.tsx";
 import { useShowCommands, useShowThinking } from "../preferences.ts";
 import {
@@ -84,16 +86,16 @@ import {
   CurrentAction,
   ChangeLines,
   RunLineView,
+  RunRecord,
   ThoughtLine,
   actionDomId,
   type ActionEnv,
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
-import { callsClawtrateTool, failedCallKept } from "../live.ts";
+import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";
-import { NewerNote } from "../search/found.tsx";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
@@ -111,12 +113,8 @@ export type FeedRef =
       sentAt?: number | null;
       /** A brief a brief routine published, drawn as the brief in place of its words. */
       brief?: RoutineBrief | undefined;
-      /** The bot's words on the way to its answer (`TranscriptItem.progress`). */
-      progress?: true;
     }
   | { t: "preamble"; preamble: Preamble }
-  /** A progress note in its run's list, beside the actions around it. */
-  | { t: "note"; text: string; messageId?: string | undefined }
   | { t: "reply"; run: Run }
   | { t: "card"; ref: CardRef }
   /** Actions the run reported that are not kept here, at their place. */
@@ -135,13 +133,16 @@ type Feeds = {
   /** Each run's account of what is drawn (`retentionAccount`), and its drawn calls the engine holds. */
   accounts: Map<string, { account: RetentionAccount; calls: ActionCall[] }>;
   /**
-   * Each run's action cards, in order, that leave the conversation while commands are not shown
-   * (7.11): only a folded run's live row and line draw them; any other run's are not drawn (#3888).
+   * Each run's action cards, in order, that leave the conversation: with commands shown, for the
+   * run's block (`blocks`); without (7.11), only a folded run's live row draws them, and any other
+   * run's are not drawn (#3888).
    */
   hidden: Map<string, { groups: Groups; revision: number }>;
+  /** With commands shown, the runs whose actions are one block under their line (`blockFeed`). */
+  blocks: ReadonlySet<string>;
   /**
-   * The runs that called a recognized Clawtrate tool (`callsClawtrateTool`): their cards are kept
-   * for their live row and their run line with commands shown too, and the line is their fold.
+   * The runs that called a recognized Clawtrate tool (`callsClawtrateTool`): without commands shown
+   * their cards are kept for their live row, and with them shown their line is a pill.
    */
   toolRuns: ReadonlySet<string>;
   /**
@@ -419,7 +420,6 @@ function itemEntries(
             messageId: block.messageId,
             cut: cutOf(item, i),
             ...(brief && { brief }),
-            ...(item.progress && { progress: true }),
           },
         });
         brief = null;
@@ -620,8 +620,6 @@ export function quietFeed(
   ctx: ReadingContext = {},
   /** A call that stays in view as well: the failed call a folded run ended on. */
   keeps: (call: ActionCall) => boolean = () => false,
-  /** The bot's progress notes go with the cards, in their order ("Show thinking" off). */
-  notes = false,
 ): { shown: Groups; hidden: Groups } {
   const shown: Groups = [];
   const hidden: Groups = [];
@@ -648,11 +646,6 @@ export function quietFeed(
       for (const member of group.members) if (member.thought) pending.push(member.thought);
       hidden.push({ ...group, members: group.members.map((m) => ({ ...m, thought: null })) });
     } else if (group.type === "break" && group.ref.t === "gap") hidden.push(group);
-    else if (notes && group.type === "bubble" && group.ref.t === "text" && group.ref.progress)
-      hidden.push({
-        ...group,
-        ref: { t: "note", text: group.ref.text, messageId: group.ref.messageId },
-      });
     else if (group.type === "thought") {
       if (!(live && group.place === "end")) pending.push(group.thought);
     } else {
@@ -673,8 +666,7 @@ export function quietFeed(
  */
 export function viewGroups(
   groups: Groups,
-  /** `notes`: progress notes go to the run's list; by default when thinking is hidden. */
-  view: { commands: boolean; thinking: boolean; live: boolean; notes?: boolean },
+  view: { commands: boolean; thinking: boolean; live: boolean },
   ctx: ReadingContext = {},
   keeps?: (call: ActionCall) => boolean,
 ): { shown: Groups; hidden: Groups } {
@@ -686,7 +678,58 @@ export function viewGroups(
         : thought,
       hidden: [],
     };
-  return quietFeed(thought, view.live, ctx, keeps, view.notes ?? !view.thinking);
+  return quietFeed(thought, view.live, ctx, keeps);
+}
+
+/**
+ * With commands shown, a run on the engine keeps what it did in one block under its line, while it
+ * works and once it ends (#4730): its actions, its thinking and the lines of actions not kept, in
+ * time order. `lists` are the run's records in order; `shown` is what the conversation draws of
+ * each. The bot's words, the cards and the person's messages between them stay there, and so does
+ * an action that waits for the person or that the run failed on (`keeps`), with the thinking that
+ * led to it inside its card. In a run still going, thinking with nothing after it yet is the
+ * status line's (section 5).
+ */
+export function blockFeed(
+  lists: FeedEntry<FeedRef>[][],
+  view: { thinking: boolean; live: boolean },
+  ctx: ReadingContext = {},
+  keeps: (call: ActionCall) => boolean = () => false,
+): { shown: Groups[]; block: Groups } {
+  const records = view.thinking
+    ? lists
+    : lists.map((entries) => entries.filter((entry) => entry.type !== "reasoning"));
+  const block: FeedEntry<FeedRef>[] = [];
+  const shown = records.map((entries) => {
+    let leadsToShown = false;
+    const stays = entries.map(() => true);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]!;
+      if (entry.type === "action")
+        leadsToShown = staysInView(lineOf(entry.call, ctx).outcome) || keeps(entry.call);
+      else if (entry.type === "card") leadsToShown = false;
+      if (entry.type === "action" || entry.type === "reasoning") stays[i] = leadsToShown;
+      else if (entry.type === "break") stays[i] = entry.ref.t !== "gap";
+    }
+    block.push(...entries.filter((_, i) => !stays[i]));
+    return groupFeed(
+      entries.filter((_, i) => stays[i]),
+      ctx,
+    );
+  });
+  const thinkingNow = new Set<FeedEntry<FeedRef>>();
+  if (view.live)
+    for (const entry of records.flat().reverse()) {
+      if (entry.type !== "reasoning") break;
+      thinkingNow.add(entry);
+    }
+  return {
+    shown,
+    block: groupFeed(
+      block.filter((entry) => !thinkingNow.has(entry)),
+      ctx,
+    ),
+  };
 }
 
 /**
@@ -935,33 +978,67 @@ export function ActionScope({
     const items = new Map<string, { groups: Groups; revision: number; placed: Placed }>();
     const runs = new Map<string, { groups: Groups; revision: number }>();
     const hidden = new Map<string, { groups: Groups; revision: number }>();
-    // A run that called a Clawtrate tool folds its cards with commands shown too. A failed call it
-    // ended on stays in view, with its error.
     const toolRuns = new Set(
       transcript.runs.filter((run) => callsClawtrateTool(run, ctx, onEngine)).map((r) => r.id),
     );
+    // With commands shown, the actions of a run on the engine are one block under its line (#4730).
+    const blocks = new Set(
+      quiet || !onEngine
+        ? []
+        : transcript.runs
+            .filter((run) => (accounts.get(run.id)?.account.reported ?? 0) > 0)
+            .map((run) => run.id),
+    );
+    // The action a run failed on stays in view, with its error. A run that finished has a failed
+    // last action in its block as any other (#4730); without commands shown, one that called a
+    // Clawtrate tool keeps it in view however it ended.
     const endedOn = new Map<string, string>();
     const reasonsInView = new Set<string>();
     for (const run of transcript.runs) {
-      const kept = toolRuns.has(run.id) ? failedCallKept(run, ctx, onEngine) : null;
+      const kept = quiet
+        ? failedCallKept(run, ctx, onEngine)
+        : blocks.has(run.id) && run.state === "failed"
+          ? failedCallEndedOn(run, ctx)
+          : null;
       if (!kept) continue;
       endedOn.set(run.id, kept.callId);
-      if (kept.reasonShown) reasonsInView.add(run.id);
+      if (kept.reasonShown && toolRuns.has(run.id)) reasonsInView.add(run.id);
+    }
+    const inChat = new Map<FeedEntry<FeedRef>[], Groups>();
+    for (const run of transcript.runs) {
+      const lists = blocks.has(run.id) ? listsOf.get(run.id) : undefined;
+      if (!lists) continue;
+      const { shown, block } = blockFeed(
+        // A call drawn as a card, such as a message to another bot, is that card alone. An ended
+        // run's stands where it arrived (`placeCards`), so its call has no row here either.
+        lists.map((entries) =>
+          entries.filter(
+            (entry) =>
+              entry.type !== "action" ||
+              endedOn.get(run.id) === entry.call.id ||
+              cards.card(entry.call.id, run.id) === null,
+          ),
+        ),
+        { thinking: thinkingShown, live: !isTerminal(run.state) },
+        ctx,
+        (call) => endedOn.get(run.id) === call.id,
+      );
+      lists.forEach((entries, i) => inChat.set(entries, shown[i]!));
+      if (block.length) hidden.set(run.id, { groups: block, revision: run.reasoningRevision });
     }
     // Without commands shown, each run's cards leave the conversation, in order (7.11, #3888).
-    const keep = (runId: string | undefined, groups: Groups, revision: number): Groups => {
+    const keep = (
+      runId: string | undefined,
+      entries: FeedEntry<FeedRef>[],
+      revision: number,
+    ): Groups => {
+      const blocked = inChat.get(entries);
+      if (blocked) return blocked;
       const live =
         runId !== undefined && engineRuns.some((r) => r.id === runId && !isTerminal(r.state));
-      const folded = runId !== undefined && toolRuns.has(runId);
       const { shown, hidden: cards } = viewGroups(
-        groups,
-        // A Clawtrate-tool run folds its calls with commands shown, but either switch keeps its notes.
-        {
-          commands: !quiet && !folded,
-          thinking: thinkingShown,
-          live,
-          notes: quiet && !thinkingShown,
-        },
+        groupFeed(entries, ctx),
+        { commands: !quiet, thinking: thinkingShown, live },
         ctx,
         (call) => runId !== undefined && endedOn.get(runId) === call.id,
       );
@@ -974,13 +1051,13 @@ export function ActionScope({
     };
     for (const each of built)
       items.set(each.id, {
-        groups: keep(runOf.get(each.id)?.id, groupFeed(each.entries, ctx), each.revision),
+        groups: keep(runOf.get(each.id)?.id, each.entries, each.revision),
         revision: each.revision,
         placed: each.placed,
       });
     for (const each of builtRuns)
       runs.set(each.id, {
-        groups: keep(each.id, groupFeed(each.entries, ctx), each.revision),
+        groups: keep(each.id, each.entries, each.revision),
         revision: each.revision,
       });
     return {
@@ -988,6 +1065,7 @@ export function ActionScope({
       runs,
       accounts,
       hidden,
+      blocks,
       toolRuns,
       reasonsInView,
       keptCalls: endedOn,
@@ -1071,14 +1149,18 @@ export function ActionScope({
  * fold splitting), focus moves to the same control in what replaced it, or
  * to the replacement's line (section 2, Input). Controls are found by their
  * call and their own name, never by position. A card that left the
- * conversation for its run's list (7.11) gives focus to its run line, or,
- * while the run works and has none, to the transcript.
+ * conversation for its run's block (#4730) gives focus to the closed line that
+ * holds it, or, without one, to the transcript. A working line gives it to the
+ * line its run ends with.
  */
 function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
   const last = useRef<{ element: HTMLElement; call: string; control: string } | null>(null);
+  const working = useRef<{ element: HTMLElement; run: string } | null>(null);
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
       const element = event.target as HTMLElement;
+      const run = runOfWorkingLine(element);
+      working.current = run === null ? null : { element, run };
       const holder = element.closest<HTMLElement>("[data-call]");
       if (!holder) return;
       const control =
@@ -1095,13 +1177,26 @@ function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
   useLayoutEffect(() => {
+    const active = document.activeElement;
+    const line = working.current;
+    if (line && !line.element.isConnected) {
+      working.current = null;
+      if (!active || active === document.body) runLine(line.run)?.focus({ preventScroll: true });
+      return;
+    }
     const held = last.current;
     if (!held || held.element.isConnected) return;
-    const active = document.activeElement;
     if (active && active !== document.body) return;
     const holder =
       document.querySelector<HTMLElement>(`[data-call="${CSS.escape(held.call)}"]`) ??
       document.querySelector<HTMLElement>(`[data-first="${CSS.escape(held.call)}"]`);
+    const closedPanel = holder?.closest<HTMLElement>(LIVE_FOLD);
+    if (closedPanel) {
+      document
+        .querySelector<HTMLElement>(`[aria-controls="${CSS.escape(closedPanel.id)}"]`)
+        ?.focus({ preventScroll: true });
+      return;
+    }
     const closedLine = holder?.closest<HTMLElement>("details.run-line:not([open])");
     if (!holder || closedLine) {
       const runId = stepOf(held.call)?.runId;
@@ -1232,15 +1327,6 @@ function GroupView({
               <Markdown text={ref.preamble.text} reply />
             </Bubble>
           );
-        case "note":
-          return (
-            <>
-              <div className="run-note" data-message={ref.messageId}>
-                <Markdown text={ref.text} reply />
-              </div>
-              <NewerNote message={ref.messageId} />
-            </>
-          );
         case "reply":
           return <>{reply(ref.run)}</>;
         case "gap":
@@ -1306,71 +1392,6 @@ export function TurnPictures({ taskKey, item }: { taskKey: string; item: Transcr
 }
 
 /**
- * Earlier, short messages of one completed turn. Decide after placing the run's cards so a
- * question, an action the person kept in view, or a file can never disappear into the fold.
- * Leave the actual rows in the document for Find, selection and each message's own actions.
- */
-export function ReplyUpdates({
-  earlier,
-  final,
-  responded,
-  children,
-}: {
-  earlier: TranscriptItem[];
-  final: TranscriptItem;
-  responded: ReadonlySet<string>;
-  children: ReactNode;
-}) {
-  const feeds = useFeeds();
-  const { placement } = useScopeCards();
-  const finalGroups = feeds.items.get(final.id)?.groups ?? [];
-  const simple = (item: TranscriptItem) => {
-    if (
-      item.files?.length ||
-      item.pictures?.length ||
-      item.truncated ||
-      item.replyTo ||
-      item.blocks.some((block) => block.kind === "text" && block.replyToId) ||
-      item.sender ||
-      item.engineLine ||
-      item.skillNote ||
-      item.reportRunId ||
-      item.updateRunId ||
-      placement.incoming.has(item.id) ||
-      placement.afterItem.get(item.id)?.length
-    )
-      return false;
-    const groups = feeds.items.get(item.id)?.groups;
-    const one = groups?.length === 1 ? groups[0] : null;
-    if (one?.type !== "bubble" || one.ref.t !== "text") return false;
-    const { messageId, text, cut } = one.ref;
-    if (
-      cut ||
-      text.length > 400 ||
-      /[\n\r<[?`]|https?:\/\/|^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s/i.test(text)
-    )
-      return false;
-    const id = messageId ?? item.messageId;
-    if (id && responded.has(id)) return false;
-    return !drawsDraftCard({ role: "assistant", text, cut });
-  };
-  if (
-    !finalGroups.some((group) => group.type === "bubble" && group.ref.t === "text") ||
-    !earlier.every(simple)
-  )
-    return <>{children}</>;
-  return (
-    <details className="reply-updates" data-testid="reply-updates">
-      <summary>
-        {earlier.length} updates
-        <ChevronIcon />
-      </summary>
-      {children}
-    </details>
-  );
-}
-
-/**
  * An assistant history item's bubbles, cards and Thought lines, or the calls before an answer or a
  * steer.
  */
@@ -1428,17 +1449,17 @@ export function RunLine({
   // Without commands shown there is no run line at all (#3888).
   if (ctx?.quiet) return alone;
   const line = isTerminal(run.state) ? runLineOf(run, calls, ctx, drawn?.account) : null;
-  // A run that called a Clawtrate tool folds its cards with commands shown, and its line is the
-  // fold, opening to them.
+  // The line opens to the run's block. A run that called a Clawtrate tool has a pill for its line.
   const hidden = feeds?.hidden.get(run.id);
   const fold = feeds?.toolRuns.has(run.id) ?? false;
   const list = hidden?.groups.length ? (
     <Groups groups={hidden.groups} revision={hidden.revision} reply={() => null} />
   ) : null;
+  const folded = callsOf(hidden?.groups ?? []);
   if (!line)
-    return list && isTerminal(run.state) ? (
+    return folded.length > 0 && isTerminal(run.state) ? (
       <>
-        <ActionsLine id={`run:${run.id}`} calls={callsOf(hidden!.groups)}>
+        <ActionsLine id={run.id} calls={folded}>
           {list}
         </ActionsLine>
         {alone}
@@ -1463,11 +1484,47 @@ export function RunLine({
 }
 
 /**
+ * The status line of a run that is going, folding what it has done so far (#4730). With commands
+ * shown it is the run's block, the one its finished line opens to, once there is something in it.
+ * Without them, only a run that called a Clawtrate tool folds its actions (`LiveActions`).
+ */
+export function WorkingLine({
+  taskKey,
+  run,
+  callId,
+  phrase = true,
+  ...line
+}: Omit<ComponentProps<typeof StatusLine>, "folded"> & {
+  taskKey: string;
+  run: Run;
+  /** False where something else says who works: the line shows only while it opens to actions. */
+  phrase?: boolean;
+  /** The action the run is on. */
+  callId: string | null;
+}) {
+  const feeds = useContext(FeedsContext);
+  const blocked = feeds?.blocks.has(run.id) ?? false;
+  const held = blocked ? feeds?.hidden.get(run.id) : undefined;
+  const body = held ? (
+    <>
+      <div className="run-actions">
+        <Groups groups={held.groups} revision={held.revision} reply={() => null} />
+      </div>
+      <RunRecord runId={run.id} model={run.model} />
+    </>
+  ) : !blocked && feeds?.toolRuns.has(run.id) ? (
+    <LiveActions runId={run.id} callId={callId} />
+  ) : null;
+  if (!body && !phrase) return null;
+  return <StatusLine {...line} {...(body ? { folded: { taskKey, runId: run.id, body } } : {})} />;
+}
+
+/**
  * What a folded run's live row opens to while the run goes on (`Feeds.toolRuns`): the action it is
  * on, in two lines that open to its card's body, then the run's earlier actions, each opening on
  * its own. Nothing while the run has no action kept.
  */
-export function LiveActions({ runId, callId }: { runId: string; callId: string | null }) {
+function LiveActions({ runId, callId }: { runId: string; callId: string | null }) {
   const held = useContext(FeedsContext)?.hidden.get(runId);
   if (!held) return null;
   let current: FeedMember | null = null;

@@ -23,7 +23,11 @@ const { create, act } = createRequire(import.meta.url)(
 const state = {
   connection: { status: "connected", canManage: true, gatewayId: "engine-a", target: 1 },
   accounts: { bindings: [] as { botId: string; levels?: string[] }[] },
-  bots: [{ id: "ada", runsADay: 10 }],
+  bots: [{ id: "ada", runsADay: 10 }] as {
+    id: string;
+    runsADay: number;
+    weekLimit?: { tokens: number };
+  }[],
 };
 /** Each Undo sent, held until the test answers it. */
 const sent: { command: unknown; answer(): void; refuse(words: string, kind?: string): void }[] = [];
@@ -185,7 +189,7 @@ it("#4491: Undo of a skill stays on its line after a failure that may pass, and 
   expect(button()).toBeUndefined();
 });
 
-describe("#4319: a bot's own change to its daily run limit", () => {
+describe("a bot's own change to one of its limits", () => {
   const lowered: LimitLowered = {
     kind: "run-limit-lowered",
     botId: "ada",
@@ -203,20 +207,7 @@ describe("#4319: a bot's own change to its daily run limit", () => {
     });
   };
 
-  it.each([
-    [
-      lowered,
-      "Ada lowered its daily run limit from 20 to 10.",
-      "Putting back Ada's limit of 20…",
-      "Ada's daily run limit is 20 again.",
-    ],
-    [
-      first,
-      "Ada set its daily run limit to 10.",
-      "Turning off Ada's daily run limit…",
-      "Ada's daily run limit is off again.",
-    ],
-  ])("#4319: says what changed, what Undo does and what it did: %#", async (line, ...words) => {
+  const says = async (line: LimitLowered, ...words: string[]) => {
     await draw(line);
     expect(said()).toBe(words[0]);
     await press();
@@ -231,7 +222,37 @@ describe("#4319: a bot's own change to its daily run limit", () => {
     await draw({ ...line, undone: true });
     expect(said()).toBe(words[2]);
     expect(button()).toBeUndefined();
-  });
+  };
+
+  it.each([
+    [
+      lowered,
+      "Ada lowered its daily run limit from 20 to 10.",
+      "Putting back Ada's limit of 20…",
+      "Ada's daily run limit is 20 again.",
+    ],
+    [
+      first,
+      "Ada set its daily run limit to 10.",
+      "Turning off Ada's daily run limit…",
+      "Ada's daily run limit is off again.",
+    ],
+  ])("#4319: says what changed, what Undo does and what it did: %#", says);
+
+  it.each<[LimitLowered, string, string, string]>([
+    [
+      { ...lowered, kind: "week-limit-lowered", from: 2_000_000, to: 1_000_000 },
+      "Ada lowered its weekly limit from 2,000,000 to 1,000,000 tokens.",
+      "Putting back Ada's weekly limit of 2,000,000 tokens…",
+      "Ada's weekly limit is 2,000,000 tokens again.",
+    ],
+    [
+      { ...first, kind: "week-limit-lowered", to: 1_000_000_000_000 },
+      "Ada set its weekly limit to 1,000,000,000,000 tokens.",
+      "Removing Ada's weekly limit…",
+      "Ada has no weekly limit again.",
+    ],
+  ])("#4659: says the same of its weekly limit, up to the largest one: %#", says);
 
   it("#4319: an older line's Undo, refused while a newer change stands, is back once that is undone", async () => {
     state.bots = [{ id: "ada", runsADay: 5 }];
@@ -245,5 +266,20 @@ describe("#4319: a bot's own change to its daily run limit", () => {
     await draw({ ...lowered });
     expect(button()).toBeDefined();
     expect(said()).toBe("Ada lowered its daily run limit from 20 to 10.");
+  });
+
+  it("#4659: so is a weekly limit's, once that number is the bot's again", async () => {
+    const week = (tokens: number) =>
+      void (state.bots = [{ id: "ada", runsADay: 10, weekLimit: { tokens } }]);
+    const line: LimitLowered = { ...lowered, kind: "week-limit-lowered", from: 3000, to: 2000 };
+    week(1000);
+    await draw(line);
+    await press();
+    await act(async () => sent[0]!.refuse("That setting was changed since."));
+    await draw({ ...line });
+    expect(button()).toBeUndefined();
+    week(2000);
+    await draw({ ...line });
+    expect(button()).toBeDefined();
   });
 });

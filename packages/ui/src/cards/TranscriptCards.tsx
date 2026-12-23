@@ -7,6 +7,7 @@
 import {
   selectLateQuestions,
   selectStartedTasks,
+  serviceWaitId,
   tasksShownHere,
   type LateQuestion,
   type Run,
@@ -52,6 +53,8 @@ import { cardDomId, codingCalls, placeCards, refKey, type CardRef } from "./plac
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
+import { ServiceCardView } from "./ServiceCard.tsx";
+import { ServiceWaitsContext, type ServiceWaits } from "./service-waits.ts";
 import { useCards } from "./useCards.ts";
 import "./cards.css";
 
@@ -66,6 +69,8 @@ type Scope = {
   sessionId: string | null;
   /** The task list of the connection this conversation is shown from (`tasksShownHere`). */
   listed: Record<string, Task[]>;
+  /** What waits for the person here from Slack and Discord (#4187). */
+  services: ServiceWaits;
 };
 
 const ScopeContext = createContext<Scope | null>(null);
@@ -77,17 +82,11 @@ const MAX_STEP_STATES = 64;
 export function CardScope({
   taskKey,
   transcript,
-  notesShown = true,
   onTarget,
   children,
 }: {
   taskKey: string;
   transcript: Transcript;
-  /**
-   * Whether the conversation draws the bot's progress notes. One it leaves out is no row for a card
-   * to follow: the card would be left out with it.
-   */
-  notesShown?: boolean;
   /** A card is to be found as the task opens, from "Open in <bot>" or coming back from it. */
   onTarget?: () => void;
   children: ReactNode;
@@ -133,6 +132,7 @@ export function CardScope({
   // On the engine, everything in the conversation is in time order: a card is never grouped under
   // the message that started its run.
   const inTime = useEngineMachine() !== undefined;
+  const services = useContext(ServiceWaitsContext);
   const placement = useMemo(
     () =>
       placeCards(
@@ -140,15 +140,15 @@ export function CardScope({
           runs: transcript.runs,
           approvals: transcript.approvals,
           questions: transcript.questions,
-          items: notesShown ? transcript.items : transcript.items.filter((item) => !item.progress),
+          items: transcript.items,
           interSession: transcript.interSession,
         },
         cards.selected,
         startedTasks,
         lateQuestions,
-        { inTime },
+        { inTime, services: services.waits },
       ),
-    [transcript, cards.selected, startedTasks, lateQuestions, inTime, notesShown],
+    [transcript, cards.selected, startedTasks, lateQuestions, inTime, services.waits],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
@@ -292,8 +292,9 @@ export function CardScope({
       lateQuestions,
       sessionId: transcript.sessionId ?? null,
       listed,
+      services,
     }),
-    [placement, cards, startedTasks, lateQuestions, transcript.sessionId, listed],
+    [placement, cards, startedTasks, lateQuestions, transcript.sessionId, listed, services],
   );
   return (
     <ScopeContext.Provider value={scope}>
@@ -344,7 +345,7 @@ export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 export { refKey };
 
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
-  const { cards, startedTasks, lateQuestions, sessionId, listed } = useScope();
+  const { cards, startedTasks, lateQuestions, sessionId, listed, services } = useScope();
   const env = useCardEnv();
   const domId = cardDomId(cardRef);
   switch (cardRef.kind) {
@@ -375,6 +376,10 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
     case "late-question": {
       const card = lateQuestions.find((each) => each.id === cardRef.id);
       return card ? <LateQuestionCard card={card} sessionId={sessionId} domId={domId} /> : null;
+    }
+    case "service": {
+      const wait = services.waits.find((each) => serviceWaitId(each.seq) === cardRef.id);
+      return wait ? <ServiceCardView wait={wait} domId={domId} decide={services.decide} /> : null;
     }
     case "started-task": {
       // Drawn from what the step keeps of the call and its result, so it never waits on a read of

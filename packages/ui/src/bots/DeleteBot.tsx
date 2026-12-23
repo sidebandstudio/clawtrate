@@ -35,6 +35,7 @@ import {
   folderLabel,
   folderOption,
   keepsHeading,
+  leadLine,
   mainBotLine,
   newestOnly,
   removesHeading,
@@ -322,6 +323,8 @@ export function DeleteBot({
   let foot: ReactNode;
   // On the engine, the sentence of what happens to the bot's work, once it is on screen (F-050).
   let stopsShown = false;
+  // The teams the bot leads, a sentence for each, said with the dialog.
+  let teamsShown = false;
   if (elsewhere && !busy) {
     // A delete under way is the host's to finish; its answer isn't shown over another gateway.
     title = `Delete ${name}?`;
@@ -457,6 +460,8 @@ export function DeleteBot({
     // A delete under way stays shown as under way, whatever the connection offers meanwhile.
     const offered = !blocked && (busy || offer === "ready");
     stopsShown = offered && on !== undefined;
+    const leads = blocked ? [] : (facts.leads ?? []);
+    teamsShown = leads.length > 0;
     const canDelete =
       offered &&
       !busy &&
@@ -468,6 +473,15 @@ export function DeleteBot({
         <p className="b-delete-lead" id="b-delete-lead">
           Deleting {name} can't be undone.
         </p>
+        {teamsShown && (
+          <div id="b-delete-teams" data-testid="delete-teams">
+            {leads.map((each, n) => (
+              <p className="b-delete-lead" key={n}>
+                {leadLine(name, each)}
+              </p>
+            ))}
+          </div>
+        )}
         {phase.at === "confirm" && phase.note && (
           <Note tone={phase.tone} testId="delete-note">
             <p>{phase.note}</p>
@@ -595,9 +609,7 @@ export function DeleteBot({
       describedBy={
         phase.at !== "confirm"
           ? undefined
-          : stopsShown
-            ? "b-delete-lead b-delete-stops"
-            : "b-delete-lead"
+          : `b-delete-lead${teamsShown ? " b-delete-teams" : ""}${stopsShown ? " b-delete-stops" : ""}`
       }
       role={phase.at === "confirm" || phase.at === "deleting" ? "alertdialog" : undefined}
       onClose={close}

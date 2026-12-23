@@ -1,0 +1,10 @@
+- status
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer
+  - alert: This computer lost the key your devices check. To add a device or use the local network, make a new key. Devices that check the old one must then be connected again.
+  - button "Make a new key"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - status
+- status

@@ -1,0 +1,119 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:35 PM
+    - group "You":
+      - paragraph: Set up a bot team to look for a home with me
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - 'region "New bot team: Real estate"':
+      - 'heading "New bot team: Real estate" [level=3]'
+      - paragraph: Decide whether a listing is worth a tour and explain the price.
+      - list:
+        - listitem: Pip Lead Write one buyer brief with a recommendation.
+        - listitem: Otto Find homes that fit the buyer's brief.
+        - listitem: Marlow Compare asking prices with nearby sales.
+      - button "Review"
+    - dialog "Review team":
+      - heading "Review team" [level=2]
+      - button "Close"
+      - paragraph: Suggested by Otto
+      - text: Team name
+      - textbox "Team name":
+        - /placeholder: e.g. Real estate
+        - text: Real estate
+      - text: Shared goal
+      - textbox "Shared goal":
+        - /placeholder: What should the team deliver?
+        - text: Decide whether a listing is worth a tour and explain the price.
+      - 'button "Lead bot: Pip"': Pip
+      - radiogroup "Messages":
+        - heading "Messages" [level=3]
+        - radio "Through the lead" [checked]
+        - text: Through the lead Pip answers you. The others' answers are one press away.
+        - radio "Team chat"
+        - text: Team chat Pip answers you, and everyone's answers stand in the chat. Uses more of your plans.
+      - text: Pip
+      - textbox "Pip":
+        - /placeholder: Give Pip a job
+        - text: Write one buyer brief with a recommendation.
+      - text: Otto
+      - textbox "Otto":
+        - /placeholder: Give Otto a job
+        - text: Find homes that fit the buyer's brief.
+      - text: Marlow
+      - textbox "Marlow":
+        - /placeholder: Give Marlow a job
+        - text: Compare asking prices with nearby sales.
+      - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+      - button "Edit members"
+      - button "Create team"
+    - group "Otto":
+      - paragraph: Have a look at who does what before you save it.
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

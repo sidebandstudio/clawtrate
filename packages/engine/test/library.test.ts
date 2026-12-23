@@ -18,6 +18,7 @@ import {
   LIBRARY_MAIN_TOO_LARGE,
   LIBRARY_SKILL_TOO_LARGE,
   LIBRARY_UNREADABLE,
+  libraryOwnSkill,
 } from "../src/library/library.ts";
 import {
   LIBRARY_BYTES_MAX,
@@ -36,9 +37,10 @@ import { LIBRARY_MIGRATION, migrateTo, openDatabase, RecordTooNewError } from ".
 import { PROJECTORS } from "../src/state.ts";
 import { createFileStore, type FileStore } from "../src/tools/files.ts";
 import type { StoredEvent } from "../src/types.ts";
+import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
 import { callScope, readScope } from "../src/wire/scopes.ts";
 import { testRecord } from "./helpers.ts";
-import { owner, serve } from "./socket.ts";
+import { connect, owner, SECRET, serve } from "./socket.ts";
 
 /** A file the next steady read of a skill's file finds changed, when a test says so. */
 const reading = vi.hoisted(() => ({ changes: undefined as string | undefined }));
@@ -102,12 +104,17 @@ function setUp(wrap: (store: FileStore) => FileStore = (store) => store) {
   onTestFinished(() => library.close());
   const call = (kind: string, payload: Record<string, unknown>, caller: Caller = OWNER) =>
     library.callers[kind]!(payload, undefined, caller);
-  const read = (kind: string, payload: Record<string, unknown>) => library.readers[kind]!(payload);
+  const read = (kind: "library.skill" | "library.history", payload: Record<string, unknown>) =>
+    library.readers[kind](payload);
+  /** The list, shared or deleted. */
+  const list = async (payload: Record<string, unknown> = {}) =>
+    valueOf<{ skills: Record<string, unknown>[] }>(await library.readers["library.skills"](payload))
+      .skills;
   const share = (name: string, botIds: string[] = ["bot-1"], text = "Do it.\n") =>
     valueOf<{ skillId: string; versionId: string }>(
       call("library.share", { name, description: `About ${name}.`, text, botIds }),
     );
-  return { home, path, db, record, botsRoot, folder, put, clock, library, call, read, share };
+  return { home, path, db, record, botsRoot, folder, put, clock, library, call, read, list, share };
 }
 
 describe("shared skills", () => {
@@ -146,10 +153,10 @@ describe("shared skills", () => {
     ]);
   });
 
-  it("#4321: a skill written for the library is shared and switched on in the same call", () => {
-    const { share, read } = setUp();
+  it("#4321: a skill written for the library is shared and switched on in the same call", async () => {
+    const { share, list } = setUp();
     const { skillId } = share("notes", ["bot-1", "bot-2"]);
-    const { skills } = valueOf<{ skills: Record<string, unknown>[] }>(read("library.skills", {}));
+    const skills = await list();
     expect(skills).toEqual([
       expect.objectContaining({ id: skillId, name: "notes", description: "About notes." }),
     ]);
@@ -228,14 +235,15 @@ describe("shared skills", () => {
     });
   });
 
-  it("#4321: delete takes a skill off every bot into a list of its own, and restore brings it back with its switches", () => {
-    const { share, call, read } = setUp();
+  it("#4321: delete takes a skill off every bot into a list of its own, and restore brings it back with its switches", async () => {
+    const { share, call, list } = setUp();
     const { skillId } = share("notes", ["bot-1", "bot-2"]);
     valueOf(call("library.delete", { skillId }));
-    const listed = (deleted: boolean) =>
-      valueOf<{ skills: Record<string, unknown>[] }>(read("library.skills", { deleted })).skills;
-    expect(listed(false)).toEqual([]);
-    expect(listed(true)).toEqual([expect.objectContaining({ id: skillId, on: [] })]);
+    const listed = (deleted: boolean) => list({ deleted });
+    expect(await listed(false)).toEqual([]);
+    expect(await listed(true)).toEqual([
+      expect.objectContaining({ id: skillId, on: [], wasOn: ["bot-1", "bot-2"] }),
+    ]);
     expect(call("library.switch", { skillId, botId: "bot-1", on: true })).toEqual({
       refused: SKILL_DELETED,
     });
@@ -244,7 +252,7 @@ describe("shared skills", () => {
     expect(call("library.restore", { skillId })).toEqual({ refused: libraryNameBack("notes") });
     valueOf(call("library.delete", { skillId: other }));
     valueOf(call("library.restore", { skillId }));
-    expect(listed(false)).toEqual([
+    expect(await listed(false)).toEqual([
       expect.objectContaining({ id: skillId, on: ["bot-1", "bot-2"] }),
     ]);
   });
@@ -331,8 +339,8 @@ describe("shared skills", () => {
     expect(cleaned).toBe(2);
   });
 
-  it("#4321: the text of a version nothing uses goes 30 days on, a deleted skill's too; name, who and when stay", () => {
-    const { share, call, read, clock, library, home } = setUp();
+  it("#4321: the text of a version nothing uses goes 30 days on, a deleted skill's too; name, who and when stay", async () => {
+    const { share, call, read, clock, library, home, list } = setUp();
     const { skillId, versionId } = share("notes", [], "Old.\n");
     clock.now += DAY;
     valueOf(call("library.edit", { skillId, versionId, text: "New.\n" }));
@@ -355,9 +363,9 @@ describe("shared skills", () => {
     clock.now += LIBRARY_KEEP_MS;
     library.clean();
     expect(call("library.restore", { skillId })).toEqual({ refused: LIBRARY_TEXT_GONE });
-    expect(
-      valueOf<{ skills: unknown[] }>(read("library.skills", { deleted: true })).skills,
-    ).toEqual([expect.objectContaining({ name: "notes", files: [] })]);
+    expect(await list({ deleted: true })).toEqual([
+      expect.objectContaining({ name: "notes", files: [] }),
+    ]);
     expect(readdirSync(join(home, "library"))).toEqual([]);
   });
 
@@ -373,8 +381,8 @@ describe("shared skills", () => {
     expect(valueOf(read("library.skill", { skillId, versionId })).text).toBe(SKILL);
   });
 
-  it("#4321: at 1 GB the oldest unused text goes first, and a skill that still doesn't fit isn't shared", () => {
-    const { share, call, read, db, clock } = setUp();
+  it("#4321: at 1 GB the oldest unused text goes first, and a skill that still doesn't fit isn't shared", async () => {
+    const { share, call, read, db, clock, list } = setUp();
     const { skillId: a, versionId: a1 } = share("a", [], "A one.\n");
     const { skillId: b, versionId: b1 } = share("b", [], "B one.\n");
     const a2 = valueOf<{ versionId: string }>(
@@ -401,7 +409,7 @@ describe("shared skills", () => {
     });
     // What was cleaned for it stays, as the refused share does not.
     expect(kept(b, b1)).toBe(true);
-    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toHaveLength(3);
+    expect(await list()).toHaveLength(3);
   });
 
   it("#4321: a bot whose id is used again gets none of the earlier bot's switches or history", () => {
@@ -428,13 +436,13 @@ describe("shared skills", () => {
     expect(db.prepare("SELECT * FROM library_copies").all()).toEqual([]);
   });
 
-  it("#4321: a crash between the bytes and the record leaves nothing to see, and the next cleaning takes the bytes", () => {
-    const { home, record, botsRoot, read } = setUp();
+  it("#4321: a crash between the bytes and the record leaves nothing to see, and the next cleaning takes the bytes", async () => {
+    const { home, record, botsRoot, list } = setUp();
     // What a share stopped after its bytes left: one stored file, one half written.
     mkdirSync(join(home, "library"));
     writeFileSync(join(home, "library", "f".repeat(64)), "left\n");
     writeFileSync(join(home, "library", `.${"e".repeat(64)}.tmp`), "half");
-    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toEqual([]);
+    expect(await list()).toEqual([]);
     const next = createLibrary({
       record,
       botsRoot,
@@ -473,9 +481,9 @@ describe("shared skills", () => {
     expect(readdirSync(join(home, "library"))).toHaveLength(3);
   });
 
-  it("#4321: a full disk refuses the change in words and records nothing", () => {
+  it("#4321: a full disk refuses the change in words and records nothing", async () => {
     const full = { on: false };
-    const { share, call, read } = setUp((store) => ({
+    const { share, call, read, list } = setUp((store) => ({
       ...store,
       hold(bytes) {
         if (full.on) throw Object.assign(new Error("no space"), { code: "ENOSPC" });
@@ -491,11 +499,11 @@ describe("shared skills", () => {
       refused: LIBRARY_DISK_FULL,
     });
     expect(valueOf(read("library.skill", { skillId })).versionId).toBe(versionId);
-    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toHaveLength(1);
+    expect(await list()).toHaveLength(1);
   });
 
-  it("#4321: a file that changed as it was read refuses the share, and nothing is kept", () => {
-    const { put, call, read, home } = setUp();
+  it("#4321: a file that changed as it was read refuses the share, and nothing is kept", async () => {
+    const { put, call, home, list } = setUp();
     put("skills/tide/SKILL.md", SKILL);
     put("skills/tide/check.py", "print(1)\n");
     reading.changes = "check.py";
@@ -503,15 +511,15 @@ describe("shared skills", () => {
     expect(call("library.share", { botId: "bot-1", name: "tide" })).toEqual({
       refused: LIBRARY_UNREADABLE,
     });
-    expect(valueOf<{ skills: unknown[] }>(read("library.skills", {})).skills).toEqual([]);
+    expect(await list()).toEqual([]);
     expect(existsSync(join(home, "library"))).toBe(false);
   });
 
   it("#4321: the library's calls need what changing a bot's own skill needs, and its reads what reading one needs", async () => {
-    for (const kind of ["share", "edit", "rename", "switch", "delete", "restore"]) {
+    for (const kind of ["share", "edit", "rename", "switch", "delete", "restore", "undo"]) {
       expect(callScope(`library.${kind}`)).toBe(callScope("bot.skill.add"));
     }
-    for (const kind of ["skills", "skill", "history"]) {
+    for (const kind of ["skills", "skill", "files", "history", "own"]) {
       expect(readScope(`library.${kind}`)).toBe(readScope("bot.skill"));
     }
     // Who asks is the connection's, whatever the payload says.
@@ -527,6 +535,27 @@ describe("shared skills", () => {
       value: { entries: [{ change: "made", owner: true, allowed: "owner" }] },
     });
   });
+
+  it("#4321: an engine says it has the library, and a refusal over a bot's own skill reaches the app with the bot", async () => {
+    const { record, library, put } = setUp();
+    put("skills/notes/SKILL.md", SKILL);
+    const hello = { t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET };
+    const bare = await connect((await serve(record)).port);
+    bare.send(hello);
+    expect((await bare.next()).library).toBeUndefined();
+    const server = await serve(record, { readers: library.readers, callers: library.callers });
+    const peer = await connect(server.port);
+    peer.send(hello);
+    expect(await peer.next()).toMatchObject({ library: true, libraryOwn: true });
+    const payload = { name: "notes", description: "x", text: "x", botIds: ["bot-1"] };
+    peer.send({ t: "call", id: "share", kind: "library.share", payload });
+    expect(await peer.next()).toEqual({
+      ...{ t: "answer", id: "share", ok: false, kind: "own-skill", botIds: ["bot-1"] },
+      reason: libraryOwnSkill(["Bot"], "notes"),
+    });
+    peer.send({ t: "read", id: "own", kind: "library.own", payload: {} });
+    expect(await peer.next()).toMatchObject({ ok: true, value: { skills: [{ name: "notes" }] } });
+  });
 });
 
 describe("the shared skills' migration", () => {
@@ -540,7 +569,10 @@ describe("the shared skills' migration", () => {
     old.close();
     const db = openDatabase(path);
     onTestFinished(() => db.close());
-    expect(db.prepare("SELECT * FROM bots").all()).toEqual(before);
+    // Later migrations add columns of their own to the row.
+    expect(db.prepare("SELECT * FROM bots").all()).toEqual(
+      before.map((row) => expect.objectContaining(row)),
+    );
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'library_%'")
       .all()

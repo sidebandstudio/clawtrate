@@ -1,14 +1,17 @@
-import { existsSync, lstatSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
+import { macPermissionsOf } from "@clawtrate/core";
 import type { ComputerAction, ComputerHost } from "@clawtrate/engine";
 import { computerOnPort, serveComputer } from "../src/engine/computer.ts";
 import {
   appComputer,
   screenPreview,
   macComputer,
+  macPermissions,
+  openPermission,
   startDriver,
   windowlessComputer,
   type Driver,
@@ -50,15 +53,69 @@ describe("Mac computer", () => {
       expect(start).not.toHaveBeenCalled();
     },
   );
+  const PANE = "x-apple.systempreferences:com.apple.preference.security?";
+  /**
+   * A stand-in for the signed helper. `asks`: whether it can ask macOS; what it was asked is kept.
+   * Like the real one it names Accessibility first while that is missing (`trust`).
+   */
+  function helper(asks: boolean) {
+    const folder = tempDir("app-check-");
+    const asked = join(folder, "asked");
+    const says = join(folder, "says");
+    writeFileSync(asked, "");
+    writeFileSync(says, "accessibility");
+    writeFileSync(
+      join(folder, "ClawtrateConsole"),
+      `#!${process.execPath}
+      if (process.argv.length === 2) console.log("recording");
+      else if (${asks} && process.argv.slice(2).join(" ") === "--paired check")
+        process.stdin.once("data", (command) => {
+          require("node:fs").appendFileSync(${JSON.stringify(asked)}, command);
+          console.log(require("node:fs").readFileSync(${JSON.stringify(says)}, "utf8"));
+          process.exit();
+        });
+      else process.exit(1);`,
+      { mode: 0o700 },
+    );
+    return {
+      folder,
+      asked: () => readFileSync(asked, "utf8"),
+      trust: () => writeFileSync(says, "recording"),
+    };
+  }
+
+  it.skipIf(process.platform === "win32")(
+    "#4657: a press on a permission that isn't given asks macOS for that one, once, and opens nothing itself",
+    async () => {
+      const { folder, asked, trust } = helper(true);
+      const open = vi.fn(async () => {});
+      let trusted = false;
+      // From Settings, in either order: neither waits for the other.
+      await openPermission(folder, "recording", () => trusted, open);
+      await openPermission(folder, "accessibility", () => trusted, open);
+      expect(asked()).toBe("ra");
+      // From a bot's card, for the one it waits for.
+      const host = appComputer(APP_ID, folder, () => trusted, open);
+      const signal = new AbortController().signal;
+      await host.perform({ action: "settings", permission: "accessibility" }, signal);
+      trusted = true;
+      trust();
+      await host.perform({ action: "settings", permission: "recording" }, signal);
+      expect(asked()).toBe("raar");
+      expect(open).not.toHaveBeenCalled();
+      // One given already is only looked at: its page opens, and macOS is asked nothing.
+      await openPermission(folder, "accessibility", () => trusted, open);
+      expect(asked()).toBe("raar");
+      expect(open.mock.calls).toEqual([[`${PANE}Privacy_Accessibility`]]);
+      host.close();
+    },
+  );
+
   it.skipIf(process.platform === "win32")(
     "#3348: the desktop app still opens each privacy pane on the local Mac",
     async () => {
-      const folder = tempDir("app-check-");
-      writeFileSync(
-        join(folder, "ClawtrateConsole"),
-        `#!${process.execPath}\nconsole.log("recording");`,
-        { mode: 0o700 },
-      );
+      // A build whose helper can't ask macOS.
+      const { folder } = helper(false);
       const open = vi.fn(async () => {});
       let trusted = false;
       const host = appComputer(APP_ID, folder, () => trusted, open);
@@ -67,10 +124,39 @@ describe("Mac computer", () => {
       trusted = true;
       await host.perform({ action: "settings", permission: "recording" }, signal);
       expect(open.mock.calls).toEqual([
-        ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
-        ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"],
+        [`${PANE}Privacy_Accessibility`],
+        [`${PANE}Privacy_ScreenCapture`],
       ]);
       host.close();
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "#4657: Settings reads both permissions without opening anything, and leaves out one it can't tell",
+    async () => {
+      const folder = tempDir("app-check-");
+      const said = async (state: string, trusted: boolean) => {
+        // Only the bare check: any argument could ask macOS for access.
+        writeFileSync(
+          join(folder, "ClawtrateConsole"),
+          `#!${process.execPath}\nconsole.log(process.argv.length > 2 ? "asked" : "${state}");`,
+          { mode: 0o700 },
+        );
+        return macPermissions(folder, () => trusted);
+      };
+      expect(await said("ready", true)).toEqual({ recording: true, accessibility: true });
+      expect(await said("recording", false)).toEqual({ recording: false, accessibility: false });
+      // One missing never hides the other.
+      expect(await said("ready", false)).toEqual({ recording: true, accessibility: false });
+      expect(await said("locked", true)).toEqual({ accessibility: true });
+      expect(await macPermissions(join(folder, "gone"), () => true)).toEqual({
+        accessibility: true,
+      });
+      // What crosses to the page is checked again: nothing but true or false is a state.
+      expect(macPermissionsOf({ recording: "yes", accessibility: false, more: 1 })).toEqual({
+        accessibility: false,
+      });
+      for (const raw of [undefined, null, "on"]) expect(macPermissionsOf(raw)).toEqual({});
     },
   );
 

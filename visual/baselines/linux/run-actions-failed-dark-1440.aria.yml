@@ -1,0 +1,33 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 5:38 PM
+  - group "You":
+    - paragraph: Was this machine a good buy?
+  - toolbar "Actions for your message":
+    - button "Add a reaction to your message"
+    - button "Reply in a thread to your message"
+    - button "More for your message"
+  - group "Otto":
+    - paragraph: I'm checking what this machine runs, then I'll compare it with what I'd buy today.
+  - toolbar "Actions for Otto's message":
+    - button "Add a reaction to Otto's message"
+    - button "Reply in a thread to Otto's message"
+    - button "More for Otto's message"
+  - group "Otto":
+    - paragraph: It runs two services around the clock. Now I'm comparing prices for a smaller machine.
+  - toolbar "Actions for Otto's message":
+    - button "Add a reaction to Otto's message"
+    - button "Reply in a thread to Otto's message"
+    - button "More for Otto's message"
+  - group: "Couldn't run curl Could not resolve host: prices.example.invalid Failed"
+  - text: Couldn't finish
+  - alert:
+    - paragraph: Otto couldn't finish this turn
+    - button "Dismiss this error"
+    - paragraph: The reason is under Details.
+    - button "Try again"
+    - button "Get help"
+    - button "Details"
+  - group: Couldn't finish after 59s 2 actions
+  - status

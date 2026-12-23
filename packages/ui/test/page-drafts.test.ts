@@ -4,6 +4,7 @@
 // as a reload starts over. Every name is made up.
 import { createRequire } from "node:module";
 import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as PageDrafts from "../src/bots/page-drafts.ts";
 
@@ -20,6 +21,10 @@ vi.stubGlobal("localStorage", {
   getItem: (key: string) => storage.get(key) ?? null,
   setItem: (key: string, value: string) => void storage.set(key, value),
   removeItem: (key: string) => void storage.delete(key),
+  key: (at: number) => [...storage.keys()][at] ?? null,
+  get length() {
+    return storage.size;
+  },
 });
 afterAll(() => vi.unstubAllGlobals());
 
@@ -122,6 +127,20 @@ it("#4228: a deleted bot's drafts are dropped, and what this page didn't write i
   }
 });
 
+it("#4321: a deleted bot's skills lose what was typed over them too, also from before a reload, and no other bot's do", async () => {
+  for (const id of ["pip/tide", "pip/moon", "pippa/tide"]) {
+    await open("engine-a", id);
+    await type({ text: "Ferry at 8." });
+  }
+  await reload();
+  await open("engine-a", "pip/tide");
+  await close();
+  modules.forgetPageDrafts("engine-a", "pip");
+  expect([...storage.keys()]).toEqual(["clawtrate.draft.engine:engine-a|knowledge:pippa/tide"]);
+  await open("engine-a", "pip/tide");
+  expect(draft.text).toBe("");
+});
+
 it("#4228: another window with nothing typed never lets go of the text this one keeps", async () => {
   await open();
   await type({ text: "Ferry at 8." });
@@ -163,4 +182,15 @@ it("#4228: a page opened again waits for its give still out, and learns once it 
   expect(gives!).toEqual({ out: true, answered: 0 });
   await act(async () => answered());
   expect(gives!).toEqual({ out: false, answered: 1 });
+});
+
+it("#4321: a page that keeps a draft is drawn to text as in the window, with what was typed", async () => {
+  await open();
+  await type({ text: "Ferry at 8." });
+  await reload();
+  const connection = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+  const Page = ({ botId }: { botId: string }) =>
+    createElement("p", null, modules.usePageDraft(KIND, connection, botId)[0].text);
+  expect(renderToStaticMarkup(createElement(Page, { botId: "pip" }))).toBe("<p>Ferry at 8.</p>");
+  expect(renderToStaticMarkup(createElement(Page, { botId: "wren" }))).toBe("<p></p>");
 });

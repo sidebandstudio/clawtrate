@@ -124,11 +124,11 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
               await page.getByRole("button", { name: "Updates", exact: true }).click();
             }
             await expect(page.locator(".updates-section")).toBeVisible();
-            // F-561: the list's foot shows a three-numbered Beta build's channel beside its
-            // number, as the card does; a dated one names Beta itself.
+            // F-561: the version beside Updates shows a three-numbered Beta build's channel before
+            // its number; a dated one names Beta itself.
             if (!size.phone && shortStates.has(state))
               await expect(page.getByTestId("settings-version")).toHaveText(
-                state === "dated-details" ? "Clawtrate 0.1.0" : "Clawtrate Beta · 0.2.2",
+                state === "dated-details" ? "0.1.0" : "Beta · 0.2.2",
               );
             if (state === "refused") {
               const stable = page.getByRole("radio", { name: "Stable" });
@@ -148,7 +148,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
             expect(
               await page
                 .locator(
-                  ".updates-section dd,.update-status-line,.background-download small,.updates-section .settings-card-title",
+                  ".updates-section dd,.update-status-line,.updates-section .sp-line,.updates-section .sp-title",
                 )
                 .evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)),
             ).toBe(true);
@@ -281,7 +281,7 @@ test.describe("what an update adds", () => {
   }) => {
     await openBetaUpdates(page, "not-checked");
     await expect(sections(page)).toHaveCount(0);
-    await page.getByRole("button", { name: "Check for Updates" }).click();
+    await page.getByRole("button", { name: "Check for updates" }).click();
     await expect(page.getByRole("group", { name: "Update status" })).toContainText("0.2.0");
     await expect(sections(page).locator(":scope > summary")).toHaveText([
       "What's new in 0.2.0-beta.20261116.1",
@@ -293,14 +293,14 @@ test.describe("what an update adds", () => {
     await expect(skipped!).not.toHaveAttribute("open");
     await expect(running!).not.toHaveAttribute("open");
     await expect(offered!.getByRole("listitem")).toHaveText([
-      "Settings shows what an update adds (#457)",
-      "The download page lists what each beta added (#456)",
-      "Conversations hide a bot's thinking unless you turn it on (#447)",
+      "Settings shows what an update adds",
+      "The download page lists what each beta added",
+      "Conversations hide a bot's thinking unless you turn it on",
     ]);
     await skipped!.locator(":scope > summary").click();
     await expect(skipped!.getByRole("listitem")).toHaveText([
-      "iPhone Settings can show chats from Discord, Telegram and others (#441)",
-      "Holding a message on a touch screen opens its actions (#380)",
+      "iPhone Settings can show chats from Discord, Telegram and others",
+      "Holding a message on a touch screen opens its actions",
     ]);
     await expect(page.locator(".updates-section").getByRole("link")).toHaveCount(0);
   });

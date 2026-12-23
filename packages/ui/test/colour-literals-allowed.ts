@@ -150,6 +150,39 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "bots/bots.css": {
+    shadow: {
+      reason: "A switch's knob: its slight lift, the same in every theme.",
+      literals: {
+        "rgba(0, 0, 0, 0.2)": 1,
+      },
+    },
+    paint: {
+      reason: "A switch's knob while it is off: white in every theme, over the switch's own fill.",
+      literals: {
+        "#fff": 1,
+      },
+    },
+  },
+  "connections/connect.css": {
+    shadow: {
+      reason: "The line of Google's own button (logos/SOURCES.md), the same in every theme.",
+      literals: {
+        "#747775": 1,
+        "#c4c7c5": 1,
+      },
+    },
+    paint: {
+      reason:
+        "Google's own button (logos/SOURCES.md): its fill and its letters, the same in every theme, since its mark goes on white alone.",
+      literals: {
+        "#1f1f1f": 1,
+        "#5f6368": 1,
+        "#f2f2f2": 1,
+        "#ffffff": 2,
+      },
+    },
+  },
   "cards/cards.css": {
     mask: {
       reason: "An alpha mask: only its opacity is used, and it is never painted.",
@@ -158,11 +191,80 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
-  "routines/routines.css": {
-    paint: {
-      reason: "A switch's knob: white in every theme, over the switch's own fill.",
+  "settings/bot-teams.css": {
+    shadow: {
+      reason: "The edge of a team's banner and of the faces on it: a night picture in every theme.",
       literals: {
+        "#9ccbd32e": 1,
+        "#ffffff1c": 1,
+      },
+    },
+    paint: {
+      reason:
+        "A team's banner: a night picture in every theme, with its own shade, words and button on it.",
+      literals: {
+        "#0a1a2591": 1,
+        "#0a1a25ae": 1,
+        "#0b172518": 1,
+        "#0d1c28fd": 1,
+        "#0e1922": 1,
+        "#0e1a21": 1,
+        "#0f1e28ef": 1,
+        "#1118273d": 1,
+        "#13222c": 1,
+        "#142633ea": 1,
+        "#d6e1e3": 1,
+        "#eff6f6": 1,
+        "#fff": 3,
+      },
+    },
+  },
+  "settings/computer-use.css": {
+    shadow: {
+      reason: "The drawn Mac's own shadows and edges: a small picture, the same in every theme.",
+      literals: {
+        "#081b2422": 1,
+        "#11182747": 1,
+        "#b0b8c3cc": 1,
+        "#f1ffff33": 1,
+        "#ffffff47": 1,
+      },
+    },
+    paint: {
+      reason: "The drawn Mac on the card: a small picture, the same in every theme.",
+      literals: {
+        "#0002": 1,
+        "#0006": 1,
+        "#0c1017": 1,
+        "#0e1723ed": 1,
+        "#122831": 1,
+        "#184766": 1,
+        "#192840": 1,
+        "#194370": 1,
+        "#203c59": 1,
+        "#229790": 1,
+        "#233746ec": 1,
+        "#2c798b": 1,
+        "#3b96a6": 1,
+        "#549fc3": 1,
+        "#656e76": 1,
+        "#78efc9": 1,
+        "#797f88": 1,
+        "#949daa": 1,
+        "#d1dce7": 1,
         "#fff": 1,
+        "#ffffff30": 1,
+        "#ffffff63": 1,
+      },
+    },
+  },
+  "settings/usage-page.css": {
+    paint: {
+      reason:
+        "The usage chart's second line, a violet the chart's own colors lack: one shade in the dark, one in the light.",
+      literals: {
+        "#8050b8": 2,
+        "#ba9bff": 1,
       },
     },
   },
@@ -298,6 +400,14 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
         "rgba(17, 18, 19, 0.16)": 2,
         "rgba(255, 255, 255, 0.06)": 1,
         "rgba(255, 255, 255, 0.07)": 2,
+      },
+    },
+  },
+  "team-chat/open-chat.css": {
+    mask: {
+      reason: "An alpha mask: only its opacity is used, and it is never painted.",
+      literals: {
+        "#000": 1,
       },
     },
   },

@@ -1,5 +1,5 @@
 // The Clawtrate tool that opens an agent's sign-in page, for its own subscription or a named one.
-// It starts the sign-in the Sign in button of Settings › Subscriptions starts, and nothing else:
+// It starts the sign-in the Sign in button of Settings › Providers starts, and nothing else:
 // the person signs in on that page, and the tool waits until that has really ended. The bot is
 // told how it ended and never anything the page or the program showed. Only the owner's own
 // message lets it start.
@@ -22,28 +22,28 @@ export const SIGN_IN_WORDS = {
   timedOut: (signIn: string) => `The ${signIn} ran out of time.`,
   couldNotStart: (signIn: string) => `The ${signIn} couldn't start.`,
   notHere: (name: string) => `${name} isn't on the bot's computer.`,
-  needsCode: "This sign-in needs a code. Use Settings › Subscriptions.",
+  needsCode: "This sign-in needs a code. Use Settings.",
   /** The person ended one in this turn: it doesn't open again until they ask in a new one. */
   endedThisTurn: (signIn: string) =>
     `The ${signIn} was already ended in this turn, so it can't open again now. ` +
-    "The person can use Settings › Subscriptions.",
+    "The person can use Settings.",
   notTheOwner:
     "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
-    "Ask there, or use Settings › Subscriptions.",
+    "Ask there, or use Settings.",
   inTerminal: (name: string) =>
     `Only the person can sign in to ${name}, from Terminal on the bot's computer.`,
   /** The approval card of a bot that asks before changes: a named one's says which it is for. */
   card: (program: string, name = program) =>
-    `Open ${program}'s sign-in page${name === program ? "" : ` for ${name}`} on the bot's computer`,
+    `Open ${name === program ? `${program}'s sign-in page` : `the sign-in page for ${name}`} on the bot's computer`,
   noAgent: "That agent isn't listed. Call list_subscriptions for the ids.",
-  notSetUp: "This engine can't open a sign-in. Use Settings › Subscriptions.",
+  notSetUp: "This engine can't open a sign-in. Use Settings.",
 } as const;
 
 /**
  * The subscription a call for `agent` signs in, by its id, and what the card and the words call it
  * and its sign-in: the agent's own by its `program` ("Codex", "Codex sign-in") without
- * `subscription` or with the agent's id; else the named one of that agent with that id as Settings
- * does ("your ChatGPT plan · Work"). Undefined when the record has no such named one of `agent`.
+ * `subscription` or with the agent's id; else the named one of that agent with that id ("Codex ·
+ * Work"). Undefined when the record has no such named one of `agent`.
  */
 export function signInFor(
   state: StateView,
@@ -56,7 +56,7 @@ export function signInFor(
   if (typeof subscription !== "string") return undefined;
   const named = state.subscription(subscription);
   if (named === undefined || named.agent !== agent || named.isDefault) return undefined;
-  const name = subscriptionName(state, named, "inside");
+  const name = subscriptionName(named);
   return { subscription: named.id, program, name, signIn: `sign-in for ${name}` };
 }
 
@@ -161,7 +161,8 @@ export const signInAgent = defineTool({
   name: "sign_in_agent",
   description:
     "Opens an agent's sign-in page on the bot's computer, as Sign in in " +
-    "Settings › Subscriptions does, and waits until the person has finished there. It signs in " +
+    "Settings › Providers (called Subscriptions in the iPhone app and older apps) does, and " +
+    "waits until the person has finished there. It signs in " +
     "the agent's own subscription, or with subscription a named one of that agent. Call it only " +
     "when the person asks to sign in or agrees to, or when add_subscription or set_bot_model says " +
     "to open it. The person signs in on that page: never ask " +
@@ -205,10 +206,10 @@ export const signInAgent = defineTool({
     if (typeof outcome === "object") return refuse(outcome.line);
     const signIns = context.signInsOf(turnId);
     if (ENDED.includes(outcome)) signIns.set(subscription, "ended");
-    // Signed in, it is the subscription that is named, as Settings does; until then, the agent's own is its program's.
+    // Named again: the person may have renamed it while its page was open.
     const called = context.record.view((state) => {
       const found = state.subscription(subscription);
-      return found === undefined ? name : subscriptionName(state, found, "start");
+      return found === undefined ? name : subscriptionName(found);
     });
     if (outcome === "already") return SIGN_IN_WORDS.already(called);
     if (outcome !== "signed-in") return refuse(FAILED[outcome](signIn, program));

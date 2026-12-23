@@ -87,6 +87,10 @@ describe("#3340: words said on a call", () => {
     await settled(record, taskId, worker);
 
     expect(agent.started[0]?.context).toContain(SPOKEN_NOTE);
+    // #4658: the call reads the first sentence while the rest is still being written.
+    expect(SPOKEN_NOTE).toContain(
+      "Put the answer in the first sentence, and keep to three sentences unless more is asked for.",
+    );
     expect(agent.started[0]?.text).toBe("What's on today?");
     expect(agent.started[1]?.context ?? "").not.toContain(SPOKEN_NOTE);
     expect(bots(record, taskId).map((message) => [message.text, message.call?.id ?? null])).toEqual(

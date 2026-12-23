@@ -11,6 +11,16 @@
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, waiting for you, editing": Marlow editing
+          - button "More for Marlow"
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, waiting for you, 4 tasks, unread, planning": Pip planning
+          - button "More for Pip"
+          - button "New task with Pip"
+        - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
           - button "More for Otto"
@@ -36,20 +46,10 @@
             - listitem:
               - button "Settled"
         - listitem:
-          - button "Marlow's chats"
-          - button "Marlow, waiting for you, editing": Marlow editing
-          - button "More for Marlow"
-          - button "New task with Marlow"
-        - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
           - button "More for Juniper"
           - button "New task with Juniper"
-        - listitem:
-          - button "Pip's chats"
-          - button "Pip, waiting for you, 4 tasks, unread, planning": Pip planning
-          - button "More for Pip"
-          - button "New task with Pip"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands

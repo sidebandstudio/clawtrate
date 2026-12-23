@@ -1,8 +1,9 @@
 // The composer's dictation bar, the line above it that says where the words go, and the line under
 // the composer after one that couldn't go on. Only the level moves with the voice, by transform
 // alone, and the line above fades in; under reduced motion both are still.
-import type { SpeechAccess, SpeechSource } from "@clawtrate/core";
+import { MAX_RECORDING_MS, type SpeechAccess, type SpeechSource } from "@clawtrate/core";
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,10 +17,12 @@ import {
   DICTATION_WORDS,
   elapsed,
   LEVEL_BARS,
+  NEAR_FULL_MS,
   type DictationLine,
   type DictationView,
 } from "./dictation.ts";
 import { stillMotion } from "./rail-motion.ts";
+import { OpenSettings } from "./settings-close.ts";
 
 const noChoice = () => () => {};
 
@@ -32,6 +35,24 @@ export function useSpeechOn(speech: SpeechSource | undefined): boolean {
   const on = () => choice?.on() ?? true;
   return useSyncExternalStore(choice?.subscribe ?? noChoice, on, on);
 }
+
+let dictatingNow = false;
+const dictatingHeard = new Set<() => void>();
+const onDictating = (listener: () => void) => {
+  dictatingHeard.add(listener);
+  return () => void dictatingHeard.delete(listener);
+};
+const isDictating = () => dictatingNow;
+
+/** The composer says as its dictation begins and ends. */
+export function setDictatingNow(on: boolean): void {
+  if (on === dictatingNow) return;
+  dictatingNow = on;
+  for (const listener of [...dictatingHeard]) listener();
+}
+
+/** Whether the person is dictating in this window, also into a composer Settings covers. */
+export const useDictatingNow = () => useSyncExternalStore(onDictating, isDictating, isDictating);
 
 /** A bar with no voice yet: a dot. */
 const REST = 0.1;
@@ -80,6 +101,8 @@ export function DictationBar({
   // After Done the microphone is off: the level rests, the time stops, and the bar waits a moment
   // for the settled words with nothing more to press.
   const finishing = view.phase === "finishing";
+  // A service's words can take a while, so they can still be given up.
+  const settling = finishing && !view.service;
   // The latest words stay in view: once they are longer than their room, the start goes under the
   // edge.
   const wordsRef = useRef<HTMLSpanElement>(null);
@@ -98,10 +121,22 @@ export function DictationBar({
   const still = stillMotion();
   const shown = still ? STILL : bars(finishing ? [] : view.levels);
   const localId = useId();
+  const lasted = view.since === null || now === null ? 0 : now - view.since;
   return (
     <>
-      <p id={localId} className="dictation-local" data-testid="dictation-local">
-        {DICTATION_WORDS.local}
+      <p
+        id={localId}
+        className="dictation-local"
+        role={view.service ? "status" : undefined}
+        data-testid="dictation-local"
+      >
+        {view.full
+          ? DICTATION_WORDS.full
+          : view.service
+            ? !finishing && lasted >= MAX_RECORDING_MS - NEAR_FULL_MS
+              ? DICTATION_WORDS.near(view.service)
+              : DICTATION_WORDS.away(view.service)
+            : DICTATION_WORDS.local}
       </p>
       <div
         className="composer-row dictation"
@@ -116,15 +151,19 @@ export function DictationBar({
           className="icon-button"
           data-variant="quiet"
           aria-label={DICTATION_WORDS.discard}
-          aria-disabled={finishing || undefined}
+          aria-disabled={settling || undefined}
           title={`${DICTATION_WORDS.discard} (Esc)`}
-          onClick={() => !finishing && onDiscard()}
+          onClick={() => !settling && onDiscard()}
         >
           <CloseIcon />
         </button>
-        <span className="dictation-state">
+        <span className="dictation-state" role={view.service ? "status" : undefined}>
           <span className="dictation-dot" aria-hidden="true" />
-          {view.phase === "starting" ? DICTATION_WORDS.starting : DICTATION_WORDS.dictating}
+          {view.phase === "starting"
+            ? DICTATION_WORDS.starting
+            : finishing && view.service
+              ? DICTATION_WORDS.transcribing
+              : DICTATION_WORDS.dictating}
         </span>
         <span ref={wordsRef} className="dictation-words" data-testid="dictation-words">
           {view.words}
@@ -140,7 +179,7 @@ export function DictationBar({
           ))}
         </span>
         <span className="dictation-time" data-testid="dictation-time">
-          {elapsed(view.since === null || now === null ? 0 : now - view.since)}
+          {elapsed(lasted)}
         </span>
         <button
           ref={doneRef}
@@ -160,14 +199,60 @@ export function DictationBar({
   );
 }
 
-/** The one line under the composer after a refusal or a stop, with the way to settings. */
+/** After a line about a chosen language this device no longer recognizes: the way to the choice. */
+export function ChangeLanguage() {
+  const openSettings = useContext(OpenSettings);
+  if (!openSettings) return null;
+  return (
+    <>
+      {" "}
+      <button
+        type="button"
+        className="link-button"
+        onClick={() => openSettings("voice", false, "voice-language")}
+      >
+        {DICTATION_WORDS.changeLanguage}
+      </button>
+    </>
+  );
+}
+
+/** After a line about the service's key: the way to where another goes in. */
+function ChangeKey() {
+  const openSettings = useContext(OpenSettings);
+  if (!openSettings) return null;
+  return (
+    <>
+      {" "}
+      <button
+        type="button"
+        className="link-button"
+        onClick={() => openSettings("voice", false, "voice-transcribe")}
+      >
+        {DICTATION_WORDS.changeKey}
+      </button>
+    </>
+  );
+}
+
+/**
+ * The line under the composer after a refusal or a stop, with the way to settings. A recording whose
+ * words didn't come can be sent again from here, or let go.
+ */
 export function DictationNote({
   line,
   openSettings,
+  onAgain,
+  again,
+  onDiscard,
 }: {
   line: DictationLine;
   /** The source's way to the system's settings, where it has one. */
   openSettings: ((what: SpeechAccess) => void) | undefined;
+  /** Send the recording that waits; `again` once it was on its way before. */
+  onAgain?: () => void;
+  again?: boolean;
+  onDiscard?: () => void;
 }) {
   return (
     <p className="dictation-line" role="status" data-testid="dictation-line">
@@ -184,7 +269,38 @@ export function DictationNote({
           )}
         </>
       ) : (
-        DICTATION_WORDS.failed(line.message, line.started)
+        <>
+          {DICTATION_WORDS.failed(line.message, line.started)}
+          {line.language && <ChangeLanguage />}
+          {line.key && <ChangeKey />}
+          {onAgain && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="link-button"
+                // The Mac app's guard sends a recording again only on a press on this id.
+                data-testid="dictate-again"
+                onClick={onAgain}
+              >
+                {again ? DICTATION_WORDS.again : DICTATION_WORDS.transcribe}
+              </button>
+            </>
+          )}
+          {onDiscard && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="link-button"
+                data-testid="dictate-discard"
+                onClick={onDiscard}
+              >
+                {DICTATION_WORDS.discard}
+              </button>
+            </>
+          )}
+        </>
       )}
     </p>
   );

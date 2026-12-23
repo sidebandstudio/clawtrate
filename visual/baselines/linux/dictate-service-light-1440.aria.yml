@@ -1,0 +1,6 @@
+- status: Your recording goes to OpenAI when you press Done. The text stays here until you send it.
+- group "Dictation":
+  - button "Discard"
+  - status: Dictating
+  - text: 0:01
+  - button "Done"

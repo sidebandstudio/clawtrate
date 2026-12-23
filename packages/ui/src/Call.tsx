@@ -4,33 +4,31 @@
 // it. The call belongs to the task: opening another task or bot, or closing the window, hangs up;
 // a window hidden or behind another keeps it. Only the meter and the Clawling move, on transform
 // alone, and they hold still under reduced motion.
-import type {
-  Bot,
-  CallSpeechSource,
-  ConnectionState,
-  Transcript,
-  TranscriptItem,
-} from "@clawtrate/core";
+import type { Bot, ConnectionState, Transcript, TranscriptItem } from "@clawtrate/core";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "./Avatar.tsx";
 import { useBridge } from "./bridge.tsx";
 import { useClippedText } from "./clipped-text.ts";
 import { CallLines, CallRowContext, type CallRowScope } from "./CallRow.tsx";
+import { useOffered } from "./call-offered.ts";
 import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-session.ts";
 import {
   botAnswering,
+  callWorking,
   cutReplies,
+  liveReply,
   unfinishedReplies,
   requestOpen,
   CALL_SCREEN_WORDS,
@@ -39,10 +37,10 @@ import {
   callTime,
   type CallOffer,
 } from "./calls.ts";
-import { DictationNote } from "./Dictation.tsx";
+import { ChangeLanguage, DictationNote } from "./Dictation.tsx";
 import { CaptionsIcon, CloseIcon, HangUpIcon, MicIcon } from "./icons.tsx";
-import { currentRun } from "./live.ts";
 import { stillMotion } from "./rail-motion.ts";
+import { voiceSettings } from "./voice-settings.ts";
 
 export type CallScope = {
   offer: Exclude<CallOffer, { shown: false }>;
@@ -66,16 +64,10 @@ const CallViewContext = createContext<CallView>(CALL_OFF);
 /** This window's call in the open task, for the composer: null where Call isn't offered. */
 export const useCall = () => useContext(CallContext);
 
-const noOffer = () => () => {};
-
-/**
- * Whether the host offers calls: where it checks the device first, only once it has said yes. Read
- * inside the call scope, so Call comes into its place with nothing around it made again.
- */
-function useOffered(speech: CallSpeechSource | undefined): boolean {
-  const offered = speech?.offered;
-  const on = () => offered?.on() ?? true;
-  return useSyncExternalStore(offered?.subscribe ?? noOffer, on, on);
+/** What a call that just ended couldn't send, refused at the bot's weekly limit; else null. */
+export function useCallUnsent() {
+  const view = useContext(CallViewContext);
+  return view.phase === "off" && view.line?.kind === "failed" ? (view.line.unsent ?? null) : null;
 }
 
 type On = Exclude<CallView, { phase: "off" }>;
@@ -122,6 +114,11 @@ export function CallProvider({
       invoke: ((command: Parameters<typeof bridge.invoke>[0]) =>
         invokeRef.current(command)) as typeof bridge.invoke,
       onChange: (view) => setShown({ owner, view }),
+      settings: () => voiceSettings(voice).forCall(),
+      language: async () => {
+        const read = await bridge.speech?.languages?.read().catch(() => null);
+        return read ? (read.chosen ?? read.own) : null;
+      },
     });
     return { owner, made };
     // The bridge's invoke is read through its ref; a session lives as long as its task and sources.
@@ -144,20 +141,22 @@ export function CallProvider({
     onCalling?.(taskKey);
     return () => onCalling?.(null);
   }, [on, taskKey, onCalling]);
-  // The record speaks: the call's state, its stored replies, and whether its bot is working.
+  // The record speaks: the call's state, its stored replies, and whether a run of the call goes.
   const callId = view.phase === "off" ? null : view.callId;
-  const working =
-    !!currentRun(transcript) || !!transcript?.runs.some((run) => run.state === "queued");
+  const working = callId !== null && !!transcript && callWorking(transcript, callId);
   const asking = !!transcript && requestOpen(transcript);
   const held = callId === null ? undefined : transcript?.calls?.find((call) => call.id === callId);
   const online = connection.status === "connected";
   useEffect(() => {
-    if (!session || !on) return;
+    if (!session) return;
+    const live = transcript && liveReply(transcript);
+    if (!on) return transcript && session.made.settle({ replies: transcript.items, live });
     if (!online) return session.made.disconnected();
     if (transcript && callId !== null)
       session.made.sync({
         call: held,
         replies: transcript.items,
+        live,
         cut: cutReplies(transcript),
         unfinished: unfinishedReplies(transcript),
         working,
@@ -547,15 +546,73 @@ function CallStrip({
           </span>
           {fullLine && <span className="visually-hidden">{fullLine}</span>}
         </p>
-        {view.phase === "speaking" && <StopReading onStop={call.stopReading} />}
+        {view.phase === "speaking" && (
+          <StopReading onStop={call.stopReading} escape={!call.sheet} />
+        )}
       </div>
     </div>
   );
 }
 
-/** Stops the reply being read aloud. It goes with the reading, and focus on it moves to the strip. */
-function StopReading({ onStop }: { onStop: () => void }) {
+/**
+ * Escape for a part of the call on screen, wherever focus is. A picker or menu above it takes the
+ * press first, and the window's shortcuts never see one taken here. `onEscape` says false to leave
+ * the press alone. `first`: before the part of the window that has focus.
+ */
+function useEscape(
+  part: RefObject<HTMLElement | null>,
+  onEscape: (() => void | false) | null,
+  first = false,
+) {
+  useEffect(() => {
+    if (!onEscape) return;
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.repeat
+      )
+        return;
+      if (
+        document.querySelector('[role="menu"], dialog[open], [aria-modal="true"]') ||
+        part.current?.closest("[inert]")
+      )
+        return;
+      if (onEscape() === false) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener("keydown", escape, first);
+    return () => document.removeEventListener("keydown", escape, first);
+  }, [part, onEscape, first]);
+}
+
+/**
+ * Stops the reply being read aloud. It goes with the reading, and focus on it moves to the strip.
+ * `escape`: Escape does the same, also from the message box. From an empty one it comes before the
+ * box's own Escape, which stops the run: that takes a second press. Any other field keeps its own.
+ */
+function StopReading({ onStop, escape }: { onStop: () => void; escape: boolean }) {
   const button = useRef<HTMLButtonElement>(null);
+  const onEscape = useCallback(() => {
+    const field = document.activeElement?.closest("input, textarea, select, [contenteditable]");
+    if (field && !field.matches(".composer-input")) return false;
+    onStop();
+  }, [onStop]);
+  const onEmptyBox = useCallback(() => {
+    const box = document.activeElement;
+    if (!(
+      box instanceof HTMLTextAreaElement &&
+      box.matches(".composer-input") &&
+      !box.value.trim()
+    ))
+      return false;
+    onStop();
+  }, [onStop]);
+  useEscape(button, escape ? onEscape : null);
+  useEscape(button, escape ? onEmptyBox : null, true);
   useLayoutEffect(() => {
     const own = button.current;
     return () => {
@@ -572,6 +629,7 @@ function StopReading({ onStop }: { onStop: () => void }) {
       type="button"
       className="call-stop-reading"
       data-testid="call-stop-reading"
+      title={escape ? `${CALL_SCREEN_WORDS.stopReading} (Esc)` : undefined}
       onClick={onStop}
     >
       {CALL_SCREEN_WORDS.stopReading}
@@ -593,30 +651,8 @@ function CallSheet({
   const close = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => close.current?.focus(), []);
-  // The sheet stays open as focus moves back to the field. Let a picker or menu above it
-  // take Escape first, then close the sheet before the window's shortcuts see the press.
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.keyCode === 229 ||
-        event.repeat
-      )
-        return;
-      if (
-        document.querySelector('[role="menu"], dialog[open], [aria-modal="true"]') ||
-        close.current?.closest("[inert]")
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [onClose]);
+  // The sheet stays open as focus moves back to the field.
+  useEscape(close, onClose);
   // The latest words stay in view as they come.
   useLayoutEffect(() => {
     const element = body.current;
@@ -675,11 +711,12 @@ export function CallNote() {
     );
   return (
     <p className="dictation-line" role="status" data-testid="call-line">
-      {line.kind === "ended"
+      {line.kind === "ended" || (line.kind === "failed" && line.unsent)
         ? CALL_SCREEN_WORDS.ended
         : line.kind === "dropped"
           ? CALL_WORDS.dropped
           : CALL_SCREEN_WORDS.failed(line.message)}
+      {line.kind === "failed" && line.language && <ChangeLanguage />}
     </p>
   );
 }

@@ -19,6 +19,9 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
   let current: ComputerActivity | null = null;
   let shown: string | undefined;
   let shownStop: (() => void) | undefined;
+  let shownMenu: Menu | undefined;
+  /** The person has the menu open. A new one would close it under their hand. */
+  let open = false;
   let quitting = false;
   let endPending = false;
 
@@ -27,6 +30,8 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
     tray = undefined;
     shown = undefined;
     shownStop = undefined;
+    shownMenu = undefined;
+    open = false;
     previous?.destroy();
   }
 
@@ -36,16 +41,29 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
       // A visible window can be showing a different bot or another machine.
       const actor = current && (current.kind === "bot" || !windowVisible()) ? current : null;
       if (!actor && !usual) return remove();
+      if (open) return;
       // Two successive sessions can show the same name but have different Stop actions.
       const next = JSON.stringify([usual?.bar, actor]);
       if (next === shown && actor?.stop === shownStop) return;
       const lines = usual ? menuBarTemplate(usual.bar, usual.actions) : [];
-      const menu = Menu.buildFromTemplate(computerMenuTemplate(actor, lines));
+      // In a menu that stayed open, Stop is for whichever session has the Mac by then.
+      const stop = () => (shownMenu === menu ? current : actor)?.stop();
+      const menu = Menu.buildFromTemplate(computerMenuTemplate(actor && { ...actor, stop }, lines));
+      menu.on("menu-will-show", () => {
+        if (shownMenu === menu) open = true;
+      });
+      menu.on("menu-will-close", () => {
+        if (shownMenu !== menu) return;
+        open = false;
+        // macOS closes the menu before it carries out the line the person chose in it.
+        setImmediate(refresh);
+      });
       tray ??= createTray();
       tray.setTitle(usual?.bar.count ?? "", { fontType: "monospacedDigit" });
       tray.setContextMenu(menu);
       shown = next;
       shownStop = actor?.stop;
+      shownMenu = menu;
     } catch {
       // Stop the session if its menu action cannot be shown.
       try {

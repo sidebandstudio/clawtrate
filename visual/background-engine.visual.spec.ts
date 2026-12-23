@@ -497,6 +497,143 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 }
 
+/** A device of this Mac's background engine, which no phone can reach: what the app can't do shows. */
+const NOT_YET: Partial<ClawtrateState["connection"]> = {
+  status: "connected",
+  scopes: ["read", "operate", "manage"],
+  googleAccounts: false,
+  phoneCodes: true,
+  tunnel: { on: false, available: true },
+  lan: { on: false, listening: false },
+};
+const WITH_PROGRAM = { ...OPEN, launcher: true } as const;
+
+/**
+ * Settings on this Mac's background bots, at the section named `name`. `unpaired`: its devices are
+ * read as none until the page calls `listed()`.
+ */
+async function notYet(page: Page, name: string, theme?: Theme, unpaired = false) {
+  await openFixture(page, `${ON}&${query("ready")}`, theme);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await drop(page, WITH_PROGRAM, NOT_YET);
+  if (unpaired)
+    await page.evaluate(() => {
+      type Host = { invoke(command: { type: string }): Promise<unknown> };
+      const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      let onList = true;
+      (window as unknown as { listed: () => void }).listed = () => (onList = false);
+      fixture.invoke = async (command) => {
+        const answer = await invoke(command);
+        return command.type === "pairedDevices" && onList
+          ? { ...(answer as object), devices: [] }
+          : answer;
+      };
+    });
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: new RegExp(`^${name}`) })
+    .first()
+    .click();
+  return settings;
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`What the app can't do yet on this Mac's background bots at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const theme of ["dark", "light"] as const)
+      test(`#4124: Connections says its bots can't use Google accounts yet, ${theme}`, async ({
+        page,
+      }) => {
+        const settings = await notYet(page, "Connections", theme);
+        await expect(settings.getByTestId("access-not-yet")).toHaveText(
+          "Bots that run in the background can't use Google accounts yet.",
+        );
+        await expect(settings.getByRole("combobox")).toHaveCount(0);
+        await picture(page, `background-connections-${theme}-${size.name}.png`);
+      });
+
+    test("#4124: Connections goes with its line once the engine can use accounts, and Settings shows Providers", async ({
+      page,
+    }) => {
+      const settings = await notYet(page, "Connections");
+      await expect(settings.getByTestId("access-not-yet")).toBeVisible();
+      await drop(page, WITH_PROGRAM, { ...NOT_YET, googleAccounts: true });
+      await expect(settings.getByTestId("access-not-yet")).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Providers" }).first()).toBeVisible();
+    });
+
+    test("#4124: Connections offers Slack and Discord to background bots, not the line on Google accounts", async ({
+      page,
+    }) => {
+      const settings = await notYet(page, "Connections");
+      await expect(settings.getByTestId("access-not-yet")).toBeVisible();
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          serviceLinks: {
+            reviewed: 1,
+            offered: ["slack", "discord"],
+            reachable: true,
+            links: [],
+            cannotLink: [],
+            linking: null,
+          },
+        }));
+      });
+      await expect(settings.getByTestId("access-not-yet")).toHaveCount(0);
+      await page.getByRole("button", { name: "Add app", exact: true }).click();
+      const apps = page.getByTestId("connections-add");
+      await expect(
+        apps.getByRole("button", { name: "Discord Connect", exact: true }),
+      ).toBeVisible();
+      await apps.getByRole("button", { name: "Slack Connect", exact: true }).click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Slack");
+      await expect(settings.getByRole("button", { name: "Add to Slack" })).toBeVisible();
+    });
+
+    test("#4124: this Mac's page says how to let phones in, then how to remove every phone and app", async ({
+      page,
+    }) => {
+      const settings = await notYet(page, "Computers", undefined, true);
+      // With nothing paired, Your iPhone opens this Mac's page, to make a code there.
+      await expect(settings.getByTestId("settings-your-phone")).toContainText("Your iPhone");
+      await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
+      await settings.getByTestId("settings-your-phone").click();
+      const cards = settings.getByTestId("in-terminal");
+      await expect(cards).toHaveCount(2);
+      await expect(cards.first()).toContainText(
+        "Phones can't reach this Mac yet. To let them in, run this in Terminal:",
+      );
+      await expect(cards.first().locator("code")).toHaveText(`${PROGRAM} tunnel on`);
+      await expect(cards.last()).toContainText(
+        "To remove every phone and app at once, including this one, run this in Terminal:",
+      );
+      await expect(cards.last().locator("code")).toHaveText(`${PROGRAM} sharing off`);
+      await picture(page, `background-phones-no-way-in-dark-${size.name}.png`);
+      // Without Tailscale, the Wi-Fi's command.
+      await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: false, available: false } });
+      await expect(cards.first().locator("code")).toHaveText(`${PROGRAM} lan on`);
+      await picture(page, `background-phones-wifi-dark-${size.name}.png`);
+      // Let in: the engine says so, and the code's row takes the command's place.
+      await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: true, available: true } });
+      await expect(cards).toHaveCount(1);
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+      // The press from before there was a way in makes no code now.
+      const asked = await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+          ({ type }) => type === "otherComputerPhoneCode",
+        ),
+      );
+      expect(asked).toEqual([]);
+      await picture(page, `background-phones-dark-${size.name}.png`);
+    });
+  });
+}
+
 test.describe("When this Mac's background bots count as on screen", () => {
   test.use(contextFor(SIZES[0]!));
 
@@ -645,7 +782,8 @@ test.describe("Where the card for this Mac's background engine stands", () => {
         const above = await top(card);
         await tell(page, { ...OPEN, app: "on" });
         await expect(card).toHaveCount(0);
-        const today = await top(settings.getByTestId("machines"));
+        // Without it, the first thing on the page is the computers' group, its heading first.
+        const today = await top(settings.getByRole("group", { name: "Where your bots live" }));
         expect(above).toBe(today);
       });
     });
@@ -1090,20 +1228,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = await openComputers(page);
       const own = row(settings, "here");
       const background = row(settings, "code");
-      await expect(own.locator(".settings-card-title")).toHaveText(`${OWN}Your bots`);
-      await expect(background.locator(".settings-card-title")).toHaveText("This Mac");
-      await expect(background.locator("small")).toContainText(KEEPS);
+      await expect(own.locator(".sp-title")).toHaveText(`${OWN}Your bots`);
+      await expect(background.locator(".sp-title")).toHaveText("This Mac");
+      // Its bots follow, in place of the full stop.
+      await expect(background.locator(".sp-line")).toContainText(`${KEEPS.slice(0, -1)} · Pip`);
       await expect(background).toContainText("Connected");
       // The long name breaks only between words.
-      await expect(own.locator(".settings-card-title")).toHaveCSS("word-break", "normal");
+      await expect(own.locator(".sp-title")).toHaveCSS("word-break", "normal");
       // The background side's state starts a line of its own at phone width, with no "·" before it.
-      await expect(background.locator("small")).not.toContainText("·");
+      await expect(background.locator(".mh-sub")).not.toContainText("·");
       if (size.name === "phone")
         await expect(background.locator(".mh-sub")).toHaveCSS("display", "block");
       await picture(page, `this-mac-both-computers-dark-${size.name}.png`);
       // The laptop on both rows and both pages of this Mac.
-      const laptop = await own.locator(".other-mark").innerHTML();
-      expect(await background.locator(".other-mark").innerHTML()).toBe(laptop);
+      const laptop = await own.locator(".sp-icon").innerHTML();
+      expect(await background.locator(".sp-icon").innerHTML()).toBe(laptop);
       for (const side of [own, background]) {
         await side.locator(".mh-open").click();
         expect(await settings.locator(".mh-head .other-mark").innerHTML()).toBe(laptop);
@@ -1121,9 +1260,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${ON}&background=ready`);
       await expect(page.getByTestId("composer-input")).toBeVisible();
       const settings = await openComputers(page);
-      await expect(row(settings, "here").locator(".settings-card-title")).toHaveText(
-        "This MacYour bots",
-      );
+      await expect(row(settings, "here").locator(".sp-title")).toHaveText("This MacYour bots");
       await expect(row(settings, "code")).toHaveCount(0);
       await picture(page, `this-mac-background-alone-dark-${size.name}.png`);
     });
@@ -1132,9 +1269,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${ON}&background=ready-beside`);
       await expect(page.getByTestId("background-screen")).toHaveCount(0);
       const settings = await openComputers(page);
-      await expect(row(settings, "here").locator(".settings-card-title")).toHaveText(
-        "This MacYour bots",
-      );
+      await expect(row(settings, "here").locator(".sp-title")).toHaveText("This MacYour bots");
       await expect(row(settings, "code")).toHaveCount(0);
       await picture(page, `this-mac-own-alone-dark-${size.name}.png`);
     });

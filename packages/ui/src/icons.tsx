@@ -1,4 +1,5 @@
-// Line icons drawn for this app: a 16px grid and a 1.6px round stroke.
+// Line icons drawn for this app: a 16px grid and a 1.6px round stroke. Settings' list draws its own on
+// a 24px grid with a finer stroke; those marked Lucide are its icons, unchanged (tools/credits).
 
 import type { SVGProps } from "react";
 
@@ -19,6 +20,18 @@ function Icon({ children, className, ...props }: IconProps) {
     >
       {children}
     </svg>
+  );
+}
+
+/** An icon of Settings' list, on a 24px grid (app.css draws its stroke). */
+function Icon24({ className, ...props }: IconProps) {
+  return (
+    <Icon
+      viewBox="0 0 24 24"
+      className={className ? `icon-24 ${className}` : "icon-24"}
+      strokeWidth={1.82}
+      {...props}
+    />
   );
 }
 
@@ -107,11 +120,12 @@ export const PlusIcon = (props: IconProps) => (
 );
 
 export const SettingsIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M2.75 5h5.5M11.75 5h1.5M2.75 11h1.5M7.75 11h5.5" />
-    <circle cx="10" cy="5" r="1.75" />
-    <circle cx="6" cy="11" r="1.75" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="M3 6h5m5 0h8M3 12h10m5 0h3M3 18h3m5 0h10" />
+    <circle cx="10.4" cy="6" r="2.2" />
+    <circle cx="15.5" cy="12" r="2.2" />
+    <circle cx="8.4" cy="18" r="2.2" />
+  </Icon24>
 );
 
 /** A gear: the desktop's Settings button (docs/design/titlebar.md). */
@@ -178,6 +192,14 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Something to start: a four-pointed star with a small one beside it. */
+export const SparkleIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6.9 3 8 6.3a1.6 1.6 0 0 0 1 1L12.3 8.4 9 9.5a1.6 1.6 0 0 0-1 1l-1.1 3.3-1.1-3.3a1.6 1.6 0 0 0-1-1L1.5 8.4l3.3-1.1a1.6 1.6 0 0 0 1-1L6.9 3Z" />
+    <path d="M12.75 1.75v3M11.25 3.25h3" />
+  </Icon>
+);
+
 /** Two files side by side, compared: arrows each way. */
 export const CompareIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -238,6 +260,40 @@ export const LockIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A person: a head over shoulders. */
+export const PersonIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="5.5" r="2.75" />
+    <path d="M3 13.5c.6-2.4 2.6-3.75 5-3.75s4.4 1.35 5 3.75" />
+  </Icon>
+);
+
+/** What happened before: a clock turning back. */
+export const HistoryIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.5 8a5.5 5.5 0 1 0 1.75-4L2.5 5.5" />
+    <path d="M2.5 2.5v3h3M8 5v3l2 1.5" />
+  </Icon>
+);
+
+/** The connected apps, one tile each. */
+export const AppsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.5" y="2.5" width="4.25" height="4.25" rx="1.25" />
+    <rect x="9.25" y="2.5" width="4.25" height="4.25" rx="1.25" />
+    <rect x="2.5" y="9.25" width="4.25" height="4.25" rx="1.25" />
+    <rect x="9.25" y="9.25" width="4.25" height="4.25" rx="1.25" />
+  </Icon>
+);
+
+/** A bot: a head with two eyes and an antenna. */
+export const BotIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.75" y="5.5" width="10.5" height="7.75" rx="2" />
+    <path d="M8 5.5V2.75H6M6.25 8.75v1M9.75 8.75v1" />
+  </Icon>
+);
+
 export const ClockIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="8" cy="8" r="5.75" />
@@ -245,10 +301,28 @@ export const ClockIcon = (props: IconProps) => (
   </Icon>
 );
 
-export const ShieldIcon = (props: IconProps) => (
+/** A table: View data. */
+export const RowsIcon = (props: IconProps) => (
   <Icon {...props}>
-    <path d="m8 2.25 4.75 1.75v3.9c0 2.7-1.9 4.9-4.75 5.85-2.85-.95-4.75-3.15-4.75-5.85V4L8 2.25ZM6 8l1.5 1.5 2.75-3" />
+    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" />
+    <path d="M2.25 6.1h11.5M2.25 9.9h11.5" />
   </Icon>
+);
+
+/** A stopwatch: how long something may run. */
+export const TimerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="9.25" r="5" />
+    <path d="M6.75 1.75h2.5M8 9.25l1.75-1.75" />
+  </Icon>
+);
+
+/** Lucide shield-check: what each bot may do. */
+export const ShieldIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+    <path d="m9 12 2 2 4-4" />
+  </Icon24>
 );
 
 export const ExternalIcon = (props: IconProps) => (
@@ -329,6 +403,21 @@ export const CollapseIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A screen that is shown to somebody: what Screen Recording lets a bot see. */
+export const ScreenShareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8.5 3H4a1.75 1.75 0 0 0-1.75 1.75v4.5C2.25 10.2 3 11 4 11h8a1.75 1.75 0 0 0 1.75-1.75V7.5" />
+    <path d="M6 13.5h4M8 11v2.5M10 6l3.75-3.5M10.75 2.5h3v3" />
+  </Icon>
+);
+
+/** The pointer: what a bot moves when it clicks and types. */
+export const PointerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3.5 2.5l9 4.25-3.9 1.35-1.35 3.9z" />
+  </Icon>
+);
+
 export const HandIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M5.5 8.5V4.25a1 1 0 0 1 2 0v3.5M7.5 7.5V3.25a1 1 0 0 1 2 0V7.5M9.5 7.5V4.25a1 1 0 0 1 2 0v5c0 2.5-1.6 4.25-4 4.25-1.6 0-2.6-.75-3.5-2L2.75 9.25a1 1 0 0 1 1.5-1.25L5.5 9.25" />
@@ -395,9 +484,24 @@ export const UsageIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A number sign: a channel. */
+export const HashIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 6h10.5M2.75 10h10.5M6.6 2.75 5.4 13.25M10.6 2.75 9.4 13.25" />
+  </Icon>
+);
+
 export const LinkIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />
+  </Icon>
+);
+
+/** A link taken apart. */
+export const UnlinkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m8 4.8 1.5-1.5a2.26 2.26 0 0 1 3.2 3.2L11.2 8M8 11.2l-1.5 1.5a2.26 2.26 0 0 1-3.2-3.2L4.8 8" />
+    <path d="M5 1.9v1.7M1.9 5h1.7M11 14.1v-1.7M14.1 11h-1.7" />
   </Icon>
 );
 
@@ -417,6 +521,23 @@ export const CalendarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** New work paused: two bars. */
+export const PauseIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4" y="3" width="2.75" height="10" rx="1" />
+    <rect x="9.25" y="3" width="2.75" height="10" rx="1" />
+  </Icon>
+);
+
+/** A limit a person sets: two sliders. */
+export const SlidersIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.25 5h5.5M11.25 5h2.5M2.25 11h2.5M8.25 11h5.5" />
+    <circle cx="9.5" cy="5" r="1.75" />
+    <circle cx="6.5" cy="11" r="1.75" />
+  </Icon>
+);
+
 /** Sending mail: a paper plane. */
 export const SendIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -427,13 +548,15 @@ export const SendIcon = (props: IconProps) => (
 
 /** Settings › Appearance: a painter's palette. */
 export const PaletteIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M8 1.75a6.25 6.25 0 1 0 0 12.5c1.05 0 1.4-.9.85-1.75-.8-1.2.05-2.6 1.45-2.6h1.8c1.35 0 2.15-.9 2.15-2.4C14.25 4.3 11.25 1.75 8 1.75Z" />
-    <circle cx="4.9" cy="8.9" r=".55" fill="currentColor" />
-    <circle cx="5.9" cy="5.75" r=".55" fill="currentColor" />
-    <circle cx="9" cy="4.85" r=".55" fill="currentColor" />
-    <circle cx="11.45" cy="6.85" r=".55" fill="currentColor" />
-  </Icon>
+  <Icon24 {...props}>
+    <path d="M20.7 14.1c-.9 1.4-2.5 2.1-4.4 2.1h-1.1a2.3 2.3 0 0 0-2.2 3c.4 1.5-.2 2.8-2 2.6A9.9 9.9 0 1 1 21.8 12a4.3 4.3 0 0 1-1.1 2.1Z" />
+    <g fill="currentColor" stroke="none">
+      <circle cx="6.7" cy="12.6" r="1.35" />
+      <circle cx="9.2" cy="8.2" r="1.35" />
+      <circle cx="14.3" cy="7.9" r="1.35" />
+      <circle cx="17.4" cy="11.4" r="1.35" />
+    </g>
+  </Icon24>
 );
 
 export const SunIcon = (props: IconProps) => (
@@ -470,6 +593,42 @@ export const WaveIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Read aloud: a speaker. */
+export const SpeakerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.25 6.25v3.5H4.5L8 12.75v-9.5L4.5 6.25zM10.5 6a2.75 2.75 0 0 1 0 4M12.25 4.25a5.25 5.25 0 0 1 0 7.5" />
+  </Icon>
+);
+
+/** A language. */
+export const GlobeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M2 8h12M8 2c2.25 1.75 2.5 4 2.5 6S10.25 12.25 8 14C5.75 12.25 5.5 10 5.5 8S5.75 3.75 8 2z" />
+  </Icon>
+);
+
+/** How fast: a stopwatch. */
+export const SpeedIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="9" r="5.25" />
+    <path d="M6.5 1.75h3M8 9l2-2.25" />
+  </Icon>
+);
+
+/** Play a sound, and stop it. */
+export const PlayIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 3.25v9.5L12.5 8z" fill="currentColor" />
+  </Icon>
+);
+
+export const StopIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor" />
+  </Icon>
+);
+
 /** Call: a handset, held to talk. */
 export const CallIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -503,5 +662,165 @@ export const CaptionsIcon = (props: IconProps) => (
   <Icon {...props}>
     <rect x="1.75" y="3.25" width="12.5" height="9.5" rx="2.25" />
     <path d="M4.5 8.75h3.25M9.5 8.75h2M4.5 6.5h1.75M8 6.5h3.5" />
+  </Icon>
+);
+
+/** Lucide bell: notifications. */
+export const BellIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+    <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+  </Icon24>
+);
+
+/** Lucide blocks: the agent programs the bots run on. */
+export const BlocksIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <rect width="7" height="7" x="14" y="3" rx="1" />
+    <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
+  </Icon24>
+);
+
+/** A line that rises over a base line: how much was used over time. */
+export const TrendIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="m3 16 5-6 5 4 7-9M3 20h18" />
+  </Icon24>
+);
+
+/** One block joined to two others: what the bots are connected to. */
+export const NodesIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <rect x="2" y="9" width="6" height="6" rx="1.8" />
+    <rect x="16" y="3" width="6" height="6" rx="1.8" />
+    <rect x="16" y="15" width="6" height="6" rx="1.8" />
+    <path d="M8 12h1a3 3 0 0 0 3-3 3 3 0 0 1 3-3h1M8 12h1a3 3 0 0 1 3 3 3 3 0 0 0 3 3h1" />
+  </Icon24>
+);
+
+/** A screen on its stand: the computers the bots live on. */
+export const DevicesIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <rect x="2" y="4" width="20" height="13" rx="2.2" />
+    <path d="M8.5 20.5h7M12 17v3" />
+  </Icon24>
+);
+
+/** An open book: the skills the bots follow. */
+export const BookIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 4.5C6.5 3.35 4.4 2.9 1.75 2.9v8.9C4.4 11.8 6.5 12.25 8 13.4c1.5-1.15 3.6-1.6 6.25-1.6V2.9C11.6 2.9 9.5 3.35 8 4.5Zm0 0v8.9" />
+  </Icon>
+);
+
+/** The command key's loop: settings for people who want more. */
+export const CommandIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M9 9V5.7A3.3 3.3 0 1 0 5.7 9h12.6A3.3 3.3 0 1 0 15 5.7v12.6a3.3 3.3 0 1 0 3.3-3.3H5.7A3.3 3.3 0 1 0 9 18.3z" />
+  </Icon24>
+);
+
+/** A screen with a pointer on it: the bots that may use their Mac. */
+export const ScreenPointerIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M9 18H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v6M7 21h4M12 10l9 6-4 .7-1.3 4.7Z" />
+  </Icon24>
+);
+
+/** Lucide audio-lines: a voice. */
+export const AudioLinesIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M2 10v3" />
+    <path d="M6 6v11" />
+    <path d="M10 3v18" />
+    <path d="M14 8v7" />
+    <path d="M18 5v13" />
+    <path d="M22 10v3" />
+  </Icon24>
+);
+
+/** Lucide key-round: a key of the person's own. */
+export const KeyIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+    <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+  </Icon24>
+);
+
+/** Lucide cloud: a service somewhere else. */
+export const CloudIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9" />
+  </Icon24>
+);
+
+/** Lucide wallet: what the person pays for. */
+export const WalletIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+    <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+  </Icon24>
+);
+
+/** Lucide volume-x: speech off. */
+export const MutedIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" />
+    <path d="m16.5 14.5 5-5" />
+    <path d="m16.5 9.5 5 5" />
+  </Icon24>
+);
+
+/** Lucide refresh-ccw, two arrows in a circle: updates. */
+export const UpdatesIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+    <path d="M16 16h5v5" />
+  </Icon24>
+);
+
+/** Lucide arrow-left: the way back out of Settings, and from a page to its list. */
+export const ArrowBackIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="m12 19-7-7 7-7" />
+    <path d="M19 12H5" />
+  </Icon24>
+);
+
+/** Two speech bubbles, one behind the other: several bots talking together. */
+export const ChatsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9.5 6.75c0 .7-.6 1.25-1.35 1.25H4.4L2 10V3.25C2 2.55 2.6 2 3.35 2h4.8C8.9 2 9.5 2.55 9.5 3.25Z" />
+    <path d="M12.15 6h.5C13.4 6 14 6.55 14 7.25V14l-2.4-2H7.85c-.75 0-1.35-.55-1.35-1.25v-.25" />
+  </Icon>
+);
+
+/** One speech bubble with words in it: how messages go. */
+export const MessageIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 13.1A5.75 5.75 0 1 0 2.9 10.75L2 14ZM5.4 8h.01M8 8h.01M10.6 8h.01" />
+  </Icon>
+);
+
+/** One speech bubble with nothing in it: a chat to begin. */
+export const ChatIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 13.1A5.75 5.75 0 1 0 2.9 10.75L2 14Z" />
+  </Icon>
+);
+
+/** Two sparks: an example to try. */
+export const SparkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M7 2.5 8.3 6.2 12 7.5 8.3 8.8 7 12.5 5.7 8.8 2 7.5 5.7 6.2ZM12.75 10.75v3M11.25 12.25h3" />
+  </Icon>
+);
+
+/** Try something in a chat: an outline, where `PlayIcon` plays a sound. */
+export const TryIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.5 3v10l8-5Z" />
   </Icon>
 );

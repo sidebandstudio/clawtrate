@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
 import { botCallers, botReaders, createBotResolver } from "../src/bots/work.ts";
-import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { CALL_SCOPES, ENGINE_PROTOCOL, READ_SCOPES, type EngineRecord } from "../src/index.ts";
 import {
   forgetTool,
   MEMORY_TOOLS_ELSEWHERE,
@@ -26,7 +26,7 @@ import {
   type Speaker,
 } from "../src/turns/speaker.ts";
 import type { MemoryEntry, Scope } from "../src/wire/frames.ts";
-import { addPerson, BEFORE_PEOPLE, recordPath, testRecord } from "./helpers.ts";
+import { addPerson, BEFORE_GIVEN_AT, BEFORE_PEOPLE, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -135,6 +135,28 @@ function engine() {
       throw error;
     }
   };
+  /** The team begins now, with one Member. */
+  const teamBegins = () => addPerson(db, "sam", "member", ++at);
+  /** Whether the turn's words may use the owner's accounts, and whether its chat may their profile. */
+  const uses = ({ taskId, turnId }: { taskId: string; turnId: string }) => ({
+    accounts: mayUse(turnId),
+    profile: record.view((state) => chatMayUseProfile(state, taskId)),
+  });
+  /** The turn stopped on a usage limit, and the turn that runs it again, running. */
+  const again = ({ taskId, turnId }: { taskId: string; turnId: string }) => {
+    commit("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "The usage limit was reached.",
+      resetsAt: 50_000,
+    });
+    commit("turn.retry.schedule", { turnId });
+    const { events } = commit("turn.retry", { turnId });
+    const retry = String(events.find((event) => event.kind === "turn.queued")!.payload.turnId);
+    begin(retry);
+    return { taskId, turnId: retry };
+  };
   const memory = () => readFileSync(join(botsRoot, ada, "MEMORY.md"), "utf8");
   const aboutOwner = () => readFileSync(join(profile, "USER.md"), "utf8");
   return {
@@ -157,6 +179,9 @@ function engine() {
     madeBy,
     ownerPerson,
     mayUse,
+    teamBegins,
+    uses,
+    again,
     call,
     memory,
     aboutOwner,
@@ -388,6 +413,100 @@ describe("#3617: a reply's words count however it comes back", () => {
     expect(e.mayUse(next.turnId)).toBe(false);
   });
 
+  const YES = { accounts: true, profile: true };
+  const NO = { accounts: false, profile: false };
+
+  it("#3617: with a team, words since it began from no one the engine knows keep the owner's accounts and profile out of the chat a waited reply brought them to, also from a chat older than the team", () => {
+    const e = engine();
+    const mine = e.working(e.ada, OWNERS);
+    const asked = e.ask(mine, e.bo);
+    e.teamBegins();
+    expect(e.uses(mine)).toEqual(YES);
+    e.send(asked.taskId, PHONES);
+    e.answer(asked.turnId, mine);
+    e.commit("handoff.replied", { taskId: asked.taskId });
+    expect(e.uses(mine)).toEqual(NO);
+    e.end(mine.turnId);
+    const next = e.send(mine.taskId, OWNERS);
+    expect(e.uses(next)).toEqual(NO);
+    // Nor does what is said or done later where it came from change it.
+    e.end(e.send(asked.taskId, OWNERS).turnId);
+    expect(e.uses(next)).toEqual(NO);
+    e.commit("task.delete", { taskId: asked.taskId });
+    expect(e.uses(next)).toEqual(NO);
+    expect(e.uses(e.working(e.ada, OWNERS))).toEqual(YES);
+  });
+
+  it("#3617: words from before the team began with no person read as the owner's in a waited reply, given before it or since", () => {
+    for (const given of ["before", "since"]) {
+      const e = engine();
+      const mine = e.working(e.ada, OWNERS);
+      const asked = e.ask(mine, e.bo);
+      e.send(asked.taskId, PHONES);
+      e.answer(asked.turnId, mine);
+      const replied = () => e.commit("handoff.replied", { taskId: asked.taskId });
+      if (given === "before") replied();
+      e.teamBegins();
+      if (given === "since") replied();
+      expect(e.uses(mine), given).toEqual(YES);
+      e.end(mine.turnId);
+      const next = e.send(mine.taskId, OWNERS);
+      expect(e.uses(next), given).toEqual(YES);
+      // What someone says there later isn't in that reply.
+      e.end(e.send(asked.taskId, PHONES).turnId);
+      e.commit("task.delete", { taskId: asked.taskId });
+      expect(e.uses(next), given).toEqual(YES);
+    }
+  });
+
+  it("#3617: a turn from before the team began with words of no person reads as the owner's when it runs again, and one with such words since doesn't", () => {
+    const e = engine();
+    e.end(e.working(e.ada, OWNERS).turnId);
+    const pressed = (turnId: string, from: From) => {
+      const requestId = randomUUID();
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const card = { requestId, kind: "approval", prompt: "Run it?", options, status: "open" };
+      e.commit("turn.request", { turnId, ...card });
+      e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } }, from);
+    };
+    const old = e.working(e.ada, PHONES);
+    const joined = e.working(e.ada, PHONES);
+    const allowed = e.working(e.ada, PHONES);
+    pressed(old.turnId, PHONES);
+    e.teamBegins();
+    e.send(joined.taskId, PHONES);
+    pressed(allowed.turnId, PHONES);
+    const retried = e.again(old);
+    expect(e.uses(retried)).toEqual(YES);
+    // A fresh message there is held the same.
+    e.end(retried.turnId);
+    expect(e.uses(e.send(old.taskId, OWNERS))).toEqual(YES);
+    // What it asks another bot is the owner's too.
+    const asks = e.again(e.send(e.chat(e.ada, OWNERS), OWNERS));
+    expect(e.said(e.ask(asks, e.bo).brief).person).toBe(e.ownerPerson());
+
+    expect(e.uses(e.again(joined))).toEqual(NO);
+    expect(e.mayUse(e.again(allowed).turnId)).toBe(false);
+    expect(e.uses(e.again(e.working(e.ada, PHONES)))).toEqual(NO);
+  });
+
+  it("#3617: a reply given before the engine kept when reads as the owner's where its words have no person", () => {
+    const e = engine();
+    const mine = e.working(e.ada, OWNERS);
+    const asked = e.ask(mine, e.bo);
+    e.send(asked.taskId, PHONES);
+    e.answer(asked.turnId, mine);
+    e.commit("handoff.replied", { taskId: asked.taskId });
+    e.record.close();
+    e.db.exec(`${BEFORE_GIVEN_AT} UPDATE meta SET value = '98' WHERE key = 'schema_version';`);
+    const upgraded = testRecord(e.path);
+    onTestFinished(() => upgraded.close());
+    e.teamBegins();
+    const may = () =>
+      upgraded.view((state) => wordsMayUse(state, mine.turnId, state.ownerPerson()));
+    expect(may()).toBe(true);
+  });
+
   /**
    * With a team, `from` asks Ada, whose call to Bo waits; Kit speaks in Bo's turn; Ada's call is
    * given the answer, and Bo's task is then deleted.
@@ -415,7 +534,7 @@ describe("#3617: a reply's words count however it comes back", () => {
       const answers = e.record.view((state) =>
         state.wordsOf(state.turn(mine.turnId)!, [mine.turnId]).filter((each) => each.late),
       );
-      expect(answers).toMatchObject([{ person, allowed: "manage", late: true }]);
+      expect(answers).toMatchObject([{ person, allowed: "manage", late: true, pressed: false }]);
       expect(e.said(e.ask(mine, e.bo).brief)).toEqual({ person, allowed: "manage" });
       // Kit may change a bot's settings, so what came of their words may too.
       expect(e.record.view((state) => wordsMayManage(state, mine.turnId))).toBe(true);
@@ -776,5 +895,105 @@ describe("#3617: the owner's profile on a shared engine", () => {
       ok: false,
       reason: "That memory changed since it was listed.",
     });
+  });
+});
+
+describe("#4658: the owner's profile read on its own, for Settings", () => {
+  /** An engine whose Ada remembers a plan, its owner's profile, the owner and a paired phone. */
+  async function setUp() {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const options = { record, botsRoot, profile };
+    const server = await serve(record, {
+      readers: botReaders(options),
+      callers: botCallers(options),
+    });
+    const me = await owner(server.port);
+    const made = await request(me, "call", "device.code.create", {});
+    const { code } = made.value as { code: string };
+    const phone = await welcomed(server.port, { pair: { code, name: "Phone" } });
+    type List = { items: MemoryEntry[]; unread: unknown[] };
+    const list = async (peer: Peer) =>
+      (await request(peer, "read", "profile.memory", {})).value as List;
+    return { ...e, me, phone, list };
+  }
+
+  it("#4658: a device that isn't the owner's is refused the list, each change and each addition, and told nothing of what is kept", async () => {
+    const e = await setUp();
+    const { peer, id } = e.phone;
+    // This phone may see it so far, as it may a bot's memory.
+    const [tea] = (await e.list(peer)).items;
+    expect(tea).toMatchObject({ scope: "personal", text: TEA });
+    addPerson(e.db);
+    const before = e.aboutOwner();
+    const read = await request(peer, "read", "profile.memory", {});
+    expect(read).toMatchObject({ ok: false, reason: "Only the owner can see their profile." });
+    expect(read).not.toHaveProperty("value");
+    const shut = { ok: false, reason: "Only the owner can change their profile." };
+    for (const [kind, payload] of [
+      ["profile.memory.item", { id: tea!.id, text: null }],
+      ["profile.memory.item", { id: tea!.id, text: "Likes milk." }],
+      // The same whatever it guesses.
+      ["profile.memory.item", { id: "guess", text: null }],
+      ["profile.memory.add", { text: TEA }],
+    ] as const)
+      expect(await request(peer, "call", kind, payload), kind).toMatchObject(shut);
+    expect(e.aboutOwner()).toBe(before);
+    expect((await e.list(e.me)).items).toHaveLength(1);
+
+    // The phone the owner marks as theirs has all three again.
+    const mark = { deviceId: id, ownerDevice: true };
+    expect(await request(e.me, "call", "device.owner.set", mark)).toMatchObject({ ok: true });
+    expect((await e.list(peer)).items).toHaveLength(1);
+    expect(
+      await request(peer, "call", "profile.memory.add", { text: "Likes milk." }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("#4658: the list never holds a bot's own memory, and changes only the profile's items", async () => {
+    const e = await setUp();
+    writeFileSync(join(e.botsRoot, e.ada, "USER.md"), "- Calls them Sam.\n");
+    const all = await request(e.me, "read", "bot.memory", { botId: e.ada });
+    const { items } = all.value as { items: MemoryEntry[] };
+    expect(items.map((item) => item.text)).toEqual([TEA, "Calls them Sam.", PLAN]);
+    // The very items a bot's Memory page shows under About you, ids and all.
+    expect(await e.list(e.me)).toEqual({ items: [items[0]], unread: [] });
+    const own = items.find((item) => item.text === PLAN)!.id;
+    expect(
+      await request(e.me, "call", "profile.memory.item", { id: own, text: null }),
+    ).toMatchObject({ ok: false, reason: "That memory changed since it was listed." });
+    expect(e.memory()).toContain(PLAN);
+  });
+
+  it("#4658: a fact is changed, removed and put back as the person's", async () => {
+    const e = await setUp();
+    const [tea] = (await e.list(e.me)).items;
+    const change = (id: string, text: string | null) =>
+      request(e.me, "call", "profile.memory.item", { id, text });
+    expect(await change(tea!.id, "Likes green tea.")).toMatchObject({ ok: true });
+    const [green] = (await e.list(e.me)).items;
+    expect(green).toMatchObject({ text: "Likes green tea.", source: { by: "person" } });
+    expect(await change(green!.id, null)).toMatchObject({ ok: true });
+    expect(await e.list(e.me)).toEqual({ items: [], unread: [] });
+    const add = { text: "Likes green tea." };
+    expect(await request(e.me, "call", "profile.memory.add", add)).toMatchObject({ ok: true });
+    expect((await e.list(e.me)).items).toMatchObject([
+      { id: green!.id, text: "Likes green tea.", source: { by: "person" } },
+    ]);
+  });
+
+  it("#4658: a profile that can't be read lists nothing and says why", async () => {
+    const e = await setUp();
+    writeFileSync(join(e.profile, "USER.md"), `- ${TEA}\n`.repeat(100_000));
+    expect(await e.list(e.me)).toEqual({
+      items: [],
+      unread: [{ scope: "personal", file: "USER.md", reason: "The file is too large." }],
+    });
+  });
+
+  it("#4658: reading needs `read`, and changing it `manage`", () => {
+    expect(READ_SCOPES["profile.memory"]).toBe("read");
+    expect(CALL_SCOPES["profile.memory.item"]).toBe("manage");
+    expect(CALL_SCOPES["profile.memory.add"]).toBe("manage");
   });
 });

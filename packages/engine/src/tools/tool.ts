@@ -3,6 +3,7 @@ import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import { readBotBytes } from "../bots/index.ts";
+import type { ComputerRequests } from "../computer-requests.ts";
 import type { EngineRecord } from "../record.ts";
 import type {
   CommitResult,
@@ -18,6 +19,8 @@ import type { FileStore } from "./files.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import type { FilesRefused } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
+import type { TurnReads } from "./turn-reads.ts";
+import type { T3CodeReach } from "./t3code.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
@@ -30,10 +33,19 @@ export interface ToolContext {
   readonly turnId?: string;
   readonly record: EngineRecord;
   /**
-   * The agents' programs on this computer, as Settings › Subscriptions reaches them: their looks,
+   * The agents' programs on this computer, as Settings › Providers reaches them: their looks,
    * sign-ins and the models they listed. Absent where the engine looks at none.
    */
   readonly programs?: ToolPrograms;
+  /**
+   * The owner's Mac apps that carry out a change to their computers (#3873): the engine only asks
+   * one, and that app decides. Absent where the engine has none.
+   */
+  readonly computers?: ComputerRequests;
+  /** What a sentence calls the engine's computer now (`computerNames`), if known. */
+  computerName?(): string | undefined;
+  /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */
+  readonly t3Code?: T3CodeReach;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
   /**
@@ -41,9 +53,17 @@ export interface ToolContext {
    * file of the folder here is read for it (`botFile`).
    */
   readonly elsewhere?: true;
+  /** The session is one for real work from a person's private chat (`tools/work.ts`). */
+  readonly work?: true;
+  /**
+   * The session's program was opened to ask before changes. It goes on as it was opened, whatever
+   * the bot's setting says since: a change of that counts from the next run. "never": it can't be
+   * held to that, and its bot has no such setting.
+   */
+  readonly asksChanges?: boolean | "never";
   /** The folder of the person's profile, in the engine's home. */
   readonly profile: string;
-  readonly files: Pick<FileStore, "hold" | "release">;
+  readonly files: Pick<FileStore, "hold" | "release" | "read">;
   /** The folder the person's files in this task are given to the bot from (`turns/files.ts`). */
   readonly taskFiles: string;
   /**
@@ -51,6 +71,11 @@ export interface ToolContext {
    * engine's own comes before a call.
    */
   readonly ownAsk?: true;
+  /**
+   * The call began with no access to the account it names (`google.ts`), and gets none however long
+   * it waits: `TurnReads.use` didn't look at it.
+   */
+  readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
   /** Removes the stored files no task holds. */
@@ -118,8 +143,18 @@ export interface ToolContext {
    * Absent, or not known, it has not.
    */
   ownerOnly?(turnId: string): boolean;
+  /**
+   * The message ids of the words that started and joined the running turn, newest first, when the
+   * owner sent every one from an app, by their credential or on a device they marked as theirs
+   * (`turns/speaker.ts`). Absent, or not known, they did not.
+   */
+  ownersWords?(turnId: string): readonly string[] | undefined;
+  /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
+  readonly unasked?: true;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
+  /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
+  readonly turnReads?: TurnReads;
 }
 
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
@@ -268,7 +303,8 @@ export function askedBefore(
     if (handoff.tool === "start_task" && (handoff.replyBack || handoff.taskOnly)) continue;
     const ran = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (ran === undefined) continue;
-    // Its own run stopped on a usage limit too. Nothing runs it again, so this turn asks again.
+    // Its own run stopped on a usage limit too. Outside a bot team's chat nothing runs it again, so
+    // this turn asks again.
     if (ran.status === "failed" && ran.failureKind === "usage-limit") continue;
     const asked = state.message(ran.messageId);
     const same =
@@ -421,17 +457,25 @@ export class ToolRefusal extends Error {
   readonly title: string | undefined;
   /** For a message to another bot, when it was refused for its files: why. */
   readonly files: FilesRefused | undefined;
+  /** As `ToolResult.placed`: a refused call that keeps what it did by its work item. */
+  readonly placed: ((itemId: string) => void) | undefined;
   constructor(
     message?: string,
     {
       title,
       files,
+      placed,
       ...options
-    }: ErrorOptions & { title?: string | undefined; files?: FilesRefused } = {},
+    }: ErrorOptions & {
+      title?: string | undefined;
+      files?: FilesRefused;
+      placed?: (itemId: string) => void;
+    } = {},
   ) {
     super(message, options);
     this.title = title;
     this.files = files;
+    this.placed = placed;
   }
 }
 
@@ -500,6 +544,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * can change while a card is up.
    */
   refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  /**
+   * For a tool that asks first: whether what the person set already allows this very call, so nobody
+   * is asked about it. It only reads. `run` checks the same again, with `context.unasked` set.
+   */
+  allowed?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /**
    * For a tool that asks first: the files the call would send, read as they are now, or a refusal
    * with nobody asked. The card lists them, and `refusal` and `run` get them as `context.approved`.

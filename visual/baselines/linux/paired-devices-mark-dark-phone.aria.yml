@@ -1,0 +1,25 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: Phone Connected
+    - 'button "This is mine: Phone"': This is mine
+    - button "Rename Phone": Rename
+    - button "Remove Phone": Remove
+    - text: iPad Last seen Wed, Nov 11 5:40 PM
+    - button "Rename iPad": Rename
+    - button "Remove iPad": Remove
+    - dialog "Is Phone yours?":
+      - heading "Is Phone yours?" [level=2]
+      - paragraph: Anyone using it can send emails your bots write, from accounts you connected.
+      - button "Cancel"
+      - button "Yes, it's mine"
+  - button "Details"
+  - status
+- status

@@ -1174,14 +1174,12 @@ export function RunLineView({
   fold?: boolean;
   /** A fold's only action: the line is then that action's finished row, its time and chevron. */
   single?: ActionCall | undefined;
-  /** A folded run's action cards, its list. */
+  /** The run's block: its actions, in order. */
   children?: ReactNode;
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
-  // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
-  const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
-  const record = model && actionWords.RUN_LINE.record(model, effort);
+  const record = recordOf(env, runId, model);
   const named = [
     line.label,
     actionWords.RUN_LINE.actions(line.actions),
@@ -1271,17 +1269,32 @@ export function RunLineView({
         </summary>
       )}
       {children && <div className="run-actions">{children}</div>}
-      {/* The id is copied whole and kept on the line for what reads it, never drawn. */}
-      <p className="run-record" data-run-id={runId}>
-        {/* The dot stays with the record's last word, so a long model never leaves it alone. */}
-        {record && (
-          <span>
-            {record}
-            <span aria-hidden="true">{"\u00a0·"}</span>
-          </span>
-        )}
-        <CopyButton what="run id" text={runId} words />
-      </p>
+      <RunRecord runId={runId} model={model} />
     </details>
+  );
+}
+
+/** The model a run ran on, with the effort it asked for. */
+function recordOf(env: ActionEnv, runId: string, model: string | null) {
+  // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
+  const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
+  return model && actionWords.RUN_LINE.record(model, effort);
+}
+
+/** What an opened run line ends with: the run's model and effort, and its id to copy. */
+export function RunRecord({ runId, model }: { runId: string; model: string | null }) {
+  const record = recordOf(useActionEnv(), runId, model);
+  return (
+    // The id is copied whole and kept on the line for what reads it, never drawn.
+    <p className="run-record" data-run-id={runId}>
+      {/* The dot stays with the record's last word, so a long model never leaves it alone. */}
+      {record && (
+        <span>
+          {record}
+          <span aria-hidden="true">{"\u00a0·"}</span>
+        </span>
+      )}
+      <CopyButton what="run id" text={runId} words />
+    </p>
   );
 }

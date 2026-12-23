@@ -62,7 +62,7 @@ export const COST_LINE = "Uses your plan, like any message.";
 export const costLine = (scale: boolean) => (scale ? `${COST_LINE} ${HIGHER_COSTS}` : COST_LINE);
 /** Where no agent of the person's can be asked yet. */
 export const NO_AGENT_LINE =
-  "Designing a theme needs Claude Code or Codex. Set one up under Subscriptions.";
+  "Designing a theme needs Claude Code or Codex. Set one up under Providers.";
 /**
  * Where a chat's `/theme` brought its words: the subscription it remembered, by name where one is
  * known, can't be asked.

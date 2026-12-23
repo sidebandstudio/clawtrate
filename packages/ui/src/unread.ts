@@ -5,6 +5,7 @@ import {
   seenThroughSkillNote,
   seenThroughUpdateNotice,
   updateNoticeScope,
+  waitsForPerson,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
@@ -30,7 +31,7 @@ export function markSeen(seen: SeenMap, task: Task): SeenMap {
 
 /** The person's words and the reply stay quiet. A failure or a request still needs attention. */
 export const quietOnCall = (task: Task, calling: string | null) =>
-  task.key === calling && task.status !== "failed" && task.status !== "waiting";
+  task.key === calling && task.status !== "failed" && !waitsForPerson(task);
 
 export type HiddenTask = Pick<Task, "key" | "updatedAt"> & { onCall?: boolean };
 
@@ -53,7 +54,7 @@ export function badgeCount(
             // A failure can leave the person's spoken message as the last message.
             (atHide.onCall === true && task.status === "failed")
           : isUnread(task, seen);
-      if (task.status === "waiting" || (unread && !quietOnCall(task, calling))) count += 1;
+      if (waitsForPerson(task) || (unread && !quietOnCall(task, calling))) count += 1;
     }
   }
   return count;

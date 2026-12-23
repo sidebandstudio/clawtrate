@@ -1,0 +1,406 @@
+/* Settings › Skills, on the shared parts (parts.css). */
+
+/* The faces of the bots a skill is on. */
+.sk-faces {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sk-faces .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+/* The part of a row's line that asks for a look. */
+.sk-look {
+  color: var(--text);
+}
+
+/* Whose a skill is: beside its name where both fit, else on a line of its own, whole. The row's
+   line takes the width that is left and never pushes it down. */
+.sk-page .sp-row:has(.sk-whose) {
+  position: relative;
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: 2px;
+  padding-right: 52px;
+}
+
+.sk-page .sp-row:has(.sk-whose) .sp-line {
+  width: 0;
+  min-width: 100%;
+}
+
+.sk-page .sp-value:has(.sk-whose) {
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.sk-page .sp-row:has(.sk-whose) .sp-chevron {
+  position: absolute;
+  top: 50%;
+  right: 22px;
+  transform: translateY(-50%);
+}
+
+.sk-page .sp-icon .avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.sk-page .sp-icon:has(.avatar) {
+  width: 32px;
+}
+
+/* A press still on its way, or waiting for the one before it. */
+.sk-page .b-switch[aria-busy="true"] {
+  opacity: 0.5;
+}
+
+/* A row that opens a skill with a button of its own beside it: all of it but the button opens. */
+.sk-join {
+  position: relative;
+}
+
+.sk-join:has(.sk-open:hover) {
+  background: var(--bg-hover);
+}
+
+.sk-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sk-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.sk-open:focus-visible {
+  outline: none;
+}
+
+.sk-open:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius-sm);
+}
+
+.sk-join > .button {
+  position: relative;
+  flex: none;
+}
+
+.sk-delete {
+  margin: 24px 0 0 -8px;
+}
+
+.sk-lead {
+  margin: 0 2px 14px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.sk-find {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.sk-find > .icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 16px;
+  height: 16px;
+  color: var(--text-faint);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.sk-find .input {
+  width: 100%;
+  height: 40px;
+  padding-left: 40px;
+  border-radius: var(--radius-md);
+}
+
+.sk-find .input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* A refusal under the bots stands as far off as the sentence it is above. */
+.sk-page .sp-card + .b-field-error {
+  margin: 10px 0 0;
+}
+
+/* What a press just did, with its Undo: it stays until the next press. */
+.sk-told {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 2px 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  animation: rise var(--dur-quick) var(--ease-out) both;
+}
+
+.sk-told > span {
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.sk-told > .button {
+  flex: none;
+}
+
+.sk-page > .sp-page > .sk-told {
+  margin: 0 2px 14px;
+}
+
+.sk-says {
+  padding: 18px 22px;
+  overflow-wrap: anywhere;
+}
+
+.sk-says .md {
+  font-size: var(--text-md);
+  line-height: 1.55;
+}
+
+.sk-says .md > :first-child {
+  margin-top: 0;
+}
+
+.sk-says .md > :last-child {
+  margin-bottom: 0;
+}
+
+.sk-when {
+  margin: 0 0 12px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.sk-files {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.sk-edit .b-field:first-child {
+  margin-top: 0;
+}
+
+.sk-edit .b-field .input {
+  border-radius: var(--radius-md);
+  padding-inline: 12px;
+}
+
+/* What the skill says now, over what is being typed. */
+.sk-since {
+  margin-bottom: 18px;
+}
+
+.sk-since > p {
+  margin: 0 4px 8px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.sk-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.sk-save > p {
+  flex: 1;
+  margin: 0 4px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+/* A bot that changed the skill for itself, over the skill's bots. */
+.sk-changed {
+  margin-bottom: 28px;
+}
+
+/* The way to What's different, in the question which of two a bot should use. */
+.sk-page .b-confirm .link-button {
+  font-size: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sk-page .b-confirm .b-field-error {
+  margin: 0 0 var(--space-4);
+}
+
+/* What's different: which sign is whose, then the comparison's lines (work/files.css) as prose,
+   each with its sign and no number. */
+.sk-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 2px 20px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.sk-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sk-key i {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-style: normal;
+  color: var(--text);
+}
+
+.sk-key i[data-kind="del"] {
+  background: var(--diff-del);
+}
+
+.sk-key i[data-kind="add"] {
+  background: var(--diff-add);
+}
+
+.sk-diff .compare-lines {
+  border-radius: var(--radius-lg);
+}
+
+.sk-diff:not([data-code]) .compare-lines {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.sk-diff .diff-line {
+  padding: 4px 16px 4px 4px;
+}
+
+.sk-diff .compare-lines .diff-line .ln {
+  display: none;
+}
+
+.sk-diff .compare-lines .diff-line .sign {
+  left: 0;
+  width: 26px;
+}
+
+.sk-diff .diff-line[data-kind="same"] .lc {
+  color: var(--text-muted);
+}
+
+.sk-diff .compare-lines .diff-line :is(del, ins) {
+  background: none;
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.sk-diff[data-code] .compare-lines .diff-line :is(del, ins) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* What to do about it, always in view under the comparison. */
+.sk-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding-top: 12px;
+}
+
+.sk-foot > .b-field-error {
+  flex: 1 1 100%;
+  margin: 0 2px;
+}
+
+.sk-foot > p:not(.b-field-error) {
+  flex: 1;
+  margin: 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.sk-foot > .b-actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 687px) {
+  .sk-page .sp-row:has(.sk-whose) {
+    padding-right: 43px;
+  }
+
+  .sk-page .sp-row:has(.sk-whose) .sp-chevron {
+    right: 16px;
+  }
+
+  .sk-foot > p:not(.b-field-error),
+  .sk-foot > .b-actions {
+    flex: 1 1 100%;
+  }
+
+  .sk-foot > .b-actions > .button {
+    flex: 1;
+    min-height: 44px;
+    padding-inline: 8px;
+  }
+
+  .sk-says {
+    padding: 16px;
+  }
+
+  .sk-save {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .sk-save > p {
+    flex: 1 1 100%;
+  }
+
+  .sk-faces {
+    gap: 3px;
+  }
+
+  .sk-faces .avatar {
+    width: 20px;
+    height: 20px;
+  }
+}

@@ -225,7 +225,12 @@ async function machineAndHome(
     const running = await startEngine({
       home: engineHome,
       remoteTurns: true,
-      google: { clientId: "test", groups: ["mail", "calendar"], keychain: memoryKeychain() },
+      google: {
+        clientId: "test",
+        clientSecret: "made-up",
+        groups: ["mail", "calendar"],
+        keychain: memoryKeychain(),
+      },
       ownerSecret: SECRET,
       agents: new Map([["codex", agent]]),
       env: { ONLY_AT_HOME: "home-value" },
@@ -805,7 +810,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await command(me, "bot.update", { botId, model: "gpt-x" })).toMatchObject({ ok: true });
     expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
       error: false,
-      text: "Pip now runs on your ChatGPT plan, Codex's own choice of model.",
+      text: "Pip now runs on Codex, with the model Codex picks.",
     });
     expect(
       await call("set_bot_model", { bot: "Pip", subscription: "codex", model: "default" }),
@@ -831,7 +836,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
     expect(
       (await call("set_bot_model", { bot: "Ada", subscription: "codex", model: "default" })).text,
-    ).toMatch(/^Ada now runs on your ChatGPT plan, Codex's own choice of model\./);
+    ).toMatch(/^Ada now runs on Codex, with the model Codex picks\./);
   });
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
@@ -1510,7 +1515,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const reply = "w".repeat(256 * 1024);
     const replies = KEPT_A_TURN / reply.length + 2;
     const program = scripted(
-      Array.from({ length: replies }, () => ({ type: "say", pieces: [reply] }) as const),
+      // Each its own: the same words right after themselves are written once.
+      Array.from(
+        { length: replies },
+        (_, at) => ({ type: "say", pieces: [`${at} ${reply}`] }) as const,
+      ),
     );
     let closed = false;
     const agent: AgentAdapter = {
@@ -1958,6 +1967,31 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       .filter((message) => message.role === "system")
       .map((message) => message.text);
     expect(lines).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#4322: a bot there asked from a bot team's open chat is given what was said in it", async () => {
+    const agent = scripted([{ type: "say", pieces: ["There."] }]);
+    let chat = "";
+    const at = await machineAndHome(agent, undefined, async (me, _taskId, botId) => {
+      const make = async (kind: string, payload: Frame) =>
+        ((await command(me, kind, payload)).made as string[])[0]!;
+      const lead = await make("bot.create", { name: "Ada", job: "Leads.", agent: "codex" });
+      await settle(async () => expect(await botNow(me, "Ada")).toMatchObject({ status: "ready" }));
+      const members = [{ botId: lead }, { botId }];
+      const team = { name: "Homes", leadBotId: lead, members, route: "open" };
+      chat = await make("botTeam.chat", { teamId: await make("botTeam.create", team) });
+      await make("message.send", { taskId: chat, text: "The launch is on Friday." });
+      await settle(async () =>
+        expect((await snapshot(me, chat)).turns).toMatchObject([{ status: "finished" }]),
+      );
+    });
+    const asked = { taskId: chat, botId: at.botId, text: "Is it ready?" };
+    expect(await command(at.me, "task.handTo", asked)).toMatchObject({ ok: true });
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const { text, context } = agent.started[0]!;
+    expect(text).toBe("Is it ready?");
+    expect(context).toMatch(/\[The person, [^\]]+\]\n> The launch is on Friday\./u);
+    expect(context).toMatch(/\[The bot Ada, [^\]]+\]\n> At home/u);
   });
 
   it("#4332: a turn there whose conversation is too long goes on in a new one there, handed what was said", async () => {
@@ -2532,6 +2566,63 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     at.clock.advance(30_000);
     await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
     expect(agent.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("#2532: a routine due just after its machine's link was lost waits for it rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    // Long after the home's start, so only the lost link counts.
+    at.clock.advance(3_600_000);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: at.clock.now() + 30_000 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    at.clock.advance(30_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("#2532: a routine due once its machine has connected, before it says what its agents can do, waits for that rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    // The machine's session, welcomed, that says nothing more.
+    const machine = await connect(at.running.port);
+    machine.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      credential: readWork(at.work).home!.token,
+    });
+    expect(await machine.next()).toMatchObject({ t: "welcome" });
+    at.clock.advance(3_600_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    machine.socket.close();
     await at.back();
     await settle(async () =>
       expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),

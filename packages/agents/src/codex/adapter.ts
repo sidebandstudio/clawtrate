@@ -40,6 +40,7 @@ import {
   THIS_HOST,
   type CodexLaunch,
 } from "./launch.ts";
+import { codexLimits } from "./failure.ts";
 import { illustrate } from "./illustrate.ts";
 import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
@@ -84,10 +85,14 @@ const CAPABILITIES: AgentCapabilities = {
   hasSpeedOption: true,
 };
 
+/** The sign-ins `account/read` names that have no ChatGPT plan, so Codex gives no limits for them. */
+const NO_PLAN: readonly string[] = ["apiKey", "amazonBedrock", "gcp"];
+
 export class CodexAdapter implements AgentAdapter {
   readonly kind = "codex";
   readonly reportsFirstOutput = true;
   readonly acceptsAskImages = true;
+  readonly readsLimits = true;
   readonly #options: CodexAdapterOptions;
 
   constructor(options: CodexAdapterOptions) {
@@ -139,7 +144,7 @@ export class CodexAdapter implements AgentAdapter {
   /**
    * The account and the models of the `codex` a session would start, read over one short-lived
    * `codex app-server`. The models ride on the program the look starts anyway, so they are read
-   * at every look and `readModels` is not asked.
+   * at every look and `readModels` is not asked. Its limits are asked for when `readLimits` says so.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const codex = await findCodex(input.env, this.#options.codexPath);
@@ -155,11 +160,15 @@ export class CodexAdapter implements AgentAdapter {
     const stopped = new Promise<null>((resolve) =>
       input.signal.addEventListener("abort", () => resolve(null), { once: true }),
     );
+    let asked = false;
     try {
       const account = await Promise.race([
-        readCodexAccount(process.transport, this.#options.version, this.#options.clock).catch(
-          () => null,
-        ),
+        readCodexAccount(
+          process.transport,
+          this.#options.version,
+          this.#options.clock,
+          () => (asked = input.readLimits?.() === true),
+        ).catch(() => null),
         stopped,
       ]);
       // It did not start, ended, answered what it does not document, or was stopped.
@@ -168,11 +177,15 @@ export class CodexAdapter implements AgentAdapter {
         account.account?.type === "chatgpt" ? account.account.planType : undefined;
       // A name from the protocol's own list, or none: never an object, never other text.
       const plan = typeof given === "string" && CODEX_PLANS.includes(given) ? given : undefined;
+      const read = account.limits === null ? undefined : codexLimits(account.limits);
+      const none = asked && NO_PLAN.includes(account.account?.type ?? "");
+      const limits = read ?? (none ? { windows: [], none: true as const } : undefined);
       return {
         found: true,
         signedIn: account.signedIn,
         ...(plan === undefined ? {} : { plan }),
         ...(account.models === null ? {} : { models: account.models }),
+        ...(limits === undefined ? {} : { limits }),
       };
     } finally {
       process.stop();
@@ -354,7 +367,7 @@ export class CodexAdapter implements AgentAdapter {
    * each one Codex has; none if unread.
    */
   async #toolServers(
-    input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+    input: Pick<NameTaskInput, "env" | "home" | "cwd" | "rules">,
     signal: AbortSignal,
     required = false,
     every = false,

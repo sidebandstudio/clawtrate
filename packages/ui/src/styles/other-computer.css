@@ -376,7 +376,7 @@ div.other-added p {
 }
 
 /* Settings › Machines: cards a step apart. A machine's row opens its page from anywhere on it;
-   Switch sits above. */
+   Retry sits above. */
 .mh-cards > .settings-card + .settings-card,
 .mh-cards > .settings-card + .settings-note + .settings-card {
   margin-top: 12px;
@@ -489,14 +489,16 @@ div.other-added p {
     display: none;
   }
 
-  /* Tighter between the mark, the name, Switch and the chevron: the name's two lines get the room. */
-  .mh-cards .settings-card-row.mh-row {
+  /* Tighter between the mark, the name, Retry and the chevron: the name's two lines get the room. */
+  .cp-list .mh-row {
     gap: 8px;
   }
 
   /* A name wraps before it is cut: up to two lines, cut only at the end of the second. */
-  .mh-row .settings-card-title {
+  .mh-row .settings-card-title,
+  .mh-row .sp-title {
     display: -webkit-box;
+    overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -506,7 +508,8 @@ div.other-added p {
   }
 
   /* This computer's name is words, as "This Mac, while Clawtrate is open": broken between them. */
-  .mh-row[data-machine="here"] .settings-card-title {
+  .mh-row[data-machine="here"] .settings-card-title,
+  .mh-row[data-machine="here"] .sp-title {
     word-break: normal;
   }
 }

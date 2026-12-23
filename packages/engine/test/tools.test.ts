@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { duplexPair, type Duplex } from "node:stream";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -31,7 +32,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
-import { viaMacSession } from "./mac-session.ts";
+import { linkedComputer } from "../src/mac/linked.ts";
+import { macSocket, viaMacSession } from "./mac-session.ts";
 import { botComputer } from "../src/computer.ts";
 import { computerWords } from "../src/tools/computer-words.ts";
 import { installedComputer } from "../src/mac/installed.ts";
@@ -88,9 +90,11 @@ import {
   NOT_ITS_TURN,
   PROGRESS_MS,
 } from "../src/tools/server.ts";
+import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { RULED_OUT as COMPUTER_RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
+import type { DirectCall } from "../src/server.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -854,6 +858,12 @@ describe("tools for agents", () => {
     ["outside", "before the card"],
     ["outside", "at the check before the card"],
     ["outside", "while the card is open"],
+    ["absent", "before the card"],
+    ["absent", "at the check before the card"],
+    ["absent", "while the card is open"],
+    ["old", "before the card"],
+    ["old", "at the check before the card"],
+    ["old", "while the card is open"],
   ] as const)(
     "#4270: the bot is told why no copy can be used (%s, found %s), with no path, and gets no access",
     async (status, when) => {
@@ -970,6 +980,7 @@ process.stdin.on("data", command => {
   const file = ${JSON.stringify(state)};
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
   if (/^[kp]/.test(String(command))) return console.log("clear");
+  if (String(command) === "u") return console.log("0 0 0 0 0 0 60.000");
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
   console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
@@ -1185,11 +1196,18 @@ if (process.argv[2] === "serve") {
       const { token, taskId } = await e.working();
       if (card !== "consent") e.commit("computer.permission", { botId: "ada", on: true });
       const { call, mcp } = await e.client(token);
+      const shot = { action: "screenshot" };
+      if (first === "type" && card !== "consent") {
+        // The permission goes during the run: input only ever comes after a picture.
+        granted = true;
+        expect((await call("computer", shot)).text).toContain("Screenshot");
+        granted = false;
+        sent.length = 0;
+      }
       const request = until(
         e.record,
         (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
       );
-      const shot = { action: "screenshot" };
       const pending = call("computer", first === "type" ? { action: "type", text: "held" } : shot);
       const { action, turnId, requestId } = (await request).payload;
       expect(action).toMatchObject({ computer: card });
@@ -1260,6 +1278,9 @@ if (process.argv[2] === "serve") {
       const { token, taskId } = await e.working();
       const { call } = await e.client(token);
       e.commit("computer.permission", { botId: "ada", on: true });
+      granted = true;
+      expect((await call("computer", { action: "screenshot" })).text).toContain("Screenshot");
+      granted = false;
       const ask = until(
         e.record,
         (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
@@ -1545,15 +1566,17 @@ if (process.argv[2] === "serve") {
 
   it("F-721 Always allow carries to the next task and switching off stops the bot", async () => {
     const close = vi.fn();
-    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => ({
-      status: action === "check" ? "ready" : "confirmed",
-    }));
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) =>
+      action === "screenshot"
+        ? { status: "picture", width: 100, height: 100, png: PNG.toString("base64") }
+        : { status: action === "check" ? "ready" : "confirmed" },
+    );
     const e = await engine({ computerHost: { perform, close } });
     const peer = await owner(e.server.port);
     const first = await e.working();
     const { call } = await e.client(first.token);
     const asks = until(e.record, (event) => event.kind === "request.changed");
-    const pending = call("computer", { action: "key", keys: "cmd+space" });
+    const pending = call("computer", { action: "screenshot" });
     const { payload } = await asks;
     expect(payload.action).toEqual({ kind: "access", computer: "consent" });
     expect(payload.options).toEqual([
@@ -1577,6 +1600,7 @@ if (process.argv[2] === "serve") {
     e.commit("turn.stop", { turnId: payload.turnId });
     const next = await e.working();
     const another = await e.client(next.token);
+    expect((await another.call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await another.call("computer", { action: "type", text: "Hello" })).error).toBe(false);
     close.mockClear();
     peer.send({ t: "call", id: "off", kind: "computer.set", payload: { botId: "ada", on: false } });
@@ -1585,11 +1609,11 @@ if (process.argv[2] === "serve") {
     expect(e.record.view((s) => s.canUseMac("ada", first.taskId))).toBe(false);
     expect(e.record.view((s) => s.canUseMac("ada", next.taskId))).toBe(false);
     expect((await another.call("computer", { action: "type", text: "No" })).error).toBe(true);
-    expect(perform).toHaveBeenCalledTimes(3);
+    expect(perform).toHaveBeenCalledTimes(4);
   });
 
   it("F-721 only a live card opens the pane and both Mac grants resume one waiting input", async () => {
-    let status: "accessibility" | "recording" | "ready" = "accessibility";
+    let status: "accessibility" | "recording" | "ready" = "ready";
     const sent: string[] = [];
     const perform = vi.fn<ComputerHost["perform"]>(async (action) => {
       if (action.action === "settings") status = "recording";
@@ -1597,6 +1621,8 @@ if (process.argv[2] === "serve") {
         sent.push(action.text);
         return { status: "confirmed" };
       }
+      if (status === "ready" && action.action === "screenshot")
+        return { status: "picture", width: 100, height: 100, png: PNG.toString("base64") };
       return { status };
     });
     const e = await engine({ computerHost: { perform, close: vi.fn() } });
@@ -1605,6 +1631,8 @@ if (process.argv[2] === "serve") {
     const { call } = await e.client(token);
     e.commit("computer.permission", { botId: "ada", on: true });
     expect((await call("computer", { action: "settings" })).error).toBe(true);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    status = "accessibility";
     const asks = () =>
       until(e.record, (ev) => ev.kind === "request.changed" && ev.payload.status === "open");
     const asked = asks();
@@ -1648,6 +1676,8 @@ if (process.argv[2] === "serve") {
     const { taskId, token } = await e.working();
     const a = await e.client(token);
     const peer = await owner(e.server.port);
+    expect((await a.call("computer", { action: "screenshot" })).error).toBe(false);
+    perform.mockClear();
     const action = a.call("computer", { action: "type", text: "One" });
     await started.promise;
     peer.send({ t: "call", id: "pause", kind: "computer.control", payload: { take: true } });
@@ -1965,6 +1995,59 @@ if (process.argv[2] === "serve") {
   const BOT_OWN_WINDOW =
     "Clawtrate's own window is only for the person. Press cmd+space to open another app.";
 
+  it("#4660: a bot that may always use the Mac also looks before its first key or click", async () => {
+    const { host } = standInMac(PNG.toString("base64"));
+    const perform = vi.spyOn(host, "perform");
+    const activity = vi.fn();
+    const e = await engine({ computerHost: { ...host, perform, activity } });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { call } = await e.client((await e.working()).token);
+    const look = { error: false, text: "Take a fresh screenshot before continuing." };
+    expect(await call("computer", { action: "key", keys: "cmd+space" })).toEqual(look);
+    expect(await call("computer", { action: "click", x: 1, y: 1 })).toEqual(look);
+    // Nothing starts on the Mac for it: not the app, and not the program that controls the screen.
+    expect(perform).not.toHaveBeenCalled();
+    expect(activity).not.toHaveBeenCalled();
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    expect((await call("computer", { action: "key", keys: "cmd+space" })).text).toContain("sent");
+  });
+
+  it.each([
+    "says to open it there when it never answers",
+    "only says it stopped when told to stop",
+  ])("#4660: a bot waiting for Clawtrate to open on its Mac %s", async (ending) => {
+    const sockets: Duplex[] = [];
+    const host = linkedComputer(
+      async () => ({ status: "ready" }),
+      () => {
+        const [socket] = duplexPair();
+        sockets.push(socket);
+        return socket;
+      },
+    );
+    const e = await engine({ computerHost: host });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { token, taskId } = await e.working();
+    const { call } = await e.client(token);
+    // A key first opens nothing, so the reason can't be lost between two calls.
+    expect((await call("computer", { action: "key", keys: "enter" })).text).toContain("fresh");
+    expect(sockets).toHaveLength(0);
+    const pending = call("computer", { action: "screenshot" });
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    if (ending.startsWith("says")) {
+      sockets[0]!.destroy();
+      const text =
+        "Clawtrate didn't open on the bot's computer. Open it there once, then ask again.";
+      expect(await pending).toEqual({ error: false, text });
+      // The rest of the run says the same and opens nothing more.
+      expect(await call("computer", { action: "screenshot" })).toEqual({ error: false, text });
+      expect(sockets).toHaveLength(1);
+    } else {
+      e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+      expect(await pending).toEqual({ error: true, text: "Computer use stopped." });
+    }
+  });
+
   it("#4192: with Clawtrate in front, a bot opens TextEdit from Spotlight and types a line", async () => {
     const { landed, host } = standInMac(PNG.toString("base64"));
     const e = await engine({ computerHost: host });
@@ -1989,7 +2072,7 @@ if (process.argv[2] === "serve") {
   const PART = 'Typed the first 32 of 60 characters, ending in "ne, and th", then stopped. ';
   const REST = "Don't type that part again. ";
 
-  /** A bot with the keyboard in TextEdit. `typed` is what reached it. */
+  /** A bot that has looked, with the keyboard in TextEdit. `typed` is what reached it. */
   async function typing(path = "direct") {
     const { mac, landed, host } = standInMac(PNG.toString("base64"));
     mac.focus = "TextEdit";
@@ -1997,6 +2080,7 @@ if (process.argv[2] === "serve") {
     e.commit("computer.permission", { botId: "ada", on: true });
     const { taskId, token } = await e.working();
     const { call } = await e.client(token);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     const type = (text: string) => call("computer", { action: "type", text });
     const typed = () => landed.map(([app, text]) => (expect(app).toBe("TextEdit"), String(text)));
     return { e, mac, taskId, call, type, typed };
@@ -2060,6 +2144,254 @@ if (process.argv[2] === "serve") {
         "The next few characters may have been typed too. The bot's computer couldn't carry out that action.",
     });
     expect(typed()).toEqual(["The garden opens"]);
+  });
+
+  // The Mac's clock is the test's, and each second a waiting bot waits passes at once: `second` runs
+  // as it does, with how many have.
+  async function atTheMac(path = "direct") {
+    let now = Math.round(performance.now()) + 1_000_000;
+    let seconds = 0;
+    const mac: { second?: (count: number) => void | Promise<unknown> } = {};
+    const clock = vi.spyOn(process.hrtime, "bigint");
+    clock.mockImplementation(() => BigInt(now) * 1_000_000n);
+    const { setTimeout: real } = globalThis;
+    const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) =>
+      real(
+        async () => {
+          if (ms === 1000) {
+            now += 1000;
+            await mac.second?.(++seconds);
+          }
+          run();
+        },
+        ms === 1000 ? 0 : ms,
+      )) as typeof setTimeout);
+    onTestFinished(() => {
+      clock.mockRestore();
+      timer.mockRestore();
+    });
+    const stand = standInMac(PNG.toString("base64"));
+    stand.mac.focus = "TextEdit";
+    const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+    const perform = vi.spyOn(stand.host, "perform");
+    const host = { ...stand.host, activity };
+    let socket: Duplex | undefined;
+    const added = linkedComputer(
+      async () => ({ status: "ready" }),
+      () => (socket = macSocket(host)),
+    );
+    const e = await engine({ computerHost: path === "linked" ? added : host });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const { call, mcp } = await e.client(token);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    now += 1000;
+    /** Whether a device that connects now is told that the task waits. */
+    const told = async () => {
+      const peer = await owner(e.server.port);
+      peer.send({ t: "follow", stream: "shell" });
+      let frame = await peer.next();
+      while (frame.t !== "shell") frame = await peer.next();
+      return (frame.tasks as Frame[]).find((task) => task.id === taskId)?.personAtMac;
+    };
+    const kinds = () =>
+      activity.mock.calls.map(([actor]) => actor && { ...actor, stop: undefined });
+    const quiets = () => perform.mock.calls.filter(([{ action }]) => action === "quiet").length;
+    const lose = () => socket!.destroy();
+    return { ...stand, clockMac: mac, e, taskId, mcp, call, told, kinds, activity, quiets, lose };
+  }
+  const MEANWHILE = {
+    error: true,
+    text:
+      "The person used the bot's computer meanwhile, so this wasn't sent. " +
+      "Take a fresh screenshot before continuing.",
+  };
+  const KEY = { action: "key", keys: "enter" };
+
+  it.each(["direct", "linked"])(
+    "#4626: a bot waits while the person uses the Mac, then has to look again (%s)",
+    async (path) => {
+      const { clockMac, use, landed, e, taskId, call, told, kinds } = await atTheMac(path);
+      const open = await owner(e.server.port);
+      open.send({ t: "follow", stream: "shell" });
+      const said = () =>
+        open.texts
+          .map((text) => JSON.parse(text) as Frame)
+          .filter((frame) => frame.t === "shell")
+          .map((frame) => (frame.tasks as Frame[]).find((task) => task.id === taskId)?.personAtMac);
+      await vi.waitFor(() => expect(said()).toEqual([undefined]));
+      let late: unknown;
+      use("key");
+      clockMac.second = async (count) => {
+        if (count < 4) use("key");
+        // A device that connects meanwhile is told too.
+        if (count === 2) late = await told();
+      };
+      expect(await call("computer", KEY)).toEqual(MEANWHILE);
+      expect(late).toBe(true);
+      expect(await told()).toBeUndefined();
+      await vi.waitFor(() => expect(said().slice(0, 3)).toEqual([undefined, true, undefined]));
+      const ada = { kind: "bot", name: "Ada", stop: undefined };
+      expect(kinds()).toEqual([ada, { ...ada, waiting: true }, ada]);
+      // Whatever else it had planned is gone too, until it has looked.
+      expect(await call("computer", { action: "click", x: 100, y: 5 })).toEqual(MEANWHILE);
+      expect(landed).toEqual([]);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await call("computer", KEY)).error).toBe(false);
+      expect(landed).toEqual([["TextEdit", "enter"]]);
+    },
+  );
+
+  it("#4626: what a bot planned from a picture newer than the person's last key goes in after the wait", async () => {
+    const { use, landed, call, quiets } = await atTheMac();
+    use("key");
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    expect((await call("computer", KEY)).error).toBe(false);
+    expect(quiets()).toBe(3);
+    expect(landed).toEqual([["TextEdit", "enter"]]);
+  });
+
+  it("#4626: a text the person types into says how much went in, and asks for a new look", async () => {
+    const { mac, use, landed, call } = await atTheMac();
+    mac.typing = (count) => {
+      if (count === 2) use("key");
+    };
+    expect(await call("computer", { action: "type", text: LINE })).toEqual({
+      error: true,
+      text:
+        PART +
+        REST +
+        "The person used the bot's computer meanwhile, so the rest wasn't sent. " +
+        "Take a fresh screenshot before continuing.",
+    });
+    expect(landed).toHaveLength(2);
+  });
+
+  it("#4626: after 2 minutes without 3 quiet seconds the bot says so and leaves the Mac for this run", async () => {
+    const { clockMac, use, landed, call, told, activity, quiets } = await atTheMac();
+    use("scroll");
+    clockMac.second = () => use();
+    const busy = "You're using the bot's computer. Tell me when I can go on.";
+    expect(await call("computer", KEY)).toEqual({
+      error: false,
+      text: `${busy} Say exactly that, then end your turn.`,
+    });
+    expect(quiets()).toBe(120);
+    expect(activity.mock.lastCall).toEqual([null]);
+    expect(await told()).toBeUndefined();
+    for (const args of [KEY, { action: "screenshot" }])
+      expect((await call("computer", args)).text).toContain(busy);
+    expect(quiets()).toBe(120);
+    expect(landed).toEqual([]);
+  });
+
+  it.each([
+    "Stop in the chat",
+    "Stop on the Mac",
+    "the switch",
+    "a lost app",
+    "a lock",
+    "Take control",
+  ])("#4626: %s ends a bot's wait for the person at once", async (how) => {
+    const linked = how === "a lost app";
+    const f = await atTheMac(linked ? "linked" : "direct");
+    const { clockMac, mac, use, landed, e, taskId, call, told, activity, quiets } = f;
+    use("key");
+    const calls = e.tools.computer!;
+    const socket = new AbortController();
+    clockMac.second = (count) => {
+      use();
+      if (count !== 3) return;
+      if (how === "Stop in the chat")
+        e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+      if (how === "Stop on the Mac") activity.mock.lastCall![0]!.stop();
+      if (how === "a lost app") f.lose();
+      if (how === "the switch") e.commit("computer.permission", { botId: "ada", on: false });
+      if (how === "a lock") mac.check = "locked";
+      if (how === "Take control") {
+        const control = calls["computer.control"] as DirectCall;
+        void control({ take: true }, socket.signal);
+        // Nothing waits on the person any more. Handing back is what lets the bot go on.
+        setTimeout(() => void control({ take: false }, socket.signal), 20);
+      }
+    };
+    const text =
+      how === "a lock"
+        ? "The bot's computer is locked."
+        : how === "Take control"
+          ? "Control returned. Take a fresh screenshot before continuing."
+          : "Computer use stopped.";
+    expect(await call("computer", KEY)).toEqual({ error: true, text });
+    expect(quiets()).toBe(how === "a lock" ? 3 : 2);
+    expect(await told()).toBeUndefined();
+    expect(landed).toEqual([]);
+  });
+
+  it("#4626: a wait whose call is given up while the run goes on ends on the Mac's menu too", async () => {
+    const { clockMac, use, landed, e, taskId, mcp, call, told, kinds } = await atTheMac();
+    use("key");
+    const cut = new AbortController();
+    clockMac.second = (count) => {
+      use();
+      if (count === 3) cut.abort();
+      // Until the engine has seen the call end.
+      if (count >= 3) return new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    const given = mcp.callTool({ name: "computer", arguments: KEY }, undefined, {
+      signal: cut.signal,
+    });
+    await expect(given).rejects.toThrow();
+    const ada = { kind: "bot", name: "Ada", stop: undefined };
+    await vi.waitFor(() => expect(kinds()).toEqual([ada, { ...ada, waiting: true }, ada]));
+    expect(await told()).toBeUndefined();
+    expect(e.record.snapshot(taskId).turns[0]?.status).toBe("running");
+    expect(landed).toEqual([]);
+    // The bot may go on in the same run.
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+  });
+
+  it("#4626: a routine that left the Mac after 2 minutes runs again at its next time and uses it", async () => {
+    const { clockMac, use, landed, e, taskId } = await atTheMac();
+    const status = (task: string) => e.record.snapshot(task).turns.at(-1)?.status;
+    const end = async (task: string) => {
+      for (const resolve of e.held.splice(0)) resolve();
+      await vi.waitFor(() => expect(status(task)).toBe("finished"));
+    };
+    await end(taskId);
+    const HOUR = 60 * 60_000;
+    const checkInId = String(
+      e.commit("checkin.create", {
+        botId: "ada",
+        name: "Night",
+        text: "Sort the photos.",
+        schedule: { kind: "every", ms: HOUR, anchor: 0 },
+      }).receipt.made[0],
+    );
+    const scheduler = createCheckInScheduler({ record: e.record, clock: e.clock });
+    /** Its run at the next hour, once it has looked at the Mac. */
+    const next = async () => {
+      e.clock.advance(HOUR);
+      expect(scheduler.tick()).toBe(1);
+      const task = String(e.record.view((state) => state.lastSentRun(checkInId))?.taskId);
+      await vi.waitFor(() => expect(status(task)).toBe("running"));
+      const { call } = await e.client(await e.sessionOf(task));
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      return { task, call };
+    };
+    const first = await next();
+    use();
+    clockMac.second = () => use();
+    expect((await first.call("computer", KEY)).text).toContain("Tell me when I can go on.");
+    await end(first.task);
+    expect(landed).toEqual([]);
+    delete clockMac.second;
+    const second = await next();
+    expect((await second.call("computer", KEY)).error).toBe(false);
+    expect(landed).toEqual([["TextEdit", "enter"]]);
+    await end(second.task);
   });
 
   it("#4192: typing never splits an emoji, and counts it as one character", async () => {
@@ -2303,6 +2635,8 @@ if (process.argv[2] === "serve") {
       "change_routine_message",
       "remove_routine",
       "make_bot",
+      "list_bot_teams",
+      "propose_bot_team",
       "start_brief",
       "publish_brief",
       "propose_brief",
@@ -2315,11 +2649,14 @@ if (process.argv[2] === "serve") {
       "set_effort",
       "set_fast_mode",
       "set_run_limit",
+      "set_week_limit",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
       "add_subscription",
       "sign_in_agent",
+      "list_computers",
+      "connect_computer_again",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -2328,8 +2665,11 @@ if (process.argv[2] === "serve") {
   });
 
   it("asks first only for the tools that start work elsewhere, change what a routine does later or open a sign-in, each card in its own words", () => {
-    const names = TOOLS.map((tool) => tool.name);
-    for (const kept of OWN_TOOLS) expect(names).toContain(kept);
+    // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
+    const offered = [...TOOLS, ...T3_CODE_TOOLS];
+    const names = offered.map((tool) => tool.name);
+    // One of them is offered only where a bot can use the Mac (#4657).
+    for (const kept of OWN_TOOLS) expect([...names, "set_mac_level"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -2341,13 +2681,16 @@ if (process.argv[2] === "serve") {
       "set_bot_model",
       "add_subscription",
       "sign_in_agent",
+      "connect_computer_again",
+      "send_to_t3_thread",
+      "start_t3_thread",
     ]);
     // Each says before its card why its call would be refused (#4168).
-    for (const tool of TOOLS) {
+    for (const tool of offered) {
       const asks = asksFirst(tool, 2);
       expect(tool.refusal !== undefined, tool.name).toBe(asks);
     }
-    for (const tool of TOOLS) {
+    for (const tool of offered) {
       const title = tool.name.replace(
         /(^|_)(\w)/g,
         (_, gap: string, first: string) => `${gap === "" ? "" : " "}${first.toUpperCase()}`,
@@ -5636,6 +5979,33 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Ada");
     // Reading is not a change.
     expect((await call("list_routines", {})).error).toBe(false);
+  });
+
+  it("#4659: a bot sets its weekly limit with no card for an Owner or a Manager, and not for a Member, also one who wrote into the run", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    const limit = () => e.record.view((state) => state.bot("ada")?.weekLimit?.tokens ?? null);
+    const member: From = { allowed: "operate", owner: false };
+    const set = async (from: From, tokens: number, joined?: From) => {
+      const { taskId, token } = await workingFrom(e, from);
+      if (joined !== undefined) {
+        const payload = { taskId, text: "Me too" };
+        const command = { id: randomUUID(), kind: "message.send", payload, at: 5000 };
+        const steered = e.record.commit({ ...command, from: joined }).events[0];
+        expect(steered?.payload).toMatchObject({ status: "steered" });
+      }
+      const said = await (await e.client(token)).call("set_week_limit", { tokens });
+      expect(e.record.snapshot(taskId).requests).toEqual([]);
+      return said;
+    };
+    const refused = { text: NOT_MANAGING, error: true };
+    expect(await set(member, 9000)).toEqual(refused);
+    expect(limit()).toBeNull();
+    expect((await set({ allowed: "owner", owner: true }, 9000)).error).toBe(false);
+    expect(limit()).toBe(9000);
+    expect((await set({ allowed: "manage", owner: false }, 8000)).error).toBe(false);
+    expect(limit()).toBe(8000);
+    expect(await set({ allowed: "owner", owner: true }, 7000, member)).toEqual(refused);
+    expect(limit()).toBe(8000);
   });
 
   it("#3617: a yes on the card changes nothing once words said without manage joined while it waited", async () => {

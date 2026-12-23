@@ -131,6 +131,25 @@ describe("a refused ask to set up", () => {
     expect(ask.text).toBe(setupMessage("Waters the plants."));
   });
 
+  it("#4659: refused at the bot's weekly limit, keeps whose limit, and goes once anyway when told to", async () => {
+    const ask = setupAskFor("pip", "Waters the plants.", STAMP)!;
+    const week = { botId: "pip", botName: "Pip", tokens: 1000, resetsAt: 9000, mayChange: true };
+    const atLimit = async () => {
+      throw Object.assign(new Error("Pip has used its 1,000 tokens."), { weekLimit: week });
+    };
+    const held = await sendSetup(ask, KEY, STAMP, atLimit, true);
+    expect(held).toMatchObject({
+      state: "unasked",
+      refused: "Pip has used its 1,000 tokens.",
+      week,
+    });
+    // Refused for another reason since, nothing of the limit is left.
+    expect(await sendSetup(held!, KEY, STAMP, refuse, true)).not.toHaveProperty("week");
+    const sent: unknown[] = [];
+    await sendSetup(held!, KEY, STAMP, async (command) => void sent.push(command), true, true);
+    expect(sent).toMatchObject([{ type: "sendSetupMessage", key: KEY, pastWeekLimit: true }]);
+  });
+
   it("asks the engine even with no engine id, so a press is never silent", async () => {
     const ask = { ...setupAskFor("pip", "Waters the plants.", null)! };
     const none = { gatewayId: null, target: 3 };

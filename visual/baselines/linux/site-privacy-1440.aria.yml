@@ -22,6 +22,7 @@
     - heading "Where your work goes" [level=2]
     - paragraph: Each bot has a folder on the computer you choose. It holds the bot’s instructions, memory, skills and files. The engine keeps messages, attachments, actions and routine history on that computer. If you choose a remote machine, that’s where the bot works.
     - paragraph: The agent program handles your sign-in. It can send messages, file contents and tool results to its provider. Your account settings and the provider’s policies apply. A tool you connect can also send information to its own service.
+    - paragraph: If you choose a speech service for Dictate and add your own key, your recording goes from your device straight to that service under your account. That service’s own privacy terms apply. Otherwise, speech stays on your device.
     - paragraph: Routines can run while you’re away. Check their instructions and the tools available to the bot before scheduling work.
     - heading "When a bot uses your Mac" [level=2]
     - paragraph: Clawtrate asks before a bot uses its computer tool to look at your screen or control the keyboard and pointer. Allow for this task includes later runs in that task. Always allow gives the bot access across tasks.

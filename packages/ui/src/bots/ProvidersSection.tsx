@@ -1,10 +1,9 @@
-// Settings › Subscriptions on the engine: every subscription the bots can run on, with its plan and
-// how many bots are on it, a dot when it is signed in, amber when it is signed out, and the one new bots start on; and one
+// Settings › Providers on the engine: the list (`settings/ProvidersPage.tsx`), and one
 // subscription's page, where new bots are started on it and a named one is renamed and removed, its
 // bots moved in the same write. One whose folder moved or changed says so, amber, in its row and on
 // top of its page, and the owner confirms it there. An agent's own that is signed out has Sign in,
-// which is first run's, on that agent's row. With none, first run's page is a press away. Under the
-// list, Add a subscription opens a page that adds a named one of Claude Code or Codex, in a new
+// which is first run's, on that agent's row. With none, first run's page is a press away. At the
+// page's title, Add account opens a page that adds a named one of Claude Code or Codex, in a new
 // folder the engine makes, offered only where the engine can start that agent's sign-in.
 
 import type {
@@ -19,17 +18,19 @@ import type {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
+import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { BackIcon, CheckIcon, ChevronIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { LookAgain } from "./AccountChoices.tsx";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { StateDot } from "./parts.tsx";
+import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
+import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
+import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
 import {
   addRefusedWords,
   botNames,
@@ -37,17 +38,15 @@ import {
   isAgentsOwn,
   movesTo,
   nameProblem,
-  openLabel,
   planWord,
-  providerRowState,
   RUNS_ON_WORDS as W,
   servicePlan,
-  signedInDot,
   signedOut,
   subscriptionGroups,
-  subscriptionName,
+  providerName,
   usedUpLine,
 } from "./runs-on-words.ts";
+import { readWhen } from "../usage/words.ts";
 
 export function useProvidersSection({
   accounts,
@@ -57,7 +56,10 @@ export function useProvidersSection({
   toNav,
   shown: open,
   initialShown = null,
+  asked = null,
+  onAskedBack,
   onClose,
+  onUsage,
 }: {
   accounts: AccountsState;
   bots: readonly Bot[];
@@ -68,8 +70,13 @@ export function useProvidersSection({
   shown: boolean;
   /** The subscription whose page it opens on, when opened from elsewhere. */
   initialShown?: string | null;
+  /** Another section opened a subscription's page: that page, whose way back is `onAskedBack`. */
+  asked?: { account: string } | null;
+  onAskedBack?: () => void;
   /** Closes Settings, for first run's page. */
   onClose: () => void;
+  /** Opens Usage, from the list's View all usage. */
+  onUsage?: () => void;
 }): SectionView {
   const bridge = useBridge();
   const now = useUsedUpClock(accounts.accounts);
@@ -88,8 +95,16 @@ export function useProvidersSection({
     void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
-  const { engineAgents } = useClawtrateState();
+  const { engineAgents, usage, botHomes } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
+  // The ask this page was last opened for, once; its way back holds until the page is left.
+  const [answered, setAnswered] = useState<typeof asked>(null);
+  const [returns, setReturns] = useState(false);
+  if (open && asked !== answered) {
+    setAnswered(asked);
+    setReturns(asked !== null);
+    if (asked !== null) setShown(asked.account);
+  }
   // The page adding a named subscription, open, with the agent chosen on it.
   const [adding, setAdding] = useState<{ agent: AddAgent } | null>(null);
   const [editing, setEditing] = useState(false);
@@ -164,6 +179,7 @@ export function useProvidersSection({
           ? '[data-page="add-subscription"]'
           : null;
     setShown(next);
+    setReturns(false);
     setAdding(null);
     setEditing(false);
     setAsking(false);
@@ -181,6 +197,7 @@ export function useProvidersSection({
   // wherever the person has put it since, it stays.
   const leaveRemoved = () => {
     setShown(null);
+    setReturns(false);
     setEditing(false);
     setAsking(false);
     setError(null);
@@ -305,77 +322,63 @@ export function useProvidersSection({
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
         </div>
       ) : rows.length > 0 ? (
-        <>
-          <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
-            {rows.map((each) => (
-              <ProviderRow
-                siblings={accounts.accounts}
-                key={each.id}
-                account={each}
-                bots={botsOn(each, accounts.bindings).length}
-                computer={connection.computer ?? "this computer"}
-                now={now}
-                onOpen={() => go(each.id)}
-                beside={
-                  each.homeChanged
-                    ? confirmButton(each)
-                    : signInButton(each, each.id === firstSignIn)
-                }
-              />
-            ))}
-          </ul>
-          {canAdd && (
-            <dl className="facts settings-card">
-              <div>
-                <button
-                  type="button"
-                  className="b-open settings-card-row"
-                  data-page="add-subscription"
-                  onClick={openAdd}
-                >
-                  <span className="settings-card-text">
-                    <span className="settings-card-title">{W.add}</span>
-                  </span>
-                  <span className="settings-card-open" aria-hidden="true">
-                    <ChevronIcon />
-                  </span>
-                </button>
-              </div>
-            </dl>
-          )}
-        </>
+        <ProvidersList
+          rows={rows}
+          accounts={accounts}
+          bots={bots}
+          connection={connection}
+          now={now}
+          announce={announce}
+          onOpen={go}
+          beside={(each) =>
+            each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
+          }
+          onUsage={onUsage}
+        />
+      ) : // None at all: each agent with its Set up, which opens first run's page at that agent.
+      admin ? (
+        <SettingsPage>
+          <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
+            <SettingsCard testId="no-subscriptions">
+              {SET_UP_AGENTS.map((agent) => (
+                <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]}>
+                  <button
+                    type="button"
+                    className="button"
+                    data-page="agents"
+                    data-agent={agent}
+                    aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
+                    onClick={() => {
+                      if (requestAgentsPage(agent, "providers")) onClose();
+                    }}
+                  >
+                    {FIRST_RUN_WORDS.setUp}
+                  </button>
+                </SettingsRow>
+              ))}
+            </SettingsCard>
+          </SettingsGroup>
+        </SettingsPage>
       ) : (
-        // None at all: first run's page, with each agent's Set up or Sign in, is the way on.
-        <>
-          <p className="b-hint" data-testid="no-subscriptions">
-            {W.noSubscriptions}
-          </p>
-          {admin && (
-            <dl className="facts settings-card">
-              <div>
-                <button
-                  type="button"
-                  className="b-open settings-card-row"
-                  data-page="agents"
-                  onClick={() => {
-                    if (requestAgentsPage(null, "providers")) onClose();
-                  }}
-                >
-                  <span className="settings-card-text">
-                    <span className="settings-card-title">{FIRST_RUN_WORDS.again}</span>
-                  </span>
-                  <span className="settings-card-open" aria-hidden="true">
-                    <ChevronIcon />
-                  </span>
-                </button>
-              </div>
-            </dl>
-          )}
-        </>
+        <p className="b-hint" data-testid="no-subscriptions">
+          {W.noSubscriptions}
+        </p>
       )}
     </div>
   );
-  return { title: W.section, back: toNav, body, foot: null };
+  // Add account stands at the page's title, offered where the engine can start the sign-in.
+  const add = canAdd && rows.length > 0 && (
+    <button
+      type="button"
+      className="button providers-add"
+      data-page="add-subscription"
+      onClick={openAdd}
+    >
+      <PlusIcon />
+      {PROVIDERS_WORDS.add}
+    </button>
+  );
+  return { title: PROVIDERS_NAME, back: toNav, body, foot: null, actions: add || null };
 
   function openAdd() {
     setShown(null);
@@ -417,7 +420,7 @@ export function useProvidersSection({
         const listed = accounts.accounts.flatMap((each) =>
           each.provider === agent && each.label ? [each.label] : [],
         );
-        failed(addRefusedWords(said, servicePlan(agent), name, listed));
+        failed(addRefusedWords(said, ENGINE_AGENT_NAMES[agent]!, name, listed));
       } finally {
         setBusy(false);
       }
@@ -450,9 +453,9 @@ export function useProvidersSection({
                     {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
                     <span className="b-choice-text">
                       <span className="b-choice-title">
-                        <span className="b-choice-name">{servicePlan(each.agent)}</span>
+                        <span className="b-choice-name">{ENGINE_AGENT_NAMES[each.agent]}</span>
                       </span>
-                      <span className="b-choice-sub">{ENGINE_AGENT_NAMES[each.agent]}</span>
+                      <span className="b-choice-sub">{servicePlan(each.agent)}</span>
                     </span>
                     <CheckIcon className="b-tick" />
                   </button>
@@ -522,7 +525,7 @@ export function useProvidersSection({
           type="button"
           className="icon-button b-back"
           data-variant="quiet"
-          aria-label={`Back to ${W.section}`}
+          aria-label={`Back to ${PROVIDERS_NAME}`}
           onClick={() => go(null)}
         >
           <BackIcon />
@@ -543,6 +546,9 @@ export function useProvidersSection({
     const on = botsOn(account, accounts.bindings).map(
       (id) => bots.find((bot) => bot.id === id)?.name ?? id,
     );
+    // When its limits were last read: Usage shows them, and says when only once that is a while ago.
+    const windows = usage?.limits.providers.find((each) => each.account === account.id)?.windows;
+    const read = (windows ?? []).flatMap((each) => each.readAt ?? []);
     // Why the name typed can't be kept, in our own words; Done is off while it shows.
     const problem = editing ? nameProblem(name, account.nameMax) : null;
     const rename = async () => {
@@ -697,7 +703,9 @@ export function useProvidersSection({
             <div className="settings-card-row">
               <span className="settings-card-text">
                 <small id="b-home-changed" data-tone="warn">
-                  {W.homeChanged}
+                  {notYetOf(connection, botHomes).folder
+                    ? BACKGROUND_WORDS.folderNotYet
+                    : W.homeChanged}
                 </small>
               </span>
               {confirmButton(account, "b-home-changed")}
@@ -713,13 +721,19 @@ export function useProvidersSection({
             </div>
           </div>
         )}
-        {(nameRow || plan) && (
+        {(nameRow || plan || read.length > 0) && (
           <dl className="facts settings-card">
             {nameRow}
             {plan && (
               <div>
                 <dt>{W.plan}</dt>
                 <dd>{plan}</dd>
+              </div>
+            )}
+            {read.length > 0 && (
+              <div data-testid="limits-read">
+                <dt>{W.limitsRead}</dt>
+                <dd>{readWhen(Math.min(...read), now)}</dd>
               </div>
             )}
           </dl>
@@ -767,7 +781,7 @@ export function useProvidersSection({
               <div className="settings-card-row">
                 <span className="settings-card-text">
                   <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, subscriptionName(to, accounts.accounts, "inside"))}
+                    {W.movesTo(on, providerName(to, accounts.accounts))}
                   </small>
                 </span>
                 {removeButton("b-subscription-moves")}
@@ -776,11 +790,11 @@ export function useProvidersSection({
           ))}
         {asking && (
           <Confirm
-            title={W.removeTitle(subscriptionName(account, accounts.accounts, "inside"))}
+            title={W.removeTitle(providerName(account, accounts.accounts))}
             text={
               to === undefined
                 ? W.keepsFolders(where)
-                : `${W.movesTo(on, subscriptionName(to, accounts.accounts, "inside"))} ${W.keepsFolders(where)}`
+                : `${W.movesTo(on, providerName(to, accounts.accounts))} ${W.keepsFolders(where)}`
             }
             action={W.remove}
             busy={busy}
@@ -810,18 +824,19 @@ export function useProvidersSection({
       );
     }
     return {
-      title: subscriptionName(account, accounts.accounts),
+      title: providerName(account, accounts.accounts),
       back: (
         <button
           type="button"
           className="icon-button b-back"
           data-variant="quiet"
-          aria-label={`Back to ${W.section}`}
-          onClick={() => go(null)}
+          aria-label={`Back to ${returns ? USAGE_NAME : PROVIDERS_NAME}`}
+          onClick={() => (returns ? onAskedBack?.() : go(null))}
         >
           <BackIcon />
         </button>
       ),
+      ...(returns && { backTo: USAGE_NAME }),
       body,
       foot: null,
     };
@@ -830,6 +845,8 @@ export function useProvidersSection({
 
 /** The agents a named subscription can be added for: those whose program takes a folder of its own. */
 type AddAgent = "claude" | "codex";
+/** The agents Providers offers to set up while there is no subscription at all. */
+const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
 
 const errorText = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
@@ -864,75 +881,4 @@ function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
     return () => clearTimeout(timer);
   }, [next, now]);
   return now;
-}
-
-/**
- * A subscription's row: its name, then what `providerRowState` says, with Confirm beside it when its
- * folder moved or changed, or an agent's own Sign in when signed out.
- */
-export function ProviderRow({
-  account,
-  bots,
-  computer,
-  now,
-  onOpen,
-  beside,
-  siblings,
-}: {
-  account: GatewayAccount;
-  /** Every subscription, so the agent's own is never named like a named one. */
-  siblings: readonly GatewayAccount[];
-  bots: number;
-  /** The computer its bots run on, where a program that isn't there is said to be missing. */
-  computer: string;
-  /** When its used-up mark is judged. */
-  now: number;
-  onOpen: () => void;
-  /** Beside the row: the owner's Confirm when its folder moved or changed, Sign in when signed out. */
-  beside: ReactNode;
-}) {
-  const self = useRef<HTMLButtonElement>(null);
-  const logo = engineAgentLogo(account.provider);
-  const name = subscriptionName(account, siblings);
-  const unchecked = isAgentsOwn(account) && account.status === "unchecked";
-  const usedUp = usedUpLine(account, now);
-  const { line, warn: out, signIn } = providerRowState(account, siblings, bots, computer, now);
-  return (
-    <li>
-      <button
-        type="button"
-        className="b-choice"
-        ref={self}
-        data-account={account.id}
-        data-sign-in={signIn}
-        data-used-up={
-          usedUp === null || line !== usedUp
-            ? undefined
-            : account.out?.until === null
-              ? "for-now"
-              : "until"
-        }
-        aria-label={openLabel([name, line, signedInDot(signIn) ? W.signedIn : null])}
-        onClick={onOpen}
-      >
-        {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
-        <span className="settings-account-main">
-          <span className="b-choice-text">
-            <span className="b-choice-title">
-              <span className="b-choice-name">{name}</span>
-            </span>
-            {line && (
-              <span className="b-choice-sub">
-                {out ? <span data-tone="warn">{line}</span> : line}
-              </span>
-            )}
-          </span>
-          {signedInDot(signIn) && <StateDot tone="ok" word={W.signedIn} />}
-        </span>
-        <ChevronIcon />
-      </button>
-      {unchecked && <LookAgain account={account} row={() => self.current} />}
-      {beside}
-    </li>
-  );
 }

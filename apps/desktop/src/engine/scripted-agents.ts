@@ -57,6 +57,11 @@ export const SOURCE_FAILED = "The brief's source couldn't be read.";
 /** What a person asks a bot for to have it propose a brief on a schedule, and then a new time. */
 export const PROPOSE_ASK = "Brief me every weekday at 8";
 export const PROPOSE_AGAIN = "Make my brief 8:30";
+/** What a person asks a bot for to have it propose the bot team Homes, `lead` leading `other`. */
+export const teamAsk = (lead: string, other: string): string =>
+  `Set up a bot team to find a flat, with ${lead} and ${other}`;
+/** What the bot says once it has proposed it. */
+export const TEAM_PROPOSED = "Have a look before you save it.";
 /** The title of the brief a brief routine's run writes when asked for my brief. */
 export const MY_BRIEF_TITLE = "Morning brief";
 /** What a steered bot that narrates says after each of its two commands. */
@@ -157,6 +162,26 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
         tool: "propose_brief",
         input: { days: [1, 2, 3, 4, 5], time: proposed, time_zone: "America/New_York" },
       },
+    ];
+  // "set up a bot team to find a flat, with <lead> and <other>": the bots there are, read, and a card
+  // proposing the bot team Homes of the two; then a line. No team is made by it.
+  const team = /\bset up a bot team to find a flat, with (\w+) and (\w+)/i.exec(text);
+  if (team)
+    return [
+      { type: "tool", id: "list-teams", tool: "list_bot_teams", input: {} },
+      {
+        type: "tool",
+        id: "propose-team",
+        tool: "propose_bot_team",
+        input: {
+          ...{ name: "Homes", goal: "Find a flat.", example: "Compare two flats.", lead: team[1] },
+          bots: [
+            { bot: team[1], role: "Plans the week" },
+            { bot: team[2], role: "Reads the listings" },
+          ],
+        },
+      },
+      { type: "say", pieces: [TEAM_PROPOSED] },
     ];
   // "write my brief", the text of a brief routine a card made: one with nothing in it, a day with
   // nothing new; "… but the source fails": the run fails, its source unread.

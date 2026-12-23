@@ -21,7 +21,9 @@ import {
 } from "react";
 import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
+import { useClawtrateSelector } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
 import {
   botFor,
@@ -53,6 +55,7 @@ import {
   sentVerb,
   spokenLine,
   targetChips,
+  waitsHere,
   type MessagedKey,
 } from "./model.ts";
 import { CUT_WORDS } from "../message-words.ts";
@@ -123,7 +126,15 @@ function SentItem({
   );
 }
 
-function NoteItem({ lead, who, children }: { lead: ReactNode; who: string; children: ReactNode }) {
+export function NoteItem({
+  lead,
+  who,
+  children,
+}: {
+  lead: ReactNode;
+  who: string;
+  children: ReactNode;
+}) {
   return (
     <li className="exchange-item">
       {lead}
@@ -183,15 +194,21 @@ export function BotMessageCardView({
   const recipientBot = botFor(env.bots, recipient.id, recipient.name);
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
-  const line = botLine(key, lost, task !== null);
-  // Lands only when the state moves on from in flight, not when the connection drops.
-  const landed = useLanded(LIVE_STATES.has(key));
-  const first = firstLineOf(card.text);
   // On the engine, the message, its reply and whether these two said more here come from its record.
   const engine = env.connection.engine === true;
-  const openExchange = useContext(WorkLinksContext)?.openExchange;
-  const [opened, setOpened] = useState(false);
   const started = engine && card.recipient.source === "result" ? card.recipient.sessionKey : null;
+  const tasksByBot = useClawtrateSelector((state) => state.tasksByBot);
+  const theirs = tasksByBot[recipient.id ?? ""]?.find((each) => each.key === started);
+  // The run this message went to waits on the person: it is answered here, in any chat.
+  const waiting = waitsHere(card, theirs, env.transcript);
+  const shown = waiting ? "recipient-waiting" : key;
+  const line = botLine(shown, lost, task !== null);
+  const word = waiting ? WAITING_WORD : line.word;
+  // Lands only when the state moves on from in flight, not when the connection drops.
+  const landed = useLanded(LIVE_STATES.has(shown));
+  const first = firstLineOf(card.text);
+  const openExchange = useContext(WorkLinksContext)?.openExchange;
+  const { ref, open, onToggle } = useOpenWhile(waiting, env.taskKey, `messaged:${card.id}`);
   const [exchange, setExchange] = useState<CardExchange | null>(null);
   const { asked, reply, more = false } = exchange ?? {};
   // Said of a folded card too, so it opens on this and not on a line the answer then replaces.
@@ -200,6 +217,7 @@ export function BotMessageCardView({
   // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
   const onlyTask =
     engine &&
+    !waiting &&
     text === null &&
     card.reply === null &&
     !reply &&
@@ -209,7 +227,20 @@ export function BotMessageCardView({
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
   let cameBack: ReactNode;
-  if (key === "working") {
+  if (waiting) {
+    cameBack = (
+      <NoteItem lead={<Avatar bot={recipientBot} state="waiting" />} who={recipient.name}>
+        {open && (
+          <BotRequests
+            taskKey={started!}
+            bot={recipientBot}
+            env={env}
+            runId={card.recipientRunId!}
+          />
+        )}
+      </NoteItem>
+    );
+  } else if (key === "working") {
     const phrase = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
     cameBack = (
       <li className="exchange-item" data-testid="recipient-live">
@@ -277,7 +308,7 @@ export function BotMessageCardView({
   const canOpen = opens !== null && env.openTask !== null;
   // A follow-up to a task the bot started names that task, not the bot.
   const target = task ? task.title : recipient.name;
-  const [, , tone] = MESSAGED_STATES[key];
+  const [, , tone] = MESSAGED_STATES[shown];
   const openTheirs = (from: Element) => {
     rememberReturn(env.taskKey, env.bot?.id ?? null, domId, from);
     arriveAt(card.recipient.sessionKey!, card.recipientRunId);
@@ -290,29 +321,31 @@ export function BotMessageCardView({
   // when an event confirms where it went, the motion ends and the Clawling lands.
   return (
     <details
+      ref={ref}
       className="peer-line"
+      open={open}
       data-target="bot"
       data-call={card.toolCallId ?? undefined}
-      data-state={key}
+      data-state={shown}
       data-connection={lost ? "lost" : undefined}
       data-live={line.live ? "" : undefined}
       data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="messaged-card"
-      onToggle={(event) => setOpened(event.currentTarget.open)}
+      onToggle={onToggle}
     >
       <LineSummary
         bot={recipientBot}
-        face={line.live ? "working" : "idle"}
+        face={waiting ? "waiting" : line.live ? "working" : "idle"}
         verb={line.verb}
         who={target}
         first={first}
-        word={line.word}
+        word={word}
         tone={tone}
-        name={spokenLine(`${line.verb} ${target}`, first, line.name)}
+        name={spokenLine(`${line.verb} ${target}`, first, waiting ? WAITING_WORD : line.name)}
         onLanded={landed.end}
       />
-      {opened && recipient.id !== null && started !== null && (
+      {open && recipient.id !== null && started !== null && (
         <CardExchangeReader
           taskKey={env.taskKey}
           botId={recipient.id}
@@ -412,7 +445,7 @@ export function BotMessageCardView({
 }
 
 /** The folded line of a message between bots: a Clawling, the verb, who, the first line, the state. */
-function LineSummary({
+export function LineSummary({
   bot,
   face,
   verb,
@@ -454,7 +487,10 @@ function LineSummary({
  * Whether a line's recipient has just landed: it was in flight while this line was on screen and
  * an event has now confirmed where the message went. Never on a line that arrives already settled.
  */
-function useLanded(inFlight: boolean): { on: boolean; end: (event: AnimationEvent) => void } {
+export function useLanded(inFlight: boolean): {
+  on: boolean;
+  end: (event: AnimationEvent) => void;
+} {
   const [was, setWas] = useState(inFlight);
   const [on, setOn] = useState(false);
   if (was !== inFlight) {
@@ -877,7 +913,12 @@ export function takeArrival(taskKey: string): string | null {
   return runId;
 }
 
-function rememberReturn(taskKey: string, botId: string | null, domId: string, from: Element): void {
+export function rememberReturn(
+  taskKey: string,
+  botId: string | null,
+  domId: string,
+  from: Element,
+): void {
   const scroller = from.closest<HTMLElement>('[data-testid="transcript"]');
   returnPoint = { taskKey, botId, domId, scrollTop: scroller?.scrollTop ?? null };
 }

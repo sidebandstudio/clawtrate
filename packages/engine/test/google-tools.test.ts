@@ -170,7 +170,7 @@ it("#3634: one connected account, two bots: only the granted bot reads its Calen
   const before = await s.call("bot-1", "read_calendar", calendar);
   expect(before).toEqual({
     refused: true,
-    text: `You may not read Calendar on ${DESK}. Only the owner can allow it.`,
+    text: "No Google account lets you read Calendar. The owner can turn it on in Settings › Connections.",
   });
   expect(s.fake.api).toEqual([]);
 
@@ -189,16 +189,16 @@ it("#3634: one connected account, two bots: only the granted bot reads its Calen
   expect(await s.call("bot-2", "read_calendar", calendar)).toMatchObject({ refused: true });
   expect(await s.call("bot-1", "read_gmail", { account: DESK, query: "" })).toEqual({
     refused: true,
-    text: `You may not read Gmail on ${DESK}. Only the owner can allow it.`,
+    text: "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
   });
   const draft = { account: DESK, to: ["ferry@example.com"], subject: "Hi", body: "lighthouse-key" };
   expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual({
     refused: true,
-    text: `You may not save Gmail drafts on ${DESK}. Only the owner can allow it.`,
+    text: "No Google account lets you save Gmail drafts. The owner can turn it on in Settings › Connections.",
   });
   expect(await s.call("bot-1", "read_calendar", { account: CLUB })).toEqual({
     refused: true,
-    text: `${CLUB} is not connected. The owner needs to reconnect it.`,
+    text: `Name the Google account by its address. You may read Calendar on: ${DESK}.`,
   });
   // An account nobody connected cannot be logged against; the bot is told where it may read.
   expect(await s.call("bot-1", "read_calendar", { account: "else@example.com" })).toEqual({
@@ -207,7 +207,7 @@ it("#3634: one connected account, two bots: only the granted bot reads its Calen
   });
   expect(await s.call("bot-2", "read_calendar", { account: "else@example.com" })).toEqual({
     refused: true,
-    text: "No Google account lets you read Calendar. Only the owner can allow it.",
+    text: "No Google account lets you read Calendar. The owner can turn it on in Settings › Connections.",
   });
 
   expect(s.grant(desk, "bot-1", "calendar-read", "off")).toBe("accepted");
@@ -940,7 +940,7 @@ it("#3826 review: a draft saved while the owner turns the grant off says to chec
     }),
   ).toEqual({
     refused: true,
-    text: `You may not save Gmail drafts on ${DESK}. Only the owner can allow it.`,
+    text: "No Google account lets you save Gmail drafts. The owner can turn it on in Settings › Connections.",
   });
   expect(s.fake.drafts).toHaveLength(1);
   expect(s.history(desk)).toEqual([
@@ -980,7 +980,7 @@ it("#3826 review: a grant replaced while Google answers a lookup with 404 says t
   // Off before the call began: the plain refusal, since nothing changed while it ran.
   expect(await s.call("bot-1", "read_gmail", { account: DESK, message_id: "gone" })).toEqual({
     refused: true,
-    text: `You may not read Gmail on ${DESK}. Only the owner can allow it.`,
+    text: "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
   });
   expect(s.history(desk)).toEqual([
     { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
@@ -1016,6 +1016,29 @@ for (const fails of [false, true])
       "disconnected",
     );
   });
+
+it("#4249: a draft asked for with no access is refused, also when the owner allowed it while the call waited for the same one", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  s.fake.expires = 3600;
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const draft = { account: DESK, to: ["ferry@example.com"], subject: "Hi", body: "Hello" };
+  let second: ReturnType<typeof s.call> | undefined;
+  s.fake.beforeRefresh = async () => {
+    s.fake.beforeRefresh = async () => {};
+    expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
+    second = s.call("bot-1", "save_gmail_draft", draft);
+    expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  };
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toMatchObject({ refused: true });
+  expect(await second).toEqual({
+    refused: true,
+    text: `Name the Google account by its address. You may save Gmail drafts on: ${DESK}.`,
+  });
+  expect(s.fake.api).toEqual([]);
+  expect(s.history(desk).map(({ outcome }) => outcome)).toEqual(["blocked", "blocked"]);
+});
 
 it("#3634: the owner disconnects one account while another's refresh is pending, and that use finishes", async () => {
   const s = await setup();
@@ -1315,9 +1338,10 @@ it("#3668: when Google revokes access, the owner is asked to reconnect and the a
   });
   expect(s.fake.refreshes).toBe(1);
   expect(s.record.shell().connections![0]).toMatchObject({ state: "needs-reconnect", grants: [] });
+  // Its access went with the sign-in, so a new call hears nothing of the account.
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `${DESK} is not connected. The owner needs to reconnect it.`,
+    text: "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
   });
   expect(s.fake.api).toHaveLength(1);
   expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "blocked"]);
@@ -1439,7 +1463,7 @@ const PHONES: From = { allowed: "manage", owner: false };
 const SOMEONE_ELSE = "someone-else";
 const someoneElse = (what: string) => ({
   refused: true,
-  text: `Not everything said in this task is known to be from the person who connected this account, so you may not ${what} on it here.`,
+  text: `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`,
 });
 
 /** People's words in a task of bot-1's, and its tools called from there. */
@@ -1532,7 +1556,7 @@ it("#3617: the Google tools refuse a turn another known person started, and neve
   );
   expect(await w.call(theirs.taskId, "send_gmail", { account: DESK, ...DRAFT })).toEqual({
     refused: true,
-    text: "Not everything said in this task is known to be from the person who connected this account, so you may not send Gmail from it here.",
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not send Gmail here.",
   });
   expect(s.fake.drafts).toHaveLength(0);
   expect(s.history(desk).slice(-3)).toEqual([
@@ -1597,7 +1621,7 @@ it("#3617: words from more than one person may not use an account", async () => 
   expect(s.history(desk).at(-1)).toMatchObject({ capability: "calendar-read", outcome: "blocked" });
 });
 
-it("#3617: an address the engine doesn't know lists only the accounts the turn's words may use", async () => {
+it("#3617: an address the engine doesn't know lists only the accounts the turn's words may use, and none where they may use none", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);
   expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
@@ -1614,14 +1638,12 @@ it("#3617: an address the engine doesn't know lists only the accounts the turn's
     text: `Name the Google account by its address. You may ask to send Gmail from: ${DESK}.`,
   });
   const theirs = w.turn(OWNERS, SOMEONE_ELSE);
-  expect(await w.call(theirs.taskId, "read_calendar", unknown)).toEqual({
-    refused: true,
-    text: "No Google account lets you read Calendar. Only the owner can allow it.",
-  });
-  expect(await w.call(theirs.taskId, "send_gmail", { ...unknown, ...DRAFT })).toEqual({
-    refused: true,
-    text: "No Google account lets you send Gmail. Only the owner can set it to ask first.",
-  });
+  expect(await w.call(theirs.taskId, "read_calendar", unknown)).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(await w.call(theirs.taskId, "send_gmail", { ...unknown, ...DRAFT })).toEqual(
+    someoneElse("send Gmail"),
+  );
 });
 
 it("#3617: a Keychain that can't be read names no account once someone else's words are in the turn", async () => {

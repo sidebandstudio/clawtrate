@@ -1,0 +1,491 @@
+// A bot team's chat on the engine (#4322): the heading with the team's name, faces and lead, "Who
+// can see this?", what a helper waits on the person for in its Messaged card, and Stop for everyone.
+// Otto leads the team here; his transcript and his helpers' are the engine client's fold of their
+// events. Wide and at phone width, dark and light.
+import { test, type Page } from "@playwright/test";
+import type {
+  BridgeCommand,
+  ClawtrateState,
+  Task as ListedTask,
+  Transcript,
+} from "../packages/core/src/index.ts";
+import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
+import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
+import { contextFor, expect, NOW, openFixture, picture, settingsPage, SIZES } from "./fixture.ts";
+import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.name === "phone")!;
+const MINUTE = 60_000;
+const START = NOW.getTime() - 30 * MINUTE;
+const NAME = "Real estate";
+/** The tasks Otto's messages opened. */
+const MARLOW_TASK = "agent:marlow:nearby-sales";
+const PIP_TASK = "agent:pip:tour-times";
+const TO_MARLOW = "Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales.";
+const TO_PIP = "When can 14 Willow Lane be toured this week?";
+const QUESTION = "Should I count homes sold more than 90 days ago?";
+const COMMAND = "sort -t, -k3 nearby-sales.csv";
+const BOTS = ["otto", "marlow", "pip"].map((id) => ({
+  id,
+  name: id[0]!.toUpperCase() + id.slice(1),
+}));
+
+type Payload = Record<string, unknown>;
+type Told = [number, string, Payload];
+
+const taskOf = (id: string, botId: string, title: string): Task => ({
+  id,
+  botId,
+  title,
+  status: "idle",
+  waitingFor: null,
+  agentSessionId: null,
+  agentSubscription: null,
+  titleSource: "person",
+  pinned: false,
+  unread: false,
+  archivedAt: null,
+  startedBy: null,
+  isMain: false,
+  model: null,
+  effort: null,
+  fast: null,
+  fastUnavailable: false,
+  createdAt: START,
+  updatedAt: START,
+  lastSequence: 0,
+});
+
+/** A task's events folded as the engine client folds them. */
+function fold(task: Task, events: Told[]): Transcript {
+  const stored = events.map(([at, kind, payload], i): StoredEvent => ({
+    sequence: i + 1,
+    eventId: `${task.id}:e${i + 1}`,
+    commandId: `${task.id}:c${i + 1}`,
+    taskId: task.id,
+    kind,
+    occurredAt: START + at * MINUTE,
+    payload,
+  }));
+  const empty = fromSnapshot({
+    t: "task.snapshot",
+    taskId: task.id,
+    sequence: 0,
+    task,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+  });
+  const listed = {
+    otto: [{ key: TASK }],
+    marlow: [{ key: MARLOW_TASK }],
+    pip: [{ key: PIP_TASK }],
+  };
+  return transcriptOf(task.id, applyEvents(empty, stored), NOW.getTime(), undefined, BOTS, listed);
+}
+
+type Scene = "approval" | "question" | "stopped";
+
+/** Otto's `message_bot` call that started a helper's run. */
+const messaged = (at: number, itemId: string, botId: string, taskId: string, asked: string) =>
+  [
+    at,
+    "item.changed",
+    {
+      ...{ turnId: "u1", itemId, kind: "tool_call", status: "completed" },
+      ...{ title: "clawtrate: message_bot", engineTool: "message_bot", detail: "Started." },
+      ...{ startedTaskId: taskId, startedTurnId: `${botId}-1`, messagedBotId: botId, asked },
+    },
+  ] as Told;
+
+/** The team's chat: Otto asks both helpers, and is done or, in `stopped`, stopped with them. */
+function chat(scene: Scene): Transcript {
+  const stop = (taskId: string, botId: string): Told[] => [
+    [5, "handoff.target", { taskId, targetState: "open", targetEnd: "stopped" }],
+    [5, "handoff.stop", { turnId: "u1", taskId, botId, stop: "stopped" }],
+  ];
+  return fold(taskOf(TASK, "otto", NAME), [
+    [
+      0,
+      "message.sent",
+      {
+        ...{ messageId: "m1", role: "person", ordinal: 1, startsTurn: "u1" },
+        text: "Is 14 Willow Lane worth a tour?",
+      },
+    ],
+    [0, "turn.began", { turnId: "u1", canSteer: false }],
+    messaged(1, "i1", "marlow", MARLOW_TASK, TO_MARLOW),
+    messaged(1, "i2", "pip", PIP_TASK, TO_PIP),
+    [
+      2,
+      "bot.message",
+      {
+        ...{ messageId: "b1", turnId: "u1", status: "whole", ordinal: 2 },
+        text: "Marlow is checking the price and Pip is finding a time. I'll put it together when both are back.",
+      },
+    ],
+    ...(scene === "stopped" ? [...stop(MARLOW_TASK, "marlow"), ...stop(PIP_TASK, "pip")] : []),
+    ...(scene === "stopped" ? [[5, "turn.stopping", { turnId: "u1" }] as Told] : []),
+    [
+      scene === "stopped" ? 5 : 3,
+      "turn.ended",
+      { turnId: "u1", status: scene === "stopped" ? "stopped" : "finished" },
+    ],
+  ]);
+}
+
+const REQUESTS = {
+  question: {
+    ...{ requestId: "q1", kind: "question", prompt: QUESTION },
+    options: [
+      { id: "no", label: "Only the last 90 days" },
+      { id: "yes", label: "Count older ones too" },
+    ],
+  },
+  approval: {
+    ...{ requestId: "w1", kind: "approval", prompt: COMMAND },
+    options: [
+      { id: "accept", label: "Allow" },
+      { id: "decline", label: "Decline" },
+    ],
+    action: { kind: "command", command: COMMAND, exact: true },
+  },
+};
+
+const marlow = (waits: keyof typeof REQUESTS): Transcript =>
+  fold(taskOf(MARLOW_TASK, "marlow", "Nearby sales"), [
+    [
+      1,
+      "message.sent",
+      { messageId: "j1", role: "person", text: TO_MARLOW, ordinal: 1, startsTurn: "marlow-1" },
+    ],
+    [1, "turn.began", { turnId: "marlow-1", canSteer: false }],
+    [2, "request.changed", { turnId: "marlow-1", ...REQUESTS[waits], status: "open" }],
+  ]);
+
+/** What of the team and who looks at it is not as usual. */
+type More = {
+  /** The team as the app has it now; null once it is removed. */
+  team?: "led-by-removed-marlow" | null;
+  /** What a Member's connection may do. */
+  member?: true;
+};
+
+async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", more: More = {}) {
+  await openFixture(page, `${OPEN}&panel=closed`, theme);
+  await onEngine(page);
+  const waits = scene === "stopped" ? null : scene;
+  await page.evaluate(
+    ({ keys, name, transcript, theirs, waits, more, texts }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => {
+        const { waitingFor: _, ...like } = state.tasksByBot.otto![0]!;
+        const row = (botId: string, key: string, title: string, preview: string): ListedTask => ({
+          ...{ ...like, key, botId, title, preview },
+          startedByBot: "otto",
+          status: waits === null ? "stopped" : "running",
+        });
+        const helper = row("marlow", keys.marlow, "Nearby sales", texts.marlow);
+        const team = {
+          id: "team-homes",
+          name,
+          goal: "Decide whether a listing is worth a tour and explain the price.",
+          leadBotId: more.team === "led-by-removed-marlow" ? "marlow" : "otto",
+          example: null,
+          revision: 1,
+          route: "lead" as const,
+          chatKey: null,
+          members: [
+            { botId: "marlow", role: "Compares prices with nearby sales" },
+            { botId: "otto", role: "" },
+            { botId: "pip", role: "Books tours" },
+          ].map((member) =>
+            more.team === "led-by-removed-marlow" && member.botId === "marlow"
+              ? { ...member, removed: "Marlow" }
+              : member,
+          ),
+        };
+        return {
+          ...state,
+          bots:
+            more.team === "led-by-removed-marlow"
+              ? state.bots.filter((bot) => bot.id !== "marlow")
+              : state.bots,
+          connection: {
+            ...state.connection,
+            botTeams: true,
+            ...(more.member && { canManage: false }),
+          },
+          botTeams: more.team === null ? [] : [team],
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task) =>
+              task.key === keys.chat
+                ? {
+                    ...task,
+                    title: name,
+                    status: "idle" as const,
+                    ...(more.team !== null && {
+                      teamChat: {
+                        teamId: team.id,
+                        route: "lead" as const,
+                        botIds: ["otto", "marlow", "pip"],
+                        atWork: waits !== null,
+                      },
+                    }),
+                  }
+                : task,
+            ),
+            marlow: [
+              {
+                ...helper,
+                ...(waits && {
+                  status: "waiting" as const,
+                  waitingFor: waits,
+                  openRequests: [`marlow-1:${waits === "question" ? "q1" : "w1"}`],
+                }),
+              },
+              ...(state.tasksByBot.marlow ?? []),
+            ],
+            pip: [row("pip", keys.pip, "Tour times", texts.pip), ...(state.tasksByBot.pip ?? [])],
+          },
+          transcripts: {
+            ...state.transcripts,
+            [keys.chat]: transcript,
+            ...(theirs && { [keys.marlow]: theirs }),
+          },
+        };
+      });
+    },
+    {
+      keys: { chat: TASK, marlow: MARLOW_TASK, pip: PIP_TASK },
+      name: NAME,
+      transcript: chat(scene),
+      theirs: waits && marlow(waits),
+      waits,
+      more,
+      texts: { marlow: TO_MARLOW, pip: TO_PIP },
+    },
+  );
+  await expect(page.getByText("Is 14 Willow Lane worth a tour?")).toBeVisible();
+}
+
+/** Marlow goes on, answered here or somewhere else. */
+const answered = (page: Page) =>
+  page.evaluate((key) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      tasksByBot: {
+        ...state.tasksByBot,
+        marlow: state.tasksByBot.marlow!.map(({ waitingFor: _, openRequests: __, ...task }) =>
+          task.key === key ? { ...task, status: "running" as const } : task,
+        ),
+      },
+    }));
+  }, MARLOW_TASK);
+
+const sent = (page: Page, type: BridgeCommand["type"]) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+        (each) => each.type === type,
+      ),
+    type,
+  );
+
+const heading = (page: Page) => page.getByTestId("team-heading");
+const sheet = (page: Page) => page.getByTestId("who-can-see");
+const card = (page: Page, bot: string) =>
+  page.getByTestId("messaged-card").filter({ has: page.getByText(bot, { exact: true }) });
+const line = (page: Page, bot: string) => card(page, bot).locator(":scope > summary");
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [WIDE, "light"],
+  [PHONE, "dark"],
+  [PHONE, "light"],
+] as const) {
+  const shot = (page: Page, name: string) =>
+    picture(page, `bot-team-chat-${name}-${theme}-${size.name}.png`);
+
+  test.describe(`a bot team's chat ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    test("#4322: the heading names the team and who leads, and its press says who can see the chat", async ({
+      page,
+    }) => {
+      await open(page, "stopped", theme);
+      await expect(heading(page)).toHaveAccessibleName(
+        "Real estate, Otto leads. Who can see this?",
+      );
+      await expect(heading(page).locator(".avatar")).toHaveCount(3);
+      // Whole at every width.
+      for (const words of [NAME, "Otto leads"]) {
+        const said = heading(page).getByText(words, { exact: true });
+        await expect(said).toBeVisible();
+        const cut = await said.evaluate((node) => node.scrollWidth > node.clientWidth);
+        expect(cut, words).toBe(false);
+      }
+      await heading(page).click();
+      await expect(sheet(page).getByRole("heading")).toHaveText("Who can see this?");
+      await expect(sheet(page)).toContainText(
+        "Your messages go to Otto, or to the bot you name with @. Each other bot sees only what it's asked, the goal and its own part. Joining shares no logins, accounts, memory or other chats.",
+      );
+      await expect(sheet(page).getByRole("listitem")).toHaveText([
+        /^Otto\s*Lead$/,
+        /^Marlow\s*Compares prices with nearby sales$/,
+        /^Pip\s*Books tours$/,
+      ]);
+      await shot(page, "who");
+      await sheet(page).getByRole("button", { name: "Done" }).click();
+      await expect(sheet(page)).toHaveCount(0);
+      await expect(heading(page)).toBeFocused();
+    });
+
+    test("#4322: a helper's approval is answered in the lead's chat, in the helper's own task", async ({
+      page,
+    }) => {
+      await open(page, "approval", theme);
+      await expect(card(page, "Marlow")).toHaveAttribute("open", "");
+      await expect(line(page, "Marlow")).toContainText("Waiting for you");
+      await expect(card(page, "Pip")).not.toHaveAttribute("open");
+      const asked = page.getByTestId("approval-card");
+      await expect(asked).toHaveCount(1);
+      await expect(asked.getByRole("heading")).toHaveText("Marlow wants to run a command");
+      await shot(page, "approval");
+      await asked.locator('[data-decision="allow-once"]').focus();
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(() => sent(page, "resolveApproval"))
+        .toMatchObject([{ key: MARLOW_TASK, decision: "allow-once" }]);
+      await answered(page);
+      await expect(card(page, "Marlow")).not.toHaveAttribute("open");
+      await expect(line(page, "Marlow")).toBeFocused();
+    });
+
+    test("#4322: a helper's question is answered in the lead's chat, in the helper's own task", async ({
+      page,
+    }) => {
+      await open(page, "question", theme);
+      await expect(card(page, "Marlow")).toContainText(QUESTION);
+      await shot(page, "question");
+      await card(page, "Marlow").getByRole("radio", { name: "Only the last 90 days" }).click();
+      await expect.poll(() => sent(page, "answerQuestion")).toMatchObject([{ key: MARLOW_TASK }]);
+    });
+
+    test("#4322: Stop in the chat says who was stopped", async ({ page }) => {
+      await open(page, "stopped", theme);
+      await expect(page.getByTestId("transcript")).toContainText("Also stopped: Marlow and Pip.");
+      await expect(page.getByTestId("stop")).toHaveCount(0);
+      await expect(page.getByTestId("approval-card")).toHaveCount(0);
+      await shot(page, "stopped");
+    });
+  });
+}
+
+test.describe("a bot team's chat", () => {
+  test.use(contextFor(WIDE));
+
+  test("#4322: Stop is there while a helper works, though the lead is done, and stops the team by button and by key", async ({
+    page,
+  }) => {
+    await open(page, "approval");
+    const stop = page.getByTestId("stop");
+    await expect(stop).toHaveAccessibleName("Stop everyone in Real estate");
+    await stop.click();
+    await expect
+      .poll(() => sent(page, "stopBotTeam"))
+      .toEqual([{ type: "stopBotTeam", key: TASK }]);
+    expect(await sent(page, "stopRun")).toEqual([]);
+    await expect(stop).toHaveCount(0);
+
+    await open(page, "approval");
+    await expect(stop).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+.");
+    await expect
+      .poll(() => sent(page, "stopBotTeam"))
+      .toEqual([{ type: "stopBotTeam", key: TASK }]);
+  });
+
+  test("#4322: the keyboard opens who can see the chat and leaves it where it was", async ({
+    page,
+  }) => {
+    await open(page, "stopped");
+    await heading(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(sheet(page).getByRole("heading")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(heading(page)).toBeFocused();
+    // The way to the page where the team is changed.
+    await page.keyboard.press("Enter");
+    await sheet(page).getByRole("button", { name: "Bot teams" }).click();
+    await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Bot teams");
+  });
+
+  test("#4322: the heading is the team's in its chat alone, going from one task of the lead's to another", async ({
+    page,
+  }) => {
+    await open(page, "stopped");
+    const tasks = page.getByRole("list", { name: "Otto's tasks" });
+    await tasks.getByRole("button", { name: /^Weekly backup check/ }).click();
+    await expect(heading(page)).toHaveCount(0);
+    await expect(page.locator(".title-pill")).toContainText("Weekly backup check");
+    await tasks.getByRole("button", { name: /^Real estate/ }).click();
+    await expect(heading(page)).toBeVisible();
+  });
+
+  test("#4322: a Member reads who is in the team, answers and stops, and is offered no way to change it", async ({
+    page,
+  }) => {
+    await open(page, "approval", "dark", { member: true });
+    await expect(page.getByTestId("approval-card")).toHaveCount(1);
+    await expect(page.getByTestId("stop")).toBeVisible();
+    await heading(page).click();
+    await expect(sheet(page).getByRole("button", { name: "Done" })).toBeVisible();
+    await expect(sheet(page).getByRole("button", { name: "Bot teams" })).toHaveCount(0);
+  });
+
+  test("#4322: a chat keeps its own lead after another bot led the team and was removed", async ({
+    page,
+  }) => {
+    await open(page, "stopped", "dark", { team: "led-by-removed-marlow" });
+    await expect(heading(page)).toHaveAccessibleName("Real estate, Otto leads. Who can see this?");
+    await heading(page).click();
+    await expect(sheet(page).getByRole("listitem")).toHaveText([
+      /^Otto\s*Lead$/,
+      /^Marlow\s*Compares prices with nearby sales\s*Removed$/,
+      /^Pip\s*Books tours$/,
+    ]);
+  });
+
+  test("#4322: the chat of a removed team is headed as any task, and its Stop is the lead's own", async ({
+    page,
+  }) => {
+    await open(page, "approval", "dark", { team: null });
+    await expect(heading(page)).toHaveCount(0);
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(
+      "Otto, Real estate. Show details.",
+    );
+    // Otto's own run is done, and nobody else's is his to stop here.
+    await expect(page.getByTestId("stop")).toHaveCount(0);
+    // What a bot it messaged asks is still answered here, as in any chat.
+    await expect(page.getByTestId("approval-card")).toHaveCount(1);
+  });
+
+  test("#4322: a helper's approval answered elsewhere closes in the lead's chat, and one folded stays folded", async ({
+    page,
+  }) => {
+    await open(page, "approval");
+    await expect(card(page, "Marlow")).toHaveAttribute("open", "");
+    await answered(page);
+    await expect(page.getByTestId("approval-card")).toHaveCount(0);
+    await expect(card(page, "Marlow")).not.toHaveAttribute("open");
+    await expect(line(page, "Marlow")).toContainText("Sent");
+  });
+});

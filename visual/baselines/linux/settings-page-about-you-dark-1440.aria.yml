@@ -1,0 +1,46 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "About you":
+  - button "Back to General": General
+  - heading "About you" [level=3]
+  - paragraph: Shared with every bot that uses your profile.
+  - list:
+    - listitem:
+      - paragraph: Accepted a summer internship in Lisbon, starting in June.
+      - text: Pip in Plan the week · 3:10 PM
+      - button "Edit"
+      - button "Forget"
+    - listitem:
+      - paragraph: Prefers short answers with the steps numbered.
+      - text: You · Fri
+      - button "Edit"
+      - button "Forget"
+  - button "Add something about you": Add
+  - status
+- status

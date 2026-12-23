@@ -4,8 +4,20 @@
 //   Leaving   (another task or bot, the window hidden or closed) the words heard so far, now; cancel.
 //   Discard   (and Esc) cancel; nothing goes in.
 //   A stop    (the source fails) the words heard so far, now, with the line that says why; cancel.
+// With a speech service of the person's own (`source.services`) there are no words until the recording
+// has been there and back: Done waits for them as long as the source does, a Discard still counts
+// then, and where they don't come, or the person left first, the recording is kept for `again`.
 // The source is finished or cancelled exactly once, and nothing it reports after a way out is used.
-import type { SpeechAccess, SpeechListening, SpeechSource } from "@clawtrate/core";
+import {
+  isSpeechService,
+  RECORDING_KEPT,
+  SPEECH_SERVICES,
+  type SpeechAccess,
+  type SpeechEvent,
+  type SpeechListening,
+  type SpeechServiceId,
+  type SpeechSource,
+} from "@clawtrate/core";
 
 /** How many of the latest levels the bar draws. */
 export const LEVEL_BARS = 40;
@@ -17,14 +29,43 @@ export const LEVEL_BARS = 40;
  */
 export const FINAL_WAIT_MS = 1_000;
 
+/**
+ * A recording cut off sooner than this is none, and goes without a word: the host may have too little
+ * of it to keep.
+ */
+const WORTH_KEEPING_MS = 500;
+
+/** How long before a recording is as long as it can be the bar says so. */
+export const NEAR_FULL_MS = 60_000;
+
 /** The line under the composer after a dictation that couldn't go on. */
 export type DictationLine =
   | { kind: "refused"; what: SpeechAccess }
-  /** `started` once the microphone was on: before it, the dictation couldn't start. */
-  | { kind: "failed"; message: string; started: boolean };
+  /**
+   * `started` once the microphone was on: before it, the dictation couldn't start. `language`: the
+   * one the person chose is gone from the device, so the line leads to the choice.
+   */
+  | {
+      kind: "failed";
+      message: string;
+      started: boolean;
+      language?: true | undefined;
+      /** Another key for the service may be the way on. */
+      key?: true | undefined;
+    };
+
+/**
+ * The line of a recording that waits: only its words in the box, or the person's Discard, end it.
+ * It is `ms` long, and for this service alone. `sent`: it was on its way once, so sending it is
+ * trying again.
+ */
+export type KeptLine = Extract<DictationLine, { kind: "failed" }> & {
+  kept: { service: SpeechServiceId; ms: number; sent: boolean };
+};
 
 export type DictationView =
-  | { phase: "off"; line: DictationLine | null }
+  /** `kept` stands beside `line`: a later dictation on the device may leave one of its own. */
+  | { phase: "off"; line: DictationLine | null; kept?: KeptLine }
   | {
       /**
        * `starting` until the system says yes and the microphone is on; `finishing` after Done,
@@ -39,11 +80,18 @@ export type DictationView =
       since: number | null;
       /** When the microphone went off (Done), or null while it is on. */
       until: number | null;
+      /** The person's speech service the recording goes to, or null where the device listens. */
+      service: SpeechServiceId | null;
+      /** The microphone went off because the recording is as long as it can be. */
+      full: boolean;
     };
 
 export type Dictation = {
   view(): DictationView;
-  /** Press the microphone: ask the source to listen. Nothing happens while one is open. */
+  /**
+   * Press the microphone: ask the source to listen. Nothing happens while one is open, nor for a
+   * service while a recording waits: a second one would take its place.
+   */
   start(): void;
   /**
    * Done: stop the microphone, and insert the settled words once they come, or the last words
@@ -57,8 +105,14 @@ export type Dictation = {
   leave(): string;
   /** Discard or Esc: stop, and drop the words. */
   discard(): void;
-  /** Forget the line under the composer. */
+  /** Send the kept recording again. */
+  again(): void;
+  /** Discard the kept recording. */
+  drop(): void;
+  /** Forget the line under the composer. A kept recording and its own line stay. */
   clearLine(): void;
+  /** Take over the recording another composer of the same draft left. */
+  restore(kept: KeptLine): void;
 };
 
 export const OFF: DictationView = { phase: "off", line: null };
@@ -66,9 +120,11 @@ export const OFF: DictationView = { phase: "off", line: null };
 /** One dictation's ends: how its listening was ended, if it was, and a Done's wait. */
 type Current = {
   listening: SpeechListening | null;
-  ended: "finish" | "cancel" | null;
+  ended: "finish" | "cancel" | "keep" | null;
   /** Whether the latest words were already settled. */
   settled: boolean;
+  /** The host has a whole recording and is sending it. */
+  sent: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 };
 
@@ -87,77 +143,155 @@ export function createDictation(
 ): Dictation {
   let view: DictationView = OFF;
   let current: Current | null = null;
+  let kept: KeptLine | null = null;
   const set = (next: DictationView) => {
     view = next;
     onChange(next);
   };
-  /** End the listening, once, the one way: a second end of either kind does nothing. */
-  const end = (how: "finish" | "cancel") => {
-    if (!current || current.ended) return;
+  const off = (line: DictationLine | null = null): DictationView =>
+    kept ? { phase: "off", line, kept } : line ? { phase: "off", line } : OFF;
+  /**
+   * End the listening, once, the one way: a second end of either kind does nothing. Only words still
+   * on their way from a service can be given up after Done.
+   */
+  const end = (how: "finish" | "cancel" | "keep") => {
+    if (!current) return;
+    const givenUp =
+      current.ended === "finish" && how !== "finish" && view.phase !== "off" && view.service;
+    if (current.ended && !givenUp) return;
     current.ended = how;
-    current.listening?.[how]();
+    current.listening?.[how]?.();
+  };
+  const serviceNow = () => {
+    const chosen = source.services?.now()?.dictation;
+    return isSpeechService(chosen) ? chosen : null;
   };
   /** Forget the dictation: what its source reports from now on, and a Done's wait, go nowhere. */
+  const lasted = (at: Exclude<DictationView, { phase: "off" }>) =>
+    at.since === null ? 0 : (at.until ?? now()) - at.since;
   const close = () => {
     if (current?.timer) clearTimeout(current.timer);
     current = null;
   };
   /** The dictation's words, once, into the box unless there are none; `after` is the view left. */
-  const settle = (words: string, after: DictationView = OFF) => {
+  const settle = (words: string, after: DictationView = off()) => {
     close();
     set(after);
     const trimmed = words.trim();
     if (trimmed) insert(trimmed);
   };
+  /** Listen, or send again, from `first` on. */
+  const begin = (
+    first: Exclude<DictationView, { phase: "off" }>,
+    open: (report: (event: SpeechEvent) => void) => SpeechListening,
+  ) => {
+    set(first);
+    const mine: Current = {
+      listening: null,
+      ended: first.phase === "finishing" ? "finish" : null,
+      settled: false,
+      sent: false,
+      timer: null,
+    };
+    current = mine;
+    const listening = open((event) => {
+      if (current !== mine || mine.ended === "cancel" || mine.ended === "keep") return;
+      if (view.phase === "off") return;
+      switch (event.kind) {
+        case "ready":
+          if (view.phase === "starting") set({ ...view, phase: "listening", since: now() });
+          return;
+        case "words":
+          if (view.phase === "finishing") {
+            if (!event.final) return set({ ...view, words: event.text });
+            // Once they are in the box, and not before, the recording is done with.
+            if (view.service) kept = null;
+            settle(event.text);
+            return;
+          }
+          mine.settled = event.final;
+          set({ ...view, phase: "listening", since: view.since ?? now(), words: event.text });
+          return;
+        case "level":
+          if (view.phase === "finishing") return;
+          set({
+            ...view,
+            levels: [...view.levels, Math.min(1, Math.max(0, event.level))].slice(-LEVEL_BARS),
+          });
+          return;
+        case "refused":
+          end("cancel");
+          close();
+          set(off({ kind: "refused", what: event.what }));
+          return;
+        case "limit":
+          set({ ...view, phase: "finishing", until: now(), full: true });
+          mine.ended ??= "finish";
+          return;
+        case "sending":
+          set({ ...view, phase: "finishing", until: view.until ?? now() });
+          mine.ended ??= "finish";
+          mine.sent = true;
+          return;
+        case "failed": {
+          // After Done the microphone is already off: what was heard still goes in, as Done's.
+          if (view.phase === "finishing" && !view.service) return settle(view.words);
+          // Before it, what was heard goes in too, with the line that says why it stopped.
+          end("cancel");
+          const line = {
+            kind: "failed" as const,
+            message: event.message,
+            started: view.phase !== "starting",
+            language: event.language,
+            key: event.key,
+          };
+          const { service, phase } = view;
+          if (service)
+            kept = event.kept
+              ? { ...line, kept: { service, ms: lasted(view), sent: phase === "finishing" } }
+              : null;
+          settle(view.words, off(service && kept ? null : line));
+          return;
+        }
+      }
+    });
+    mine.listening = listening;
+    // Ended while the source was still being asked (a refusal at once): ended now, the same way.
+    if (mine.ended && first.phase !== "finishing") listening[mine.ended]?.();
+  };
   return {
     view: () => view,
     start() {
-      if (view.phase !== "off") return;
-      set({ phase: "starting", words: "", levels: [], since: null, until: null });
-      const mine: Current = { listening: null, ended: null, settled: false, timer: null };
-      current = mine;
-      const listening = source.listen((event) => {
-        if (current !== mine || mine.ended === "cancel" || view.phase === "off") return;
-        switch (event.kind) {
-          case "ready":
-            if (view.phase === "starting") set({ ...view, phase: "listening", since: now() });
-            return;
-          case "words":
-            if (view.phase === "finishing") {
-              if (event.final) settle(event.text);
-              else set({ ...view, words: event.text });
-              return;
-            }
-            mine.settled = event.final;
-            set({ ...view, phase: "listening", since: view.since ?? now(), words: event.text });
-            return;
-          case "level":
-            if (view.phase === "finishing") return;
-            set({
-              ...view,
-              levels: [...view.levels, Math.min(1, Math.max(0, event.level))].slice(-LEVEL_BARS),
-            });
-            return;
-          case "refused":
-            end("cancel");
-            close();
-            set({ phase: "off", line: { kind: "refused", what: event.what } });
-            return;
-          case "failed":
-            // After Done the microphone is already off: what was heard still goes in, as Done's.
-            if (view.phase === "finishing") return settle(view.words);
-            // Before it, what was heard goes in too, with the line that says why it stopped.
-            end("cancel");
-            settle(view.words, {
-              phase: "off",
-              line: { kind: "failed", message: event.message, started: view.phase !== "starting" },
-            });
-            return;
-        }
-      });
-      mine.listening = listening;
-      // Ended while the source was still being asked (a refusal at once): ended now, the same way.
-      if (mine.ended) listening[mine.ended]();
+      if (view.phase !== "off" || (kept && serviceNow())) return;
+      begin(
+        {
+          phase: "starting",
+          words: "",
+          levels: [],
+          since: null,
+          until: null,
+          service: serviceNow(),
+          full: false,
+        },
+        source.listen,
+      );
+    },
+    again() {
+      if (view.phase !== "off" || !kept || !source.again) return;
+      const { ms, service } = kept.kept;
+      const until = now();
+      begin(
+        {
+          phase: "finishing",
+          words: "",
+          levels: [],
+          since: until - ms,
+          until,
+          service,
+          full: false,
+        },
+        source.again,
+      );
     },
     done() {
       if (view.phase === "off" || view.phase === "finishing" || !current) return;
@@ -165,7 +299,7 @@ export function createDictation(
         // Nothing was heard: a yes that comes later starts nothing.
         end("cancel");
         close();
-        set(OFF);
+        set(off());
         return;
       }
       // The source may report its final words or a failure before finish returns.
@@ -174,25 +308,51 @@ export function createDictation(
       end("finish");
       if (current !== mine) return;
       if (mine.settled) return settle(view.words);
+      if (view.service) return;
       mine.timer = setTimeout(() => settle(view.phase === "off" ? "" : view.words), finalWaitMs);
     },
     leave() {
       if (view.phase === "off") return "";
       const words = view.phase === "starting" ? "" : view.words.trim();
       // After Done the source was already finished: its settled words, if they come, go nowhere.
-      end("cancel");
+      const { service, phase } = view;
+      const ms = lasted(view);
+      const recorded =
+        service !== null && (current?.sent || kept !== null || ms >= WORTH_KEEPING_MS);
+      end(recorded ? "keep" : "cancel");
+      // A host that ended it first may hold what there was.
+      if (service !== null && !recorded) source.drop?.();
       close();
-      set(OFF);
+      if (recorded)
+        kept = {
+          kind: "failed",
+          message: RECORDING_KEPT,
+          started: true,
+          kept: { service, ms, sent: phase === "finishing" },
+        };
+      set(off());
       return words;
     },
     discard() {
       if (view.phase === "off") return;
+      // The host lets a recording go with this; one that waited through a dictation on the device stays.
+      if (view.service) kept = null;
       end("cancel");
       close();
-      set(OFF);
+      set(off());
+    },
+    drop() {
+      if (view.phase !== "off") return;
+      kept = null;
+      source.drop?.();
+      set(off(view.line));
     },
     clearLine() {
-      if (view.phase === "off" && view.line) set(OFF);
+      if (view.phase === "off" && view.line) set(off());
+    },
+    restore(line) {
+      kept = line;
+      if (view.phase === "off") set(off(view.line));
     },
   };
 }
@@ -233,19 +393,37 @@ export const DICTATION_WORDS = {
   dictating: "Dictating",
   bar: "Dictation",
   local: "Speech becomes text on this Mac. Nothing is sent until you send it.",
+  /** The same place, with a speech service. */
+  away: (service: SpeechServiceId) =>
+    `Your recording goes to ${SPEECH_SERVICES[service].name} when you press Done. The text stays here until you send it.`,
+  /** The same, in the last minute (`NEAR_FULL_MS`): it is sent then without Done. */
+  near: (service: SpeechServiceId) =>
+    `Less than a minute left. At 10 minutes the recording stops and goes to ${SPEECH_SERVICES[service].name}.`,
+  full: "Dictation stops at 10 minutes. What you said is being transcribed.",
+  transcribing: "Transcribing…",
+  /** Dictate pressed in another task while a recording waits in its own. */
+  elsewhere: "A recording is still waiting in another task. Transcribe it there or discard it.",
+  again: "Try again",
+  transcribe: "Transcribe",
+  changeKey: "Change key",
   refused: {
     microphone: "Clawtrate can’t use the microphone.",
     speech: "Clawtrate can’t use speech recognition.",
   },
   openSettings: "Turn it on in System Settings",
+  changeLanguage: "Change language",
   failed: (message: string, started: boolean) =>
     `${started ? "Dictation stopped." : "Dictation couldn’t start."} ${message}`,
   /** The switch in Settings, on a host where Dictate is a choice. */
   choice: {
-    name: "Dictate",
-    line: "In testing: say a message instead of typing it, on this Mac.",
+    name: "Show microphone",
+    line: "Dictated text appears as a draft for review.",
+    testing: "In testing",
     note: "Adds Dictate beside Send. Speech becomes text on this Mac, never on a server, and the words stay in your message until you send it. The first time you press Dictate, macOS asks to use the microphone and speech recognition. Its question may say that speech is sent to Apple. Clawtrate only uses recognition that runs on this Mac.",
-    on: "Dictate on",
-    off: "Dictate off",
+    /** The same, where a service of the person's own does the work. */
+    noteWith: (name: string) =>
+      `Adds Dictate beside Send. When you press Done, your recording goes to ${name} with your API key, and the words come back to your message. They stay there until you send it. The first time you press Dictate, macOS asks to use the microphone.`,
+    on: "Microphone shown",
+    off: "Microphone hidden",
   },
 } as const;

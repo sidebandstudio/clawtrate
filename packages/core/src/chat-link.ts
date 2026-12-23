@@ -5,13 +5,30 @@
 // A link is untrusted input. The host validates it and gives the interface only
 // these values, or that the link was invalid, never the raw URL. A link cannot
 // send, change settings, approve, connect or ask for access.
+// Two more, `clawtrate://connections/slack` and `clawtrate://connections/discord`, open that
+// service's page in Settings and hold nothing else (#4187). `clawtrate://chat-link?…`, the way back
+// from linking a bot there, is the host's to take: the window gets the service it is for, never what
+// it holds, and of one nobody waits for only that it is late.
+// `clawtrate://open` only brings Clawtrate forward.
+import type { ChatServiceName } from "./chat-service.ts";
 
 /** The scheme of Clawtrate's links. */
 export const CHAT_LINK_SCHEME = "clawtrate";
+/** Brings Clawtrate forward and does nothing else, so the window hears nothing of it. */
+export const OPEN_LINK = `${CHAT_LINK_SCHEME}://open`;
 /** The longest raw link accepted, in ASCII bytes. */
 export const MAX_CHAT_LINK_BYTES = 8192;
 /** The most text a link may put in the composer, in Unicode code points. */
 export const MAX_CHAT_LINK_TEXT = 2000;
+
+/** A way back from linking, whose values only the host that waits for it reads. */
+const SERVICE_RETURN =
+  /^clawtrate:\/\/chat-link\/?\?(?:request|code)=[^&#]+&(?:request|code)=[^&#]+$/;
+/** The whole address of each service's page: anything more or less opens nothing. */
+const CONNECTIONS_LINKS: Readonly<Record<string, ChatServiceName>> = {
+  [`${CHAT_LINK_SCHEME}://connections/slack`]: "slack",
+  [`${CHAT_LINK_SCHEME}://connections/discord`]: "discord",
+};
 
 const PREFIX = `${CHAT_LINK_SCHEME}://chat?`;
 /** One field: a known name, matched before decoding, and a value of unreserved characters and UTF-8 escapes. */
@@ -41,7 +58,13 @@ export type ChatLinkDelivery =
    * opens Connect to another computer with it filled in, and connects nothing by itself. Of one for
    * a newer Clawtrate, its start alone: that sheet says to update.
    */
-  | { id: number; status: "pair"; link: string };
+  | { id: number; status: "pair"; link: string }
+  /**
+   * Settings › Connections, on the page of the service named; null for a way back from linking
+   * that came too late. `engine`: the engine a linking of this app's own is on, where this is its
+   * way back.
+   */
+  | { id: number; status: "connections"; service: ChatServiceName | null; engine?: string };
 
 /** The link's values, or null when any rule above fails. */
 export function parseChatLink(raw: string): ChatLink | null {
@@ -80,6 +103,9 @@ export function parseChatLink(raw: string): ChatLink | null {
 
 /** A link as the interface receives it, numbered by the host. */
 export function deliverChatLink(id: number, raw: string): ChatLinkDelivery {
+  if (Object.hasOwn(CONNECTIONS_LINKS, raw))
+    return { id, status: "connections", service: CONNECTIONS_LINKS[raw]! };
+  if (SERVICE_RETURN.test(raw)) return { id, status: "connections", service: null };
   const link = parseChatLink(raw);
   return link ? { id, status: "valid", link } : { id, status: "invalid" };
 }

@@ -65,8 +65,15 @@ const onBox = (change: Change = {}): Change => ({
  * Settings open on homelab's page, the device list read in turn from `reads` (the last one again
  * once they run out) and each rename or remove answered in turn from `changes`.
  */
-async function open(page: Page, reads: unknown[], changes: unknown[] = [], change: Change = {}) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+async function open(
+  page: Page,
+  reads: unknown[],
+  changes: unknown[] = [],
+  change: Change = {},
+  machine: "ssh" | "here" = "ssh",
+) {
+  const other = machine === "ssh" ? "&other=connected" : "";
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed${other}`);
   await page.evaluate(
     ({ connection, reads, changes }) => {
       const fixture = (
@@ -88,13 +95,18 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
                 resolve((answer as { held: unknown }).held);
             })
           : Promise.resolve(answer);
+      // Settings › Computers' list reads the devices too, for its own row. The answers here are the
+      // page's: they start once it is about to open.
+      let onList = true;
+      (window as unknown as { pdOpens: () => void }).pdOpens = () => (onList = false);
       fixture.invoke = (command) => {
         if (command.type === "machinesFound") return Promise.resolve([]);
+        if (command.type === "pairedDevices" && onList) return Promise.resolve({ kind: "failed" });
         if (command.type === "pairedDevices") {
           sent.push(command);
           return held(reads.length > 1 ? reads.shift() : reads[0]);
         }
-        if (command.type === "pairedDeviceRename" || command.type === "pairedDeviceRemove") {
+        if (/^pairedDevice(Rename|Remove|Mark)$/.test(command.type)) {
           sent.push(command);
           return held(changes.shift());
         }
@@ -105,7 +117,7 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
         connection: { ...state.connection, engine: true, computer: "this Mac", ...connection },
       }));
     },
-    { connection: onBox(change), reads, changes },
+    { connection: machine === "ssh" ? onBox(change) : change, reads, changes },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -113,7 +125,9 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
     .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
-  await settings.locator('[data-machine="ssh"] .mh-open').click();
+  await expect(settings.getByTestId("settings-your-phone")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { pdOpens: () => void }).pdOpens());
+  await settings.locator(`[data-machine="${machine}"] .mh-open`).click();
   await expect(settings.getByTestId("machine-page")).toBeVisible();
   const section = settings.getByTestId("paired-devices");
   await expect(section).toBeVisible();
@@ -405,6 +419,60 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(section.getByTestId("paired-device")).toHaveCount(0);
       expect(await sentOf(page, "pairedDevices")).toEqual([]);
       await picture(page, name("not-allowed"));
+    });
+  });
+}
+
+/** Settings open on this Mac's own page, as its owner: `reads` and `changes` as in `open`. */
+const openHere = (page: Page, reads: unknown[], changes: unknown[] = []) =>
+  open(page, reads, changes, {}, "here");
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`#4146: the owner's own devices on this Mac, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const name = (scene: string) => `paired-devices-${scene}-dark-${size.name}.png`;
+    const own = (devices: unknown[]) => ({ ...listed(devices), self: null });
+    const NOBODYS = { ...PHONE_NEW, name: "Phone", mayMark: "alone" };
+    const MINE = { ...PHONE_NEW, name: "Phone", mine: true };
+
+    test("#4146: This is mine asks once, then the row begins with Yours and has Not mine", async ({
+      page,
+    }) => {
+      const { settings, section } = await openHere(
+        page,
+        [own([NOBODYS, IPAD]), own([MINE, IPAD])],
+        [{ kind: "done" }],
+      );
+      const mark = row(section, NOBODYS.id).getByTestId("device-mark");
+      await expect(mark).toHaveText("This is mine");
+      // One of someone else's in the team: nothing to press but Rename and Remove.
+      await expect(row(section, IPAD.id).getByTestId("device-mark")).toHaveCount(0);
+      await picture(page, name("nobodys"));
+      await mark.click();
+      const question = page.getByTestId("device-mark-confirm");
+      await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await picture(page, name("mark"));
+      await question.getByRole("button", { name: "Yes, it's mine" }).click();
+      await expect(question).toHaveCount(0);
+      await expect(row(section, MINE.id)).toContainText("Yours · Connected");
+      await expect(mark).toHaveText("Not mine");
+      await expect(mark).toBeFocused();
+      await expect(settings.getByTestId("b-announcer")).toHaveText("Phone is yours");
+      expect(await sentOf(page, "pairedDeviceMark")).toEqual([
+        { type: "pairedDeviceMark", stamp: STAMP, deviceId: NOBODYS.id, mine: true },
+      ]);
+      await picture(page, name("mine"));
+    });
+
+    test("#4146: with a team the question also says it can read the accounts and manage the team", async ({
+      page,
+    }) => {
+      const { section } = await openHere(page, [own([{ ...NOBODYS, mayMark: "team" }])]);
+      await row(section, NOBODYS.id).getByTestId("device-mark").click();
+      await expect(page.getByTestId("device-mark-confirm")).toContainText(
+        "It can also have your bots read those accounts, and manage your team and bots as you.",
+      );
+      await picture(page, name("mark-team"));
     });
   });
 }

@@ -3,8 +3,9 @@
 import type { LimitWindow } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ShellSubscription } from "@clawtrate/engine/wire";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { limitsOf } from "../src/fold/usage.ts";
+import { NotAvailable } from "../src/errors.ts";
 import { NOT_CONNECTED, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -261,6 +262,82 @@ describe("usage limits on the engine", () => {
     expect(counts.rows[0]?.use).toMatchObject({ taskKey: "task-1", taskTitle: "", unreported: 3 });
   });
 
+  it("#4655: what runs used comes by hour, on its subscription's account", async () => {
+    const used = { tokens: { read: 300, reread: 9000, written: 40 } };
+    const { address, clock } = await engine([
+      [
+        { type: "usage", of: "turn", count: used },
+        { type: "say", pieces: ["Done."] },
+      ],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: null });
+    await until(me.client, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    // The engine reads the hours up to its own time, which this test's clock keeps.
+    const now = vi.spyOn(Date, "now").mockReturnValue(clock.now());
+    onTestFinished(() => now.mockRestore());
+    const history = await me.apply({
+      type: "readUsageHistory",
+      stamp: stamp(me.client),
+      range: "24h",
+      timeZone: "UTC",
+    });
+    expect(history?.starts).toHaveLength(25);
+    expect(history?.rows).toHaveLength(1);
+    expect(history?.rows).toMatchObject([
+      {
+        bucket: 23,
+        botId,
+        agent: "codex",
+        account: "codex:codex",
+        runs: 1,
+        counted: 1,
+        partly: 0,
+        unreported: 0,
+        tokens: used.tokens,
+      },
+    ]);
+  });
+
+  it("#4654: says whether the engine kept any run at all, and nothing of it from an older engine", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await shellRead(me);
+    const answer = { range: "7d", zone: "UTC", starts: [0, 1], countedFrom: null, rows: [] };
+    const history = async (ran: { ran?: boolean }) => {
+      vi.spyOn(me.client, "read").mockResolvedValueOnce({ ...answer, ...ran } as never);
+      return me.apply({
+        type: "readUsageHistory",
+        stamp: stamp(me.client),
+        range: "7d",
+        timeZone: "UTC",
+      });
+    };
+    expect(await history({ ran: false })).toMatchObject({ ran: false, rows: [] });
+    expect(await history({ ran: true })).toMatchObject({ ran: true });
+    expect(await history({})).not.toHaveProperty("ran");
+  });
+
+  it("#4655: an engine without the usage history answers none, and the page keeps the limits", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await shellRead(me);
+    vi.spyOn(me.client, "read").mockImplementation(async () => {
+      throw new NotAvailable();
+    });
+    const history = await me.apply({
+      type: "readUsageHistory",
+      stamp: stamp(me.client),
+      range: "7d",
+      timeZone: "UTC",
+    });
+    expect(history).toBeNull();
+    expect(await read(me)).toMatchObject({ status: "ok" });
+  });
+
   it("names windows given by id alone, as Claude Code gives them", async () => {
     const { limits } = await reported([
       { id: "five_hour", usedPercent: 10 },
@@ -270,7 +347,7 @@ describe("usage limits on the engine", () => {
     expect(limits.providers[0]?.windows.map((window) => window.label)).toEqual([
       "5-hour",
       "Weekly",
-      "Limit",
+      "Opus",
     ]);
   });
 

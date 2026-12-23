@@ -1,15 +1,50 @@
 import type { MessageEvent } from "@clawtrate/agents";
 import type { Handoff, NewEvent, StateView, Turn } from "../types.ts";
 import { MAX_TASK_FILE_BYTES, type Payload } from "../wire/frames.ts";
+import { SEVERAL } from "./speaker.ts";
 
 /**
  * handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there,
  * 4 the reply was given to the call that waited for it, 5 return the reply of a call its program
  * gave up, while its run goes on. An earlier engine reads 4 and 5 as 0.
  */
+export const LATE = 2;
 export const TASK_ONLY = 3;
 export const REPLY_GIVEN = 4;
 export const GAVE_UP = 5;
+
+/**
+ * In SQL, whether what was said or pressed at `at` is from no person the engine knows (`person`),
+ * since the team began. From before it, or with no time kept, it reads as the original owner's.
+ */
+export const unknownSince = (person: string, at: string): string =>
+  `(${person} IS NULL AND ${at} >= (SELECT MIN(added_at) FROM people))`;
+
+/** In SQL, whether a message is an answer that only chose one of the question's options. */
+export const PRESSED = `(answers_json IS NOT NULL AND EXISTS (SELECT 1 FROM requests
+             WHERE requests.turn_id = json_extract(answers_json, '$.turnId')
+               AND requests.id = json_extract(answers_json, '$.requestId')
+               AND json_extract(requests.answer_json, '$.optionId') IS NOT NULL))`;
+
+/**
+ * In SQL, whether the task `task` names holds words written with less than `manage`: with a team a
+ * Member's, and with none only those from Slack or Discord.
+ */
+export const memberWrote = (task: string): string => `(EXISTS (SELECT 1 FROM messages AS said
+    WHERE said.task_id = ${task} AND said.allowed = 'operate' AND NOT ${PRESSED}
+      AND (said.via IS NOT NULL OR said.person_id = '${SEVERAL}' OR EXISTS (SELECT 1 FROM people)))
+  OR EXISTS (SELECT 1 FROM handoffs WHERE handoffs.source_task_id = ${task}
+    AND handoffs.reply_back = ${REPLY_GIVEN} AND handoffs.allowed = 'operate'
+    AND (handoffs.person_id = '${SEVERAL}' OR EXISTS (SELECT 1 FROM people))))`;
+
+/**
+ * What of a run's messages goes back as its answer, to a bot that asked or a task that handed it
+ * on: all but its progress notes, in order (#4745). A run that said nothing else gives what it said.
+ */
+export function answerOf<T extends { progress?: true; text: string }>(messages: readonly T[]): T[] {
+  const answer = messages.filter((message) => message.progress !== true);
+  return answer.some((message) => message.text.trim() !== "") ? answer : [...messages];
+}
 
 /**
  * Select whole blocks of the last answer without guessing from the words of a message, and tell
@@ -26,13 +61,19 @@ export class TaskAnswer {
   #before: string[] = [];
   /** The actions already reported: a later report of one is no new action. */
   readonly #actions = new Set<string>();
+  /** The turn's last whole words, while nothing has come after them, and whether they are a note. */
+  #last: { id: string; text: string; note: boolean } | undefined;
 
   /** True for words that are a progress note as soon as they are whole. */
   add(id: string, { phase, responseId, text }: MessageEvent): boolean {
-    if (phase === "commentary") return text.trim() !== "";
     if (!text.trim()) return false;
+    if (phase === "commentary") {
+      this.#last = { id, text, note: true };
+      return true;
+    }
     if (phase === "partial_answer") {
       this.#parts.push(id);
+      this.#last = undefined;
       return false;
     }
     // Claude Code can split a single reply into several text blocks. Programs that do
@@ -41,13 +82,54 @@ export class TaskAnswer {
     this.#responseId = responseId;
     this.#final.push(id);
     this.#since.push(id);
+    this.#last = { id, text, note: false };
     return false;
+  }
+
+  /**
+   * The words the turn said last, while no action, other words or a person's words came after
+   * them: whole words that repeat them are the same words again (#4745).
+   */
+  get said(): string | undefined {
+    return this.#last?.text;
+  }
+
+  /**
+   * The turn's last words were said again (`said`), and the repeat is left out: the words said
+   * first stand for it, in its response and as the part of the answer it was. When the repeat was
+   * no note, those words are the answer now. Their id when that takes away their mark.
+   */
+  repeated({ phase, responseId }: Pick<MessageEvent, "phase" | "responseId">): string[] {
+    const last = this.#last;
+    if (last === undefined || phase === "commentary") return [];
+    const { note } = last;
+    last.note = false;
+    if (phase === "partial_answer") {
+      // A part from now on, also when they were said unmarked before: a later whole answer keeps it.
+      this.#final.splice(0, this.#final.length, ...this.#final.filter((id) => id !== last.id));
+      this.#since = this.#since.filter((id) => id !== last.id);
+      this.#parts.push(last.id);
+      this.#last = undefined;
+      return note ? [last.id] : [];
+    }
+    if (!responseId || responseId !== this.#responseId) this.#final.length = 0;
+    this.#responseId = responseId;
+    if (!this.#final.includes(last.id)) this.#final.push(last.id);
+    if (!note) return [];
+    this.#since.push(last.id);
+    return [last.id];
+  }
+
+  /** A person's words came into the turn, or it goes on in another conversation. */
+  heard(): void {
+    this.#last = undefined;
   }
 
   /** An action started: the words before it were on the way to the answer. Their ids. */
   act(itemId: string): string[] {
     if (this.#actions.has(itemId)) return [];
     this.#actions.add(itemId);
+    this.#last = undefined;
     if (this.#since.length === 0) return [];
     this.#before = this.#since;
     this.#since = [];
@@ -154,7 +236,8 @@ export function taskResult(
     (answer) => !answer.file && answer.status === "whole" && answer.text.trim() !== "",
   );
   const ids = Array.isArray(answerIds) ? new Set(answerIds) : undefined;
-  const final = ids ? words.filter((answer) => ids.has(answer.id)) : words.slice(-1);
+  const chosen = ids ? words.filter((answer) => ids.has(answer.id)) : words.slice(-1);
+  const final = chosen.length > 0 ? chosen : answerOf(words);
   if (final.length > 0) {
     const prefix = `clawtrate://file/${encodeURIComponent(state.engineId)}/`;
     const here = prefix + encodeURIComponent(source.id) + "/";

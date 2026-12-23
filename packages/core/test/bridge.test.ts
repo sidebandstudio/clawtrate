@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_OPAQUE_ID_CHARS, parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
+import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
   it("#3889: the bridge rejects retired gateway setup commands", () => {
@@ -75,6 +76,155 @@ describe("parseBridgeCommand", () => {
     // The emails a bot asked to send are read apart from its other attempts.
     const read = { type: "readGoogleSendActivity", connectionId: "desk", since: 5, stamp };
     expect(parseBridgeCommand(read)).toEqual(read);
+  });
+
+  it("#4249: a Google sign-in names a new account, one to sign in again or one group to add, and nothing else", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const asks = [
+      { kind: "connect", groups: ["mail"] },
+      { kind: "connect", groups: ["calendar", "mail"] },
+      { kind: "reconnect", connectionId: "desk", groups: ["calendar"] },
+      { kind: "add", connectionId: "desk", group: "mail" },
+    ];
+    for (const ask of asks) {
+      const command = { type: "googleSignIn", stamp, ask };
+      expect(parseBridgeCommand(command)).toEqual(command);
+    }
+    for (const ask of [
+      { kind: "connect", groups: [] },
+      { kind: "connect", groups: ["mail", "mail"] },
+      { kind: "connect", groups: ["drive"] },
+      { kind: "connect", groups: "mail" },
+      { kind: "reconnect", groups: ["mail"] },
+      { kind: "add", connectionId: "desk", group: "drive" },
+      { kind: "add", connectionId: "desk", groups: ["mail"] },
+      { kind: "connect", groups: ["mail"], connectionId: "desk" },
+      // The window never names where the browser goes.
+      { kind: "connect", groups: ["mail"], url: "http://127.0.0.1:1/" },
+      { kind: "remove", connectionId: "desk", group: "mail" },
+      null,
+    ])
+      expect(
+        () => parseBridgeCommand({ type: "googleSignIn", stamp, ask }),
+        JSON.stringify(ask),
+      ).toThrow();
+    const ask = asks[0];
+    expect(() => parseBridgeCommand({ type: "googleSignIn", ask })).toThrow();
+    expect(() => parseBridgeCommand({ type: "googleSignIn", stamp, ask, url: "x" })).toThrow();
+    const cancel = { type: "googleSignInCancel", stamp };
+    expect(parseBridgeCommand(cancel)).toEqual(cancel);
+    expect(() => parseBridgeCommand({ ...cancel, connectionId: "desk" })).toThrow();
+  });
+
+  it("#4018: a removal's question names one account, one action and the look reviewed; its answer one question", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    for (const action of ["disconnect", "forget"]) {
+      const command = {
+        type: "googleRemovalAsk",
+        stamp,
+        connectionId: "desk",
+        action,
+        reviewed: 7,
+      };
+      expect(parseBridgeCommand(command)).toEqual(command);
+    }
+    const asked = {
+      type: "googleRemovalAsk",
+      stamp,
+      connectionId: "desk",
+      action: "forget",
+      reviewed: 7,
+    };
+    for (const wrong of [
+      { action: "revoke" },
+      { action: undefined },
+      { reviewed: -1 },
+      { reviewed: "7" },
+      { connectionId: ["desk", "club"] },
+      { stamp: undefined },
+      { confirmation: "c-1" },
+    ])
+      expect(() => parseBridgeCommand({ ...asked, ...wrong }), JSON.stringify(wrong)).toThrow();
+    const answer = { type: "googleRemovalAnswer", id: "q-1", yes: true };
+    expect(parseBridgeCommand(answer)).toEqual(answer);
+    for (const wrong of [
+      { yes: "yes" },
+      { yes: undefined },
+      { id: "" },
+      { action: "disconnect" },
+      { connectionId: "desk" },
+    ])
+      expect(() => parseBridgeCommand({ ...answer, ...wrong }), JSON.stringify(wrong)).toThrow();
+  });
+
+  it("#4187: a link command names one service, place, bot or link, and nothing else gets through", () => {
+    const stamp = { gatewayId: "engine", target: 1, hello: 2 };
+    const commands = [
+      { type: "startServiceLink", service: "slack", stamp },
+      { type: "startServiceLink", service: "discord", stamp },
+      { type: "linkServiceChannel", linkId: "link-1", stamp },
+      { type: "cancelServiceLink", stamp },
+      {
+        type: "confirmServiceLink",
+        request: "request-1",
+        placeId: "D01",
+        botId: "otto",
+        replaces: null,
+        reviewed: 7,
+        stamp,
+      },
+      {
+        type: "confirmServiceLink",
+        request: "request-1",
+        placeId: "D01",
+        botId: "pip",
+        replaces: "link-1",
+        reviewed: 7,
+        stamp,
+      },
+      { type: "changeServiceLinkBot", linkId: "link-1", botId: "pip", reviewed: 7, stamp },
+      { type: "setServiceLinkUse", linkId: "link-1", on: true, reviewed: 1, stamp },
+      { type: "setServiceLinkRead", linkId: "link-1", on: true, reviewed: 1, stamp },
+      { type: "readServiceChannels", linkId: "link-1", stamp },
+      {
+        type: "changeServiceLinkPlace",
+        linkId: "link-1",
+        placeId: "C01",
+        reviewed: 1,
+        stamp,
+      },
+      { type: "retryServiceLinks", stamp },
+      { type: "unlinkService", linkId: "link-1", reviewed: 7, stamp },
+    ];
+    for (const command of commands) {
+      expect(parseBridgeCommand(command)).toEqual(command);
+      // A field it doesn't take makes it another command: refused, never dropped.
+      for (const extra of [{ token: "x" }, { channel: "C1" }, { history: true }, { all: true }])
+        expect(() => parseBridgeCommand({ ...command, ...extra }), command.type).toThrow(
+          `invalid ${command.type}`,
+        );
+    }
+    for (const service of ["telegram", "Slack", "", null, ["slack"]])
+      expect(() => parseBridgeCommand({ type: "startServiceLink", service, stamp })).toThrow();
+    const [, , , confirm] = commands;
+    for (const wrong of [
+      { botId: ["otto", "pip"] },
+      { botId: undefined },
+      { placeId: undefined },
+      { request: undefined },
+      { replaces: undefined },
+      { replaces: ["link-1", "link-2"] },
+      { reviewed: -1 },
+      { stamp: undefined },
+    ])
+      expect(() => parseBridgeCommand({ ...confirm, ...wrong }), JSON.stringify(wrong)).toThrow();
+    expect(() =>
+      parseBridgeCommand({ type: "unlinkService", linkId: ["a", "b"], reviewed: 7, stamp }),
+    ).toThrow();
+    for (const on of [undefined, null, "on", 1])
+      expect(() =>
+        parseBridgeCommand({ type: "setServiceLinkUse", linkId: "link-1", on, reviewed: 7, stamp }),
+      ).toThrow("invalid link");
   });
 
   it("#4026: Remove names one bot and one account, and nothing that would narrow or widen it", () => {
@@ -228,6 +378,26 @@ describe("parseBridgeCommand for a bot's daily run limit", () => {
         parseBridgeCommand({ type: "setBotRunLimit", botId: "otto", runsADay, stamp }),
       ).toThrow("invalid runs a day");
     const read = { type: "readBotRuns", botId: "otto", stamp };
+    expect(parseBridgeCommand(read)).toEqual(read);
+  });
+});
+
+describe("parseBridgeCommand for a bot's weekly limit", () => {
+  const stamp = { gatewayId: "gw", target: 1 };
+  const ask = (limit: unknown) => ({ type: "setBotWeekLimit", botId: "otto", limit, stamp });
+  it("#4659: takes whole tokens within the engine's bounds, or none, and nothing else with it", () => {
+    for (const tokens of [WEEK_TOKENS_MIN, 2_000_000, WEEK_TOKENS_MAX]) {
+      const limit = { tokens, pause: true, once: false };
+      expect(parseBridgeCommand(ask({ ...limit, more: 1 }))).toEqual(ask(limit));
+    }
+    expect(parseBridgeCommand(ask(null))).toEqual(ask(null));
+    for (const tokens of [WEEK_TOKENS_MIN - 1, WEEK_TOKENS_MAX + 1, 2000.5, "2000", undefined, NaN])
+      expect(() => parseBridgeCommand(ask({ tokens, pause: true, once: false }))).toThrow(
+        "invalid weekly limit",
+      );
+    for (const limit of [undefined, 5, { tokens: 2000, pause: 1, once: false }, { tokens: 2000 }])
+      expect(() => parseBridgeCommand(ask(limit))).toThrow("invalid weekly limit");
+    const read = { type: "readBotWeek", botId: "otto", stamp };
     expect(parseBridgeCommand(read)).toEqual(read);
   });
 });

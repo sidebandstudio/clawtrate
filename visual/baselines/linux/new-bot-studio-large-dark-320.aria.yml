@@ -9,7 +9,7 @@
   - radiogroup "Subscriptions":
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on Studio" [checked]: Your ChatGPT plan Through Codex on Studio.
+        - radio "Codex, ChatGPT Pro" [checked]: Codex ChatGPT Pro
   - heading "Model" [level=4]
   - paragraph: Codex picks
   - heading "Ask before changes" [level=4]

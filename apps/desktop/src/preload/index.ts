@@ -11,6 +11,7 @@ import type {
   HandedFilesSaveResult,
   HandedSaveResult,
   HapticKind,
+  MacPermission,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -26,6 +27,7 @@ import type {
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
+import { desktopServices } from "./speech-services.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
@@ -61,6 +63,8 @@ export type DesktopHostApi = {
   onWindowMenuKey(listener: () => void): () => void;
   /** Hears whether the window is in full screen, on each change and once the page loads; on Windows only. */
   onFullScreen(listener: (full: boolean) => void): () => void;
+  /** Hears whether the system asks that colour never stands alone; on macOS only. */
+  onDifferentiateColor(listener: (on: boolean) => void): () => void;
   /** Hand a file's bytes to the main process for a later message. */
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
@@ -100,6 +104,8 @@ export type DesktopHostApi = {
   onThermalState(listener: (state: unknown) => void): () => void;
   /** Whether the Mac is in Low Power Mode, now and as it changes; the main process reads it. */
   onLowPower(listener: (on: unknown) => void): () => void;
+  /** Whether macOS lets the app see and use the screen, and each one's page in System Settings. */
+  macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): void };
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -202,7 +208,17 @@ const callPress = () => {
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
-    ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
+    ? {
+        speech: {
+          ...desktopSpeech(
+            ipcRenderer,
+            dictatePress(),
+            dictatePress("dictate-switch"),
+            dictatePress("dictate-again"),
+          ),
+          services: desktopServices(ipcRenderer, dictatePress("speech-use")),
+        },
+      }
     : {}),
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-call-ready")
     ? { call: desktopCall(ipcRenderer, callPress()) }
@@ -306,6 +322,11 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:full-screen", handler);
     return () => ipcRenderer.removeListener("clawtrate:full-screen", handler);
   },
+  onDifferentiateColor(listener) {
+    const handler = (_event: IpcRendererEvent, on: unknown) => listener(on === true);
+    ipcRenderer.on("clawtrate:differentiate-color", handler);
+    return () => ipcRenderer.removeListener("clawtrate:differentiate-color", handler);
+  },
   onMenuShortcut(listener) {
     const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
     ipcRenderer.on("clawtrate:shortcut", handler);
@@ -348,6 +369,11 @@ const api: DesktopHostApi = {
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
         setUnsent: (holds: boolean) => ipcRenderer.send("clawtrate:unsent", holds === true),
+        macPermissions: {
+          read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
+          open: (permission: MacPermission) =>
+            ipcRenderer.send("clawtrate:mac-permissions:open", permission),
+        },
       }
     : {}),
   onChatLink(listener) {

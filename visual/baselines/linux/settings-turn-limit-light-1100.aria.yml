@@ -1,31 +1,41 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Your plan"
-    - button "Subscriptions"
-    - button "Allowed without asking"
-    - button "Computers"
-    - button "Your iPhone"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - button "Advanced"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "General":
   - heading "General" [level=3]
-  - heading "Conversation" [level=4]
-  - text: Stop a reply that runs longer than
-  - button "About stopping a long reply"
-  - text: For every bot, whichever device started the reply.
-  - spinbutton "Stop a reply that runs longer than minutes": "50"
+  - group "Personalization":
+    - heading "Personalization" [level=4]
+    - button "About you 2 facts": About you What your bots remember across chats. 2 facts
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply"
+    - text: For every bot, whichever device started the reply.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
   - status
 - status
