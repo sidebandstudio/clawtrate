@@ -522,8 +522,9 @@ export function resolvedView(
           winner,
         };
       }
-      // A yes the engine asked its owner for itself isn't asked again: it settled the question.
-      if (card.decision === "allow-once" && !card.byOwner) {
+      // A yes the engine asked its owner for itself, or to a setting's change, isn't asked again: it
+      // settled the question.
+      if (card.decision === "allow-once" && !card.byOwner && card.setting === undefined) {
         return {
           tag: "Allowed once",
           tone: "accent",

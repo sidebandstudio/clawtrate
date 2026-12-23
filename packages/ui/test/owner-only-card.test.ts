@@ -170,6 +170,37 @@ it.each(["Don't allow", "Decline"])(
   },
 );
 
+it("#3873: once a setting's card is allowed it says so, and never that the bot will ask again", () => {
+  const allowed = (id: string) =>
+    resolvedView(
+      approvalCard(
+        request({
+          id,
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Don't allow" },
+          ],
+          status: "answered",
+          answer: { optionId: "allow_once" },
+        }),
+        null,
+      ),
+      [],
+      undefined,
+      undefined,
+    );
+  expect(allowed(`${SETTING_CARD}uses-mac:ada:1`)).toMatchObject({
+    tag: "Allowed",
+    tone: "accent",
+    sentence: "Allowed. It can go ahead now.",
+  });
+  // A single action's card was for that once.
+  expect(allowed("tool-1")).toMatchObject({
+    tag: "Allowed once",
+    sentence: expect.stringContaining("will ask again next time."),
+  });
+});
+
 it.each([["this computer"], [null]])(
   "#4299: with no name for that computer (%s) the card says the bot's computer",
   async (computer) => {

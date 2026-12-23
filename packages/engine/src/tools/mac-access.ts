@@ -4,8 +4,11 @@
 import { z } from "zod";
 import { macYesTo } from "../bots/mac-access.ts";
 import { MAC_LEVEL_WORDS } from "../bots/mac-level.ts";
-import { changeSetting } from "./change-setting.ts";
+import { changeSetting, runAsks } from "./change-setting.ts";
 import { defineTool, refuse } from "./tool.ts";
+
+const FREE_ALREADY = "You may use this Mac without asking already. Nothing was changed.";
+const ASKS_ALREADY = "You ask before each use of this Mac already. Nothing was changed.";
 
 export const setMacAccess = defineTool({
   name: "set_mac_access",
@@ -28,17 +31,24 @@ export const setMacAccess = defineTool({
   async run({ without_asking: free }, context) {
     const to = context.record.view((state) => macYesTo(state, context.botId, free));
     if (to === undefined) return refuse(MAC_LEVEL_WORDS.cantHere);
+    const { botId, taskId, turnId } = context;
     const said = await changeSetting(
       context,
       "uses-mac",
-      context.botId,
+      botId,
       to,
-      free
-        ? "You may use this Mac without asking already. Nothing was changed."
-        : "You ask before each use of this Mac already. Nothing was changed.",
+      free ? FREE_ALREADY : ASKS_ALREADY,
     );
-    return free
-      ? said
-      : `${said} Don't use this Mac, or ask to, until the person writes to you here again.`;
+    if (free) return said;
+    // With a team it may be at work in another chat on a yes for that run alone, which is no
+    // setting: nothing changed, so nothing ended it. The same words that could change it end that.
+    const change = { botId, taskId, turnId, setting: "uses-mac", of: botId, to };
+    if (
+      said === ASKS_ALREADY &&
+      context.refusal("setting.change.bot", change) === undefined &&
+      !runAsks(context, "manage", false)
+    )
+      context.endMacUse?.();
+    return `${said} Don't use this Mac, or ask to, until the person writes to you here again.`;
   },
 });

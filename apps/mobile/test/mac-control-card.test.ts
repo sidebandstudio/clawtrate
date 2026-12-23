@@ -276,6 +276,14 @@ describe("#3873: a bot's change of whether it asks before it uses its Mac, on iP
     expect(homeWork(held, {}, new Map()).needs).toMatchObject([{ preview: NAMED }]);
   });
 
+  it("#3873: once allowed it is Allowed, not only once", async () => {
+    const card = await drawn(
+      stateWith({ ...ASKS, status: "answered", answer: { optionId: "allow_once" } }),
+    );
+    expect(card.words()).toContain("Allowed");
+    expect(card.words().join(" ")).not.toContain("Allowed once");
+  });
+
   it("#3873: its line in the chat names the Mac too, and another setting's line is left as it is", () => {
     const said = "Wren may use this Mac without asking.";
     const held = stateWith(ASKS);

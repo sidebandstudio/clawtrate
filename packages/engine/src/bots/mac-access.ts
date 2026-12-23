@@ -37,16 +37,20 @@ export function macYesTo(state: StateView, botId: string, withoutAsking: boolean
   return { bot: yesNow(state, botId, bot), chats } satisfies MacYes;
 }
 
-const does = (yes: number) => (yes === 2 ? "see" : "use");
+type OnMac = { name: string; macViewOnly: boolean };
+
+/** What a yes lets the bot do now: on View only it looks and no more, whatever its yes was for. */
+const does = (bot: OnMac) => (bot.macViewOnly ? "see" : "use");
 
 /** What the bot may do without asking by `yes`, as a sentence that says it is back. */
-function backTo(name: string, { bot, chats }: MacYes): string {
-  if (bot > 0) return `${name} may ${does(bot)} this Mac without asking, as before.`;
+function backTo(bot: OnMac, { bot: own, chats }: MacYes): string {
+  const { name } = bot;
+  if (own > 0) return `${name} may ${does(bot)} this Mac without asking, as before.`;
   const given = Object.values(chats);
   if (given.length === 0) return `${name} asks before it uses this Mac, as before.`;
   const where =
     given.length === 1 ? "in the chat you allowed" : `in the ${given.length} chats you allowed`;
-  return `${name} may ${does(Math.min(...given))} this Mac ${where}, as before.`;
+  return `${name} may ${does(bot)} this Mac ${where}, as before.`;
 }
 
 /** How far a yes to its card goes, also in a chat the bot started itself; then with a team. */
@@ -58,7 +62,17 @@ export const MAC_ACCESS: SettingEntry = {
   command: "computer.set",
   place: "the bot's settings",
   read: (state, of) => (onThisMac(state, of) === undefined ? undefined : state.macYes(of)),
-  write: (of, value) => ({ botId: of, on: (value as MacYes).bot > 0 }),
+  // A yes covers the level its card asked about, and nothing once that changed.
+  write(of, value) {
+    const { bot } = value as MacYes;
+    return { botId: of, on: bot > 0, ...(bot > 0 && { level: bot === 2 ? "view" : "control" }) };
+  },
+  // A chat deleted since has no yes to lose or to get back.
+  left(state, value) {
+    const { bot, chats } = value as MacYes;
+    const there = Object.entries(chats).filter(([taskId]) => state.task(taskId) !== undefined);
+    return { bot, chats: Object.fromEntries(there) } satisfies MacYes;
+  },
   putBack: (state, of, was, commandId) => ({
     events: [
       { kind: "computer.restored", payload: { botId: of, yes: was } },
@@ -70,19 +84,18 @@ export const MAC_ACCESS: SettingEntry = {
   words(state, of, from, to) {
     const bot = state.bot(of);
     if (bot === undefined) return undefined;
-    const now = (to as MacYes).bot;
-    const undone = backTo(bot.name, from as MacYes);
-    return now === 0
+    const undone = backTo(bot, from as MacYes);
+    return (to as MacYes).bot === 0
       ? {
           said: () => `From now on ${bot.name} asks before it uses this Mac.`,
           undone,
           card: `Make ${bot.name} ask before it uses this Mac?`,
         }
       : {
-          said: () => `${bot.name} may ${does(now)} this Mac without asking.`,
+          said: () => `${bot.name} may ${does(bot)} this Mac without asking.`,
           undone,
           card:
-            `Let ${bot.name} ${does(now)} this Mac without asking?\n` +
+            `Let ${bot.name} ${does(bot)} this Mac without asking?\n` +
             (state.team() ? TEAM_REACH : REACH),
         };
   },

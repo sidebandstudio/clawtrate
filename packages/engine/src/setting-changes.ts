@@ -93,6 +93,8 @@ export interface SettingEntry {
    * that says is refused in a run another bot's message began (`NOT_ASKED`).
    */
   access?(from: unknown, to: unknown): "more" | "less";
+  /** What is left now of a value a line keeps, for one that names what a person may delete since. */
+  left?(state: StateView, value: unknown): unknown;
   /** The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is. */
   words(state: StateView, of: string, from: unknown, to: unknown): SettingWords | undefined;
 }
@@ -461,15 +463,17 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
     }
     const { change } = found;
     if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
-    if (!isDeepStrictEqual(kept.entry.read(state, kept.of), change.to)) {
+    const { entry, of } = kept;
+    const left = (value: unknown) => (entry.left ? entry.left(state, value) : value);
+    const [was, set] = [left(change.from), left(change.to)];
+    if (!isDeepStrictEqual(entry.read(state, of), set)) {
       return { refused: SETTING_CHANGE_CHANGED_SINCE };
     }
-    const { entry, of } = kept;
     const put =
-      entry.putBack?.(state, of, change.from, command.id) ??
-      own(state, command, entry, entry.write(of, change.from, change.to, state), newId);
+      entry.putBack?.(state, of, was, command.id) ??
+      own(state, command, entry, entry.write(of, was, set, state), newId);
     if ("refused" in put || entry.putBackLater) return put;
-    const words = entry.words(state, of, change.from, change.to);
+    const words = entry.words(state, of, was, set);
     if (words === undefined) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
     const undone: NewEvent = {
       kind: "setting.undone",
