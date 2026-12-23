@@ -2161,6 +2161,7 @@ export function Composer({
           const row = shownRows[Math.min(active, shownRows.length - 1)]!;
           // `/theme` typed whole and sent with Enter is the command itself, not a pick from the list.
           if (row === THEME_ROW && event.key === "Enter" && themeCommandOf(text)) {
+            if (event.repeat) return;
             setPicker(null);
             void sendAs(view.mode);
             return;
