@@ -72,12 +72,13 @@ export const isMarkCode = (value: unknown): value is string =>
  * Whether this device is marked as the owner's own on the engine in use, as that engine said, and
  * if not, whether it can be: with a code typed in the administrator's Terminal there (`terminal`),
  * or on the owner's app there (`app`). `unconfirmable`: that computer can't tell who its owner is.
+ * `not-administrator`: its bots' account isn't an administrator, which the Terminal there asks for.
  * `none`: not offered, or not known.
  */
 export type OwnMark =
   | { kind: "mine" }
   | { kind: "offered"; by: "terminal" | "app" }
-  | { kind: "unconfirmable" }
+  | { kind: "unconfirmable" | "not-administrator" }
   | { kind: "none" };
 
 /**
