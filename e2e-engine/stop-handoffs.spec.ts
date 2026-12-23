@@ -104,6 +104,7 @@ test("F-296 F-298: Stop while message_bot waits on a running recipient: that run
       // It was given none, so it holds nobody's words.
       person_id: null,
       allowed: null,
+      unproven: null,
       given_at: null,
     },
   ]);
