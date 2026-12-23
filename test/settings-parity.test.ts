@@ -108,7 +108,7 @@ function bridgeKinds(): Set<string> {
   const start = source.indexOf("export type BridgeCommand");
   const end = source.indexOf("export type", start + 1);
   return new Set(
-    [...source.slice(start, end).matchAll(/\|\s*\{\s*type:\s*"([A-Za-z]+)"/g)].map((m) => m[1]!),
+    [...source.slice(start, end).matchAll(/\|\s*\{\s*type:\s*"([A-Za-z0-9]+)"/g)].map((m) => m[1]!),
   );
 }
 

@@ -17,11 +17,11 @@ import {
   type BotMessageCard,
   type InterSessionMessage,
   type LateQuestion,
-  type McpCallCard,
   type QuestionCard,
   type SelectedCards,
   type ServiceWaitCard,
   type StartedTaskCard,
+  type T3CodeCard,
   type TaskActivity,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -65,11 +65,6 @@ export function coversQuestion(
 /** What waits from Slack and Discord, for its place; `seen`: it waited while the task was open. */
 type PlacedWait = Pick<ServiceWaitCard, "seq" | "messageId" | "turnId"> & { seen: boolean };
 
-/** Only T3 Code calls get a card of their own; other tool servers' calls stay steps. */
-export function codingCalls(selected: SelectedCards): McpCallCard[] {
-  return selected.mcpCalls.filter((card) => card.codingAgent);
-}
-
 /**
  * `inTime` (the desktop's conversation on the engine): a card still waiting for the person goes at
  * the end, as it did, until it is answered; any other goes where it arrived, after the last of its
@@ -112,7 +107,7 @@ export function placeCards(
   );
   const timeOf = (at: number | null) => at ?? Number.POSITIVE_INFINITY;
   const pushCall = (
-    card: BotMessageCard | McpCallCard | StartedTaskCard,
+    card: BotMessageCard | T3CodeCard | StartedTaskCard,
     kind: "bot-message" | "t3-code" | "started-task",
   ) =>
     arrivals.push({
@@ -123,7 +118,7 @@ export function placeCards(
       ref: { kind, id: card.id },
     });
   for (const card of selected.botMessages) pushCall(card, "bot-message");
-  for (const card of codingCalls(selected)) pushCall(card, "t3-code");
+  for (const card of selected.mcpCalls) pushCall(card, "t3-code");
   for (const card of startedTasks) pushCall(card, "started-task");
   // A late card gives way to a pending gateway card of its own call; an ended one to the late card.
   const pending = input.questions.filter((card) => card.status === "pending");

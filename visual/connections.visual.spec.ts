@@ -67,7 +67,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(row(page, "club@example.com")).toContainText("No access");
         await expect(
           list.getByText(
-            "Access is separate for every bot and account. A new bot starts with everything off.",
+            "Access to an account is separate for every bot. A new bot starts with none.",
           ),
         ).toBeVisible();
         await expect(page.getByRole("button", { name: "Activity", exact: true })).toBeVisible();

@@ -10,11 +10,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { denyingRule } from "@clawtrate/agents";
-import type { T3Call, T3CallOutcome } from "../wire/frames.ts";
-import { MAX_ASKED_CHARS } from "../wire/frames.ts";
+import type { T3Call, T3CallOutcome, T3CodeHere } from "../wire/frames.ts";
+import { AGENT_NAMES, MAX_ASKED_CHARS } from "../wire/frames.ts";
 import { DECLINE } from "../turns/commands.ts";
 import type { T3Found } from "../t3code/find.ts";
 import { runT3, type T3Run } from "../t3code/run.ts";
+import { T3_CODE_OWNER_ONLY } from "../settings.ts";
+import type { DirectCall } from "../server.ts";
 import {
   errorLine,
   linkOf,
@@ -54,10 +56,22 @@ export interface T3CodeReach {
 }
 
 /**
- * Whether an engine that runs for the person at its computer offers these tools by itself. Off
- * until the app has the row that turns T3 Code off again (#50); a check gives its own reach.
+ * What Connections asks before it shows its row for T3 Code (#50): whether it is on the engine's
+ * computer now, never where, and whether the engine takes the switch from the connection that asks.
  */
-export const T3_CODE_OFFERED: boolean = false;
+export const t3CodeReaders = (
+  t3: Pick<T3CodeReach, "find"> | undefined,
+): Readonly<Record<string, DirectCall>> => ({
+  async "t3code.look"(_payload, _signal, caller) {
+    const from = caller?.from;
+    const turns = from?.owner === true && from.allowed !== "operate";
+    const value: T3CodeHere = {
+      found: (await t3?.find()) !== undefined,
+      ...(!turns && { why: T3_CODE_OWNER_ONLY }),
+    };
+    return { value };
+  },
+});
 
 const THIS_COMPUTER = "this computer";
 const computerOf = (context: ToolContext) => context.computerName?.()?.trim() || THIS_COMPUTER;
@@ -85,12 +99,14 @@ const pathShown = (project: string, home: string | undefined): string => {
 export const T3_WORDS = {
   /** The owner's card that turns the switch on, for every bot on the computer. */
   switchCard: (computer: string) =>
-    `Let your bots use T3 Code on ${computer}?\nThey can read your threads there, write in them ` +
-    "and start new ones. You can turn this off under Connections.",
+    `Let your bots use T3 Code on ${computer}?\nEvery bot can then read your threads there, write ` +
+    "in them and start new ones. You can turn this off under Connections.",
   notNow: "The owner chose Not now for T3 Code. Nothing was done.",
   switchNotAnswered: "This call ended before the owner answered. Nothing was done.",
   /** Turned off between the call and the send. */
   turnedOff: "The owner turned T3 Code off for the bots. Nothing was sent.",
+  /** A rule added between the call and the send. */
+  ruledOut: "A rule set while this waited doesn't allow it. Nothing was sent to T3 Code.",
   noCommands: "This bot may not run commands, so it can't send to T3 Code or start a thread there.",
   notFound: (computer: string) =>
     `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
@@ -103,20 +119,39 @@ export const T3_WORDS = {
   waiting: (title: string) =>
     `“${titled(title)}” is waiting for your answer in T3 Code. Nothing was sent.`,
   /**
-   * The cards of a bot that asks before changes. A thread runs with its own access, and T3 Code
-   * gives its project only by an id, so its card names the thread alone.
+   * The cards of a bot that asks before changes: the question, then what a yes allows. A thread runs
+   * with its own access, and T3 Code gives its project only by an id, so its card names the thread
+   * alone.
    */
   sendCard: (title: string) =>
-    `Send a message to the T3 Code thread “${titled(title)}”. ` +
+    `Send a message to the T3 Code thread “${titled(title)}”?\n` +
     "It runs with the access that thread has in T3 Code.",
   startCard: (project: string, home?: string) =>
-    `Start a T3 Code thread in ${pathShown(project, home)}. ` +
+    `Start a T3 Code thread in ${pathShown(project, home)}?\n` +
     "It runs with the access that project has in T3 Code.",
   declined: "The person declined this. Nothing was sent to T3 Code.",
   notAnswered: "This call ended before the person answered. Nothing was sent to T3 Code.",
   said: (line: string) => `T3 Code said: ${line}`,
   failed: "T3 Code's command failed without saying why.",
   noAnswer: "T3 Code didn't answer in time.",
+  /** The same after a send or a start, on its card and to the bot. */
+  noAnswerTo: {
+    send:
+      "T3 Code didn't answer in time, so it may or may not have got this. Check the thread before " +
+      "you send it again.",
+    start:
+      "T3 Code didn't answer in time, so the thread may or may not have started. Look in T3 Code " +
+      "before you try again.",
+  },
+  /** On the card of a send or a start that ended any other way, after the reason. */
+  notKnown: "It isn't known whether T3 Code got this.",
+  /** The run was stopped, or its program gave the call up, while T3 Code's command ran. */
+  endedFirst: "This call ended before T3 Code answered.",
+  /** A session whose calls the chat can't show gets neither tool, and a call that comes is refused. */
+  notShown: (agent?: string) =>
+    agent === undefined
+      ? "The chat couldn't show what this bot sends to T3 Code with this agent, so nothing was sent."
+      : `Clawtrate can't show what a bot on ${agent} sends to T3 Code, so nothing was sent.`,
   /** After a send or a start that may have got there. */
   unsure: {
     send: "It isn't known whether that got there. Read the thread before you try again.",
@@ -126,7 +161,7 @@ export const T3_WORDS = {
   },
   sent: (thread: string) => `Sent to the T3 Code thread ${thread}. It runs it there.`,
   queued: (thread: string) =>
-    `Sent to the T3 Code thread ${thread}. It runs it once the thread's current work ends.`,
+    `Sent to the T3 Code thread ${thread}. It starts once the thread finishes what it's doing.`,
   answered: (thread: string) =>
     `T3 Code was waiting for an answer in the thread ${thread}, and it took your message as that ` +
     "answer.",
@@ -183,7 +218,11 @@ const asksChanges = (context: ToolContext): boolean =>
 async function askOwner(
   context: ToolContext,
   turnId: string,
-  card: { prompt: string; no: string; text?: string },
+  card: { prompt: string } & (
+    | { for: "switch" }
+    /** The message a yes sends or starts a thread with. */
+    | { for: T3Call["tool"]; text: string }
+  ),
 ): Promise<boolean | undefined> {
   const request = {
     turnId,
@@ -192,12 +231,12 @@ async function askOwner(
     prompt: card.prompt,
     options: [
       { id: "allow_once", label: "Allow" },
-      { id: DECLINE, label: card.no },
+      { id: DECLINE, label: card.for === "switch" ? "Not now" : "Don't allow" },
     ],
     status: "open",
     byOwner: true,
     ...(context.itemId !== undefined && { itemId: context.itemId }),
-    ...(card.text !== undefined && { text: card.text }),
+    ...(card.for !== "switch" && { t3Code: card.for, text: card.text }),
   };
   const answer = await context.awaitAnswer(
     turnId,
@@ -212,18 +251,32 @@ async function askOwner(
   return "optionId" in answer && answer.optionId === "allow_once";
 }
 
-/** The open switch card of each turn: calls that come together share one, and its answer. */
+/**
+ * The open switch card of each turn: calls that come together share one, and its answer. Each of
+ * them waits for the owner, so none counts as at work.
+ */
 const switchCards = new Map<string, Promise<boolean | undefined>>();
 function askForSwitch(context: ToolContext, turnId: string): Promise<boolean | undefined> {
   const open = switchCards.get(turnId);
-  if (open !== undefined) return open;
+  if (open !== undefined) return context.waitsFor(open);
   const prompt = T3_WORDS.switchCard(computerOf(context));
-  const card = askOwner(context, turnId, { prompt, no: "Not now" }).finally(() =>
+  const card = askOwner(context, turnId, { prompt, for: "switch" }).finally(() =>
     switchCards.delete(turnId),
   );
   switchCards.set(turnId, card);
   return card;
 }
+
+/** The program the turn runs on, by its name; undefined when the record doesn't say. */
+const agentOf = (context: ToolContext, turnId: string): string | undefined => {
+  const agent = context.record.view((state) => {
+    const on = state.turn(turnId)?.subscriptionId;
+    return (
+      (on == null ? undefined : state.subscription(on)?.agent) ?? state.bot(context.botId)?.agent
+    );
+  });
+  return agent === undefined ? undefined : AGENT_NAMES[agent];
+};
 
 /**
  * Checks all a call needs before T3 Code is reached: the owner's words, the bot's rules for a send
@@ -237,6 +290,7 @@ async function reach(
   const may = ownersRefusal(context);
   if ("refused" in may) return refuse(may.refused);
   const turnId = context.turnId!;
+  if (changes && !context.itemKnown) return refuse(T3_WORDS.notShown(agentOf(context, turnId)));
   if (changes && mayNotRunCommands(context)) return refuse(T3_WORDS.noCommands);
   const t3 = context.t3Code;
   const computer = computerOf(context);
@@ -283,6 +337,7 @@ function failure(context: ToolContext, found: T3Found, ran: T3Run): string {
   if (ran.timedOut) return T3_WORDS.noAnswer;
   const line = ran.code !== 0 ? errorLine(ran.stderr) : undefined;
   if (line !== undefined) return T3_WORDS.said(line);
+  if (ran.aborted) return T3_WORDS.endedFirst;
   if (found.kind === "app") return T3_WORDS.turnOnCommand(computerOf(context));
   return T3_WORDS.failed;
 }
@@ -438,6 +493,7 @@ function keep(
   if ("refused" in may) return refuse(may.refused);
   if (context.signal.aborted || !goesOn(context)) return refuse(COMPUTERS_WORDS.stopped);
   if (mayNotRunCommands(context)) return refuse(T3_WORDS.noCommands);
+  if (context.ruledOut?.()) return refuse(T3_WORDS.ruledOut);
   if (!isOn(context)) return refuse(T3_WORDS.turnedOff);
   const id = randomUUID();
   const computer = context.computerName?.()?.trim();
@@ -472,13 +528,18 @@ function ended(
   sent: T3Sent | undefined,
 ): T3Sent {
   if (sent !== undefined) return sent;
-  const why = failure(context, found, ran);
   // Failed only when nothing can have got there; else the bot is told that it isn't known.
   const line = ran.code === null ? undefined : errorLine(ran.stderr);
   const failed = ran.notStarted === true || (line !== undefined && saysNothingSent(line));
-  kept.ended(failed ? "failed" : "unknown", { reason: why });
-  const told = failed ? why : `${why} ${T3_WORDS.unsure[tool]}`;
-  throw new ToolRefusal(told, { placed: kept.placed });
+  const why = !failed && ran.timedOut ? T3_WORDS.noAnswerTo[tool] : failure(context, found, ran);
+  if (failed) {
+    kept.ended("failed", { reason: why });
+    throw new ToolRefusal(why, { placed: kept.placed });
+  }
+  kept.ended("unknown", { reason: ran.timedOut ? why : `${why} ${T3_WORDS.notKnown}` });
+  // After no answer in time a send's words say it all; a start has no thread to check yet.
+  const all = ran.timedOut && tool === "send";
+  throw new ToolRefusal(all ? why : `${why} ${T3_WORDS.unsure[tool]}`, { placed: kept.placed });
 }
 
 export const sendToT3Thread = defineTool({
@@ -498,7 +559,7 @@ export const sendToT3Thread = defineTool({
     if (asksChanges(context)) {
       const yes = await askOwner(context, reached.turnId, {
         prompt: T3_WORDS.sendCard(now.title),
-        no: "Decline",
+        for: "send",
         text: message,
       });
       if (yes !== true) return refuse(yes === false ? T3_WORDS.declined : T3_WORDS.notAnswered);
@@ -547,7 +608,7 @@ export const startT3Thread = defineTool({
     if (asksChanges(context)) {
       const yes = await askOwner(context, reached.turnId, {
         prompt: T3_WORDS.startCard(named, reached.t3.cwd),
-        no: "Decline",
+        for: "start",
         text: message,
       });
       if (yes !== true) return refuse(yes === false ? T3_WORDS.declined : T3_WORDS.notAnswered);
@@ -570,10 +631,7 @@ export const startT3Thread = defineTool({
   },
 });
 
-/**
- * Offered at home only, where the engine reaches T3 Code (`T3_CODE_OFFERED`); never on a machine's
- * session.
- */
+/** Offered at home only, where the engine reaches T3 Code; never on a machine's session. */
 export const T3_CODE_TOOLS: readonly Tool[] = [
   listT3Threads,
   readT3Thread,

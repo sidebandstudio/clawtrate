@@ -391,6 +391,8 @@ export interface GrantCalls {
   engineCall?: (call: EngineCall) => void;
   /** Each answer carries a receipt the adapter gives back with the done item (`redeem`). */
   receipts?: boolean;
+  /** Its program sends each call with its ticket (`AgentCapabilities.engineTickets`). */
+  tickets?: boolean;
   /** The session runs on a machine bots work on (`ToolContext.elsewhere`). */
   elsewhere?: boolean;
   /** Told as each of its calls starts and stops waiting on a person's answer to a request. */
@@ -2238,12 +2240,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
     const calls = {};
+    // By this engine's own adapter of that kind: a machine that says so of its program never lets a
+    // call go without its ticket.
+    const proves = (machine === undefined ? adapter : agents.get(bot.agent))?.capabilities();
     const granted = (onlyAnswers ? undefined : tools)?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
-      // Whether its calls come with no ticket, by this engine's own adapter of that kind: a machine
-      // that says so of its program never lets a call go without one.
-      ...((machine === undefined ? adapter : agents.get(bot.agent))?.capabilities()
-        .engineReceipts === true && { receipts: true }),
+      // Whether its calls come with no ticket, or each with its own.
+      ...(proves?.engineReceipts === true && { receipts: true }),
+      ...(proves?.engineTickets === true && { tickets: true }),
       elsewhere,
       waiting(turnId, requestId, waits) {
         const turn = active.get(task.id);

@@ -84,20 +84,24 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
+  // The engine's own question to its owner: the question, then what a yes allows.
+  const [question, ...allows] = asking.byOwner ? asking.prompt.split("\n") : [];
   const prompt = asking.stopAsking
     ? stopAskingTitle(botName)
     : asking.action?.macControl
       ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
-      : oneLine(asksWords(asking));
+      : oneLine(question ?? asksWords(asking));
   const asked = asking.action?.computer === "consent" ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change = row.service
     ? serviceChange(row.service, botName)
     : asking.kind !== "approval"
       ? `Your answer lets ${botName} go on.`
-      : asking.ownerOnly && on !== undefined
-        ? `${botName} waits until you allow it on ${on}.`
-        : allowing(asking, botName, on);
+      : allows.length > 0
+        ? oneLine(allows.join(" "))
+        : asking.ownerOnly && on !== undefined
+          ? `${botName} waits until you allow it on ${on}.`
+          : allowing(asking, botName, on);
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,

@@ -105,7 +105,7 @@ import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
 import { findT3 } from "./t3code/find.ts";
-import { T3_CODE_OFFERED, type T3CodeReach } from "./tools/t3code.ts";
+import { t3CodeReaders, type T3CodeReach } from "./tools/t3code.ts";
 import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
@@ -185,8 +185,8 @@ export interface StartEngineOptions {
   setUp?: AgentSetUp;
   /**
    * How the bots reach T3 Code on this computer (#49). Without it, an engine with `setUp`, started
-   * for the person at this computer, finds T3 Code's command in their home and on its PATH, once
-   * `T3_CODE_OFFERED` is on; any other engine offers no T3 Code tools.
+   * for the person at this computer, finds T3 Code's command in their home and on its PATH; any
+   * other engine offers no T3 Code tools.
    */
   t3Code?: T3CodeReach;
   /**
@@ -722,14 +722,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
-    const t3Code =
+    const t3Code: T3CodeReach | undefined =
       options.t3Code ??
-      (T3_CODE_OFFERED &&
-        setUp !== undefined && {
-          find: () => findT3({ env, home: setUp.home, platform: process.platform }),
-          env: { ...env, HOME: setUp.home },
-          cwd: setUp.home,
-        });
+      (setUp === undefined
+        ? undefined
+        : {
+            find: () => findT3({ env, home: setUp.home, platform: process.platform }),
+            env: { ...env, HOME: setUp.home },
+            cwd: setUp.home,
+          });
     tools = createToolEndpoint({
       record,
       programs,
@@ -895,6 +896,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...taskFileReaders({ record, botsRoot }),
         ...library.readers,
         ...tools.readers(),
+        ...t3CodeReaders(t3Code),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
           : importReaders({ record, importFrom, engineHome: folder, botsRoot })),

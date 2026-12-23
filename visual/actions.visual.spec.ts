@@ -1068,7 +1068,7 @@ test.describe("action cards", () => {
   }) => {
     for (const [scene, testId, words, name] of [
       ["messaged-started", "messaged-card", "Messaging Marlow", /^Messaging Marlow: /],
-      ["t3-started", "t3-card", "Messaging T3 Code", /^Messaged T3 Code: /],
+      ["t3-sending", "t3-card", "Messaging T3 Code", /^Messaged T3 Code: /],
     ] as const) {
       await openFixture(page, `scene=${scene}&commands=show`, "light");
       const status = page.getByTestId("status-line");

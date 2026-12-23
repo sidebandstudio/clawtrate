@@ -32,6 +32,7 @@
 //   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
 //   &services=linked, &services=confirm …           Slack and Discord in Connections (service-links.ts)
 //   &waits=reply, &waits=late …                     what waits from them in the open chat (service-waits.ts)
+//   &t3code=on, &t3code=missing …                  T3 Code in Connections (t3code.ts)
 //   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
 //   &teams=one, &teams=lead-gone …                  Settings' Bot teams on the engine (bot-teams.ts)
 
@@ -74,6 +75,7 @@ import { botTeamsScene, isBotTeamsScene } from "./bot-teams.ts";
 import { connectionsScene, isConnectionsScene } from "./connections.ts";
 import { isServicesScene, servicesSay, servicesScene, servicesStep } from "./service-links.ts";
 import { isWaitsScene, waitsScene, waitsStep } from "./service-waits.ts";
+import { isT3CodeScene, t3CodeScene } from "./t3code.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
@@ -337,6 +339,8 @@ if (isServicesScene(servicesName)) bridge.setState((state) => servicesScene(serv
 // What waits from them for the person in the open task (`waits=`).
 const waitsName = params.get("waits");
 if (isWaitsScene(waitsName)) bridge.setState((state) => waitsScene(waitsName, state, Date.now()));
+const t3CodeName = params.get("t3code");
+if (isT3CodeScene(t3CodeName)) bridge.setState((state) => t3CodeScene(t3CodeName, state));
 // The engine's bot teams in Settings (`teams=`).
 const teamsName = params.get("teams");
 if (isBotTeamsScene(teamsName)) bridge.setState((state) => botTeamsScene(teamsName, state));

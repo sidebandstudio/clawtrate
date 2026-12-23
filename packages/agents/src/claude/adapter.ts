@@ -34,6 +34,7 @@ import {
 } from "../name.ts";
 import { readClaudeStatus, versionIn } from "./status.ts";
 import {
+  CLAUDE_ENGINE_TICKETS,
   CLAUDE_PERMISSION_MODES,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
@@ -117,7 +118,11 @@ export class ClaudeAdapter implements AgentAdapter {
   capabilities(): AgentCapabilities {
     const seen = this.#seen;
     const known = seen !== undefined && seen.stamp === stampOf(seen.path);
-    return { ...CAPABILITIES, asksEveryTime: known ? askingOn(seen.version) : "unknown" };
+    return {
+      ...CAPABILITIES,
+      ...((this.#options.engineTickets ?? CLAUDE_ENGINE_TICKETS) && { engineTickets: true }),
+      asksEveryTime: known ? askingOn(seen.version) : "unknown",
+    };
   }
 
   async asksEveryTimeNow(input: ProgramInput): Promise<boolean> {

@@ -658,6 +658,14 @@ export function stateView(
         )
         .all()
         .map(toRequest),
+    ownersCards: () =>
+      db
+        .prepare(
+          `SELECT DISTINCT task_id FROM requests WHERE status = 'open'
+             AND json_extract(action_json, '$.byOwner') = 1`,
+        )
+        .all()
+        .map((row) => String(row.task_id)),
     ...retryView(db),
     ...runLimitView(db),
     ...weekLimitView(db),

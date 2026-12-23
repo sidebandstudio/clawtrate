@@ -163,6 +163,8 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_SETTING_VALUE_CHARS` 2,000: one of OpenClaw's settings' values, waiting, written or read back
   - `MAX_SETUP_CODE_HOST_CHARS` 253: the host name a pasted setup code's screen keeps, as read from the code
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
+  - `MAX_T3_REASON_CHARS` 1,024: what became of a call to T3 Code, in the engine's words
+  - `MAX_T3_SENT_CHARS` 2,000: the start of what a bot sent to T3 Code, on its step. The engine keeps up to 20,000 characters, and the open card reads the whole of a longer one with its call
   - `MAX_TASK_LINE_CHARS` 1,024: task lines
   - `MAX_TEXT_BLOCK_CHARS` 16,384: a history item's text blocks, the words of a person's message or a bot's reply, as much as the live reply keeps, so a reply does not lose its end when history's row takes the live one's place, and the history page asks `chat.history` for that much text a row (`maxChars`, with a tool's plain-text result at the gateway's default 8,000, `toolResultMaxChars`) (#1257)
   - `MAX_TITLE_CHARS` 256: step titles
@@ -376,14 +378,14 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
 
 - **Budgets**, in JSON characters (base64 characters for files), one per line. `apps/desktop/test/documented-bounds.test.ts` computes every figure of the lists above from the code's constants, fails when a total passes its budget here, and prints all of them in its failure message and with `pnpm bounds`. Each line says where its figure comes from: a real limit, named as such, or today's figure plus headroom, with that figure and its date. A pull request changes a line here only when its total needs a bigger budget, and says on that line why.
 
-  - Step: 45,000, today's figure plus headroom: 43,170 on 2026-12-22
+  - Step: 50,000, today's figure plus headroom: 47,871 on 2026-12-23
   - Run without its steps: 200,000, today's figure plus headroom: 141,196 on 2026-11-29
-  - Run: 6,000,000, today's figure plus headroom: 5,703,402 on 2026-12-22
+  - Run: 6,500,000, today's figure plus headroom: 6,317,573 on 2026-12-23
   - Outgoing message: 150,000, today's figure plus headroom: 134,822 on 2026-12-15
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
-  - Per task: 33,000,000, today's figure plus headroom: 32,099,508 on 2026-12-22
-  - State: 368,000,000, today's figure plus headroom: 364,055,483 on 2026-12-22
+  - Per task: 33,000,000, today's figure plus headroom: 32,816,636 on 2026-12-23
+  - State: 375,000,000, today's figure plus headroom: 371,524,599 on 2026-12-23
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20
 
@@ -798,7 +800,8 @@ The [first-run workflow](../.github/workflows/first-run.yml) starts the packaged
 - **Gateway names.** A name the person gives a gateway is kept in the host's storage (`gateway-names`, keyed by the normalised address, at most 32), not in `localStorage` and not on the gateway, so every window and web viewer of that host shows it and the gateway never learns it. It survives Disconnect, as the device token for that address does. The address is the key because a host holds one saved connection at a time and the address is what the card names; the same gateway at two addresses has two names.
 - **An update of OpenClaw this device started is kept per gateway.** The run a press started, or a press whose answer was lost (with the tag it carried), is kept in the host's storage (`clawtrate.openclaw-update`). It is one entry per gateway, keyed by the gateway's identity, at most 4 (`MAX_KEPT_GATEWAYS`), the oldest dropped. Each entry is read field by field, and the whole value is read only up to 8,192 characters. From the hello until what is kept for the gateway on screen has been read, Update is held (`checkingKept`), so the connection, its offer and admin access never show it offered before that is known. While anything is kept for the gateway connected now, Update stays held, before any answer, and a press sends nothing until the gateway's record settles it. A press on another gateway never touches it (F-589).
 - **Providers' own logos, where a person chooses or recognises the provider.** Connect an account draws each model provider the app knows with that provider's own logo, beside its name, so a person finds the account they already have at a glance. The same logo marks that provider wherever it, or an account or plan of it, is shown for a person to choose or recognise: a found account's row, a saved account's row in Settings, and the plan's own row and tile. The marks come unchanged from two open-source icon sets, Lobe Icons and Simple Icons, recorded with their sources in `packages/ui/src/bots/logos/SOURCES.md`. A one-colour mark is drawn in the text colour, so it reads on both themes. Claude and MiniMax keep their brand colours. A provider without a logo there is still offered, under the gateway's own name, with its initial.
-- **T3 Code's logo on handoff cards.** The "Messaged T3 Code" cards show T3 Code's own logo, a black tile with white letters "T3", replacing the code-brackets mark Clawtrate drew earlier. The logo comes unchanged from T3 Code's repository (`pingdotgg/t3code`, `assets/prod/logo.svg`, commit `d249e628eef2`). It is drawn at 20 px with a hairline around the tile so the black tile reads on a dark card. It appears on the closed "Messaged T3 Code" line and beside the name "T3 Code" inside the open card, and nothing else about the cards changes.
+- **T3 Code's logo on handoff cards.** The "Messaged T3 Code" cards show T3 Code's own logo, a black tile with white letters "T3", replacing the code-brackets mark Clawtrate drew earlier. The logo comes unchanged from T3 Code's repository (`pingdotgg/t3code`, `assets/prod/logo.svg`, commit `d249e628eef2`). It is drawn at 20 px with a hairline around the tile so the black tile reads on a dark card. It appears on the closed "Messaged T3 Code" line, beside the name "T3 Code" inside the open card, and on T3 Code's row in Settings › Connections.
+- **A T3 Code card is the engine's record, never a tool's name.** The "Messaged T3 Code" card is drawn from what the engine kept of the call (`WorkItem.t3Call`, `Step.t3`). A call of a T3 Code tool on the person's own tool server is an ordinary action: its name and its result are that server's words, and a card that says a message was sent must not rest on them.
 - **Type.** One family, Figtree (`@fontsource-variable/figtree` 5.3.0), in two weights, with JetBrains Mono (`@fontsource-variable/jetbrains-mono` 5.3.0) for code. Both are under the SIL Open Font License 1.1, which allows bundling them in an MIT app as long as the fonts are not sold alone and their notice travels with them; `pnpm credits:build` embeds both full OFL 1.1 notices into the desktop and web notices (`third-party-notices.txt` and Settings → Advanced → Credits and licenses) as well as the iPhone app. The bundler includes the fonts from the packages, so the app loads no fonts from the network and no font file is committed. Instrument Sans and Instrument Serif are removed.
 
 ## Interface: the visual language

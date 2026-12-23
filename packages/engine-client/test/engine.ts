@@ -96,6 +96,8 @@ export async function engine(
     google?: StartEngineOptions["google"];
     /** Slack and Discord through a test's own stand-in (packages/engine/test/chat-service-stand-in.ts). */
     chat?: StartEngineOptions["chat"];
+    /** T3 Code as a test's own stand-in; without it, an engine with no `setUp` offers none. */
+    t3Code?: StartEngineOptions["t3Code"];
     remoteTurns?: boolean;
     workHome?: string;
   } = {},
@@ -120,6 +122,7 @@ export async function engine(
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.google === undefined ? {} : { google: options.google }),
     ...(options.chat && { chat: options.chat }),
+    ...(options.t3Code && { t3Code: options.t3Code }),
     ...(options.remoteTurns && { remoteTurns: true }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
   });
@@ -226,6 +229,8 @@ export async function peer(
     reconnect?: boolean;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
+    showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
     showsServiceWaits?: boolean;
@@ -253,6 +258,7 @@ export async function peer(
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),

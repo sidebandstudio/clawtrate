@@ -3,7 +3,7 @@
 // the cards show only what the engine's state establishes.
 // These checks are the cards themselves, Raw included: they open with "Show commands" on
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, settle, SIZES } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
@@ -1285,16 +1285,12 @@ test.describe("Messaged cards", () => {
     for (const scene of ["messaged-sent", "messaged-replied", "messaged-no-reply"]) {
       expect(await verb(scene, "messaged-card"), scene).toBe("sent");
     }
-    for (const scene of [
-      "t3-started",
-      "t3-approval",
-      "t3-delivery-unknown",
-      "t3-failed",
-      "t3-not-sent",
-    ]) {
+    for (const scene of ["t3-sending", "t3-refused", "t3-failed", "t3-unknown"]) {
       expect(await verb(scene, "t3-card"), scene).toBe("asked to send");
     }
-    expect(await verb("t3-call-made", "t3-card")).toBe("sent");
+    for (const scene of ["t3-sent", "t3-queued", "t3-answered", "t3-started"]) {
+      expect(await verb(scene, "t3-card"), scene).toBe("sent");
+    }
     await openFixture(page, "commands=show&scene=received-completed", "light");
     const received = page.getByTestId("received-card");
     await received.locator("summary").click();
@@ -1556,7 +1552,7 @@ test.describe("Messaged cards", () => {
       for (const part of await line.locator("[data-motion-part]").all())
         await expect(part, scene).toHaveCSS("animation-name", "none");
     }
-    for (const scene of ["t3-started"]) {
+    for (const scene of ["t3-sending"]) {
       await page.goto(`/?scene=${scene}&theme=light&motion=reduce`);
       await page.locator(".app").waitFor();
       const glyph = page.locator(".card summary .state .glyph").first();
@@ -1568,379 +1564,107 @@ test.describe("Messaged cards", () => {
   });
 });
 
-/** The part of the fixture's state the transition check changes. */
-type FixtureStep = {
-  toolName: string;
-  toolCallId: string;
-  argsText?: { text: string } | null;
-  raw: Record<string, unknown> | null;
-};
-type FixtureState = {
-  transcripts: Record<
-    string,
-    { items: unknown[]; runs: Array<{ steps: FixtureStep[] }>; mcpTools: unknown }
-  >;
-};
-const TASK = "agent:otto:transcode-cache";
-
-/**
- * The call as history holds it before its result: an ordinary tool step, with
- * text after it. `map` keeps the gateway's map of tool names, or clears it.
- */
-async function historyStep(page: Page, map: boolean): Promise<void> {
-  await page.evaluate(
-    ({ key, map }) => {
-      const fixture = (
-        window as unknown as {
-          clawtrateFixture: { setState(change: (s: FixtureState) => unknown): void };
-        }
-      ).clawtrateFixture;
-      fixture.setState((s) => {
-        const t = s.transcripts[key]!;
-        const step = t.runs[0]!.steps[0]!;
-        const lines = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of what came after.`);
-        return {
-          ...s,
-          transcripts: {
-            ...s.transcripts,
-            [key]: {
-              ...t,
-              mcpTools: map ? t.mcpTools : {},
-              items: [
-                ...t.items,
-                {
-                  id: "after-call",
-                  role: "assistant",
-                  timestamp: Date.now(),
-                  blocks: [
-                    {
-                      kind: "tool-call",
-                      callId: step.toolCallId,
-                      name: step.toolName,
-                      argumentsText: step.argsText?.text ?? "{}",
-                      result: null,
-                    },
-                    { kind: "text", text: lines.join("\n\n") },
-                  ],
-                },
-              ],
-            },
-          },
-        };
-      });
-    },
-    { key: TASK, map },
-  );
-}
-
-/** The call's result arrives, naming `tool` as its own. */
-async function resultNaming(page: Page, tool: string): Promise<void> {
-  await page.evaluate(
-    ({ key, tool }) => {
-      const fixture = (
-        window as unknown as {
-          clawtrateFixture: { setState(change: (s: FixtureState) => unknown): void };
-        }
-      ).clawtrateFixture;
-      fixture.setState((s) => {
-        const t = s.transcripts[key]!;
-        const details = { mcpServer: "t3code", mcpTool: tool };
-        return {
-          ...s,
-          transcripts: {
-            ...s.transcripts,
-            [key]: {
-              ...t,
-              runs: t.runs.map((run) => ({
-                ...run,
-                steps: run.steps.map((x) => ({
-                  ...x,
-                  status: "done",
-                  endedAt: Date.now(),
-                  result: { text: "Started thread", totalChars: 14 },
-                  raw: {
-                    ...x.raw,
-                    result: {
-                      phase: "result",
-                      name: x.toolName,
-                      toolCallId: x.toolCallId,
-                      isError: false,
-                      result: { content: [{ type: "text", text: "Started thread" }], details },
-                    },
-                  },
-                })),
-              })),
-            },
-          },
-        };
-      });
-    },
-    { key: TASK, tool },
-  );
-}
-
-/** Put a line at the reading line, just under the protected band at the top. */
-async function toReadingLine(line: Locator): Promise<void> {
-  await line.evaluate((element) => {
-    const scroller = element.closest<HTMLElement>('[data-testid="transcript"]')!;
-    const band = Number.parseFloat(getComputedStyle(scroller.firstElementChild!).paddingTop) || 0;
-    scroller.scrollTop +=
-      element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - band;
-    scroller.dispatchEvent(new Event("scroll"));
-  });
-}
-
 test.describe("Messaged T3 Code cards", () => {
   test.use(contextFor(WIDE, "light"));
 
-  // A gateway names a tool late, and its steps stand among the bot's words (#4730).
-  test("F-134: when a step becomes the T3 Code card, the reading line holds, and the card is open, with Raw, and focused as the step was", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 640 });
-    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
-    // No map from the gateway: the call is an ordinary step until its result names it.
-    await historyStep(page, false);
-    const step = page.getByTestId("tool-call");
-    await step.locator("summary").click();
-    await expect(step).toHaveAttribute("open", "");
-    // The card below, open; the reader at a marked line: the approval's title at the reading line.
-    const approval = page.getByTestId("approval-card");
-    await approval.getByText("Show full request").click();
-    const marked = approval.locator(".request-title");
-    await toReadingLine(marked);
-    // Focus back in the step, as a reader reading it would leave it.
-    await step
-      .locator("summary")
-      .evaluate((summary: HTMLElement) => summary.focus({ preventScroll: true }));
-    await settle(page);
-    const before = (await marked.boundingBox())!.y;
-    await expect(page.getByTestId("t3-card")).toHaveCount(0);
-
-    await resultNaming(page, "t3_thread_launch");
-    const card = page.getByTestId("t3-card");
-    await expect(card).toHaveCount(1);
-    await settle(page);
-    // The reading line did not move, and the card below stayed open.
-    expect(Math.abs((await marked.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
-    await expect(approval.locator(".request-full")).toHaveAttribute("open", "");
-    // The step is now the card: open as the step was, its Raw open, focus on it.
-    await expect(step).toHaveCount(0);
-    await expect(card).toHaveAttribute("open", "");
-    await expect(card.getByRole("region", { name: "What the gateway sent" })).toBeVisible();
-    await expect(card.locator("summary")).toBeFocused();
-  });
-
-  test("F-132 F-134: a card the gateway's map made, whose result names another tool, becomes the ordinary step again: the reading line holds, open and focused as the card was", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 640 });
-    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
-    // The gateway's map names T3 Code's tool: the card from the call's start, the step not drawn.
-    await historyStep(page, true);
-    const card = page.getByTestId("t3-card");
-    await expect(card).toHaveCount(1);
-    await expect(card.locator("summary .state")).toHaveText("Waiting for approval");
-    await expect(page.getByTestId("tool-call")).toHaveCount(0);
-    await card.locator("summary").click();
-    await expect(card).toHaveAttribute("open", "");
-    const approval = page.getByTestId("approval-card");
-    await approval.getByText("Show full request").click();
-    const marked = approval.locator(".request-title");
-    await toReadingLine(marked);
-    await card
-      .locator("summary")
-      .evaluate((summary: HTMLElement) => summary.focus({ preventScroll: true }));
-    await settle(page);
-    const before = (await marked.boundingBox())!.y;
-
-    // The result names another tool: the map named the wrong one.
-    await resultNaming(page, "t3_project_list_v2");
-    await expect(card).toHaveCount(0);
-    await settle(page);
-    expect(Math.abs((await marked.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
-    await expect(approval.locator(".request-full")).toHaveAttribute("open", "");
-    // The ordinary action card again, in its run's column, open and focused as the card was.
-    const step = page.getByTestId("tool-call");
-    await expect(step).toHaveCount(1);
-    await expect(step).toHaveAttribute("open", "");
-    await expect(step.locator("summary")).toBeFocused();
-  });
-
-  test("F-132 F-134: a T3 Code card read on Raw, with focus on Copy arguments, becomes the ordinary action on its Raw tab with focus on its Copy arguments", async ({
-    page,
-  }) => {
-    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
-    await historyStep(page, true);
-    const card = page.getByTestId("t3-card");
-    await card.locator("summary").click();
-    await card.getByRole("button", { name: "Raw" }).click();
-    const copy = card.getByRole("button", { name: "Copy arguments" });
-    await copy.focus();
-    await expect(copy).toBeFocused();
-    await resultNaming(page, "t3_project_list_v2");
-    await expect(card).toHaveCount(0);
-    const step = page.getByTestId("tool-call");
-    await expect(step).toHaveAttribute("open", "");
-    await expect(step.getByRole("tab", { name: "Raw" })).toHaveAttribute("aria-selected", "true");
-    await expect(step.getByRole("button", { name: "Copy arguments" })).toBeFocused();
-  });
-
-  test("a closed step or card that has focus hands focus over as it is replaced, and stays closed", async ({
-    page,
-  }) => {
-    // Step to card: the call's action card closed, focus on its line.
-    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
-    await historyStep(page, false);
-    const step = page.getByTestId("tool-call");
-    await step
-      .locator("summary")
-      .evaluate((summary: HTMLElement) => summary.focus({ preventScroll: true }));
-    await expect(step).not.toHaveAttribute("open", "");
-    await resultNaming(page, "t3_thread_launch");
-    const card = page.getByTestId("t3-card");
-    await expect(card).toHaveCount(1);
-    await expect(card).not.toHaveAttribute("open", "");
-    await expect(card.locator("summary")).toBeFocused();
-
-    // Card to step: the card the map made, closed, focus on its line.
-    await openFixture(page, "gateway=on&commands=show&scene=t3-approval", "light");
-    await historyStep(page, true);
-    await expect(card).toHaveCount(1);
-    await card
-      .locator("summary")
-      .evaluate((summary: HTMLElement) => summary.focus({ preventScroll: true }));
-    await expect(card).not.toHaveAttribute("open", "");
-    await resultNaming(page, "t3_project_list_v2");
-    await expect(card).toHaveCount(0);
-    await expect(step).toHaveCount(1);
-    await expect(step).not.toHaveAttribute("open", "");
-    await expect(step.locator("summary")).toBeFocused();
-  });
-
-  test("F-132: without the gateway's map a call is an ordinary step until its result names it; with it, the card from its start", async ({
-    page,
-  }) => {
-    for (const scene of ["t3-started", "t3-approval", "t3-delivery-unknown", "t3-not-sent"]) {
-      await openFixture(page, `commands=show&scene=${scene}`, "light");
-      await expect(page.getByTestId("t3-card"), scene).toHaveCount(1);
-      await historyStep(page, false);
-      await expect(page.getByTestId("t3-card"), scene).toHaveCount(0);
-    }
-    await openFixture(page, "commands=show&scene=t3-call-made", "light");
-    await expect(page.getByTestId("t3-card")).toHaveCount(1);
-  });
-
-  test("F-132: the folded card shows Clawtrate's own mark, the label T3 Code, the first line sent and the state", async ({
-    page,
-  }) => {
-    await openFixture(page, "commands=show&scene=t3-call-made", "light");
-    const line = page.getByTestId("t3-card").locator("summary");
-    await expect(line.locator(".messaged-verb")).toHaveText("Messaged");
-    await expect(line.locator(".messaged-who")).toHaveText("T3 Code");
-    await expect(line.locator(".agent-mark svg")).toBeVisible();
-    await expect(line.locator("img")).toHaveCount(0);
-    await expect(line.locator(".messaged-first")).toHaveText(
-      /^In backup-scripts, make the weekly check/,
-    );
-    await expect(line.locator(".state")).toHaveText("Call made");
-  });
-
-  test("F-133 F-135: open, it shows the text sent and its target fields, the result with its time, its files, and Open thread as a link", async ({
-    page,
-  }) => {
-    await openFixture(page, "commands=show&scene=t3-call-made", "light");
-    const card = page.getByTestId("t3-card");
-    await card.locator("summary").click();
-    await expect(card.locator(".exchange-item").first().locator(".exchange-text")).toHaveText(
-      /^In backup-scripts/,
-    );
-    await expect(card.locator(".exchange-item").first().locator(".chip")).toHaveText([
-      "Project backup-scripts",
-      "Branch main",
-    ]);
-    await expect(card.locator(".exchange-item").nth(1).locator(".exchange-meta")).toHaveText(
-      /^T3 Code· the call returned\d+:\d\d [AP]M$/,
-    );
-    // The heading says Call made once; what the return can't show sits behind its "i"
-    // (docs/design/standard.md, 16 and 20).
-    const reply = card.locator(".exchange-item").nth(1);
-    await expect(reply.locator(".exchange-note")).toHaveCount(0);
-    const behind = reply.getByText("Its return doesn't show that the work is finished.");
-    await expect(behind).toBeHidden();
-    await reply.getByRole("button", { name: "About the call" }).click();
-    await expect(behind).toBeVisible();
-    await expect(card.locator(".messaged-body > .chips .chip")).toHaveText(["plan.md"]);
-    const link = card.getByRole("link", { name: "Open the T3 Code thread in your browser" });
-    await expect(link).toHaveAttribute(
-      "href",
-      "https://t3.example.test/projects/backup-scripts/threads/18",
-    );
-    await openFixture(page, "commands=show&scene=t3-failed", "light");
-    await page.getByTestId("t3-card").locator("summary").click();
-    await expect(page.getByTestId("t3-card").getByRole("link")).toHaveCount(0);
-  });
-
-  test("F-134 F-314 F-470: each state is what the call's events establish, before its result by the gateway's map", async ({
+  test("#48: the folded card shows T3 Code's mark, the first line sent and one state word", async ({
     page,
   }) => {
     const states: Record<string, string> = {
-      "t3-started": "Call started",
-      "t3-approval": "Waiting for approval",
-      "t3-delivery-unknown": "Delivery unknown",
-      "t3-not-sent": "Not sent",
-      "t3-call-made": "Call made",
-      "t3-failed": "Failed",
+      "t3-sending": "Sending",
+      "t3-last-seen": "Last seen sending",
+      "t3-sent": "Sent",
+      "t3-queued": "Sent",
+      "t3-answered": "Sent",
+      "t3-started": "Sent",
+      "t3-refused": "Not sent",
+      "t3-failed": "Not sent",
+      "t3-unknown": "Delivery unknown",
     };
     for (const [scene, state] of Object.entries(states)) {
       await openFixture(page, `commands=show&scene=${scene}`, "light");
-      await expect(page.getByTestId("t3-card").locator("summary .state"), scene).toHaveText(state);
+      const line = page.getByTestId("t3-card").locator("summary");
+      await expect(line.locator(".messaged-verb"), scene).toHaveText("Messaged");
+      await expect(line.locator(".messaged-who"), scene).toHaveText("T3 Code");
+      await expect(line.locator(".agent-mark svg"), scene).toBeVisible();
+      await expect(line.locator(".messaged-first"), scene).toHaveText(
+        "Make the weekly check skip machines that are asleep instead of failing, and add a test for it.",
+      );
+      await expect(line.locator(".state"), scene).toHaveText(state);
+      // The card is the call: no action of its own beside it.
+      await expect(page.getByTestId("tool-call"), scene).toHaveCount(0);
     }
-    await page.getByTestId("t3-card").locator("summary").click();
-    await expect(page.getByTestId("t3-card").getByText("The call failed.")).toBeVisible();
-    await expect(page.getByTestId("t3-card").locator("pre[data-tone=danger]")).toContainText(
-      "ECONNREFUSED",
-    );
   });
 
-  test("F-137: after a stop, a call that returned keeps Call made and says work may continue", async ({
+  test("#48: open, it shows the whole text, where it went and how it ended, and offers nothing to press", async ({
     page,
   }) => {
-    await openFixture(page, "commands=show&scene=t3-work-may-continue", "light");
     const card = page.getByTestId("t3-card");
-    await expect(card.locator("summary .state")).toHaveText("Call made");
+    const chips = card.locator(".chips .chip");
+    const note = card.locator(".exchange-note");
+    await openFixture(page, "commands=show&scene=t3-sent", "light");
     await card.locator("summary").click();
-    // The outcome is the heading's alone (docs/design/standard.md, 16).
-    await expect(card.locator(".exchange-continue")).toHaveText([
-      "Work handed to T3 Code may continue there.",
-    ]);
-    await expect(card.locator(".exchange-continue")).toHaveCSS("font-weight", "500");
-    await expect(card.locator(".exchange-note")).toHaveCount(0);
+    await expect(card.locator(".exchange-text").first()).toContainText(
+      "Leave the monthly report as it is.",
+    );
+    // The project's id says nothing to a person, so only the thread and the computer stand here.
+    await expect(chips).toHaveText(["Thread Weekly check", "Computer studio"]);
+    await expect(note).toHaveText(["T3 Code got it and started on it in that thread."]);
+    await expect(card.locator("button, a")).toHaveCount(0);
+
+    const ends: Record<string, string> = {
+      "t3-sending": "T3 Code hasn't answered yet.",
+      "t3-queued": "T3 Code got it. It starts once the thread finishes what it's doing.",
+      "t3-answered": "T3 Code took it as the answer it was waiting for.",
+      "t3-started": "T3 Code started a new thread with it.",
+      "t3-refused": "“Weekly check” is waiting for your answer in T3 Code. Nothing was sent.",
+      "t3-failed": "T3 Code said: The thread is archived.",
+      "t3-unknown":
+        "T3 Code didn't answer in time, so it may or may not have got this. Check the thread before you send it again.",
+    };
+    for (const [scene, words] of Object.entries(ends)) {
+      await openFixture(page, `commands=show&scene=${scene}`, "light");
+      await card.locator("summary").click();
+      await expect(note, scene).toHaveText([words]);
+      if (scene === "t3-started")
+        await expect(chips).toHaveText([
+          "Thread New",
+          "Project ~/Projects/backup-scripts",
+          "Computer studio",
+        ]);
+    }
   });
 
-  test("F-133: with no text sent and none returned, the card carries one grey sentence", async ({
+  test("#48: the card is there with Show commands off", async ({ page }) => {
+    await openFixture(page, "scene=t3-sent", "light");
+    await expect(page.getByTestId("t3-card")).toHaveCount(1);
+    await expect(page.getByTestId("tool-call")).toHaveCount(0);
+  });
+
+  test("#48: a very long message and title stay inside the card at phone width", async ({
     page,
   }) => {
-    await openFixture(page, "commands=show&scene=t3-empty", "light");
+    await page.setViewportSize({ width: PHONE.width, height: 900 });
+    await openFixture(page, "commands=show&scene=t3-long", "light");
     const card = page.getByTestId("t3-card");
     await card.locator("summary").click();
-    await expect(card.locator(".exchange-note")).toHaveText([
-      "The gateway's record of this call has no message text.",
-    ]);
-    const reply = card.locator(".exchange-item").nth(1);
-    await expect(reply.locator(".exchange-meta")).toHaveText(
-      /^T3 Code· the call returned no text\d+:\d\d [AP]M$/,
-    );
-    await expect(reply.locator(".exchange-text")).toHaveCount(0);
-    const behind = reply.getByText("Its return doesn't show that the work is finished.");
-    await expect(behind).toBeHidden();
-    await reply.getByRole("button", { name: "About the call" }).click();
-    await expect(behind).toBeVisible();
+    await settle(page);
+    const over = await card.evaluate((element) => {
+      const edge = element.getBoundingClientRect().right;
+      return [...element.querySelectorAll(".chip, .exchange-text, .exchange-note")].filter(
+        (each) => each.getBoundingClientRect().right > edge + 1,
+      ).length;
+    });
+    expect(over).toBe(0);
+    const { client, scroll } = await card.evaluate((element) => ({
+      client: element.clientWidth,
+      scroll: element.scrollWidth,
+    }));
+    expect(scroll).toBeLessThanOrEqual(client + 1);
   });
 
-  test("F-138: nothing goes to T3 Code: not on first render, updates, opening, Raw, a stop or a reconnect; the link opens only when chosen; no address is kept", async ({
+  test("#48: the app itself contacts nothing for the card, first drawn, opened or while the connection is lost", async ({
     page,
-    context,
   }) => {
     const outbound: string[] = [];
     page.on("request", (request) => {
@@ -1948,42 +1672,11 @@ test.describe("Messaged T3 Code cards", () => {
       if (!url.startsWith("http://127.0.0.1:") && !url.startsWith("data:")) outbound.push(url);
     });
     page.on("websocket", (socket) => outbound.push(socket.url()));
-    await context.route("https://t3.example.test/**", (route) => route.abort());
-    await openFixture(page, "commands=show&scene=t3-started", "light");
-    const card = page.getByTestId("t3-card");
-    // Later gateway updates: the call returns, the bot is stopped, the connection drops and returns.
-    for (const scene of ["t3-call-made", "t3-work-may-continue"]) {
+    for (const scene of ["t3-sending", "t3-last-seen", "t3-sent"]) {
       await openFixture(page, `commands=show&scene=${scene}`, "light");
+      await page.getByTestId("t3-card").locator("summary").click();
+      await settle(page);
     }
-    await card.locator("summary").click();
-    await card.getByRole("button", { name: "Raw" }).click();
-    await page.evaluate(() => {
-      const fixture = (
-        window as unknown as {
-          clawtrateFixture: {
-            setState(change: (state: { connection: object }) => object): void;
-          };
-        }
-      ).clawtrateFixture;
-      fixture.setState((state) => ({
-        ...state,
-        connection: { ...state.connection, status: "reconnecting" },
-      }));
-      fixture.setState((state) => ({
-        ...state,
-        connection: { ...state.connection, status: "connected" },
-      }));
-    });
-    await settle(page);
     expect(outbound).toEqual([]);
-    const stored = await page.evaluate(() =>
-      JSON.stringify({ ...localStorage, ...sessionStorage }),
-    );
-    expect(stored).not.toContain("t3.example.test");
-    const chosen = context.waitForEvent("request", (request) =>
-      request.url().startsWith("https://t3.example.test/"),
-    );
-    await card.getByRole("link", { name: "Open the T3 Code thread in your browser" }).click();
-    expect((await chosen).url()).toBe("https://t3.example.test/projects/backup-scripts/threads/18");
   });
 });
