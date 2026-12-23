@@ -211,7 +211,7 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
 
     // Added again from Machines; this time its service won't go.
     made.box.removes = false;
-    await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
     await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");
@@ -379,7 +379,7 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
       .click();
 
     // Add a machine › Set up over SSH › Have a setup code?, the code pasted, Connect.
-    const addButton = settings.getByRole("button", { name: /^Add a computer/ });
+    const addButton = settings.getByRole("button", { name: /^Add computer/ });
     await addButton.click();
     await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
@@ -567,7 +567,7 @@ test("#3973: while one window adds a computer with a setup code, Add a computer 
         .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
-      await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      await settings.getByRole("button", { name: /^Add computer/ }).click();
       return settings.getByRole("button", { name: /^Set up over SSH/ });
     };
     const addHere = await computers(page);

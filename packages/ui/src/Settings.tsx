@@ -33,7 +33,6 @@ import { useUsagePage } from "./settings/UsagePage.tsx";
 import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
-import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
@@ -830,6 +829,7 @@ export function Settings({
     announce,
     initialMachine,
     phoneAsk,
+    onPhone: () => setSection("gateway", true),
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -949,24 +949,7 @@ export function Settings({
           ),
         };
       case "gateway":
-        if (!engine) return { title: "Gateway", back: toNav, body: null, foot: null };
-        // Your iPhone, first on the list of computers: it opens the bots' computer at its code.
-        if (enginePane.back !== toNav) return enginePane;
-        return {
-          ...enginePane,
-          body: (
-            <>
-              <div className="facts settings-card settings-your-phone">
-                <OpenRow
-                  name={MACHINES_WORDS.yourPhone}
-                  testId="settings-your-phone"
-                  onOpen={() => setSection("gateway", true)}
-                />
-              </div>
-              {enginePane.body}
-            </>
-          ),
-        };
+        return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
       // Show thinking and Show commands, in a section of their own after Updates (#3888), with
       // the credits.
       case "advanced":
