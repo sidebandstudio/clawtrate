@@ -147,6 +147,9 @@ interface ProgramTask {
   startedIn: string | null;
   /** Running in the background, out of any turn's tool call. */
   background: boolean;
+  /** The call that started it, and the helper that made that call, when one did. */
+  call: string | undefined;
+  helper: string | undefined;
 }
 
 export interface SessionDeps {
@@ -425,7 +428,8 @@ export class ClaudeSession implements AgentSession {
       canUseTool: async (toolName, toolInput, options) => {
         // What still asks once the turn is being stopped is declined, with no card.
         const turnId = this.#turnOf(options.agentID);
-        const answer = await this.#asks.decide(turnId, toolName, toolInput, options);
+        const within = this.#within(options.agentID);
+        const answer = await this.#asks.decide(turnId, toolName, toolInput, options, within);
         if (answer.behavior === "deny") return answer;
         // A helper can have ended while its card waited.
         if (refusalNow(input) !== undefined || this.#turnOf(options.agentID) !== turnId) {
@@ -437,7 +441,7 @@ export class ClaudeSession implements AgentSession {
         }
         const tickets = (this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer;
         return tickets
-          ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer)
+          ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer, within)
           : answer;
       },
       beforeTool: (hookInput) =>
@@ -450,7 +454,12 @@ export class ClaudeSession implements AgentSession {
       ...((this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer?.ticket
         ? {
             ticketTool: async (hookInput: HookInput) =>
-              ticketHookOutput(input.toolServer, this.#turn?.id ?? null, hookInput),
+              ticketHookOutput(
+                input.toolServer,
+                this.#turn?.id ?? null,
+                hookInput,
+                this.#within(hookInput.agent_id),
+              ),
           }
         : {}),
       stderr,
@@ -500,6 +509,21 @@ export class ClaudeSession implements AgentSession {
   #turnOf(helper: string | undefined): string | null {
     const past = helper !== undefined && this.#pastHelpers.has(helper);
     return this.#turn?.stopping === false && !past ? this.#turn.id : null;
+  }
+
+  /**
+   * The call shown that waits for `helper`: the one that started it, or, as Claude Code shows none
+   * of the calls a helper's helper makes, the nearest one out from it. None for a helper in the
+   * background, which no call waits for.
+   */
+  #within(helper: string | undefined): string | undefined {
+    for (let id = helper; id !== undefined;) {
+      const task = this.#tasks.get(id);
+      if (task === undefined || task.background) return undefined;
+      if (task.call !== undefined && this.#translator.underWay(task.call)) return task.call;
+      id = task.helper;
+    }
+    return undefined;
   }
 
   // The SDK can take messages before it finishes starting and send them later without asking us.
@@ -960,6 +984,8 @@ export class ClaudeSession implements AgentSession {
           command: type === undefined ? known?.command === true : type === "local_bash",
           startedIn: turn?.id ?? null,
           background: background === true || known?.background === true,
+          call: message.tool_use_id,
+          helper: message.parent_task_id,
         });
         if (turn?.stopping) this.#endTask(turn, id);
         if (turn === null) this.#endHelpers();
@@ -995,6 +1021,8 @@ export class ClaudeSession implements AgentSession {
             command: task.task_type === "local_bash",
             startedIn: null,
             background: true,
+            call: undefined,
+            helper: undefined,
           });
           if (turn?.stopping) this.#endTask(turn, id);
         }

@@ -548,12 +548,14 @@ export function resolvedView(
       // (`inferred`, which says nothing about how it ended).
       const ended = run && isEnded(run.state);
       const failed = run?.state === "failed";
-      if (card.outcomeUnknown && !card.inferred) {
+      // On the engine, one nobody answered before its run ended: what it asked for never ran.
+      const never = ended && card.reason === "run-ended";
+      if (never || (card.outcomeUnknown && !card.inferred)) {
         return {
           tag: ended ? (failed ? "Closed: the run failed" : "Closed: the run ended") : "Closed",
           tone: null,
           sentence: ended
-            ? `The run ${failed ? "failed" : "ended"} before this was answered. The ${noun} was not ${card.kind === "exec" ? "run" : "done"}.`
+            ? `The run ${failed ? "failed" : "ended"} before this was answered. The ${never ? "request" : noun} was not ${card.kind === "exec" ? "run" : "done"}.`
             : `The gateway closed this request without allowing it. ${notRun}`,
           saved: null,
           winner,

@@ -1358,7 +1358,8 @@ function staticFoldOf(
     else if (kind === "approval") {
       const card = approvalCard(req, botId);
       // One the engine's restart closed says so, and only that one (`closedByRestart`).
-      approvals.push(req.closedByRestart ? { ...card, reason: "engine-restarted" } : card);
+      const reason = req.closedByRestart ? "engine-restarted" : req.unanswered ? "run-ended" : null;
+      approvals.push(reason === null ? card : { ...card, reason });
     }
   }
   const unkept = unkeptAnswers(record);

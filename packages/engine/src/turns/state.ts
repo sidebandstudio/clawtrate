@@ -290,20 +290,23 @@ function keptDetails(
   | "textCut"
   | "ownerOnly"
   | "ruleAsked"
+  | "unanswered"
   | "byOwner"
   | "t3Code"
   | "stopAsking"
   | "files"
 > {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files, ...action } =
-    JSON.parse(String(json)) as Record<string, unknown>;
+  const kept = JSON.parse(String(json)) as Record<string, unknown>;
+  const { text, textCut, ownerOnly, ruleAsked, unanswered, byOwner, ...more } = kept;
+  const { t3Code, stopAsking, files, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
+    ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
@@ -323,6 +326,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     ...(byOwner === true ? { byOwner } : {}),
     // The engine's own marks: never from an action, which an agent's program words.
     ruleAsked: ruleAsked === true ? true : undefined,
+    unanswered: undefined,
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
@@ -1298,6 +1302,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // The agent stopped waiting: an approval is closed, a question stays open (it never expires).
     const status = value(event, "status");
     if (status === "answered" || status === "dismissed") {
+      if (event.payload.unanswered === true)
+        db.prepare(
+          `UPDATE requests SET action_json =
+             json_set(COALESCE(action_json, '{}'), '$.unanswered', json('true'))
+           WHERE turn_id = ? AND id = ? AND status = 'open' AND kind = 'approval'`,
+        ).run(...key);
       db.prepare(
         `UPDATE requests SET status = ? WHERE turn_id = ? AND id = ? AND status = 'open'
            AND (? = 'answered' OR kind = 'approval')`,

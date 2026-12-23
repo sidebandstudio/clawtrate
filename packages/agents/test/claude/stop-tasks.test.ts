@@ -671,6 +671,55 @@ describe("a helper in a session kept to the bot's folder", () => {
     expect(cards(heard)).toHaveLength(had);
   };
 
+  it("#4320: a helper's card and ticket name the call shown that waits for it, also from a helper it started, and none in the background", async () => {
+    const p = program();
+    const made: (string | undefined)[] = [];
+    const ticket = (_turn: string, _item: string, within?: string) => `t${made.push(within)}`;
+    const toolServer = { url: "http://127.0.0.1:1/mcp", bearerToken: "t".repeat(32), ticket };
+    const { session, heard } = await open(p, {
+      permissionMode: "ask",
+      asksEveryTime: true,
+      toolServer,
+    });
+    await begin(p, session, "t1");
+    const start = (id: string, by?: string, background = false) =>
+      p.query().say({
+        ...started(id, "local_agent", background),
+        ...(by !== undefined && { parent_task_id: by }),
+      });
+    const calls = [{ type: "tool_use", id: "toolu_one", name: "Agent", input: HELP }];
+    const message = { id: "m1", type: "message", role: "assistant", content: calls };
+    p.query().say({ type: "assistant", message, parent_tool_use_id: null, session_id: SESSION });
+    start("one");
+    start("two", "one");
+    start("three", "two");
+    start("aside", "one", true);
+    await flush();
+    const waits = { one: "toolu_one", two: "toolu_one", three: "toolu_one", aside: undefined };
+    const { canUseTool, hooks } = p.query().options;
+    const { signal } = new AbortController();
+    for (const by of [undefined, ...Object.keys(waits)]) {
+      const id = `web_${by}`;
+      const more = {
+        signal,
+        toolUseID: id,
+        requestId: id,
+        ...(by !== undefined && { agentID: by }),
+      };
+      void canUseTool!("WebFetch", page, more);
+      await flush();
+      const within = by === undefined ? undefined : waits[by as keyof typeof waits];
+      expect((cards(heard).at(-1) as { within?: string }).within, by).toBe(within);
+      const own = hooks!.PreToolUse!.find(({ matcher }) => matcher?.startsWith("^mcp__"))!;
+      const asked = { hook_event_name: "PreToolUse", tool_name: "mcp__clawtrate__ask_question" };
+      const input = { ...asked, tool_input: {}, tool_use_id: "toolu_q", agent_id: by };
+      await own.hooks[0]!(input as never, "toolu_q", { signal });
+      expect(made.at(-1), by).toBe(within);
+    }
+    expect(cards(heard)).toHaveLength(5);
+    expect(made).toHaveLength(5);
+  });
+
   it("#4187: a Stop ends a helper and the one it started, closes the card of one, and nothing either tries after it is taken", async () => {
     const p = program();
     const { session, heard } = await kept(p);

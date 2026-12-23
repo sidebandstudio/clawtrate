@@ -116,6 +116,7 @@ export function allowedWithTicket(
   toolName: string,
   toolUseID: string,
   result: PermissionResult,
+  within?: string,
 ): PermissionResult {
   if (result.behavior !== "allow" || turnId === null || !server?.ticket) return result;
   const prefix = `mcp__${TOOL_SERVER_NAME}__`;
@@ -125,7 +126,7 @@ export function allowedWithTicket(
   if (ENGINE_TICKET_ARGUMENT in input) return result;
   return {
     ...result,
-    updatedInput: { ...input, [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, toolUseID) },
+    updatedInput: { ...input, [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, toolUseID, within) },
   };
 }
 
@@ -137,6 +138,7 @@ export function ticketHookOutput(
   server: ToolServer | undefined,
   turnId: string | null,
   input: HookInput,
+  within?: string,
 ): HookJSONOutput {
   if (input.hook_event_name !== "PreToolUse" || turnId === null || !server?.ticket) return {};
   const prefix = `mcp__${TOOL_SERVER_NAME}__`;
@@ -149,7 +151,7 @@ export function ticketHookOutput(
       hookEventName: "PreToolUse",
       updatedInput: {
         ...(args as Record<string, unknown>),
-        [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, input.tool_use_id),
+        [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, input.tool_use_id, within),
       },
     },
   };
