@@ -113,6 +113,17 @@ const newTask = (record: EngineRecord) => {
 };
 
 describe("a task named by its bot's agent", () => {
+  it("#4320: gives the agent the bot's rules, which decide the settings it runs with", async () => {
+    const name = heldName();
+    const bot = { ...BOT, agent: "codex", botRules: { deny: ["shell"] } };
+    const { record, worker } = engine(name.nameTask, { bot });
+    send(record, newTask(record), "why does the login page fail after a deploy?");
+    await name.called();
+    expect(name.asked[0]).toMatchObject({ rules: { deny: ["shell"] } });
+    name.answer("Login failure");
+    await worker.drain();
+  });
+
   it("gives the agent the bot's model and the list a look kept, never a task's own model", async () => {
     const name = heldName();
     const bot = { ...BOT, agent: "codex", model: "gpt-6.2-sol", effort: "high" };

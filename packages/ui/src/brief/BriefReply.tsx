@@ -181,7 +181,7 @@ function openSource(bridge: ClawtrateBridge, key: string): Hold {
 
 /** Borrow a task while another preview has it. If that preview lets go and the transcript
  * disappears, the quotes still on screen take their own hold. A refusal ends the wait. */
-function useHeldTask(taskId: string | null, missing: boolean): string | null {
+export function useHeldTask(taskId: string | null, missing: boolean): string | null {
   const bridge = useBridge();
   const shell = useContext(BriefShellContext);
   const [error, setError] = useState<string | null>(null);

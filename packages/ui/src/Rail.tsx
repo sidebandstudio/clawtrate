@@ -169,7 +169,7 @@ import {
   useHeldChatLink,
   useWait,
 } from "./OtherComputer.tsx";
-import { addLinkWords } from "./Composer.tsx";
+import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS } from "./chat-links.ts";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";

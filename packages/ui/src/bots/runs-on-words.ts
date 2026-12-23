@@ -1,5 +1,5 @@
 // On the engine, what a bot runs on and the subscriptions it can run on: a bot's Runs on row, the
-// sheet that moves it, and Settings › Subscriptions. A subscription is named by the plan a person
+// sheet that moves it, and Settings › Providers. A subscription is named by the plan a person
 // pays for ("Your Claude plan"), and by its own name beside that ("Your Claude plan · Work"); the
 // program it runs through goes in the grey line.
 
@@ -25,9 +25,11 @@ export const RUNS_ON_WORDS = {
   sheetTitle: (bot: string) => `${bot} runs on`,
   moves: (bot: string) =>
     `${bot} moves from its next task. A task that's running finishes where it started.`,
+  /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",
   plan: "Plan",
+  limitsRead: "Limits read",
   botsOn: "Bots on it",
   remove: "Remove",
   removeAsk: "Remove…",
@@ -59,8 +61,8 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Your Claude plan · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
-  /** On the used-up card: that subscription's own page under Subscriptions. */
-  viewInProviders: "View in Subscriptions",
+  /** On the used-up card: that subscription's own page under Providers. */
+  viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
   signedIn: "Signed in",
   /** A usage-limited turn the used-up card doesn't take: the reason, which no account is named by. */
@@ -169,6 +171,29 @@ const asNamed = (account: GatewayAccount): NamedSubscription => ({
   name: isAgentsOwn(account) ? null : account.label,
   plan: account.plan,
 });
+
+/**
+ * A subscription as Providers and the Runs on sheet name it: its agent's program, then the name a
+ * person gave it ("Codex · Work"), never one given for them. Where two would read alike, the name
+ * `subscriptionName` gives it.
+ */
+export function providerName(account: GatewayAccount, accounts: readonly GatewayAccount[]): string {
+  const title = (each: GatewayAccount) =>
+    isAgentsOwn(each) || each.label === null
+      ? agentName(each)
+      : `${agentName(each)}\u00a0·\u00a0${each.label}`;
+  const mine = title(account);
+  return accounts.some((each) => each.id !== account.id && title(each) === mine)
+    ? subscriptionName(account, accounts)
+    : mine;
+}
+
+/** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */
+export function providerPlan(account: GatewayAccount): string | null {
+  const plan = planWord(account);
+  if (plan === null || !Object.hasOwn(PLAN_SERVICES, account.provider)) return plan;
+  return `${PLAN_SERVICES[account.provider]} ${plan}`;
+}
 
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */
 export const signedOut = (account: GatewayAccount): boolean =>
@@ -381,7 +406,7 @@ export function usedUpLine(account: GatewayAccount, now: number): string | null 
  * changed folder is said first; then an added one never signed in, in grey until a bot is on it;
  * then its confirmed sign-out, unreachable sign-in or missing program; then a used-up mark; then an
  * added one's unknown or unchecked sign-in; else its plan (unless that is its name among
- * `siblings`), its bots and whether new bots start here.
+ * `siblings`), its bots and whether new bots start here, which is `usual`.
  */
 export function providerRowState(
   account: GatewayAccount,
@@ -389,12 +414,12 @@ export function providerRowState(
   bots: number,
   computer: string,
   now: number,
-): { line: string; warn: boolean; signIn: string | undefined } {
-  const plain = (line: string) => ({ line, warn: false });
-  const warn = (line: string) => ({ line, warn: true });
+): { line: string; warn: boolean; usual: boolean; signIn: string | undefined } {
+  const plain = (line: string) => ({ line, warn: false, usual: false });
+  const warn = (line: string) => ({ line, warn: true, usual: false });
   const usedUp = usedUpLine(account, now);
-  const normal = () =>
-    plain(
+  const normal = () => ({
+    ...plain(
       // The program it runs through, its plan unless that is already its name, then its bots.
       [
         agentName(account),
@@ -404,7 +429,9 @@ export function providerRowState(
       ]
         .filter(Boolean)
         .join(" · "),
-    );
+    ),
+    usual: true,
+  });
   if (isAgentsOwn(account)) {
     const signIn = account.status ?? undefined;
     // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.

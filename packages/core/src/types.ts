@@ -180,11 +180,12 @@ export type ConnectionState = {
    */
   proposalReceipts?: boolean;
   /**
-   * The engine offers Gmail to its owner on this computer (its welcome's `google`): only then can a
-   * bot be set to ask before sending. False on an engine from before, one without the mail group,
-   * and for anyone else.
+   * What the engine offers its owner on this computer (its welcome's `google`), even with no
+   * account: the groups a new Google sign-in may ask for, none when sign-in is off, and whether a
+   * saved account can be disconnected. A bot can be set to ask before sending only when `groups`
+   * has `mail`. Absent for anyone else and on an engine from before.
    */
-  googleMail?: boolean;
+  google?: GoogleOffer;
   /**
    * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
    * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
@@ -201,6 +202,12 @@ export type ConnectionState = {
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
    */
   queueSends?: boolean;
+  /**
+   * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
+   * connection that may operate. False on a gateway and on an engine from before: "@" only names a
+   * bot in the message.
+   */
+  handTo?: boolean;
   /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
@@ -1010,6 +1017,26 @@ export type TranscriptItem = {
    * on every other message, and on an engine from before briefs.
    */
   routineBrief?: RoutineBrief;
+  /**
+   * On the engine, a person's message this task sent straight to another bot (`task.handTo`): that
+   * bot, the task the message opened, what has become of that task, how the run of the message
+   * ended when no answer came back, and which message is the answer that did. The item is the
+   * person's, and this task's bot ran for none of it.
+   */
+  handedTo?: HandedTo;
+};
+
+/** Where a person's message went from this task, and what came of it (`TranscriptItem.handedTo`). */
+export type HandedTo = {
+  botId: string;
+  taskKey: string;
+  state: "open" | "archived" | "gone";
+  end?: "failed" | "stopped" | "no-reply";
+  /**
+   * The first answer that came back to this task: a message from that bot, an item of its own here
+   * (`interSession`), so an app that draws no card for the hand-off still shows it.
+   */
+  answer?: { messageId: string; at: number };
 };
 
 /**
@@ -2175,7 +2202,90 @@ export interface GoogleAccount {
    * Remove read. Kept by bot, so one bot's grants never push out another's.
    */
   bots: GoogleBotAccess[];
+  /**
+   * A disconnect Google hasn't confirmed, a sign-in that couldn't be deleted, or a sign-in kept only
+   * so it can be removed: no bot can use the account until the owner removes it or signs in again.
+   */
+  revokePending?: true;
+  /**
+   * Each ability its sign-in doesn't hold, as the engine recorded why: `removed` from the account,
+   * or asked for and `not-granted`. Absent when there is none, and from an engine that sends none.
+   */
+  scopeLoss?: { ability: GoogleAbility; reason: "removed" | "not-granted" }[];
 }
+
+/** What a Google sign-in can ask Google for: Gmail, or Calendar. */
+export type GoogleGroup = "mail" | "calendar";
+export const GOOGLE_GROUPS: readonly GoogleGroup[] = ["mail", "calendar"];
+
+/** What the engine offers its owner on this computer for Google (`ConnectionState.google`). */
+export interface GoogleOffer {
+  groups: GoogleGroup[];
+  disconnect: boolean;
+}
+
+/**
+ * What one Google sign-in asks for: a new account with `groups`, signing in again on an account
+ * with `groups`, or adding one group to an account.
+ */
+export type GoogleSignInAsk =
+  | { kind: "connect"; groups: GoogleGroup[] }
+  | { kind: "reconnect"; connectionId: string; groups: GoogleGroup[] }
+  | { kind: "add"; connectionId: string; group: GoogleGroup };
+
+/**
+ * How a Google sign-in ended, as the desktop host says it (`apps/desktop/src/host/google.ts`):
+ * never an address, a Google identity or Google's words. `failed` also answers a press refused
+ * before it started: another sign-in under way, a page or a computer other than the one asked on.
+ */
+export type GoogleSignIn =
+  | { kind: "connected" | "already-connected"; connectionId: string }
+  | {
+      kind:
+        | "cancelled"
+        | "timed-out"
+        | "browser-unavailable"
+        | "unknown"
+        | "failed"
+        | "group-unavailable"
+        | "account-mismatch"
+        | "identity-unavailable"
+        | "nothing-granted";
+    };
+
+/**
+ * Cancel reached the sign-in under way (`ending`): how it ended is that sign-in's own answer, which
+ * may still be its account. `failed`: none was under way for that connection.
+ */
+export type GoogleSignInCancel = { kind: "ending" } | { kind: "failed" };
+
+/** Taking a Google account away: everywhere, asking Google (`disconnect`), or here alone (`forget`). */
+export type GoogleRemovalAction = "disconnect" | "forget";
+
+/**
+ * The question to show before a removal, as the engine says it now: how many emails wait on the
+ * account across every bot and, with exactly one, its bot's name and its subject. `id` answers it,
+ * once, from the page that asked.
+ */
+export type GoogleRemovalQuestion =
+  | { kind: "ask"; id: string; waiting: number; email?: { bot: string; subject: string } }
+  | { kind: "failed" };
+
+/**
+ * What became of a removal (`docs/engine-v2.md`, "Google sign-in"): `cancelled` for a no;
+ * `unknown` when the engine's answer was lost after it went, so read the account again before
+ * saying what happened; `failed` for a question no longer good, or anything else.
+ */
+export type GoogleRemoval = {
+  kind:
+    | "cancelled"
+    | "disconnected"
+    | "google-unconfirmed"
+    | "removed-here"
+    | "credential-kept"
+    | "unknown"
+    | "failed";
+};
 
 /** What one bot holds on a Google account. */
 export interface GoogleBotAccess {
@@ -2190,7 +2300,10 @@ export interface GoogleBotAccess {
    * sets it again. None: off.
    */
   send?: "ask" | "stale";
-  /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
+  /**
+   * It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them
+   * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
+   */
   stored: boolean;
 }
 

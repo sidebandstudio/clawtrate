@@ -281,6 +281,11 @@ test.describe("behaviour", () => {
       },
       [status, help] as const,
     );
+  /** Reconnect's own answer in the fixture never lands: each state after the press is the test's. */
+  const holdReconnect = (page: Page) =>
+    page.evaluate(() =>
+      (window as unknown as { clawtrateFixture: { hold(): void } }).clawtrateFixture.hold(),
+    );
   const sent = (page: Page) =>
     page.evaluate(() =>
       (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.map(
@@ -297,6 +302,7 @@ test.describe("behaviour", () => {
     // The connection goes while the panel is open: what it says goes with it.
     await connection(page, "disconnected");
     await expect(engine).toContainText(NOT_CONNECTED);
+    await holdReconnect(page);
     await panel.getByTestId("help-engine-fix").click();
     expect((await sent(page)).filter((type) => type === "retry")).toHaveLength(1);
     await connection(page, "connecting");
@@ -319,6 +325,7 @@ test.describe("behaviour", () => {
   }) => {
     const panel = await openHelp(page);
     await connection(page, "disconnected");
+    await holdReconnect(page);
     await panel.getByTestId("help-engine-fix").click();
     await connection(page, "connecting", "gone");
     await expect(panel.getByTestId("help-engine")).toContainText(NOT_CONNECTED);

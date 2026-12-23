@@ -4,6 +4,7 @@
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
+import { keepSubscriptionName } from "../turns/use.ts";
 import { cleanText, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -77,7 +78,7 @@ export const subscriptionName = (
  */
 export function homeChangedLine(name: string, turn = false): string {
   const what = turn ? ", so this didn't run" : "";
-  return `${name}'s folder has moved or changed${what}. Confirm it under Subscriptions.`;
+  return `${name}'s folder has moved or changed${what}. Confirm it in Settings.`;
 }
 
 /**
@@ -321,7 +322,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
   const startsHere = new Set(AGENTS.map((agent) => newBotSubscription(db, agent) ?? agent));
   return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
     const state = states.get(id);
-    const seen = state?.limits_json == null ? null : storedLimits(String(state.limits_json), at);
+    const stored = state?.limits_json == null ? null : storedLimits(String(state.limits_json), at);
     const until = state?.out_until == null ? null : Number(state.out_until);
     const out = state?.out_at != null && (until === null || until > at) ? { until } : null;
     return {
@@ -336,11 +337,18 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
         : {}),
       ...(startsHere.has(id) ? { startsHere: true as const } : {}),
       limits:
-        seen === null
+        stored === null
           ? null
           : {
-              ...seen,
-              windows: seen.windows.map(({ lastKnownReset: _orderingOnly, ...window }) => window),
+              ...(stored.plan === undefined ? {} : { plan: stored.plan }),
+              ...(stored.windows.length > 0
+                ? {}
+                : stored.none
+                  ? { none: true as const }
+                  : hadWindows(String(state!.limits_json))
+                    ? { ended: true as const }
+                    : {}),
+              windows: stored.windows.map(({ lastKnownReset: _orderingOnly, ...window }) => window),
               seenAt: Number(state!.limits_seen_at),
             },
       out,
@@ -487,7 +495,16 @@ function realOrGiven(path: string): string {
 
 /** When a report omits its reset, keep the last one solely to reject late periods. */
 type StoredWindow = LimitWindow & { lastKnownReset?: string };
-type StoredLimits = { windows: StoredWindow[]; plan?: string };
+type StoredLimits = {
+  windows: StoredWindow[];
+  plan?: string;
+  /** Its last answer gave no plan limits for the sign-in; a window beside it is of an event since. */
+  none?: true;
+  /** When the program last answered an ask for its limits (`limit-reads.ts`). */
+  askedAt?: number;
+};
+/** The longest name a window has, one line. */
+const WINDOW_NAME_MAX_CHARS = 40;
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
@@ -526,6 +543,7 @@ function windowOf(
   if (typeof value !== "object" || value === null) return undefined;
   const given = value as Payload;
   const { id, usedPercent, resetsAt, windowMinutes } = given;
+  const name = typeof given.name === "string" ? cleanText(given.name, WINDOW_NAME_MAX_CHARS) : "";
   if (!isLimitName(id)) return undefined;
   if (usedPercent !== undefined && (!finite(usedPercent) || usedPercent < 0 || usedPercent > 100))
     return undefined;
@@ -549,6 +567,7 @@ function windowOf(
     window.lastKnownReset = given.lastKnownReset;
   }
   if (windowMinutes !== undefined) window.windowMinutes = windowMinutes;
+  if (name !== "") window.name = name;
   if (finite(recordedAt) && Number.isSafeInteger(recordedAt) && recordedAt >= 0) {
     window.recordedAt = recordedAt;
     if (usedPercent !== undefined) {
@@ -571,8 +590,55 @@ function storedLimits(json: string, at: number): StoredLimits {
     }
   }
   const plan = isLimitName(saved.plan) ? saved.plan : undefined;
-  return { windows, ...(plan === undefined ? {} : { plan }) };
+  return {
+    windows,
+    ...(plan === undefined ? {} : { plan }),
+    ...(saved.none === true ? { none: true as const } : {}),
+    ...(finite(saved.askedAt) ? { askedAt: saved.askedAt } : {}),
+  };
 }
+
+/** Whether windows were kept at all, those that have reset since included. */
+const hadWindows = (json: string): boolean => {
+  const { windows } = JSON.parse(json) as Payload;
+  return Array.isArray(windows) && windows.length > 0;
+};
+
+/** When the program of subscription `id` last answered an ask for its limits. */
+export function limitsAskedAt(state: SubscriptionView, id: string): number | undefined {
+  const stored = state.subscriptionState(id)?.limits ?? null;
+  const askedAt = stored === null ? undefined : (JSON.parse(stored) as Payload).askedAt;
+  return finite(askedAt) ? askedAt : undefined;
+}
+
+/**
+ * The program's answer when asked, in place of what was kept: its time moves even when it reads the
+ * same, and a window it no longer has goes when the answer is the whole of them.
+ */
+function askedLimits(stored: StoredLimits | null, reported: Payload, at: number): StoredLimits {
+  const none = reported.none === true;
+  // On "none", what stands after limits it gave is of a plan that is gone. With no such answer
+  // before, or a "none", what stands is of the program's own events, and stays.
+  const over = none ? stored?.askedAt !== undefined && !stored.none : reported.whole === true;
+  const kept = over ? [] : (stored?.windows ?? []);
+  const windows = new Map(kept.map((each) => [each.id, each]));
+  for (const value of Array.isArray(reported.windows) ? reported.windows : []) {
+    const next = windowOf(value, at, "report");
+    // One with no share used is no reading: what was kept stays.
+    if (next?.usedPercent === undefined) continue;
+    if (windows.has(next.id) || windows.size < MAX_SUBSCRIPTION_WINDOWS) windows.set(next.id, next);
+  }
+  const plan = isLimitName(reported.plan) ? reported.plan : stored?.plan;
+  return {
+    windows: byId(windows),
+    ...(plan === undefined ? {} : { plan }),
+    ...(none ? { none } : {}),
+    askedAt: at,
+  };
+}
+
+const byId = (windows: ReadonlyMap<string, StoredWindow>): StoredWindow[] =>
+  [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
 function mergeLimits(
   stored: StoredLimits | null,
@@ -601,7 +667,8 @@ function mergeLimits(
       const reset = next.resetsAt === undefined ? undefined : Date.parse(next.resetsAt);
       if (boundary !== undefined) {
         if (reset === undefined) next.lastKnownReset = boundary;
-        else if (reset < Date.parse(boundary)) continue;
+        // An answer's reset is to the minute and an event's isn't: within one, they are one period.
+        else if (reset < Date.parse(boundary) - 60_000) continue;
       }
       // The ordering boundary is not the reset of a reading whose reset was unknown.
       const priorReset = prior.resetsAt === undefined ? undefined : Date.parse(prior.resetsAt);
@@ -609,6 +676,7 @@ function mergeLimits(
         prior.recordedAt !== undefined &&
         prior.usedPercent === next.usedPercent &&
         prior.windowMinutes === next.windowMinutes &&
+        prior.name === next.name &&
         priorReset === reset &&
         prior.reading?.denominator === next.reading?.denominator
       )
@@ -618,8 +686,12 @@ function mergeLimits(
     changed = true;
   }
   if (!changed) return null;
-  const sorted = [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { windows: sorted, ...(plan === undefined ? {} : { plan }) };
+  return {
+    windows: byId(windows),
+    ...(plan === undefined ? {} : { plan }),
+    ...(stored?.none ? { none: true as const } : {}),
+    ...(stored?.askedAt === undefined ? {} : { askedAt: stored.askedAt }),
+  };
 }
 
 export interface SubscriptionOptions {
@@ -655,7 +727,7 @@ export const ADD_UNDO_REFUSALS = {
   nothing: "There is nothing to undo.",
   inUse: (name: string) =>
     `${name} is signed in or a bot has run on it since, ` +
-    "so this can't be undone. Remove it in Settings › Subscriptions instead.",
+    "so this can't be undone. Remove it in Settings instead.",
 } as const;
 
 /**
@@ -912,17 +984,27 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
 
     /**
      * What the turn runner reports: the limits a session on it said, merged into those stored;
-     * nothing when the merge changes nothing.
+     * nothing when the merge changes nothing. `asked`: its program's answer to the engine's own ask
+     * (`limit-reads.ts`), always kept, with its time. `forget`: another account may be signed in,
+     * so what was kept goes.
      */
     "subscription.limits"(state, command) {
-      const { subscriptionId, limits: reported } = command.payload;
+      const { subscriptionId, limits: reported, asked, forget } = command.payload;
       if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
         return NOTHING;
       }
-      if (typeof reported !== "object" || reported === null) return NOTHING;
       const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
+      if (forget === true) {
+        if (stored === null) return NOTHING;
+        const event = { kind: "subscription.limits.forgotten", payload: { subscriptionId } };
+        return { events: [event], effects: [] };
+      }
+      if (typeof reported !== "object" || reported === null) return NOTHING;
       const before = stored === null ? null : storedLimits(stored, command.at);
-      const limits = mergeLimits(before, reported as Payload, command.at);
+      const limits =
+        asked === true
+          ? askedLimits(before, reported as Payload, command.at)
+          : mergeLimits(before, reported as Payload, command.at);
       if (limits === null) return NOTHING;
       const payload = { subscriptionId, limits };
       return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
@@ -1084,6 +1166,11 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
 }
 
 const idOf = (payload: Payload): string => String(payload.subscriptionId);
+const clearLimits = (db: DatabaseSync, id: string): void => {
+  db.prepare(
+    "UPDATE subscription_state SET limits_json = NULL, limits_seen_at = NULL WHERE subscription_id = ?",
+  ).run(id);
+};
 
 /** A subscription's saved models and what was read of them, cleared. */
 function clearModels(db: DatabaseSync, id: string): void {
@@ -1141,9 +1228,7 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
     if (before !== undefined && before.home_identity !== identity) {
       clearModels(db, id);
       forgetNeverSignedIn(db, id);
-      db.prepare(
-        "UPDATE subscription_state SET limits_json = NULL, limits_seen_at = NULL WHERE subscription_id = ?",
-      ).run(id);
+      clearLimits(db, id);
     }
   },
   "subscription.renamed"(db, event) {
@@ -1177,6 +1262,7 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       );
     }
     forgetNeverSignedIn(db, id);
+    keepSubscriptionName(db, id);
     db.prepare("DELETE FROM subscription_state WHERE subscription_id = ?").run(id);
     db.prepare("DELETE FROM subscriptions WHERE id = ?").run(id);
   },
@@ -1214,6 +1300,9 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
          limits_seen_at = excluded.limits_seen_at`,
     ).run(idOf(event.payload), JSON.stringify(event.payload.limits), event.occurredAt);
     forgetNeverSignedIn(db, idOf(event.payload));
+  },
+  "subscription.limits.forgotten"(db, event) {
+    clearLimits(db, idOf(event.payload));
   },
   "subscription.models.seen"(db, event) {
     const { models, seen } = event.payload;

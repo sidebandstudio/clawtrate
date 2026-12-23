@@ -7,8 +7,15 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No bot team was kept before its migration (`BOT_TEAMS_MIGRATION`). */
+export const BEFORE_BOT_TEAMS = `
+  DROP TABLE bot_team_chats; DROP TABLE bot_team_members; DROP TABLE bot_teams;`;
+/** Before migration 99, no record kept when a waiting call was given its reply. */
+export const BEFORE_GIVEN_AT = `${BEFORE_BOT_TEAMS} ALTER TABLE handoffs DROP COLUMN given_at;`;
+/** Before migration 98, what a run used was kept only beside its task. */
+export const BEFORE_RUN_USE = `${BEFORE_GIVEN_AT} DROP TABLE run_use;`;
 /** Before migration 97, no record kept a team's people, nor whose a device, a reply, a chat, an answer or a file was. */
-export const BEFORE_PEOPLE = `DROP TABLE people; ALTER TABLE devices DROP COLUMN person_id;
+export const BEFORE_PEOPLE = `${BEFORE_RUN_USE} DROP TABLE people; ALTER TABLE devices DROP COLUMN person_id;
   ALTER TABLE handoffs DROP COLUMN person_id; ALTER TABLE handoffs DROP COLUMN allowed;
   DROP INDEX tasks_by_person; ALTER TABLE tasks DROP COLUMN person_id;
   ALTER TABLE requests DROP COLUMN answered_by; ALTER TABLE files DROP COLUMN person_id;`;
@@ -122,7 +129,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_PEOPLE;
+export const BEFORE_LAST_MIGRATION = BEFORE_BOT_TEAMS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -365,6 +372,9 @@ function migratedSchema(): Buffer {
   return emptySchema;
 }
 
+/** Tables their own migration fills from rows an older record has too: none of it is lost. */
+const MADE_AGAIN: ReadonlySet<string> = new Set(["run_use"]);
+
 /**
  * The record `raw` holds, made again as an engine whose last migration is `version` keeps it: its
  * schema built by the real migrations up to `version` on an empty record, then every row it holds
@@ -396,7 +406,10 @@ export function recordAt(raw: DatabaseSync, version: number): void {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
       .all() as { name: string }[]) {
       if (!kept.has(table)) {
-        if (raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined)
+        if (
+          !MADE_AGAIN.has(table) &&
+          raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined
+        )
           throw new Error(`${table} has rows a record at schema ${version} can't keep.`);
         continue;
       }

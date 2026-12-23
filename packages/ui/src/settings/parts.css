@@ -11,6 +11,37 @@
   max-width: calc(848px + 2 * var(--space-6));
 }
 
+/* The title row: the page's title in large type, its action at the end, 22px above the first
+   group (with the body's own 4px). */
+:is(.settings-pane, .b-settings-page) .b-section-head.sp-title-row {
+  flex-wrap: wrap;
+  gap: 12px;
+  min-height: 37px;
+  margin-bottom: 18px;
+  padding-top: clamp(34px, 4vw, 59px);
+}
+
+.b-section-head.sp-title-row > h3 {
+  font-size: var(--text-title);
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.65px;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+@media (max-width: 687px) {
+  :is(.settings-pane, .b-settings-page) .b-section-head.sp-title-row {
+    gap: 9px;
+    min-height: 34px;
+    margin-bottom: 18px;
+    padding-top: 17px;
+  }
+
+  .b-section-head.sp-title-row > h3 {
+    font-size: 24px;
+  }
+}
+
 /* The title row's action, at its end; an empty slot takes no room. */
 .sp-title-action {
   display: flex;
@@ -42,21 +73,28 @@
 }
 
 /* A page inside a section: its way back, named by the section, above the title. */
-.sp-title-row[data-backline] {
-  flex-wrap: wrap;
+.b-section-head.sp-title-row[data-backline] {
+  row-gap: 0;
+}
+
+/* Ends the way back's line, which stays only as wide as its words. */
+.sp-title-row[data-backline]::before {
+  content: "";
+  flex: 0 0 100%;
+  order: -1;
 }
 
 .sp-title-row[data-backline] > .b-back {
   display: inline-flex;
-  flex-basis: 100%;
+  order: -2;
   justify-content: flex-start;
   gap: 5px;
   width: auto;
-  max-width: max-content;
   height: auto;
   min-height: 29px;
-  margin: 0 0 4px -3px;
+  margin: 0 0 18px -3px;
   padding: 0 6px 0 3px;
+  border-radius: 8px;
   font-size: var(--text-md);
   color: var(--text-muted);
 }
@@ -108,7 +146,9 @@
   margin-top: 14px;
 }
 
-.sp-card > * + * {
+/* The line between two rows. Stronger than a row's own `border: 0`, whatever the row is: a row,
+   an open row, a switch row, or a button. */
+.sp-card > :not(:first-child) {
   border-top: 1px solid var(--border);
 }
 
@@ -168,6 +208,12 @@ button.sp-row:focus-visible {
   border-radius: 13px;
   background: color-mix(in srgb, var(--bg-rail) 65%, var(--text) 2%);
   color: var(--text);
+}
+
+/* An agent program's logo on its tile. */
+.sp-icon[data-logo] > :is(img, svg) {
+  width: 25px;
+  height: 25px;
 }
 
 :root[data-theme="light"] .sp-icon[data-tile] {

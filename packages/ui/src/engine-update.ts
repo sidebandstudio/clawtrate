@@ -73,7 +73,11 @@ const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
  * A check the engine gave no answer: it has no such call (switched off, or from before it), this
  * device may not use it, or the connection went. Then nothing is offered but the command.
  */
-const NO_ANSWER: readonly EngineUpdateFailure[] = ["not-available", "not-allowed", "not-connected"];
+export const NO_ANSWER: readonly EngineUpdateFailure[] = [
+  "not-available",
+  "not-allowed",
+  "not-connected",
+];
 
 /**
  * Whether the card asks the engine first: it is behind and nothing is known of its update. Update

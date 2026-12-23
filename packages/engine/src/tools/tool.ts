@@ -19,6 +19,7 @@ import type { FileStore } from "./files.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import type { FilesRefused } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
+import type { TurnReads } from "./turn-reads.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
@@ -31,7 +32,7 @@ export interface ToolContext {
   readonly turnId?: string;
   readonly record: EngineRecord;
   /**
-   * The agents' programs on this computer, as Settings › Subscriptions reaches them: their looks,
+   * The agents' programs on this computer, as Settings › Providers reaches them: their looks,
    * sign-ins and the models they listed. Absent where the engine looks at none.
    */
   readonly programs?: ToolPrograms;
@@ -49,6 +50,12 @@ export interface ToolContext {
    * file of the folder here is read for it (`botFile`).
    */
   readonly elsewhere?: true;
+  /**
+   * The session's program was opened to ask before changes. It goes on as it was opened, whatever
+   * the bot's setting says since: a change of that counts from the next run. "never": it can't be
+   * held to that, and its bot has no such setting.
+   */
+  readonly asksChanges?: boolean | "never";
   /** The folder of the person's profile, in the engine's home. */
   readonly profile: string;
   readonly files: Pick<FileStore, "hold" | "release">;
@@ -134,6 +141,8 @@ export interface ToolContext {
   ownersWords?(turnId: string): readonly string[] | undefined;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
+  /** Holds each turn to reading others' chats or using the owner's accounts (`turn-reads.ts`). */
+  readonly turnReads?: TurnReads;
 }
 
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */

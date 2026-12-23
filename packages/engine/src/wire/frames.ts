@@ -258,6 +258,11 @@ export interface BriefSummary {
   failed?: BriefCount;
   /** Routines due later that day, in the brief's time zone. */
   routines?: BriefCount;
+  /**
+   * With a team: chats with a Member's words it wasn't handed, as its bot makes changes without
+   * asking. Counted in no other number here.
+   */
+  leftOut?: number;
 }
 
 /**
@@ -718,6 +723,16 @@ export type TaskLine =
       change: "made" | "changed";
       noUndo?: true;
       undone: boolean;
+    }
+  /**
+   * `accounts-ended`: someone else's words came into the owner's chat, so its bot can't use the
+   * owner's connected accounts there any more: a message, or with `answered` an answer they typed.
+   * `name` is theirs then; none for nobody's device, or several people.
+   */
+  | {
+      kind: "accounts-ended";
+      name?: string;
+      answered?: true;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
@@ -2101,7 +2116,12 @@ export interface LimitWindow {
   /** An ISO 8601 time. */
   resetsAt?: string;
   windowMinutes?: number;
-  /** Engine time in milliseconds of this window's last change. Absent on older records. */
+  /** What the program calls it, for a window of one model. */
+  name?: string;
+  /**
+   * Engine time in milliseconds of this window's last change, or of the program's last answer that
+   * had it when the engine asked. Absent on older records.
+   */
   recordedAt?: number;
   /** Only when a value was reported. Older apps read the same percentage from usedPercent. */
   reading?: { value: number; unit: "percent"; denominator?: number };
@@ -2111,6 +2131,13 @@ export interface LimitWindow {
 export interface SubscriptionLimits {
   windows: LimitWindow[];
   plan?: string;
+  /**
+   * The program gives no plan limits for this sign-in: an API key, or one that may not read the
+   * limits its plan has.
+   */
+  none?: true;
+  /** There were windows, and every one has reset since: `seenAt` is of a reading too old to go by. */
+  ended?: true;
   seenAt: number;
 }
 
@@ -2514,6 +2541,65 @@ export interface WorkCounts<Row extends WorkCountRow = WorkCountRow> {
   countedFrom?: number;
 }
 
+/** A span `usage.buckets` reads: the last 24 hours by hour, or the last 7, 30 or 90 days by day. */
+export type UsageRange = "24h" | "7d" | "30d" | "90d";
+
+/** What the runs of one bucket, bot, subscription and model used, as their programs reported it. */
+export interface UsageBucketRow {
+  /** Its bucket, by its place in `starts`. */
+  bucket: number;
+  /** Null for bots deleted for good since: their numbers stay, with nothing of them. */
+  botId: string | null;
+  /** The bot's agent program. */
+  agent: string;
+  /** Null for a run kept before the engine kept which. */
+  subscriptionId: string | null;
+  /** Only for a subscription removed since: its last name. */
+  subscriptionName?: string;
+  /**
+   * The model the runs asked for, else the one their program said it ran on; null when neither is
+   * known, as for a run on its agent's default whose program didn't say.
+   */
+  model: string | null;
+  /** Runs given to their program, or that reported something. */
+  runs: number;
+  /** Of `runs`, those whose program said what they used: `tokens` sums these alone. */
+  counted: number;
+  /** Of `counted`, those known to have used more than their program said. */
+  partly: number;
+  /**
+   * Of `runs`, those that ended with nothing said by themselves. A run a restart cut is not among
+   * them: what it used is in the next report on its conversation. A run stopped by a person just
+   * before a restart can't be told apart from one, and is.
+   */
+  unreported: number;
+  /** New input (cache writes among it), input read again from the cache, and output: each once. */
+  tokens: { read: number; reread: number; written: number };
+  /**
+   * Of the counted runs, those whose program gave its own cost in US dollars, as Claude Code does:
+   * the sum of their costs, each the run's own share, and their tokens. Not there when none did.
+   */
+  costed?: { usd: number; tokens: { read: number; reread: number; written: number } };
+}
+
+/** What `usage.buckets` answers. */
+export interface UsageBuckets {
+  range: UsageRange;
+  /** The time zone its hours and days are of. */
+  zone: string;
+  /** Where each bucket starts, oldest first, then where the last ends: engine times in ms. */
+  starts: number[];
+  /** When the engine began to keep what runs use: before it, use is not known. */
+  countedFrom: number | null;
+  /** Newest bucket first. */
+  rows: UsageBucketRow[];
+  /**
+   * There were more rows than one answer holds: only the buckets from this time on are in it, each
+   * whole. Those before it are unknown, never empty.
+   */
+  cut?: number;
+}
+
 /** What `bot.runs` answers. */
 export interface BotRuns {
   /** The bot's limit, null for none. */
@@ -2522,6 +2608,61 @@ export interface BotRuns {
   used: number;
   /** When the next day starts, by the engine's computer: an engine time in milliseconds. */
   resetsAt: number;
+}
+
+/** A bot team has at least two bots, its lead among them, and at most this many. */
+export const BOT_TEAM_MIN_BOTS = 2;
+/** One run can start five tasks, so a lead can ask at most five others at once. */
+export const BOT_TEAM_MAX_BOTS = 6;
+export const BOT_TEAM_NAME_MAX_CHARS = 80;
+/** The most characters of a bot team's goal, and of its example task. */
+export const BOT_TEAM_GOAL_MAX_CHARS = 300;
+/** The most characters of what a bot does in a team. */
+export const BOT_TEAM_ROLE_MAX_CHARS = 128;
+
+/**
+ * How a bot team talks: `lead`, through its lead, or `open`, where every bot is given what is said
+ * in the team's chat. The engine refuses `open` for now.
+ */
+export type BotTeamRoute = "lead" | "open";
+
+/** Several of a person's bots that work together, one of them the lead, as `botTeams.list` gives it. */
+export interface BotTeam {
+  id: string;
+  name: string;
+  /** What the team is for, in the person's words; null for none. */
+  goal: string | null;
+  /** Null once its lead was deleted for good, until a person chooses another. */
+  leadBotId: string | null;
+  route: BotTeamRoute;
+  /** A task a person wrote to try the team with; null for none. */
+  example: string | null;
+  /** Goes up with each change. `botTeam.update` names the one it was made from. */
+  revision: number;
+  members: BotTeamMember[];
+}
+
+export interface BotTeamMember {
+  botId: string;
+  /** What it does in the team, in the person's words: it allows the bot nothing. Empty for none. */
+  role: string;
+  /** The bot is removed. It is back in the team when it is restored. */
+  removed?: true;
+  /**
+   * Why the lead can't message it now: it is `closed` to the lead, or works on another computer
+   * than the lead reaches. Absent when the lead can, and while there is no lead to ask.
+   */
+  unreachable?: "closed" | "computer";
+}
+
+/** A team that deleting one bot for good would change, as `bot.teams` gives it. */
+export interface BotTeamLeft {
+  id: string;
+  name: string;
+  /** The bot leads it now, so it would have no lead. */
+  leads: boolean;
+  /** How many of the team's chats would be deleted with the bot, whose tasks they are. */
+  chats: number;
 }
 
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */

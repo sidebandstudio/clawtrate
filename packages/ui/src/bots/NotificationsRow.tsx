@@ -201,7 +201,6 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
   );
   return (
     <>
-      <h4 className="b-group">Notifications</h4>
       <div className="facts settings-card" data-testid="quiet-hours">
         <div className="b-row" data-testid="device-notifications">
           <span className="b-row-main">

@@ -21,6 +21,7 @@ import {
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { closedByChange } from "./stop-asking.ts";
+import { leaveBotTeams } from "./teams.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
@@ -90,6 +91,7 @@ import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, needsSubscription, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
+import { forgetRunsBot } from "../turns/use.ts";
 import { forgetLibraryBot } from "../library/forget.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
@@ -1902,6 +1904,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     for (const table of [
       "files",
       "task_changes",
+      "bot_team_chats",
       "requests",
       "items",
       "turns",
@@ -1919,6 +1922,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM deleted_runs WHERE bot_id = ?").run(id);
+    // What its runs used stays, with nothing left of it.
+    forgetRunsBot(db, id);
     // The higher of its two counts, kept so a bot made later under its id counts on from it.
     db.prepare(
       `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, MAX(picture_rev, instructions_rev)
@@ -1926,6 +1931,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
        ON CONFLICT (bot_id) DO UPDATE SET rev = excluded.rev`,
     ).run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
+    // It leaves its teams: a bot made later under its id is in none.
+    leaveBotTeams(db, id);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.

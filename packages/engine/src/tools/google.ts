@@ -550,11 +550,46 @@ export function ruledOutAccess(
   }
 }
 
+/**
+ * The tool, held to what its turn read (`turn-reads.ts`). An address the engine doesn't know, or
+ * one these words may not use, is refused by the tool itself.
+ */
+const heldToReads = (tool: Tool, capability: ConnectionCapability): Tool => ({
+  ...tool,
+  async run(input, context) {
+    const { record, botId, turnReads } = context;
+    const { account: address } = input as { account: string };
+    const found = record.view((state) => state.connectionFor(address.trim()));
+    if (turnReads === undefined || found === undefined || !wordsMay(context, found.id))
+      return tool.run(input, context);
+    const use = turnReads.use(context);
+    if ("refused" in use) {
+      const finish = record.beginConnectionAccess({ connectionId: found.id, botId, capability });
+      finish({ outcome: "blocked", count: 0, itemIds: [] });
+      return refuse(use.refused);
+    }
+    let used = false;
+    try {
+      const result = await tool.run(input, context);
+      used = true;
+      return result;
+    } finally {
+      use.end(used);
+    }
+  },
+});
+
 /** The tools for the groups sign-in is configured for; none without configuration. */
 export function googleTools(use: GoogleUse | undefined): Tool[] {
   if (!use) return [];
   return [
-    ...(use.groups.includes("calendar") ? [readCalendar(use)] : []),
-    ...(use.groups.includes("mail") ? [readGmail(use), saveDraft(use), sendGmail(use)] : []),
+    ...(use.groups.includes("calendar") ? [heldToReads(readCalendar(use), "calendar-read")] : []),
+    ...(use.groups.includes("mail")
+      ? [
+          heldToReads(readGmail(use), "read"),
+          heldToReads(saveDraft(use), "draft"),
+          heldToReads(sendGmail(use), "send"),
+        ]
+      : []),
   ];
 }

@@ -609,13 +609,13 @@ describe("F-775: the conversation", () => {
       unsupported: "Update the engine to use this.",
       busy: "The model is busy. Wait a moment and try again.",
       closing: "The engine is closing.",
-      "signed-out": "Codex is signed out. Sign in under Subscriptions.",
+      "signed-out": "Codex is signed out. Sign in to it in Settings.",
       "usage-limit": "Codex has reached its usage limit. Try again once it resets.",
       "model-not-offered": "That model isn’t available. Choose another model.",
-      "no-models": "Codex has no models listed yet. Look again under Subscriptions.",
+      "no-models": "Codex has no models listed yet. Look again in Settings.",
       "no-subscription": "That subscription does not exist.",
       "cannot-answer": "Claude Code can't answer a question here yet.",
-      "home-changed": "Work's folder has moved or changed. Confirm it under Subscriptions.",
+      "home-changed": "Work's folder has moved or changed. Confirm it in Settings.",
       "question-too-long": "Describe the theme in up to 1,000 characters.",
       "bad-request": "The provider couldn’t process this theme. Try a shorter description.",
     };
@@ -691,9 +691,9 @@ describe("F-775: the conversation", () => {
     const session = createDesignerSession(bridge);
     session.type("midnight blue");
     let asking = session.ask(host, CHOICE);
-    answer({ refused: "Codex is signed out. Sign in under Subscriptions." });
+    answer({ refused: "Codex is signed out. Sign in to it in Settings." });
     await asking;
-    expect(session.get().failure).toBe("Codex is signed out. Sign in under Subscriptions.");
+    expect(session.get().failure).toBe("Codex is signed out. Sign in to it in Settings.");
     asking = session.ask(host, CHOICE);
     answer({ answer: { name: "Bad", light: PALE, dark: { ...SIX, accent: "url(https://x)" } } });
     await asking;
@@ -741,13 +741,13 @@ describe("F-775: the conversation", () => {
       "program-limit": "Claude Code gave no answer.",
       "no-answer": "Codex gave no answer.",
       failed: "Codex gave no answer.",
-      "signed-out": "Codex is signed out. Sign in under Subscriptions.",
+      "signed-out": "Codex is signed out. Sign in to it in Settings.",
       "usage-limit": "Codex has reached its usage limit. Try again once it resets.",
       "model-not-offered": "Codex doesn't offer that model.",
-      "no-models": "Codex has no models listed yet. Look again under Subscriptions.",
+      "no-models": "Codex has no models listed yet. Look again in Settings.",
       "no-subscription": "That subscription does not exist.",
       "cannot-answer": "Claude Code can't answer a question here yet.",
-      "home-changed": "Work's folder has moved or changed. Confirm it under Subscriptions.",
+      "home-changed": "Work's folder has moved or changed. Confirm it in Settings.",
       "question-too-long": "That question is too long.",
       "bad-request": "Write a question to ask.",
     };
@@ -938,7 +938,7 @@ describe("Studio image opt-in", () => {
   });
 
   it.each([
-    { on: "an engine", engine: true, section: "Subscriptions" },
+    { on: "an engine", engine: true, section: "Providers" },
     { on: "a gateway", engine: undefined, section: "Accounts" },
   ] as const)(
     "#4174: on $on, the missing-plan notice and its link name $section, where the link goes",

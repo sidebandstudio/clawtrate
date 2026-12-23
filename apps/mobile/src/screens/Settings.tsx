@@ -80,6 +80,8 @@ import {
   type DeviceSwitch,
 } from "../presentation/gateway-state.ts";
 import {
+  createContext,
+  useContext,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -105,7 +107,7 @@ import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
-import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
+import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
   updateOn,
@@ -297,8 +299,16 @@ function RowContent(row: Row) {
   );
 }
 
+/**
+ * Set where Settings' list opens its pages in the pane beside it: a link there would push on the
+ * list's own stack, which keeps no page of its own, and SwiftUI would show that push blank.
+ */
+const OpenBeside = createContext<((to: string) => void) | null>(null);
+
 /** A row with the system's disclosure chevron: it pushes `to` on Settings' stack. */
 function LinkRow({ to, testID, ...row }: Row & { to: string; testID: string }) {
+  const open = useContext(OpenBeside);
+  if (open) return <ButtonRow {...row} testID={testID} onPress={() => open(to)} chevron />;
   return (
     <NavigationLink value={to} testID={testID} modifiers={[accessibilityLabel(spoken(row))]}>
       <RowContent {...row} />
@@ -306,10 +316,29 @@ function LinkRow({ to, testID, ...row }: Row & { to: string; testID: string }) {
   );
 }
 
-function ButtonRow({ testID, onPress, ...row }: Row & { testID: string; onPress: () => void }) {
+function ButtonRow({
+  testID,
+  onPress,
+  chevron = false,
+  ...row
+}: Row & { testID: string; onPress: () => void; chevron?: boolean }) {
+  const { c } = useTheme();
   return (
     <UIButton testID={testID} onPress={onPress} modifiers={[accessibilityLabel(spoken(row))]}>
-      <RowContent {...row} />
+      {chevron ? (
+        <HStack spacing={8}>
+          <RowContent {...row} />
+          <Spacer />
+          <UIImage
+            systemName="chevron.forward"
+            size={13}
+            color={c["text-faint"]}
+            modifiers={[accessibilityHidden(true)]}
+          />
+        </HStack>
+      ) : (
+        <RowContent {...row} />
+      )}
     </UIButton>
   );
 }
@@ -765,6 +794,7 @@ export function Settings({
     botName?: string;
     period: UsagePeriod;
   } | null>(null);
+  const [rename, setRename] = useState<Rename | null>(null);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
   const inline = fullScreen || vertical;
@@ -774,7 +804,10 @@ export function Settings({
     setChoice(null);
     setRoute([]);
     setUsage(null);
+    setRename(null);
   }
+  // Beside a computer's page on the open Duo, the list is that computer's, so "Settings for" says so.
+  if (splitLayout && detail && detail !== selected) setChoice(detail === home ? null : detail);
   if (!visible && laidOut) setLaidOut(0);
   const update = state.engineUpdate;
   const phase = update?.phase;
@@ -838,13 +871,18 @@ export function Settings({
   };
   useSaid(recentSaveFailed ? "This iPhone couldn't save this choice." : null);
   useSaid(bubbleSaveFailed ? "This iPhone couldn't save the message color." : null);
-  const split = splitLayout && usage !== null ? layout : null;
-  // Settings fills the window beside the bar, folded or open, unless Usage takes the pane by it.
+  // The stack's pages follow Settings' own state; the system's Back and swipe come back through
+  // `follow`. On the open Duo, the page chosen in the list fills the pane beside it instead.
+  const usagePages = usage ? ["usage", ...(usage.botId ? ["usage-bot"] : [])] : [];
+  const path = [...route, ...usagePages];
+  const split = splitLayout && path.length > 0 ? layout : null;
+  // Settings fills the window beside the bar, folded or open, until a page takes the pane by it.
   const onRail = vertical && !split;
   const close = () => {
     setChoice(null);
     setRoute([]);
     setUsage(null);
+    setRename(null);
     setBubbleSaveFailed(false);
     setRecentSaveFailed(false);
     seen();
@@ -854,27 +892,21 @@ export function Settings({
     if (usage?.botId) setUsage({ ...usage, botId: null });
     else setUsage(null);
   };
-  // The stack's pages follow Settings' own state; the system's Back and swipe come back through
-  // `follow`. On the open Duo, Usage sits in the pane beside Settings instead.
-  const usagePages = usage ? ["usage", ...(usage.botId ? ["usage-bot"] : [])] : [];
-  const usagePath = splitLayout ? [] : usagePages;
-  const path = [...route, ...usagePath];
   const follow = (next: string[]) => {
-    const pages = next.filter((value) => value !== "usage" && value !== "usage-bot");
-    setRoute(pages);
-    if (!next.includes("usage")) {
-      if (usagePath.length || pages.at(-1)?.startsWith("machine-")) setUsage(null);
-    } else if (!next.includes("usage-bot"))
+    setRoute(next.filter((value) => value !== "usage" && value !== "usage-bot"));
+    if (!next.includes("usage")) setUsage(null);
+    else if (!next.includes("usage-bot"))
       setUsage((held) => (held ? { ...held, botId: null } : USAGE_START));
   };
   // On the rail the frame already keeps Settings clear of the bar; the list's own inset would
   // narrow it again. Each Form reads the safe area itself, so the stack's modifier misses it.
+  // UIKit gives the bar's inset to the list beside a page too, though that pane never reaches it.
   const clear = ignoreSafeArea({ regions: "container", edges: "horizontal" });
   const look = [
     scrollContentBackground("hidden"),
     background(c.bg),
     tint(c.accent),
-    ...(onRail ? [clear] : []),
+    ...(vertical ? [clear] : []),
   ] satisfies ModifierConfig[];
   // The bar's Close and Back take the label colour of the app's other bar items, while each Form tints
   // its own controls with the accent.
@@ -893,8 +925,8 @@ export function Settings({
         </ToolbarItem>
       </Toolbar.Content>
     );
-  // Beside Usage on the open Duo, Close is Usage's alone.
-  const titled = (title: string, body: ReactNode, top = false, canClose = !split) => (
+  // Beside a page on the open Duo, Close is the page's alone.
+  const titled = (title: string, body: ReactNode, top = false, canClose = true) => (
     <Toolbar
       modifiers={[navigationTitle(title), navigationBarTitleDisplayMode(top ? "large" : "inline")]}
     >
@@ -1224,6 +1256,8 @@ export function Settings({
               const next = machines.find((each) => each.generation === id);
               if (next && next !== selected) {
                 setUsage(null);
+                // A computer's page beside the list would bring the list back to that computer.
+                setRoute((held) => held.filter((value) => !value.startsWith("machine-")));
                 setChoice(next === home ? null : next);
               }
             }}
@@ -1411,6 +1445,8 @@ export function Settings({
             state={state}
             now={now}
             contentStyle={sheetBody}
+            rename={rename}
+            onRename={setRename}
             onOpenBot={(botId) => {
               close();
               onOpen(runtime, mainRoute(state, botId));
@@ -1418,9 +1454,10 @@ export function Settings({
           />,
         ),
       ),
-    usage: () => usage && titled(usageTitle, usageBody(usage, null), false, true),
-    "usage-bot": () => usage && titled(usageTitle, usageBody(usage, usage.botId), false, true),
+    usage: () => usage && titled(usageTitle, usageBody(usage, null)),
+    "usage-bot": () => usage && titled(usageTitle, usageBody(usage, usage.botId)),
   };
+  const draw = (value: string) => pages[value.startsWith("machine-") ? "gateway" : value]!();
   const stack = (
     shown: string[],
     onPathChange: (next: string[]) => void,
@@ -1440,7 +1477,7 @@ export function Settings({
         {root}
         {shown.map((value) => (
           <NavigationDestination key={value} value={value}>
-            {pages[value.startsWith("machine-") ? "gateway" : value]!()}
+            {draw(value)}
           </NavigationDestination>
         ))}
       </NavigationStack>
@@ -1460,11 +1497,14 @@ export function Settings({
     licenses: "licenses-back",
     providers: "providers-back",
   };
-  const backAction = usage
-    ? barBack(usage.botId === null ? W.title : usageTitle, backFromUsage, "usage-back")
-    : page
-      ? barBack(backLabel[page] ?? W.title, goBack, backId[page])
-      : null;
+  // Beside the list, a page needs no Back, and one under it has its own pane's.
+  const backAction = split
+    ? null
+    : usage
+      ? barBack(usage.botId === null ? W.title : usageTitle, backFromUsage, "usage-back")
+      : page
+        ? barBack(backLabel[page] ?? W.title, goBack, backId[page])
+        : null;
   const content = (
     <RuntimeContext.Provider value={runtime}>
       <View
@@ -1498,9 +1538,16 @@ export function Settings({
             split && { left: split.list.x, width: split.list.width },
           ]}
         >
-          {stack(path, follow, titled(W.title, index, true), vertical || splitLayout)}
+          <OpenBeside.Provider value={splitLayout ? (to) => follow([to]) : null}>
+            {stack(
+              splitLayout ? [] : path,
+              follow,
+              titled(W.title, index, true, !split),
+              vertical || splitLayout,
+            )}
+          </OpenBeside.Provider>
         </ScreenFrame>
-        {visible && usage && split && (
+        {visible && split && (
           <ScreenFrame
             rail={vertical}
             pane="detail"
@@ -1514,16 +1561,7 @@ export function Settings({
               },
             ]}
           >
-            {stack(
-              usagePages,
-              (next) => {
-                if (!next.includes("usage")) setUsage(null);
-                else if (!next.includes("usage-bot")) setUsage({ ...usage, botId: null });
-              },
-              // Under Usage, so the system's Back closes the pane and says where it goes.
-              titled(W.title, <Form modifiers={look}>{null}</Form>, false, false),
-              true,
-            )}
+            {stack(path.slice(1), (next) => follow([path[0]!, ...next]), draw(path[0]!), true)}
           </ScreenFrame>
         )}
         {updateFor === runtime && updateWords && update && (

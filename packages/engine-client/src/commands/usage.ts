@@ -1,12 +1,14 @@
 // The subscriptions' limits, read from the engine's latest shell, and the runs it counts.
-import type { WorkCounts, WorkUse } from "@clawtrate/core";
+import type { UsageHistory, WorkCounts, WorkUse } from "@clawtrate/core";
 import type {
   ShellSubscription,
+  UsageBuckets,
   WorkCountRow,
   WorkCounts as EngineWorkCounts,
   WorkUseRow,
 } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { NotAvailable } from "../errors.ts";
 import { accountIdOf } from "../fold/accounts.ts";
 import { limitsOf, type SubscriptionLimits } from "../fold/usage.ts";
 import { NOT_CONNECTED } from "../requests.ts";
@@ -62,6 +64,9 @@ function usedOf(
 export const USAGE_COMMANDS = {
   async readUsageLimits(command, { client }): Promise<SubscriptionLimits> {
     heldTo(client, command.stamp);
+    // Its programs are asked for limits read a while ago; what they say comes with the shell. An
+    // older engine refuses the call.
+    void client.call("limits.read", {}).catch(() => undefined);
     const subscriptions = await subscriptionsOf(client);
     // What came may be another engine's: the screen's stamp is checked again.
     heldTo(client, command.stamp);
@@ -92,6 +97,33 @@ export const USAGE_COMMANDS = {
           source: sources.find((each) => each === row.source) ?? "other",
           runs: row.runs,
           ...(use && { use }),
+        };
+      }),
+    };
+  },
+  /** Null from an engine without `usage.buckets`: the page then shows the plans' limits alone. */
+  async readUsageHistory(command, { client }): Promise<UsageHistory | null> {
+    heldTo(client, command.stamp);
+    const subscriptions = await subscriptionsOf(client);
+    const answer = (await client
+      .read("usage.buckets", { range: command.range, zone: command.timeZone })
+      .catch((error: unknown) => {
+        if (error instanceof NotAvailable) return null;
+        throw error;
+      })) as UsageBuckets | null;
+    heldTo(client, command.stamp);
+    if (answer === null) return null;
+    return {
+      range: answer.range,
+      starts: answer.starts,
+      countedFrom: answer.countedFrom,
+      ...(answer.cut !== undefined && { cut: answer.cut }),
+      rows: answer.rows.map(({ subscriptionId, subscriptionName, ...row }) => {
+        const subscription = subscriptions.find((each) => each.id === subscriptionId);
+        return {
+          ...row,
+          account: subscription === undefined ? subscriptionId : accountIdOf(subscription),
+          ...(subscriptionName !== undefined && { accountName: subscriptionName }),
         };
       }),
     };

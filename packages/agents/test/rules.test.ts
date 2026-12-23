@@ -434,7 +434,8 @@ describe("#4320: a rule about a tool server on Codex", () => {
     await opened;
     expect(start).toHaveBeenCalledOnce();
     const [launch] = start.mock.calls[0] as unknown as [{ args: string[] }];
-    expect(launch.args).toEqual(["app-server", "-c", "mcp_servers.mail.enabled=false"]);
+    expect(launch.args.slice(0, 3)).toEqual(["app-server", "-c", "mcp_servers.mail.enabled=false"]);
+    expect(launch.args.filter((arg) => arg.startsWith("mcp_servers."))).toHaveLength(1);
   });
 
   it("#4320: a rule and a tool server are matched by one form of their names", () => {
@@ -466,7 +467,9 @@ describe("#4320: a rule about a tool server on Codex", () => {
       const { start, opened } = opening(lists([on(name), on("mail")]).start, [pattern]);
       await opened;
       const [launch] = start.mock.calls[0] as unknown as [{ args: string[] }];
-      expect(launch.args).toEqual(["app-server", "-c", `mcp_servers.${name}.enabled=false`]);
+      expect(launch.args.filter((arg) => arg.startsWith("mcp_servers."))).toEqual([
+        `mcp_servers.${name}.enabled=false`,
+      ]);
     }
   });
 

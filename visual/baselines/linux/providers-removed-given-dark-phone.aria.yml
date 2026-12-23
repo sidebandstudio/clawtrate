@@ -1,16 +1,28 @@
 - status
-- region "Subscriptions":
+- region "Providers":
   - button "Back to settings"
-  - heading "Subscriptions" [level=3]
+  - heading "Providers" [level=3]
   - status:
     - text: Subscription removed. Clawtrate left the folder you chose on this Mac untouched. Sign-in data may still be there.
     - code: /srv/clawtrate/subscriptions/w
-  - list:
-    - listitem:
-      - button "Your Claude plan · Max, Claude Code · 1 bot · New bots start here, Signed in. Open.": Your Claude plan · Max Claude Code · 1 bot · New bots start here Signed in
-    - listitem:
-      - button "Your Claude plan · Work, Claude Code · Team · 1 bot. Open.": Your Claude plan · Work Claude Code · Team · 1 bot
-    - listitem:
-      - button "Your ChatGPT plan, Codex · Plus · 1 bot, Signed in. Open.": Your ChatGPT plan Codex · Plus · 1 bot Signed in
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Claude Code, Claude Max · 4 bots · New bots start here, Signed in. Open.": Claude Code Default Claude Max Signed in
+      - listitem:
+        - button "Claude Code · Work, Claude Team · 1 bot. Open.": Claude Code · Work Claude Team
+      - listitem:
+        - button "Codex, ChatGPT Plus · 1 bot, Signed in. Open.": Codex ChatGPT Plus Signed in
+    - paragraph: The default applies to new bots. Each bot uses its own selected account.
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main Claude Code"
+    - button "Juniper Claude Code"
+    - button "Marlow Claude Code · Work"
+    - button "Otto Claude Code"
+    - button "Pip Codex"
+    - button "Quartermaster of the Family Calendar and Errands Claude Code"
+  - button "View all usage"
   - status
 - status

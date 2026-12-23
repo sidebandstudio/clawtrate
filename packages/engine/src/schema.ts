@@ -3,6 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 
 /** The migration that made the shared skills' tables (`library/rows.ts`). */
 export const LIBRARY_MIGRATION = 93;
+/** What each run used, kept apart from its task (`turns/use.ts`). */
+export const RUN_USE_MIGRATION = 98;
+/** The migration that made the bot teams' tables (`bots/teams.ts`). */
+export const BOT_TEAMS_MIGRATION = 100;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1760,6 +1764,99 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL;
       ALTER TABLE requests ADD COLUMN answered_by TEXT;
       ALTER TABLE files ADD COLUMN person_id TEXT;
+    `,
+  },
+  {
+    version: RUN_USE_MIGRATION,
+    // What each run used, kept apart from its task (`turns/use.ts`): one row for each run given to
+    // its program or that reported something, with the bot whose task ran it, its agent, its
+    // subscription and the model it asked for (null: the agent's default). `reported` is 0 for a
+    // run that said nothing, and the cost its program gave as `turn_usage` has it, the run's own
+    // share. A run a restart cut that said nothing has none, as the next report on
+    // its conversation holds what it used. It stays when its task is deleted; a bot deleted for
+    // good leaves its numbers with no bot (`bot_id` null), and a removed subscription its last name.
+    // Filled in one statement from the runs since counting began, a removed subscription's name
+    // from its removal. An imported run is none of this engine's. A message's `handed_at` is set
+    // for each of its attempts once one runs, so of those that said nothing only its newest counts.
+    sql: `
+      CREATE TABLE run_use (
+        turn_id TEXT PRIMARY KEY,
+        ended_at INTEGER NOT NULL,
+        bot_id TEXT,
+        agent TEXT NOT NULL,
+        subscription_id TEXT,
+        subscription_name TEXT,
+        model TEXT,
+        reported INTEGER NOT NULL CHECK (reported IN (0, 1)),
+        part INTEGER NOT NULL CHECK (part IN (0, 1)),
+        tokens_read INTEGER,
+        tokens_reread INTEGER,
+        tokens_written INTEGER,
+        cost REAL,
+        cost_unit TEXT
+      );
+      CREATE INDEX run_use_by_end ON run_use (ended_at);
+      INSERT INTO run_use
+        SELECT runs.id, runs.ended_at, tasks.bot_id, bots.agent, runs.subscription_id,
+          CASE WHEN NOT EXISTS (SELECT 1 FROM subscriptions WHERE id = runs.subscription_id)
+            THEN (SELECT name FROM subscription_removals
+              WHERE subscription_removals.subscription_id = runs.subscription_id) END,
+          (SELECT model FROM turn_attempts WHERE turn_attempts.turn_id = runs.id
+            ORDER BY generation DESC LIMIT 1),
+          turn_usage.turn_id IS NOT NULL, COALESCE(turn_usage.part, 0),
+          turn_usage.tokens_read, turn_usage.tokens_reread, turn_usage.tokens_written,
+          turn_usage.cost, turn_usage.cost_unit
+        FROM (SELECT turns.*, ROW_NUMBER() OVER (PARTITION BY message_id
+            ORDER BY created_at DESC, rowid DESC) AS place FROM turns) AS runs
+          JOIN tasks ON tasks.id = runs.task_id
+          JOIN bots ON bots.id = tasks.bot_id
+          LEFT JOIN messages ON messages.id = runs.message_id
+          LEFT JOIN turn_usage ON turn_usage.turn_id = runs.id
+        WHERE runs.ended_at IS NOT NULL
+          AND runs.ended_at >= CAST((SELECT value FROM meta WHERE key = 'usage_counted_from')
+            AS INTEGER)
+          AND (messages.id IS NULL OR messages.source IS NULL)
+          AND (turn_usage.turn_id IS NOT NULL OR (messages.handed_at IS NOT NULL
+            AND runs.place = 1 AND runs.failure_kind IS NOT 'engine-restarted'));
+    `,
+  },
+  {
+    version: 99,
+    // When a call that waited was given the reply: whose words with no person are goes by it. Null
+    // for one given before this.
+    sql: "ALTER TABLE handoffs ADD COLUMN given_at INTEGER;",
+  },
+  {
+    version: BOT_TEAMS_MIGRATION,
+    // The bot teams (`bots/teams.ts`): each team, its bots with what each does there, and the chats
+    // begun with it. A team whose lead was deleted for good has none until a person chooses one. A
+    // chat keeps the bots and the way of talking it began with; its lead is its task's own bot.
+    sql: `
+      CREATE TABLE bot_teams (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        goal TEXT,
+        lead_bot_id TEXT,
+        route TEXT NOT NULL CHECK (route IN ('lead', 'open')),
+        example TEXT,
+        revision INTEGER NOT NULL DEFAULT 1,
+        removed_at INTEGER
+      );
+      CREATE TABLE bot_team_members (
+        team_id TEXT NOT NULL REFERENCES bot_teams (id),
+        bot_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (team_id, bot_id)
+      );
+      CREATE INDEX bot_team_members_by_bot ON bot_team_members (bot_id);
+      CREATE TABLE bot_team_chats (
+        task_id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL REFERENCES bot_teams (id),
+        route TEXT NOT NULL CHECK (route IN ('lead', 'open')),
+        members_json TEXT NOT NULL
+      );
+      CREATE INDEX bot_team_chats_by_team ON bot_team_chats (team_id);
     `,
   },
 ];

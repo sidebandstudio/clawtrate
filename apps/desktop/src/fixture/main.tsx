@@ -28,10 +28,18 @@
 //   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
 //   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
-//   &connections=on, &connections=granted …         Settings' App access on the engine (connections.ts)
+//   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
+//   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import {
+  App,
+  BridgeProvider,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+  SendAskOffered,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -203,6 +211,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   background: params.get("background"),
   backgroundAnswer: params.get("backgroundanswer"),
   engine: params.get("engine") === "on",
+  platform: params.get("platform"),
   gateway: params.get("gateway") === "on",
   briefs: params.get("briefs") === "on",
   briefTurnOn: params.get("briefon"),
@@ -306,10 +315,12 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 const engineScene = params.get("engineupdate");
 if (isEngineUpdateScene(engineScene))
   bridge.setState((state) => engineUpdateScene(engineScene, state));
-// The engine owner's Google accounts in Settings' App access (`connections=`).
+// The engine owner's Google accounts in Settings' Connections (`connections=`).
 const connectionsName = params.get("connections");
 if (isConnectionsScene(connectionsName))
-  bridge.setState((state) => connectionsScene(connectionsName, state));
+  bridge.setState((state) =>
+    connectionsScene(connectionsName, state, params.get("sendchoice") === "on"),
+  );
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them.
 if (params.has("calls"))
   bridge.setState((state) =>
@@ -348,11 +359,13 @@ createRoot(document.getElementById("root")!).render(
       {params.get("sheet") === "avatars" ? (
         <AvatarSheet />
       ) : (
-        <App
-          info={bridge.info}
-          onUnreadCount={(count) => (bridge.badge = count)}
-          windowMenu={onWindows ? windowMenu : undefined}
-        />
+        <SendAskOffered value={params.has("sendchoice")}>
+          <App
+            info={bridge.info}
+            onUnreadCount={(count) => (bridge.badge = count)}
+            windowMenu={onWindows ? windowMenu : undefined}
+          />
+        </SendAskOffered>
       )}
     </BridgeProvider>
   </StrictMode>,

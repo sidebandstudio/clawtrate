@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { isBackgroundEngineCommand } from "../apps/desktop/src/main/background-engine-commands.ts";
+import { isGoogleCommand } from "../apps/desktop/src/main/google-commands.ts";
 import { isMachineCommand } from "../apps/desktop/src/main/machine-commands.ts";
 import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
@@ -410,7 +411,29 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     ]);
     for (const action of parity.person) {
       if (computers.includes(action)) continue;
-      expect(action in ANSWERED || is(isBackgroundEngineCommand)(action), action).toBe(true);
+      expect(
+        action in ANSWERED || is(isBackgroundEngineCommand)(action) || is(isGoogleCommand)(action),
+        action,
+      ).toBe(true);
+    }
+  });
+
+  it("#4249: a bot never signs in to Google or takes an account away: a screen's press is the person's", () => {
+    const google = [...kinds].filter((kind) => isGoogleCommand({ type: kind } as BridgeCommand));
+    expect(sorted(google)).toEqual([
+      "googleRemovalAnswer",
+      "googleRemovalAsk",
+      "googleSignIn",
+      "googleSignInCancel",
+    ]);
+    for (const action of google) {
+      // No engine session answers one, and no list says a bot's tool makes one, now or later.
+      expect(action in ANSWERED, action).toBe(false);
+      expect(action in parity.tools, action).toBe(false);
+      for (const list of [parity.notYet, parity.reads, parity.gateway])
+        expect(list.includes(action), action).toBe(false);
+      // Once a screen sends it, it is on the person's list.
+      if (actions.has(action)) expect(parity.person.includes(action), action).toBe(true);
     }
   });
 

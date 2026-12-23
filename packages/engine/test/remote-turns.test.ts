@@ -225,7 +225,12 @@ async function machineAndHome(
     const running = await startEngine({
       home: engineHome,
       remoteTurns: true,
-      google: { clientId: "test", groups: ["mail", "calendar"], keychain: memoryKeychain() },
+      google: {
+        clientId: "test",
+        clientSecret: "made-up",
+        groups: ["mail", "calendar"],
+        keychain: memoryKeychain(),
+      },
       ownerSecret: SECRET,
       agents: new Map([["codex", agent]]),
       env: { ONLY_AT_HOME: "home-value" },
@@ -2532,6 +2537,63 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     at.clock.advance(30_000);
     await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
     expect(agent.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("#2532: a routine due just after its machine's link was lost waits for it rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    // Long after the home's start, so only the lost link counts.
+    at.clock.advance(3_600_000);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: at.clock.now() + 30_000 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    at.clock.advance(30_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("#2532: a routine due once its machine has connected, before it says what its agents can do, waits for that rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    // The machine's session, welcomed, that says nothing more.
+    const machine = await connect(at.running.port);
+    machine.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      credential: readWork(at.work).home!.token,
+    });
+    expect(await machine.next()).toMatchObject({ t: "welcome" });
+    at.clock.advance(3_600_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    machine.socket.close();
     await at.back();
     await settle(async () =>
       expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),

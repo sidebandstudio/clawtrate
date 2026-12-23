@@ -758,7 +758,7 @@ describe("a bot behind a subscription", () => {
     const failed = {
       status: "failed",
       failureMessage:
-        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.",
+        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -875,7 +875,7 @@ describe("a bot behind a subscription", () => {
     const shown = `Your ChatGPT plan\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
-      failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it under Subscriptions.`,
+      failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it in Settings.`,
     });
   });
 
@@ -1359,7 +1359,7 @@ describe("limits", () => {
     const record = testRecord();
     const reset = at + 3600000;
     const current = { ...window("primary", 100), resetsAt: new Date(reset).toISOString() };
-    const earlier = { ...window("primary", 3), resetsAt: new Date(reset - 1000).toISOString() };
+    const earlier = { ...window("primary", 3), resetsAt: new Date(reset - 60_001).toISOString() };
     report(record, at, { windows: [current, window("secondary", 0)] });
     expect(report(record, at + 1, { windows: [earlier] })).toEqual([]);
     expect(storedOf(record, reset - 1)?.windows[0]).toEqual({
