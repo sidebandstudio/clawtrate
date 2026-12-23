@@ -3034,13 +3034,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine);
       const told =
         "resume" in goesOn ? (goesOn.resume === null ? start.told : undefined) : goesOn.told;
-      const changed = changedText(goesOn.given, goesOn.text);
-      // One who may not see the person's profile is shown the memory without it, as the parts are.
-      if (!profile && changed?.memory !== undefined) {
-        const parts = bot.parts?.filter((part) => part.scope !== "personal");
-        changed.memory =
-          givenText({ ...bot, ...(parts && { parts }) }, machine)!.texts.memory ?? "";
-      }
+      const changed = changedText(goesOn.given, goesOn.text, profile);
       const note = situation!.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
     },

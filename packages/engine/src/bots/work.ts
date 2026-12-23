@@ -450,20 +450,23 @@ export function createBotResolver(options: {
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
       const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
-      const tracks = !agentsMd && settings.agent === "codex";
-      // Its program loads the file itself: read only from a folder that is the bot's own.
-      if (tracks && identity !== "own") unread.add("instructions");
-      const read = turnParts(botsRoot, botId, {
-        agentsMd: agentsMd || (tracks && identity === "own"),
+      parts = turnParts(botsRoot, botId, {
+        agentsMd,
         references: { files, ever: record.everGivenReferences(botId) },
         unread: (name) =>
           unread.add(name === "AGENTS.md" ? "instructions" : name === "SOUL.md" ? "job" : "memory"),
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
       });
-      // It comes first, so the rest are as they would be without it.
-      parts = agentsMd ? read : read.filter((part) => part.kind !== "instructions");
-      if (tracks) loaded = read.find((part) => part.kind === "instructions")?.text.trim() ?? "";
+      // Its program loads the file itself. Read as `bot.file` reads it: from the very folder whose
+      // `bot.json` is this bot's, or not at all.
+      if (!agentsMd && settings.agent === "codex") {
+        try {
+          loaded = readBotFile(botsRoot, botId, "AGENTS.md", row.createdAt).text.trim();
+        } catch {
+          unread.add("instructions");
+        }
+      }
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
         folderChanged(record, botId, "missing");
