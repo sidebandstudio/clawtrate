@@ -3,7 +3,7 @@
   - button "Back to Computers"
   - heading "Add a computer" [level=3]
   - text: Run your bots on another computer
-  - alert: Mac mini lost the key your devices check. To add a device, make a new key there, in Clawtrate or with clawtrate-engine pair --new-key in Terminal. Devices that check the old one must then be connected again.
+  - alert: Mac mini lost the key your devices check. To add a device, make a new key there, in Clawtrate or with ~/.local/bin/clawtrate-engine pair --new-key in Terminal. Then make a new code here. Devices that check the old key must then be connected again.
   - button "Try again"
   - button "Set up over SSH Or connect one with a setup code. Its bots live there."
   - status

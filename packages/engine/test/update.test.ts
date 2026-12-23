@@ -1429,6 +1429,29 @@ describe("update", () => {
       expect(s.engine).toBeUndefined();
     });
 
+    it("#4124: says how to start it with the launcher's whole path, where it is there", async () => {
+      const s = stand();
+      await installService(s);
+      s.up = () => false;
+      serve(s, systemPackage("2.0.0"));
+      const program = "~/.local/bin/clawtrate-engine";
+      await expect(runUpdate(s.options([], { program }))).rejects.toThrow(
+        `To start it: ${program} service install`,
+      );
+    });
+
+    it("#4124: says how to see why an earlier update isn't finished with the whole path too", async () => {
+      const s = stand();
+      await installService(s);
+      mkdirSync(s.home, { recursive: true });
+      // A switch between two versions `current` is on neither of: this run can't finish it.
+      writeSwitch({ from: "0.8.0", to: "0.9.0", kept: undefined, home: s.home, schema: BEFORE });
+      const program = "~/.local/bin/clawtrate-engine";
+      await expect(runUpdate(s.options([], { program }))).rejects.toThrow(
+        `An earlier update of this engine is not finished; nothing is changed. To see why: ${program} status`,
+      );
+    });
+
     it("by --back says its own sentences when the version kept does not come up", async () => {
       for (const ranAgain of [true, false]) {
         const s = stand();

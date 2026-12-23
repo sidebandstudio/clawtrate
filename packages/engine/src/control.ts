@@ -172,6 +172,7 @@ export async function answerControl(
       ...made,
       ...(typeof pin === "string" && { pin }),
       ...(typeof key === "string" && { key }),
+      ...(!byAdministrator && owner.codeWaits() && { waits: true }),
     };
   };
   const byAdministrator = kind === "administrator-code" && terminals !== undefined;

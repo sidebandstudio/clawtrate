@@ -6,11 +6,11 @@
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
-import { backgroundShown } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime } from "../format.ts";
-import { KEY_WORDS, keyLine, MakeNewKey, ownsEngine } from "../EngineKey.tsx";
+import { KEY_WORDS, keyLine, keyWordsOf, MakeNewKey, ownsEngine } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
@@ -225,7 +225,7 @@ const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
 export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
-  const keyWords = KEY_WORDS[backgroundShown(connection, botHomes) ? "background" : "there"];
+  const keyWords = keyWordsOf(connection, botHomes);
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
@@ -274,6 +274,11 @@ export function AddPage({ home, onSsh }: { home: string; onSsh: () => void }) {
             </button>
           )}
         </div>
+        {noKey && !makesKey && keyWords.command && (
+          <div className="other-code">
+            <CommandLine command={keyWords.command} label={KEY_WORDS.copy} />
+          </div>
+        )}
         {made && (
           <div className="settings-card-row mh-work-code">
             <div className="fr-code" data-face="code">
