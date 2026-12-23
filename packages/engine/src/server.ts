@@ -1520,7 +1520,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(Object.hasOwn(readTable, "library.own") &&
-        scopes.includes("read") && { library: true as const }),
+        scopes.includes("read") && { library: true as const, libraryOwn: true as const }),
       ...(options.macComputer &&
         scopes.includes("manage") && {
           macComputer: true as const,

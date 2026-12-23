@@ -3242,6 +3242,11 @@ export type ServerFrame =
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
       library?: true;
+      /**
+       * It also takes `archiveOwn`, `library.undo`, `library.files` and an edit from a bot's copy.
+       * An app offers what needs them only after this.
+       */
+      libraryOwn?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */
       macComputer?: true;
       /** The Mac accepts grants but has no remote screen or input. */

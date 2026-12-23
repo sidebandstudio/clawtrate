@@ -36,11 +36,20 @@ import {
   type OwnSkill,
 } from "../src/library/copies.ts";
 import { forgetLibraryBot, libraryLeftKey, libraryOwnKey } from "../src/library/forget.ts";
-import { createLibrary, libraryOwnSkill, type SkillStanding } from "../src/library/library.ts";
 import {
+  createLibrary,
+  LIBRARY_COPY_AS_GIVEN,
+  LIBRARY_COPY_CHANGED,
+  libraryNoOwnSkill,
+  libraryOwnSkill,
+  type SkillStanding,
+} from "../src/library/library.ts";
+import {
+  LIBRARY_COPY_GONE,
   LIBRARY_KEEP_MS,
   LIBRARY_NOTHING_TO_UNDO,
   LIBRARY_SHARE_CHANGED,
+  LIBRARY_STALE,
 } from "../src/library/rows.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
@@ -1255,6 +1264,147 @@ describe("a bot's own skill of a shared one's name", () => {
     expect(at.skills()).toEqual({ ...copy("One.", "boat"), "tide/SKILL.md": MINE });
     expect(at.archived()).toEqual({});
     expect(at.why(at.tide.id)).toBeUndefined();
+  });
+
+  it("#4321: what a bot changed in its copy can be read beside the shared one, every file, and so can a skill of its own", async () => {
+    const at = setUp();
+    await at.run();
+    at.put("skills/tide/scripts/read.sh", "echo tides\n", 0o755);
+    at.put("skills/tide/table.bin", "a\0b");
+    at.put(".claude/skills/boat/SKILL.md", "Boats.\n");
+    type Files = { hash: string | null; files: { path: string; text: string | null }[] };
+    const read = (payload: Record<string, unknown>) =>
+      at.library.readers["library.files"]!(payload) as Answer;
+    const texts = (payload: Record<string, unknown>) =>
+      valueOf<Files>(read(payload)).files.map(({ path, text }) => [path, text]);
+    expect(texts({ skillId: at.tide.id })).toEqual([
+      ["SKILL.md", main("One.")],
+      ["scripts/read.sh", "echo tide\n"],
+    ]);
+    expect(texts({ skillId: at.tide.id, botId: "bot-2" }).sort()).toEqual([
+      ["SKILL.md", main("One.")],
+      ["scripts/read.sh", "echo tides\n"],
+      ["table.bin", null],
+    ]);
+    expect(texts({ botId: "bot-2", name: "boat" })).toEqual([["SKILL.md", "Boats.\n"]]);
+    // The same files give the same hash, from the record and from a folder.
+    const hashOf = (payload: Record<string, unknown>) => valueOf<Files>(read(payload)).hash;
+    expect(hashOf({ skillId: at.tide.id, botId: "bot-1" })).toBe(hashOf({ skillId: at.tide.id }));
+    expect(hashOf({ skillId: at.tide.id, botId: "bot-2" })).not.toBe(
+      hashOf({ skillId: at.tide.id }),
+    );
+    for (const name of ["kite", "../bot-1/skills/tide"]) {
+      expect(read({ botId: "bot-2", name })).toEqual({ refused: libraryNoOwnSkill(name) });
+    }
+  });
+
+  it("#4321: a bot's changed copy becomes the shared one, scripts too, and Undo leaves the skill and that copy as they were", async () => {
+    for (const how of ["at once", "after every bot's run", "renamed", "renamed, after its run"]) {
+      const at = setUp();
+      await at.run();
+      at.put("skills/tide/SKILL.md", main("Mine."));
+      at.put("skills/tide/scripts/read.sh", "echo tides\n", 0o755);
+      const mine = at.skills();
+      const name = how.startsWith("renamed") ? "boat" : "tide";
+      if (name === "boat") at.rename(name);
+      const hash = valueOf<{ hash: string }>(
+        at.library.readers["library.files"]!({ skillId: at.tide.id, botId: "bot-2" }) as Answer,
+      ).hash;
+      const ask = { skillId: at.tide.id, versionId: at.tide.version, botId: "bot-2", hash };
+      const taken = valueOf(at.call("library.edit", ask)).versionId!;
+      const has = {
+        [`${name}/SKILL.md`]: main("Mine.", name),
+        [`${name}/scripts/read.sh`]: "runs:echo tides\n",
+      };
+      expect((await at.stands(at.tide.id))[1], how).toEqual({
+        ...{ botId: "bot-2", on: true, current: name === "tide", changed: false },
+      });
+      expect(at.skills(), how).toEqual(mine);
+      const ran = how.includes("after");
+      if (ran) {
+        for (const botId of ["bot-1", "bot-2"]) {
+          await at.run(botId);
+          expect(at.skills(botId), how).toEqual(has);
+        }
+      }
+
+      const undo = { skillId: at.tide.id, versionId: taken };
+      valueOf(at.call("library.undo", undo));
+      expect((await at.stands(at.tide.id))[1], how).toMatchObject({ on: true, changed: true });
+      for (const botId of ["bot-1", "bot-2"]) await at.run(botId);
+      expect(at.skills("bot-1"), how).toEqual(copy("One.", name));
+      expect(at.skills(), how).toEqual(ran ? has : mine);
+      expect(at.archived(), how).toEqual({});
+      expect(at.call("library.undo", undo), how).toEqual({ refused: LIBRARY_STALE });
+    }
+  });
+
+  it("#4321: once the skill left the bot whose copy became the shared one, Undo waits until that bot has it again, so its changes are never lost", async () => {
+    const at = setUp();
+    await at.run();
+    at.put("skills/tide/SKILL.md", main("Mine."));
+    const { hash } = valueOf<{ hash: string }>(
+      at.library.readers["library.files"]!({ skillId: at.tide.id, botId: "bot-2" }) as Answer,
+    );
+    const ask = { skillId: at.tide.id, versionId: at.tide.version, botId: "bot-2", hash };
+    const versionId = valueOf(at.call("library.edit", ask)).versionId!;
+    const undo = () => at.call("library.undo", { skillId: at.tide.id, versionId });
+    at.off();
+    await at.run();
+    expect(at.skills()).toEqual({});
+    expect(undo()).toEqual({ refused: LIBRARY_COPY_GONE });
+    valueOf(at.call("library.switch", { skillId: at.tide.id, botId: "bot-2", on: true }));
+    expect(undo()).toEqual({ refused: LIBRARY_COPY_GONE });
+    await at.run();
+    expect(undo()).toHaveProperty("value");
+    for (const botId of ["bot-1", "bot-2"]) await at.run(botId);
+    expect(at.skills("bot-1")).toEqual(copy("One."));
+    expect(at.skills()).toEqual(copy("Mine."));
+  });
+
+  it("#4321: a bot's copy isn't taken once it or the skill changed since it was read, and an edit of a person's has no such Undo", async () => {
+    const at = setUp();
+    await at.run();
+    at.put("skills/tide/SKILL.md", main("Mine."));
+    const { hash } = valueOf<{ hash: string }>(
+      at.library.readers["library.files"]!({ skillId: at.tide.id, botId: "bot-2" }) as Answer,
+    );
+    const ask = () => ({
+      ...{ skillId: at.tide.id, versionId: at.tide.version, botId: "bot-2", hash },
+    });
+    const before = ask();
+    at.put("skills/tide/scripts/read.sh", "echo more\n", 0o755);
+    expect(at.call("library.edit", before)).toEqual({ refused: LIBRARY_COPY_CHANGED });
+    at.put("skills/tide/scripts/read.sh", "echo tide\n", 0o755);
+    at.edit("Two.");
+    expect(at.call("library.edit", before)).toEqual({ refused: LIBRARY_STALE });
+    expect(at.call("library.undo", { skillId: at.tide.id, versionId: at.tide.version })).toEqual({
+      refused: LIBRARY_NOTHING_TO_UNDO,
+    });
+    valueOf(at.call("library.edit", ask()));
+    await at.run("bot-1");
+    expect(at.skills("bot-1")).toEqual(copy("Mine."));
+  });
+
+  it("#4321: a copy that is only out of date doesn't become the shared one, so the last edit stays", async () => {
+    const at = setUp();
+    await at.run();
+    const { hash } = valueOf<{ hash: string }>(
+      at.library.readers["library.files"]!({ skillId: at.tide.id, botId: "bot-2" }) as Answer,
+    );
+    at.edit("Two.");
+    const ask = () =>
+      at.call("library.edit", {
+        ...{ skillId: at.tide.id, versionId: at.tide.version, botId: "bot-2", hash },
+      });
+    expect(ask()).toEqual({ refused: LIBRARY_COPY_AS_GIVEN });
+    for (const botId of ["bot-1", "bot-2"]) {
+      await at.run(botId);
+      expect(at.skills(botId)).toEqual(copy("Two."));
+    }
+    // The bot's own change back to the old text is a change.
+    at.put("skills/tide/SKILL.md", main("One."));
+    expect(ask()).toHaveProperty("value");
   });
 
   it("#4321: an old shared copy the bot still has is no skill of its own: after delete and new, and after a rename, nothing is asked", async () => {
