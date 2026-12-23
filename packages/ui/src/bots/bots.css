@@ -1787,6 +1787,8 @@ button.b-open > .icon {
 
   .rail:not([data-width="pictures"]) > .rail-settings > .b-nav:has(> .b-nav-search) {
     padding-top: 0;
+    /* An entry scrolled into view stops below the title, not under it. */
+    scroll-padding-block-start: var(--header-height);
   }
 
   .rail:not([data-width="pictures"]) > .rail-settings .b-nav-head:has(+ .b-nav-search) {
