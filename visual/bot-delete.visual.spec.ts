@@ -4,6 +4,7 @@
 // and the Main Bot, which has no Delete. The fixture's gateway answers the
 // delete; bot-delete.ts in the fixture lists its states.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
 
 // The gateway's delete, with its workspace folder box (`gateway=on`).
@@ -137,71 +138,272 @@ for (const size of SIZES) {
 const STOPS =
   "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
 
-for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
-  test.describe(`on the engine ${size.name}`, () => {
-    test.use(contextFor(size, "dark"));
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  for (const theme of ["dark", "light"] as const)
+    test.describe(`on the engine ${theme} ${size.name}`, () => {
+      test.use(contextFor(size, theme));
 
-    test("F-050: on the engine, the delete dialog says ahead what happens to the bot's work, for either folder choice, and nothing goes until it is confirmed", async ({
-      page,
-    }) => {
-      await openFixture(page, `${PIP}&access=admin`, "dark");
-      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
-      await page.getByRole("button", { name: "Delete bot…" }).click();
-      const dialog = page.getByTestId("delete-bot");
-      const alert = page.getByRole("alertdialog", { name: "Delete Pip?" });
-      await expect(alert).toBeVisible();
-      // Beside what doesn't come back, ahead of the name entry, and announced with the dialog.
-      const stops = dialog.getByTestId("delete-stops");
-      await expect(stops).toHaveText(STOPS);
-      await expect(alert).toHaveAccessibleDescription(
-        new RegExp(`${STOPS.replace(/[.?]/g, "\\$&")}$`),
-      );
-      const final = dialog.getByTestId("delete-final");
-      const field = dialog.getByRole("textbox");
-      expect(
-        await stops.evaluate(
-          (el, [final, field]) =>
-            Boolean(
-              final!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
-              el.compareDocumentPosition(field!) & Node.DOCUMENT_POSITION_FOLLOWING,
-            ),
-          [await final.elementHandle(), await field.elementHandle()],
-        ),
-      ).toBe(true);
-      // Only what doesn't come back is red: what happens to the work is in the dialog's own grey.
-      const color = (el: Element) => getComputedStyle(el).color;
-      expect(await final.evaluate(color)).not.toBe(await stops.evaluate(color));
-      expect(await stops.evaluate(color)).toBe(
-        await dialog.getByText("Deleting Pip can't be undone.").evaluate(color),
-      );
-      // Kept on disk, and gone for the app: the keep list agrees with the red line.
-      await expect(dialog.getByTestId("delete-stays")).toContainText(
-        "Its tasks and routines stay on this computer's disk; the app can't bring them back",
-      );
-      await settle(page);
-      await expect(page).toHaveScreenshot(`delete-bot-engine-dark-${size.name}.png`);
-      // The same with the folder box ticked; nothing about work in progress now, and no count.
-      const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
-      await box.check();
-      await expect(stops).toHaveText(STOPS);
-      await expect(dialog.getByTestId("delete-goes")).toContainText("Its tasks");
-      await settle(page);
-      await expect(page).toHaveScreenshot(`delete-bot-engine-folder-dark-${size.name}.png`);
-      await expect(dialog).not.toContainText(
-        /working now|is working|\d+ (?:task|turn|run)s? (?:running|queued)/i,
-      );
-      await box.uncheck();
-      // Nothing of any kind is sent until the name is typed and Delete is pressed.
-      expect(await sentDeletes(page)).toEqual([]);
-      await page.keyboard.press("Escape");
-      await expect(dialog).toHaveCount(0);
-      expect(await sentDeletes(page)).toEqual([]);
+      test("F-050: on the engine, the delete dialog says ahead what happens to the bot's work, for either folder choice, and nothing goes until it is confirmed", async ({
+        page,
+      }) => {
+        await openFixture(page, `${PIP}&access=admin`, theme);
+        await setConnection(page, {
+          engine: true,
+          computer: "this Mac",
+          gatewayRequestedScopes: [],
+        });
+        await page.getByRole("button", { name: "Delete bot…" }).click();
+        const dialog = page.getByTestId("delete-bot");
+        const alert = page.getByRole("alertdialog", { name: "Delete Pip?" });
+        await expect(alert).toBeVisible();
+        // Beside what doesn't come back, ahead of the name entry, and announced with the dialog.
+        const stops = dialog.getByTestId("delete-stops");
+        await expect(stops).toHaveText(STOPS);
+        await expect(alert).toHaveAccessibleDescription(
+          new RegExp(`${STOPS.replace(/[.?]/g, "\\$&")}$`),
+        );
+        const final = dialog.getByTestId("delete-final");
+        const field = dialog.getByRole("textbox");
+        expect(
+          await stops.evaluate(
+            (el, [final, field]) =>
+              Boolean(
+                final!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
+                el.compareDocumentPosition(field!) & Node.DOCUMENT_POSITION_FOLLOWING,
+              ),
+            [await final.elementHandle(), await field.elementHandle()],
+          ),
+        ).toBe(true);
+        // Only what doesn't come back is red: what happens to the work is in the dialog's own grey.
+        const color = (el: Element) => getComputedStyle(el).color;
+        expect(await final.evaluate(color)).not.toBe(await stops.evaluate(color));
+        expect(await stops.evaluate(color)).toBe(
+          await dialog
+            .getByText("You can undo this for a few seconds after you delete Pip.")
+            .evaluate(color),
+        );
+        // Kept on disk, and gone for the app once Undo is: the lists agree with the red line.
+        await expect(dialog.getByTestId("delete-stays")).toContainText(
+          "Its tasks and routines stay on this computer's disk",
+        );
+        // One or the other, never both.
+        await expect(dialog).not.toContainText("can't be undone");
+        // This device isn't told of accounts or links here, so both are named.
+        await expect(dialog.getByTestId("delete-goes")).toContainText(
+          "Any access to your accounts, any Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
+        );
+        await expect(final).toHaveText(
+          "Once Undo is gone, the app can't bring Pip and its tasks back.",
+        );
+        await settle(page);
+        await expect(page).toHaveScreenshot(`delete-bot-engine-${theme}-${size.name}.png`);
+        // The same with the folder box ticked; nothing about work in progress now, and no count.
+        const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
+        await box.check();
+        await expect(stops).toHaveText(STOPS);
+        await expect(dialog.getByTestId("delete-goes")).toContainText("Its tasks");
+        // With its folder the bot goes for good: no Undo, and the dialog says so.
+        await expect(dialog.getByText("Deleting Pip can't be undone.")).toBeVisible();
+        await expect(dialog).not.toContainText("You can undo this");
+        await expect(final).toHaveText("Pip and its tasks won't come back.");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`delete-bot-engine-folder-${theme}-${size.name}.png`);
+        await expect(dialog).not.toContainText(
+          /working now|is working|\d+ (?:task|turn|run)s? (?:running|queued)/i,
+        );
+        await box.uncheck();
+        // Nothing of any kind is sent until the name is typed and Delete is pressed.
+        expect(await sentDeletes(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+        expect(await sentDeletes(page)).toEqual([]);
+      });
     });
-  });
+
+const sentRestores = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter((command) => command.type === "restoreBot").length,
+  );
+
+/** Pip deleted on the engine with its folder kept: the notice that says so, with Undo. */
+async function deletedOnEngine(page: Page, theme: "dark" | "light", query = "") {
+  await openFixture(page, `${PIP}&access=admin${query}`, theme);
+  await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+  await page.getByRole("button", { name: "Delete bot…" }).click();
+  const dialog = page.getByTestId("delete-bot");
+  await dialog.getByTestId("delete-type").fill("Pip");
+  await dialog.getByRole("button", { name: "Delete Pip" }).click();
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toContainText("Pip was deleted");
+  await expect(dialog).toHaveCount(0);
+  // Held while the pointer is on it.
+  await notice.hover();
+  return notice;
 }
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  for (const theme of ["dark", "light"] as const)
+    test.describe(`Undo ${theme} ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#4726: a deleted bot is said gone with Undo, which is sent once and puts the bot back", async ({
+        page,
+      }) => {
+        const notice = await deletedOnEngine(page, theme);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`delete-bot-undo-${theme}-${size.name}.png`);
+        await notice.getByRole("button", { name: "Undo" }).click();
+        await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
+        await expect(notice).toHaveCount(0);
+        expect(await sentRestores(page)).toBe(1);
+      });
+
+      test("#4726: an Undo that can't bring the bot back says why and isn't offered again", async ({
+        page,
+      }) => {
+        const notice = await deletedOnEngine(page, theme, "&delresult=undofails");
+        await notice.getByRole("button", { name: "Undo" }).click();
+        await expect(notice).toContainText("Couldn't bring Pip back. Its folder is gone.");
+        await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+        await notice.hover();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`delete-bot-undo-failed-${theme}-${size.name}.png`);
+      });
+    });
 
 test.describe("dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
+
+  test("#4726: with no account access and no link, the dialog says only that the bot's work ends", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PIP}&access=admin`, "dark");
+    await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(next: (state: object) => unknown): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connections: { reviewed: 1, accounts: [] },
+      })),
+    );
+    await page.getByRole("button", { name: "Delete bot…" }).click();
+    await expect(page.getByTestId("delete-goes").getByRole("listitem")).toHaveText([
+      "Pip, with its settings and its place in your sidebar",
+      "Work queued or in progress; Undo doesn't bring it back",
+    ]);
+  });
+
+  /** Pip as the only bot of an engine whose owner sees the first run once it has none. */
+  async function onlyBot(page: Page) {
+    await openFixture(page, `${PIP}&access=admin`, "dark");
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        firstRunSeen: boolean;
+      };
+      host.clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          scopes: ["read", "operate", "manage", "owner"],
+        },
+        bots: state.bots.filter((bot) => bot.id === "pip"),
+        engineAgents: [
+          {
+            agent: "codex",
+            state: "ready",
+            canInstall: true,
+            canSignIn: true,
+            installCommand: "",
+            installing: false,
+            installUnfinished: false,
+            signingIn: false,
+            lastSignIn: null,
+          },
+        ],
+      }));
+      host.firstRunSeen = false;
+      new MutationObserver(() => {
+        host.firstRunSeen ||= document.querySelector('[data-testid="first-run"]') !== null;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.getByRole("button", { name: "Delete bot…" }).click();
+    const dialog = page.getByTestId("delete-bot");
+    await dialog.getByTestId("delete-type").fill("Pip");
+    return dialog;
+  }
+  /** Whether the first run was on screen at any moment since. */
+  const firstRunSeen = (page: Page) =>
+    page.evaluate(() => (window as unknown as { firstRunSeen: boolean }).firstRunSeen);
+
+  test("#4726: deleting the only bot leaves its Undo in reach: the first run never opens over it", async ({
+    page,
+  }) => {
+    const dialog = await onlyBot(page);
+    await dialog.getByRole("button", { name: "Delete Pip" }).click();
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toContainText("Pip was deleted");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Set up your first bot" })).toBeVisible();
+    expect(await firstRunSeen(page)).toBe(false);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
+    await expect(notice).toHaveCount(0);
+    expect(await sentRestores(page)).toBe(1);
+    expect(await firstRunSeen(page)).toBe(false);
+  });
+
+  test("#4726: the only bot deleted with its folder opens the first run once its result is closed", async ({
+    page,
+  }) => {
+    const dialog = await onlyBot(page);
+    await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+    await dialog.getByRole("button", { name: "Delete Pip" }).click();
+    // Its list is empty here: the fixture's engine says nothing of a folder.
+    await expect(dialog.getByTestId("delete-result")).toBeAttached();
+    expect(await firstRunSeen(page)).toBe(false);
+    await dialog.getByRole("button", { name: "Close" }).last().click();
+    await expect(page.getByTestId("first-run")).toBeVisible();
+  });
+
+  test("#4726: a delete whose answer was lost offers Undo once Check again finds the bot gone", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PIP}&access=admin&delresult=lost`, "dark");
+    await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+    await page.getByRole("button", { name: "Delete bot…" }).click();
+    const dialog = page.getByTestId("delete-bot");
+    await dialog.getByTestId("delete-type").fill("Pip");
+    await dialog.getByRole("button", { name: "Delete Pip" }).click();
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog).toHaveCount(0);
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toContainText("Pip was deleted");
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
+    expect(await sentRestores(page)).toBe(1);
+  });
+
+  test("#4726: an Undo whose answer was lost says so and can be pressed again", async ({
+    page,
+  }) => {
+    const notice = await deletedOnEngine(page, "dark", "&delresult=undolost");
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(notice).toContainText(
+      "Couldn't bring Pip back. The connection dropped before the answer came.",
+    );
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(notice).toHaveCount(0);
+    expect(await sentRestores(page)).toBe(2);
+  });
 
   test("F-050: the delete dialog in the dark theme", async ({ page }) => {
     await openFixture(page, `${PIP}&access=admin`, "dark");

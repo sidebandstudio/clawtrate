@@ -283,6 +283,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotDeleteReview,
+  type BotRestoreOutcome,
 } from "./bot-delete.ts";
 import {
   COPY_ITEMS,
@@ -2010,6 +2011,8 @@ export type BridgeCommand =
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
+  /** Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. */
+  | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string }
@@ -2478,6 +2481,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readBotDelete: BotDeleteRead;
   deleteBot: BotDeleteOutcome;
   finishBotDelete: BotDeleteOutcome;
+  restoreBot: BotRestoreOutcome;
   readBotCopy: BotCopySource;
   duplicateBot: BotCopyOutcome;
   checkBotCopy: CopyPlan;
@@ -6523,8 +6527,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
       };
     case "finishBotDelete":
+    case "restoreBot":
       return {
-        type: "finishBotDelete",
+        type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };

@@ -1970,6 +1970,18 @@ The `bot-made` line, "‹maker› made ‹bot›.", is said only once the new bo
 
 `bot.remove` `{ botId }` (`manage`) refuses a bot with a turn queued or running: "That bot is working on a task. Stop it first." Import's Undo sends it this way, so it never removes a bot at work. With `stopWork: true` it first stops the bot's own queued and running turns, then removes the bot, all in one commit and after the `manage` check: each turn is stopped as `turn.stop` stops it, so a queued one is cancelled with its message, and the bot's sessions close before its folder moves, as `bot.make.undo` does. It never reaches the runs the bot's `message_bot` calls started. Those are other bots' turns and go on; an explicit `turn.stop` of the bot's turn still reaches them. An engine from before `stopWork` ignores it and refuses a bot at work, so nothing of another bot's is stopped. The app's Delete bot… (`deleteBot`) sends `stopWork: true`.
 
+### A deleted bot put back
+
+`bot.restore` `{ botId }` (`manage`) undoes `bot.remove`: the folder goes back from `.removed` and the bot is `ready` again. The app sends it for Undo, which it offers after a delete that kept the folder (`restoreBot`). A bot removed after it failed may have had no folder, so the app offers it no Undo.
+
+- **Comes back:** the bot's settings, permissions, rules, what it was always allowed, picture, job, instructions, memory, skills and files; its tasks with their unread marks; its place in its bot teams, as their lead too; and the links other tasks have to its own. The sidebar's order, the drafts and the notification switches are the app's, which leaves them alone.
+- **Routines:** the ones the removal paused go on from now, and what came due meanwhile isn't run. One the person paused stays paused. A one-time routine whose time went by stays off, and the app shows it as Paused.
+- **Doesn't come back:** its access to connected accounts, which only the owner gives again; its Slack or Discord links; and the turns that were queued or running, which `stopWork` ended. The dialog names the accounts and the links only for a bot that has them, and says "any" where this device isn't told.
+
+The settings a run starts with are the record's own, which the removal leaves alone, and never the kept folder's. They hold from the commit that makes the bot ready, the same one that starts its routines again. Until then nothing can start in it.
+
+A restore the engine was stopped in, or was asked for twice, finds the bot's own folder back in place and settles as done. A folder that can't be used once it is back returns to `.removed`. One that is gone, or whose place another folder has, leaves the bot removed, with the reason in its `failure`, which the next `bot.restore` clears until it has its own.
+
 ### A bot deleted for good
 
 `bot.purge` moves the removed bot's folder, which can hold the person's own files, into their Trash under the bot's id (`‹id› 2` and on when that name is taken, as Finder names them): on macOS into `~/.Trash` with one rename, on Linux into the freedesktop Trash at `$XDG_DATA_HOME/Trash` (`~/.local/share/Trash` by default) with its `.trashinfo`, only when its `files/` and `info/` are already there; on another system, with no Trash, or when the move fails, it deletes the folder, and `bot.purged` carries `folder`, `trash` or `deleted`, to say which (`bots/trash.ts`).
