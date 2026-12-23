@@ -324,6 +324,7 @@ import {
   type BotTeamMember,
   type BotTeamReceipt,
   type ProposedBotTeam,
+  type TeamChat,
 } from "./bot-teams.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
@@ -1820,6 +1821,12 @@ const task = flagged<Task>()({
   cutOff: FLAG,
   waitsFor: ID,
   activityAt: NUMBER,
+  teamChat: object<TeamChat>()({
+    teamId: ID,
+    route: ENUM,
+    botIds: list(BOT_TEAM_MAX_BOTS, ID),
+    atWork: FLAG,
+  }),
   routine: object<TaskRoutine>()({
     id: ID,
     name: text(MAX_TASK_LINE_CHARS),

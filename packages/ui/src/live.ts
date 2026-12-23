@@ -1265,6 +1265,16 @@ export function botOfSession(bots: readonly Pick<Bot, "id" | "name">[], key: str
   return bots.find((each) => each.id === id)?.name ?? id;
 }
 
+/** Each of `each` once, in the order it first comes, with how often it does. */
+function counted(each: readonly string[]): Map<string, number> {
+  const times = new Map<string, number>();
+  for (const one of each) times.set(one, (times.get(one) ?? 0) + 1);
+  return times;
+}
+
+/** A bot stopped with a run: its name, and how many of its runs were when more than one. */
+const withRuns = (name: string, runs: number) => (runs === 1 ? name : `${name} (${runs} runs)`);
+
 /** "a, b and c". */
 function listed(words: string[]): string {
   return words.length <= 1
@@ -1285,8 +1295,8 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
   const stopped: string[] = [];
   if (also.helpers > 0)
     stopped.push(also.helpers === 1 ? "1 helper run" : `${also.helpers} helper runs`);
-  for (const key of also.bots) stopped.push(`${nameOf(key)}'s run for this message`);
-  if (stopped.length > 0) lines.push(`Stopped with it: ${listed(stopped)}.`);
+  for (const [name, runs] of counted(also.bots.map(nameOf))) stopped.push(withRuns(name, runs));
+  if (stopped.length > 0) lines.push(`Also stopped: ${listed(stopped)}.`);
   for (const key of also.refused)
     lines.push(`The gateway refused to stop ${nameOf(key)}'s run for this message.`);
   for (const key of also.unanswered)
@@ -1307,7 +1317,7 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
 /**
  * On the engine, the lines for the runs a run's messages to other bots started, each as the
  * engine's record says what a person's Stop did to it. Under a stopped run's note (`source`
- * `stopped`), the confirmed stops come first, together on one line ("Stopped with it: …"), then
+ * `stopped`), the confirmed stops come first, together on one line ("Also stopped: …"), then
  * each other outcome on a line of its own. Beside a run that completed or failed instead (`ended`),
  * each run has its own line, the confirmed stops first, each saying that run stopped, and nothing
  * says the run itself was stopped. Within each group the runs are in the order they were started. Each
@@ -1325,10 +1335,9 @@ export function handoffLines(
   const lines: HandoffLine[] = [];
   if (source === "stopped" && confirmed.length > 0) {
     lines.push({
-      stopped: confirmed.map(({ taskId, botId }) => ({
-        taskId,
+      stopped: [...counted(confirmed.map((each) => each.botId))].map(([botId, runs]) => ({
         botId,
-        text: `${name(botId, false)}'s run for this message`,
+        text: withRuns(name(botId, false), runs),
       })),
     });
   }
@@ -1351,18 +1360,18 @@ export function handoffLines(
 export function handoffWords(lines: readonly HandoffLine[]): string[] {
   return lines.map((line) =>
     "stopped" in line
-      ? `Stopped with it: ${listed(line.stopped.map((each) => each.text))}.`
+      ? `Also stopped: ${listed(line.stopped.map((each) => each.text))}.`
       : line.text,
   );
 }
 
 /**
- * One handoff line: the confirmed stops together, each run's words with the task it started and its
- * bot's id ("Stopped with it: …"), or one run's outcome, as the engine's record says it, with its
- * words, its task and its bot's id. The task tells two runs of one bot apart; it is never shown.
+ * One handoff line: the confirmed stops together ("Also stopped: …"), each bot once with its words
+ * and its id, or one run's outcome, as the engine's record says it, with its words, its task and its
+ * bot's id. The task tells two runs of one bot apart; it is never shown.
  */
 export type HandoffLine =
-  | { stopped: { taskId: string; botId: string; text: string }[] }
+  | { stopped: { botId: string; text: string }[] }
   | { text: string; stop: HandoffStop; taskId: string; botId: string };
 
 /**

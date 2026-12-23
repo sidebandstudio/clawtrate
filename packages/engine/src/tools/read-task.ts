@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { guardMarks } from "@clawtrate/agents";
 import { withQuotes } from "../turns/quotes.ts";
+import { chatNoteText } from "../turns/chat-note.ts";
 import { linkRefusal, replyWords } from "../turns/commands.ts";
 import { LINK_GONE } from "../wire/frames.ts";
 import type { Message, StateView } from "../types.ts";
@@ -141,6 +142,15 @@ export const readTask = defineTool({
     // Only a reply already given to this task can be expanded, and only from its bound first turn.
     const messages = read.messages.map((message) => {
       const { fromTask } = message;
+      // What was said in the bot team's open chat it was asked from, as this bot was given it.
+      if (message.chatGiven !== undefined && task.botId === botId) {
+        const { elsewhere = false } = context;
+        const text = context.record.view((state) =>
+          // Whether it may read the task was held before (`turn-reads.ts`).
+          chatNoteText(state, message.id, { timeZone: "UTC", elsewhere, asks: true }),
+        );
+        return text === undefined ? message : { ...message, text };
+      }
       if (!context.elsewhere) return message;
       // A message the bot sent itself from another of its tasks is whole: never a cut reply.
       const written = context.record.view((state) => ownWritten(state, message));

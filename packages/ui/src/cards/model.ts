@@ -18,6 +18,7 @@ import type {
   StartedTaskState,
   StepRaw,
   Task,
+  Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
 import {
@@ -1094,6 +1095,27 @@ export function recipientTask(card: BotMessageCard): { botId: string; key: strin
   return card.recipient.source === "result" && card.recipient.sessionKey !== null && id !== null
     ? { botId: id, key: card.recipient.sessionKey }
     : null;
+}
+
+/**
+ * Whether the run an engine's Messaged card's message went to waits on the person now, as the
+ * recipient's row in the list says: what else that task asks, from a run of its own, is not this
+ * message's. Where a later message joined the same run, only the later card has it.
+ */
+export function waitsHere(
+  card: BotMessageCard,
+  theirs: Task | undefined,
+  transcript: Pick<Transcript, "runs"> | undefined,
+): boolean {
+  const runId = card.recipientRunId;
+  if (!card.engine || runId === null || theirs?.waitingFor === undefined) return false;
+  // A request's id begins with its run's (`cardId` in the engine client).
+  const open = theirs.openRequests ?? [theirs.asking?.requestId ?? ""];
+  if (!open.some((id) => id.startsWith(`${runId}:`))) return false;
+  const last = transcript?.runs
+    .flatMap((run) => run.steps)
+    .findLast((step) => step.messaged?.turnId === runId);
+  return last === undefined || last.id === card.stepId;
 }
 
 /** What a card says of a task the list here doesn't hold, which it can't open. */

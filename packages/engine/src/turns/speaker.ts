@@ -54,6 +54,14 @@ export interface From {
   person?: string;
 }
 
+/** What the people themselves said in a bot team's open chat, apart from the bots (`ownerOnly`). */
+export interface SaidThere {
+  /** All of it is the original owner's, sent from an app. */
+  owners: boolean;
+  /** The lowest right any of it was said with. */
+  allowed: Allowed;
+}
+
 const RANK: Readonly<Record<Allowed, number>> = { operate: 0, manage: 1, owner: 2 };
 
 const isAllowed = (value: unknown): value is Allowed =>
@@ -165,8 +173,9 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
 /**
  * A turn's words: its own message, every person's message in it, given or still waiting, and all
  * its bot was given late there: replies, however they came back, messages handed to another bot,
- * and answers an archive set aside. A retry's are those of the turns it retries too: what joined
- * them is in what its agent is given.
+ * and answers an archive set aside. What was said in a bot team's open chat is one too, from
+ * everyone who spoke there (`chatSpeaker`). A retry's are those of the turns it retries too: what
+ * joined them is in what its agent is given.
  */
 const wordsOf = (state: StateView, turn: Turn) =>
   state.wordsOf(turn, [...retriedTurns(state, turn), turn.id]);
@@ -187,11 +196,21 @@ const startedBy = (state: StateView, turnId: string) => {
 };
 
 /**
+ * What the people said in the open chat the running turn is given: there they count as if they had
+ * said it to this bot, so also where a late reply doesn't.
+ */
+const saidInChat = (state: StateView, turnId: string): SaidThere[] => {
+  const turn = state.turn(turnId);
+  if (turn?.status !== "running") return [];
+  return wordsOf(state, turn).flatMap(({ said }) => said ?? []);
+};
+
+/**
  * Whether the running turn has only the original owner's own words (`sign_in_agent`), by who
- * started and joined it (`startedBy`).
+ * started and joined it (`startedBy`) and who spoke in the open chat it is given (`saidInChat`).
  */
 export function ownerOnly(state: StateView, turnId: string): boolean {
-  const words = startedBy(state, turnId);
+  const words = [...startedBy(state, turnId), ...saidInChat(state, turnId)];
   return words.length > 0 && words.every((each) => each.allowed === "owner");
 }
 
@@ -200,13 +219,14 @@ export function ownerOnly(state: StateView, turnId: string): boolean {
  * first, when the original owner sent every one themselves from an app, by their credential or on a
  * device they marked as theirs. Undefined otherwise: a routine's run, another bot's message or
  * reply that starts one, and a task a bot started carry the owner as their person, but no app sent
- * them.
+ * them. So is a turn given an open chat anyone else spoke in (`saidInChat`).
  */
 export function ownersWords(state: StateView, turnId: string): string[] | undefined {
   const owner = state.ownerPerson();
   const words = startedBy(state, turnId);
   if (owner === null || words.length === 0) return undefined;
   if (words.some((each) => each.person !== owner || !each.byClient)) return undefined;
+  if (saidInChat(state, turnId).some(({ owners }) => !owners)) return undefined;
   return words.map((each) => each.id).reverse();
 }
 
@@ -422,6 +442,38 @@ export function chatUsesOwners(state: StateView, taskId: string): boolean {
     state.usesOwnersAccounts(state.task(taskId)?.botId ?? "") &&
     state.peopleIn(taskId).every((person) => person === owner)
   );
+}
+
+/**
+ * Who a bot team's open chat is from, for the note a bot is given of it (`turns/chat-note.ts`), but
+ * for the messages `waiting` there: everyone who spoke in it, `SEVERAL` for two or more, and the
+ * lowest right any of it was said with, at most `manage`. All of the chat counts, also what the
+ * note leaves out for its size, as the bots' answers in it were given with all of that read. A
+ * word with no person counts as in `peopleBehind`.
+ */
+export function chatSpeaker(
+  state: StateView,
+  taskId: string,
+  waiting: readonly string[],
+): { speaker?: Payload; said: SaidThere } {
+  const words = state.wordsInChat(taskId, waiting);
+  const owner = state.ownerPerson();
+  const team = state.team();
+  const person = personOf(
+    words.map((each) => each.person ?? (each.unknown || !team ? null : owner)),
+  );
+  const lowest = (among: typeof words, most: Allowed) =>
+    among.reduce<Allowed>((low, each) => lower(low, each.allowed ?? "manage"), most);
+  const known = words.some((each) => each.allowed !== null);
+  const speaker = speakerMark({ person, allowed: known ? lowest(words, "manage") : null }, owner);
+  const own = words.filter((each) => each.own);
+  return {
+    ...(speaker && { speaker }),
+    said: {
+      owners: own.every((each) => each.byClient && each.person !== null && each.person === owner),
+      allowed: lowest(own, "owner"),
+    },
+  };
 }
 
 /** The events that can bring someone's words into a chat. */

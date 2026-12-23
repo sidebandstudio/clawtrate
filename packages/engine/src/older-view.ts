@@ -201,16 +201,18 @@ function viewRequest<
 /** An event as a connection with `view` is sent it. */
 export function viewEvent(given: StoredEvent, view: View): StoredEvent {
   // Who said it and whether a brief's list holds words from Slack or Discord (`turns/speaker.ts`),
-  // the first message it came from (`turns/first-message.ts`) and which instructions a conversation
-  // has (`turns/made-on.ts`) are the engine's own record: no client is sent them.
+  // the first message it came from (`turns/first-message.ts`), which instructions a conversation
+  // has (`turns/made-on.ts`) and which messages a bot is given of an open chat
+  // (`turns/chat-note.ts`) are the engine's own record: no client is sent them.
   const {
     speaker: _speaker,
     firstMessageId: _first,
     givenHash: _given,
     readService: _read,
+    chatNote: _note,
     ...payload
   } = given.payload;
-  const own = ["speaker", "firstMessageId", "givenHash", "readService"].some(
+  const own = ["speaker", "firstMessageId", "givenHash", "readService", "chatNote"].some(
     (key) => key in given.payload,
   );
   const event = own ? { ...given, payload } : given;

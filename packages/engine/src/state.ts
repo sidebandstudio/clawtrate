@@ -23,6 +23,7 @@ import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
   givenLate,
+  isChatNote,
   latestAttempt,
   queueTurn,
   refreshTask,
@@ -33,9 +34,10 @@ import {
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
-import { SEVERAL, speakerColumns, speakerFrom } from "./turns/speaker.ts";
+import { SEVERAL, speakerColumns, speakerFrom, type SaidThere } from "./turns/speaker.ts";
 import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
+  ChatNote,
   LinkState,
   Message,
   Projector,
@@ -45,7 +47,15 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
-import type { AnsweredRequest, Brief, ChatService, HandedTo, MessageReply } from "./wire/frames.ts";
+import type {
+  AnsweredRequest,
+  Brief,
+  ChatGiven,
+  ChatService,
+  HandedTo,
+  MessageReply,
+  Payload,
+} from "./wire/frames.ts";
 
 /** The question a `message.sent` event's message answers, as kept: its turn and its id, or null. */
 function answersOf(given: unknown): string | null {
@@ -217,11 +227,27 @@ function handedFile(json: unknown): TaskFile | null {
 }
 
 /** A message's line as its row keeps it; some kinds are a field of the message of their own. */
-function keptLine(row: Row): Pick<Message, "line" | "limitLowered" | "unfinished" | "weekLine"> {
+function keptLine(
+  row: Row,
+): Pick<
+  Message,
+  "line" | "limitLowered" | "unfinished" | "weekLine" | "chatGiven" | "chatStopped"
+> {
   if (row.line_json == null) return { line: lineOf(row) };
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
-    | NonNullable<Message["limitLowered"] | Message["unfinished"] | Message["weekLine"]>;
+    | NonNullable<
+        | Message["limitLowered"]
+        | Message["unfinished"]
+        | Message["weekLine"]
+        | Message["chatStopped"]
+      >
+    | (ChatGiven & ChatNote);
+  if (line.kind === "team-chat-given") {
+    const { kind, messages, left, more } = line;
+    return { line: null, chatGiven: { kind, messages, left, ...(more && { more }) } };
+  }
+  if (line.kind === "team-chat-stopped") return { line: null, chatStopped: line };
   if (line.kind === "run-unfinished") return { line: null, unfinished: line };
   if (
     line.kind === "week-limit-reached" ||
@@ -308,13 +334,17 @@ const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
 // once it is in no turn at all: one an archive set aside (`setAside`), never one given in its turn.
 // So does a person's message handed from the task straight to another bot, which no turn had.
+// So is what was said in a bot team's open chat (`chat-note.ts`), whose line follows the message it
+// goes with: given with that message each time it is, a new conversation of the same turn included.
 // `givenLate` is the one condition for this and for whose words count in the turn (`SQL_WORDS_OF`).
 const SQL_LATE_REPLIES = `SELECT late.* FROM turns
              JOIN messages AS asked ON asked.id = turns.message_id
              JOIN messages AS late ON late.task_id = turns.task_id
            WHERE turns.id = ?
              AND ${givenLate("late")}
-             AND CASE WHEN EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
+             AND CASE WHEN ${isChatNote("late")}
+               THEN late.handed_at IS NULL OR late.handed_at = asked.handed_at
+               WHEN EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
                THEN late.handed_at IS NULL OR late.handed_at = asked.handed_at
                ELSE late.handed_at IS NULL AND late.ordinal < asked.ordinal END
            ORDER BY late.ordinal`;
@@ -341,7 +371,9 @@ const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
 // first, each reply a call waited for at the end, under the id of the task that gave it.
 const SQL_WORDS_OF = `SELECT id, ${WHOSE} AS person_id, allowed, by_client,
              id <> ?2 AND turn_id IS NULL AS late, ${PRESSED} AS pressed, ordinal,
-             ${UNKNOWN_WORDS} AS unknown FROM messages
+             ${UNKNOWN_WORDS} AS unknown,
+             CASE WHEN ${isChatNote("messages")} THEN json_extract(line_json, '$.said') END AS said
+             FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
              OR (${givenLate("messages")} AND handed_at IS NOT NULL
@@ -349,7 +381,7 @@ const SQL_WORDS_OF = `SELECT id, ${WHOSE} AS person_id, allowed, by_client,
                  OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
                    AND source_turn_id IN (SELECT value FROM json_each(?3))))))
            UNION ALL SELECT task_id, person_id, allowed, 0, 1, 0, NULL,
-             ${UNKNOWN_REPLY} FROM handoffs
+             ${UNKNOWN_REPLY}, NULL FROM handoffs
            WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))
            ORDER BY ordinal NULLS LAST`;
 // A message sent into a turn stays `steered` in it once given; an answer given in one never is.
@@ -479,6 +511,7 @@ export function stateView(
           late: row.late === 1,
           pressed: row.pressed === 1,
           unknown: row.unknown === 1,
+          ...(row.said != null && { said: JSON.parse(String(row.said)) as SaidThere }),
         }));
     },
     firstMessage({ taskId, messageId }, turnIds) {
@@ -653,8 +686,14 @@ export const PROJECTORS: Record<string, Projector> = {
   "message.sent"(db, event) {
     const { missedRun, runsUsed } = event.payload;
     const weekLine = event.payload.weekLine as Message["weekLine"];
+    const { chatGiven, chatNote } = event.payload;
     const line =
-      event.payload.line ?? event.payload.limitLowered ?? event.payload.unfinished ?? weekLine;
+      event.payload.line ??
+      event.payload.limitLowered ??
+      event.payload.unfinished ??
+      event.payload.chatStopped ??
+      weekLine ??
+      (chatGiven == null ? undefined : { ...(chatGiven as Payload), ...(chatNote as Payload) });
     const handed = keptHandedTo(event.payload.handedTo);
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.

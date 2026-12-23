@@ -75,4 +75,8 @@ export const BOT_TEAM_COMMANDS = {
     if (!botId) throw new NotAvailable();
     return { key, botId };
   },
+  async stopBotTeam(command, { client, mine }) {
+    mine(command.key);
+    await client.command("botTeam.stop", { taskId: command.key });
+  },
 } satisfies Handlers;

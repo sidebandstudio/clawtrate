@@ -61,6 +61,9 @@ const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "su
   "connection.log": { list: "entries", by: "agent" },
   "messages.search": { list: "hits", by: "botId" },
   "checkins.list": { list: "checkIns", by: "botId" },
+  // What the bots asked from a bot team's chat said and asked for, and where each stands.
+  "botTeam.entries": { list: "entries", by: "botId" },
+  "botTeam.asked": { list: "asked", by: "botId" },
   // Every routine's runs, each with its routine's bot.
   "checkins.runs": { list: "runs", by: "botId" },
   // The runs counted by bot, routine and source, each row with its bot.

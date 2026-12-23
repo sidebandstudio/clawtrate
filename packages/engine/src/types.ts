@@ -15,10 +15,11 @@ import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
-import type { From, Speaker } from "./turns/speaker.ts";
+import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
   AgentRequest,
   Call,
+  ChatGiven,
   ChatService,
   HandoffStop,
   LinkState,
@@ -206,6 +207,7 @@ export interface StateView
    * sent it. Reads only who each is from, never the task's messages themselves. `pressed`: an
    * answer that only chose one of the question's options. `unknown`: said since the team began, by
    * no person the engine knows; one with no person and without it reads as the original owner's.
+   * What was said in a bot team's open chat is one of them, from everyone who spoke there.
    */
   wordsOf(
     turn: Pick<Turn, "taskId" | "messageId">,
@@ -216,6 +218,8 @@ export interface StateView
     late: boolean;
     pressed: boolean;
     unknown: boolean;
+    /** Only on what was said in a bot team's open chat (`turns/chat-note.ts`). */
+    said?: SaidThere;
   })[];
   /** The original owner's reference (`local_person`), or null before anything made it. */
   ownerPerson(): string | null;
@@ -470,6 +474,23 @@ export interface Handoff {
   /** A `start_task` that kept the work and its result in the task it started (`handoff: "task"`). */
   taskOnly: boolean;
 }
+
+/**
+ * What the line of `Message.chatGiven` keeps besides: the messages of a bot team's open chat its
+ * bot is given, as `StateView.saidInChat` names them, oldest first. No client is sent it.
+ */
+export interface ChatNote {
+  read: { id: string; at: number }[];
+  /** The team's name then. */
+  team: string;
+  /** The task of the same bot whose request was last given what was said before. */
+  before?: string;
+  said: SaidThere;
+}
+
+/** A line that says a bot is given an open chat, with the task it is in and the chat's. */
+export type KeptChatNote = ChatNote &
+  Pick<ChatGiven, "left" | "more"> & { taskId: string; chatId: string };
 
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {
