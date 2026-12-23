@@ -1,15 +1,19 @@
 // Electron's safeStorage on Windows across a restart, natively: a value one windowless Electron
 // process seals through the public async calls the app's box makes (`safeStorageBox`) opens in the
-// next process on the same profile, after a normal quit. Every value is random and made for this
-// run, and every folder the processes are given (profile, home, temporary and crash folders) is
-// inside one this run makes and removes. It shows nothing about a process that ends abruptly
-// (docs/decisions.md, "Windows keeps its files until a move is proved across processes"). It runs
-// only on Windows where the binary is installed (`node -e "require('electron')"` in apps/desktop),
-// and CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS=1 requires it.
+// next process on the same profile, after a normal quit. With that box, the app's own stores keep
+// two computers paired by code, a machine and each computer's saved view through restarts; a
+// removal keeps the others; records copied to a fresh profile stay locked and unchanged; and a first
+// process stopped just after saving leaves both lists to reopen or stay sealed. Every value is
+// random and made for this run, no file holds a token or a view's words in plain text, and every
+// folder the processes are given (profile, home, temporary and crash folders) is inside one this
+// run makes and removes. Nothing connects to anything. It runs only on Windows where the binary is
+// installed (`node -e "require('electron')"` in apps/desktop), and
+// CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS=1 requires it.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -24,6 +28,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { KeptMachine } from "../src/host/machines.ts";
+import type { KeptComputer } from "../src/host/other-computer.ts";
 
 const DESKTOP = resolve(import.meta.dirname, "..");
 const PREFIX = "clawtrate-restart-";
@@ -51,12 +57,18 @@ it.runIf(process.env.CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS === "1")(
   },
 );
 
-// One step, as Electron's main script: no window, its outcome in a file, then a normal quit.
-// Electron shows an uncaught error in a dialog unless the app handles it, so it does, and exits.
+// One step, as Electron's main script: no window, its outcome in a file, then a normal quit. Only
+// the interruption step waits to be stopped instead. Electron shows an uncaught error in a dialog
+// unless the app handles it, so it does, and exits. A stores step loads the app's own box and
+// stores from their sources (Electron's Node strips the types), as the main process makes them,
+// and hands back digests, never a token or a view's words.
 const PROBE = String.raw`
 const { app, safeStorage } = require("electron");
 const { createHash } = require("node:crypto");
-const { readFileSync, writeFileSync } = require("node:fs");
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { isDeepStrictEqual } = require("node:util");
 const jobPath = process.argv[process.argv.length - 1];
 let done = false;
 function end(result) {
@@ -72,7 +84,114 @@ function end(result) {
 const failed = (error) => end({ failed: String((error && error.name) || error) });
 process.on("uncaughtException", failed);
 process.on("unhandledRejection", failed);
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+const load = (path) => import(pathToFileURL(path).href);
+/** A computer's engine as a window last saw it: its bot and that bot's one task. */
+function seen(initialState, { device, bot, task }) {
+  const gatewayId = "engine-" + device;
+  const botId = "bot-" + device;
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      gatewayId,
+      gatewayUrl: "wss://computer.invalid/ws",
+    },
+    discovery: { ...initialState.discovery, botsRead: { gatewayId, target: 1, connectedAt: 1 } },
+    bots: [
+      { id: botId, name: bot, emoji: null, avatarUrl: null, theme: null, model: null, isDefault: false },
+    ],
+    tasksByBot: {
+      [botId]: [
+        {
+          key: "task-" + device,
+          botId,
+          sessionId: null,
+          title: task,
+          preview: null,
+          updatedAt: 1700000000000,
+          status: "idle",
+          unread: false,
+        },
+      ],
+    },
+  };
+}
+const listed = (list) =>
+  list.length === 0 ? null : { ...list[0], ...(list.length > 1 ? { others: list.slice(1) } : {}) };
+async function stores(job) {
+  const { safeStorageBox } = await load(job.boxModule);
+  const { sealedComputerStore } = await load(join(job.hostDir, "other-computer.ts"));
+  const { sealedMachineStore } = await load(join(job.hostDir, "machines.ts"));
+  const { savedViews } = await load(join(job.hostDir, "saved-view.ts"));
+  const { initialState } = await load(job.coreModule);
+  const box = safeStorageBox(safeStorage, process.platform);
+  if (!(await box.available())) return end({ failed: "unavailable" });
+  const paths = {
+    computers: join(job.userData, "other-computer"),
+    machines: join(job.userData, "machine"),
+  };
+  const computers = sealedComputerStore(paths.computers, box);
+  const machines = sealedMachineStore(paths.machines, box);
+  const views = savedViews(join(job.userData, "machine-views"), box, { writeMs: 0 });
+  // A launch reads both lists before anything changes them, as the app opens.
+  const loaded = await Promise.all([computers.load(), machines.load()]);
+  if (job.step === "write" || job.step === "interrupt") {
+    const plan = JSON.parse(process.env.CLAWTRATE_TEST_PLAN);
+    const saved = await Promise.all([
+      computers.save(listed(plan.computers)),
+      machines.save(listed(plan.machines)),
+    ]);
+    if (!saved.every(Boolean)) return end({ failed: "not saved" });
+    for (const view of plan.views)
+      views.keep({ kind: "computer", device: view.device }, seen(initialState, view), null);
+    for (const device of plan.forget) await views.forget({ kind: "computer", device });
+    await views.flush();
+    if (job.step === "interrupt") {
+      // Both lists written. No reads or normal shutdown before the parent stops this process.
+      setTimeout(() => end({ failed: "not interrupted" }), 65000);
+      writeFileSync(jobPath + ".saved", "");
+      return;
+    }
+  }
+  // Each list as the store loads it, checked against the file itself: a null load alone doesn't
+  // prove it was locked, and what loads must be what the system box unsealed from that file.
+  const read = async (kept, path) => {
+    if (!existsSync(path)) return kept === null ? "absent" : "unexpected";
+    const text = await box.decrypt(readFileSync(path)).catch(() => null);
+    if (text === null) return kept === null ? "locked" : "unexpected";
+    if (kept === null || !isDeepStrictEqual(JSON.parse(text), kept)) return "invalid";
+    const { others = [], ...first } = kept;
+    return [first, ...others].map((each) => ({
+      id: each.device.id,
+      token: digest(each.device.token),
+      current: each.current,
+    }));
+  };
+  const sidebars = {};
+  for (const device of job.devices) {
+    const view = await views.load({ kind: "computer", device }, "sidebar");
+    sidebars[device] =
+      view === null
+        ? null
+        : {
+            bots: view.bots.map((bot) => digest(bot.name)),
+            tasks: Object.values(view.tasksByBot)
+              .flat()
+              .map((task) => digest(task.title)),
+          };
+  }
+  const [keptComputers, keptMachines] =
+    job.step === "read" ? loaded : await Promise.all([computers.load(), machines.load()]);
+  end({
+    computers: await read(keptComputers, paths.computers),
+    machines: await read(keptMachines, paths.machines),
+    views: sidebars,
+  });
+}
 async function run(job) {
+  if (job.hostDir) return stores(job);
   const available = await safeStorage.isAsyncEncryptionAvailable();
   if (job.step === "seal") {
     if (available) writeFileSync(job.sealed, await safeStorage.encryptStringAsync(job.marker));
@@ -95,6 +214,14 @@ try {
 }
 `;
 
+/** Each file under `path`, refusing any link or junction: the plaintext check and cleanup stay inside. */
+function visitFiles(path: string, visit: (file: string) => void): void {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) throw new Error(`a link or junction in this run's folder: ${path}`);
+  if (stat.isDirectory()) for (const name of readdirSync(path)) visitFiles(join(path, name), visit);
+  else visit(path);
+}
+
 /** Removes this run's folder, refusing one it didn't make and any link or junction inside it. */
 function removeOwned(dir: string): void {
   if (
@@ -103,19 +230,52 @@ function removeOwned(dir: string): void {
     realpathSync(dir) !== dir
   )
     throw new Error(`not this run's folder: ${dir}`);
-  const check = (path: string): void => {
-    const stat = lstatSync(path);
-    if (stat.isSymbolicLink()) throw new Error(`a link or junction in this run's folder: ${path}`);
-    if (stat.isDirectory()) for (const name of readdirSync(path)) check(join(path, name));
-  };
-  check(dir);
+  visitFiles(dir, () => {});
   // A scanner or a helper can hold a file a moment longer: Node retries a busy or refused removal.
   rmSync(dir, { recursive: true, maxRetries: 5 });
 }
 
-const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
 type Profile = { paths: { userData: string; crashDumps: string }; env: NodeJS.ProcessEnv };
+
+/** A computer's saved view as the plan keeps it: its bot's name and its task's title. */
+type View = { device: string; bot: string; task: string };
+/** What a writer keeps: both lists in order, the views to keep, and the computers whose views go. */
+type Plan = { computers: KeptComputer[]; machines: KeptMachine[]; views: View[]; forget: string[] };
+
+const token = () => randomBytes(32).toString("hex");
+const device = () => ({ id: randomUUID(), token: token() });
+const marker = (kind: string) => `clawtrate-${kind}-${randomBytes(12).toString("hex")}`;
+
+/** A computer paired by code at an address nothing serves (RFC 2606), and the view kept of it. */
+function computer(current: boolean): { kept: KeptComputer; view: View } {
+  const kept = { host: "computer.invalid", name: null, device: device(), current };
+  return { kept, view: { device: kept.device.id, bot: marker("bot"), task: marker("task") } };
+}
+
+/** Each entry of a list as a stores step reads it. */
+const entries = (list: (KeptComputer | KeptMachine)[]) =>
+  list.map((each) => ({
+    id: each.device.id,
+    token: sha256(each.device.token),
+    current: each.current,
+  }));
+
+/** A view as a stores step reads it. */
+const sidebar = ({ bot, task }: View) => ({ bots: [sha256(bot)], tasks: [sha256(task)] });
+
+const RECORDS = ["other-computer", "machine"];
+/** Each list's file by a hash of its bytes, none left half written. */
+function recordDigests({ paths }: Profile) {
+  return RECORDS.map((name) => {
+    const file = join(paths.userData, name);
+    expect(existsSync(`${file}.next`)).toBe(false);
+    const bytes = readFileSync(file);
+    expect(bytes.length).toBeGreaterThan(0);
+    return sha256(bytes);
+  });
+}
 
 describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart", () => {
   let root: string;
@@ -162,7 +322,7 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
   /** Runs one step in its own Electron process on the profile, and reads its outcome. */
   async function launch(
     { paths, env }: Profile,
-    job: Record<string, string>,
+    job: { step: string } & Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     const path = join(root, `${job.step}-${(launched += 1)}.json`);
     writeFileSync(path, JSON.stringify({ ...job, ...paths }));
@@ -177,20 +337,193 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
       child.once("exit", resolve);
     });
     running.set(child, exit);
-    const timer = setTimeout(() => child.kill(), 60_000);
+    const interrupt = job.step === "interrupt";
+    let stoppedAfterSave = false;
+    const watch = interrupt
+      ? setInterval(() => {
+          if (!stoppedAfterSave && existsSync(`${path}.saved`))
+            stoppedAfterSave = child.kill("SIGKILL");
+        }, 5)
+      : undefined;
+    const timer = setTimeout(() => {
+      clearInterval(watch);
+      child.kill();
+    }, 60_000);
     try {
       const code = await exit;
       const outcome = existsSync(`${path}.result`)
         ? (JSON.parse(readFileSync(`${path}.result`, "utf8")) as Record<string, unknown>)
         : {};
       expect(outcome.failed, `${job.step} step`).toBeUndefined();
-      expect(code, `${job.step} step`).toBe(0);
+      if (interrupt) {
+        expect(stoppedAfterSave, "stopped the first process after both saves").toBe(true);
+        expect(code).not.toBe(0);
+      } else expect(code, `${job.step} step`).toBe(0);
       return outcome;
     } finally {
+      clearInterval(watch);
       clearTimeout(timer);
       running.delete(child);
     }
   }
+
+  // Only a writer gets its plan, through its own environment: no job file, and no later process,
+  // has a token. After every step the whole run's folder is checked, job results included.
+  const secrets: Buffer[] = [];
+  async function storesStep(
+    profile: Profile,
+    step: "write" | "interrupt" | "read",
+    devices: string[],
+    plan?: Plan,
+  ) {
+    if (plan) {
+      const words = [
+        ...[...plan.computers, ...plan.machines].map((each) => each.device.token),
+        ...plan.views.flatMap((view) => [view.bot, view.task]),
+      ];
+      for (const word of words) {
+        const utf16 = Buffer.from(word, "utf16le");
+        secrets.push(Buffer.from(word), utf16, Buffer.from(utf16).swap16());
+      }
+      profile = { ...profile, env: { ...profile.env, CLAWTRATE_TEST_PLAN: JSON.stringify(plan) } };
+    }
+    const outcome = await launch(profile, {
+      step,
+      boxModule: join(DESKTOP, "src", "main", "secret-box.ts"),
+      hostDir: join(DESKTOP, "src", "host"),
+      coreModule: createRequire(join(DESKTOP, "package.json")).resolve("@clawtrate/core"),
+      devices,
+    });
+    visitFiles(root, (file) => {
+      const bytes = readFileSync(file);
+      expect(
+        secrets.some((form) => bytes.includes(form)),
+        "a token or a view's words in plain text",
+      ).toBe(false);
+    });
+    return outcome;
+  }
+
+  it(
+    "#654: two computers paired by code, a machine and each computer's view survive restarts, and removing one keeps the others",
+    { timeout: 300_000 },
+    async () => {
+      const profile = newProfile("stores");
+      const [a, b, c] = [computer(true), computer(false), computer(false)];
+      const machine: KeptMachine = { name: "studio", device: device(), current: false };
+      const devices = [a, b, c].map(({ kept }) => kept.device.id);
+      const first: Plan = {
+        computers: [a.kept, b.kept],
+        machines: [machine],
+        views: [a.view, b.view],
+        forget: [],
+      };
+      const both = {
+        computers: entries(first.computers),
+        machines: entries([machine]),
+        views: {
+          [a.view.device]: sidebar(a.view),
+          [b.view.device]: sidebar(b.view),
+          [c.view.device]: null,
+        },
+      };
+      expect(await storesStep(profile, "write", devices, first)).toEqual(both);
+      const saved = recordDigests(profile);
+      // The next process opens the same two, each with its own view, and changes nothing.
+      expect(await storesStep(profile, "read", devices)).toEqual(both);
+      expect(recordDigests(profile)).toEqual(saved);
+
+      // C added and B removed, with its view: A, C and the machine stay.
+      const second: Plan = {
+        computers: [a.kept, c.kept],
+        machines: [machine],
+        views: [a.view, c.view],
+        forget: [b.view.device],
+      };
+      const after = {
+        computers: entries(second.computers),
+        machines: entries([machine]),
+        views: {
+          [a.view.device]: sidebar(a.view),
+          [b.view.device]: null,
+          [c.view.device]: sidebar(c.view),
+        },
+      };
+      expect(await storesStep(profile, "write", devices, second)).toEqual(after);
+      expect(await storesStep(profile, "read", devices)).toEqual(after);
+    },
+  );
+
+  it(
+    "#654: a fresh profile can't open the copied lists and leaves both records as they were",
+    { timeout: 240_000 },
+    async () => {
+      const donor = newProfile("stores-donor");
+      const fresh = newProfile("stores-copy");
+      const [a, b] = [computer(false), computer(true)];
+      const machine: KeptMachine = { name: "studio", device: device(), current: false };
+      const plan: Plan = {
+        computers: [a.kept, b.kept],
+        machines: [machine],
+        views: [],
+        forget: [],
+      };
+      const opened = {
+        computers: entries(plan.computers),
+        machines: entries([machine]),
+        views: {},
+      };
+      expect(await storesStep(donor, "write", [], plan)).toEqual(opened);
+      const saved = recordDigests(donor);
+      for (const name of RECORDS)
+        copyFileSync(join(donor.paths.userData, name), join(fresh.paths.userData, name));
+      expect(await storesStep(fresh, "read", [])).toEqual({
+        computers: "locked",
+        machines: "locked",
+        views: {},
+      });
+      expect(recordDigests(fresh)).toEqual(saved);
+      expect(await storesStep(donor, "read", [])).toEqual(opened);
+      expect(recordDigests(donor)).toEqual(saved);
+    },
+  );
+
+  it(
+    "#654: after a first process stopped just after saving, both lists reopen, or stay sealed until computers are paired again",
+    { timeout: 300_000 },
+    async () => {
+      const profile = newProfile("stores-interrupted");
+      const [a, b] = [computer(true), computer(false)];
+      const machine: KeptMachine = { name: "studio", device: device(), current: false };
+      const plan: Plan = {
+        computers: [a.kept, b.kept],
+        machines: [machine],
+        views: [],
+        forget: [],
+      };
+      await storesStep(profile, "interrupt", [], plan);
+      const saved = recordDigests(profile);
+      const reopened = await storesStep(profile, "read", []);
+      expect(recordDigests(profile)).toEqual(saved);
+      if (reopened.computers === "locked" && reopened.machines === "locked") {
+        const [c, d] = [computer(true), computer(false)];
+        const again: Plan = { computers: [c.kept, d.kept], machines: [], views: [], forget: [] };
+        const expected = { computers: entries(again.computers), machines: "absent", views: {} };
+        expect(await storesStep(profile, "write", [], again)).toEqual(expected);
+        expect(await storesStep(profile, "read", [])).toEqual(expected);
+        console.info(
+          "#654 abrupt exit: both lists stayed sealed, and pairing again survived a restart",
+        );
+      } else {
+        expect(reopened).toEqual({
+          computers: entries(plan.computers),
+          machines: entries([machine]),
+          views: {},
+        });
+        console.info("#654 abrupt exit: both lists reopened");
+      }
+    },
+  );
 
   it(
     "a value one process seals opens in the next on the same profile, after a normal quit",
