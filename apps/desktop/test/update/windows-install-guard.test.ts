@@ -72,6 +72,8 @@ type Case = {
    * whether it finds the stand-in, and expects it to exactly when the guard lets the update start.
    */
   launch?: (at: Folders) => string;
+  /** Why the case can't show anything on this computer, or null. It then fails with that reason. */
+  unmet?: (at: Folders) => string | null;
   allowed: boolean | [boolean, boolean];
 };
 
@@ -280,6 +282,10 @@ const cases: Case[] = [
     machine: null,
     user: s((at) => at.short),
     launch: program((at) => at.short),
+    unmet: (at) =>
+      at.short.toLowerCase() === at.app.toLowerCase()
+        ? "This volume gives the test's folder no 8.3 name, so there is no short spelling to start"
+        : null,
     allowed: true,
   },
   {
@@ -353,7 +359,6 @@ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:CLAWTRATE_GUARD_SOURCE))
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
@@ -384,20 +389,32 @@ public static class TestProgram {
     IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string folder,
     ref Startup startup, out Started started);
   [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
-  // Starts the program by exactly this path, without a window, as a shortcut would name it.
-  public static Process Start(string path, string argument) {
+  [DllImport("kernel32")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+  [DllImport("kernel32", SetLastError=true)] static extern bool TerminateProcess(IntPtr handle, uint code);
+  // Starts the program by exactly this path, without a window, as a shortcut would name it, and
+  // gives the handle to its process, kept until Close so its number can't name another one.
+  public static IntPtr Start(string path, string argument) {
     var startup = new Startup();
     startup.size = Marshal.SizeOf(startup);
     Started started;
     var line = new StringBuilder("\\"" + path + "\\" \\"" + argument + "\\"");
     if (!CreateProcessW(path, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null,
         ref startup, out started)) throw new Win32Exception();
-    try { return Process.GetProcessById(started.id); }
-    finally { CloseHandle(started.thread); CloseHandle(started.process); }
+    CloseHandle(started.thread);
+    return started.process;
   }
+  // Whether it still runs: a wait on a running process times out.
+  public static bool Running(IntPtr process) { return WaitForSingleObject(process, 0) == 0x102; }
+  // Ends it and waits for it to go.
+  public static void Stop(IntPtr process) {
+    if (!TerminateProcess(process, 1)) throw new Win32Exception();
+    if (WaitForSingleObject(process, 10000) != 0) throw new TimeoutException("the stand-in didn't end");
+  }
+  public static void Close(IntPtr process) { CloseHandle(process); }
 }
 '@
-# The stand-in: it writes the path Windows gives as its own, as process.execPath reads it, and waits.
+# The stand-in: it writes the path Windows gives as its own, as process.execPath reads it, and
+# waits five minutes.
 $standIn = @'
 using System;
 using System.IO;
@@ -412,7 +429,8 @@ public static class StandIn {
     GetModuleFileNameW(IntPtr.Zero, name, (uint)name.Capacity);
     File.WriteAllText(args[0] + ".part", name.ToString());
     File.Move(args[0] + ".part", args[0]);
-    Thread.Sleep(Timeout.Infinite);
+    // Long enough for its case, and never past the job.
+    Thread.Sleep(TimeSpan.FromMinutes(5));
   }
 }
 '@
@@ -456,7 +474,7 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
   $found = $null
   $module = $null
   $failed = $null
-  $running = $null
+  $running = [IntPtr]::Zero
   try {
     if ($null -ne $c.launch) {
       $said = Join-Path $plan.root "said-$i.txt"
@@ -482,7 +500,15 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
   } catch {
     $failed = $_.Exception.Message
   } finally {
-    if ($null -ne $running) { $running.Kill(); $running.WaitForExit() }
+    # A stand-in that ended early fails its own case and stops no other.
+    if ($running -ne [IntPtr]::Zero) {
+      try {
+        if ([TestProgram]::Running($running)) { [TestProgram]::Stop($running) }
+        elseif ($null -eq $failed) { $failed = 'The stand-in ended before its case did' }
+      } catch {
+        if ($null -eq $failed) { $failed = "Stopping the stand-in: $($_.Exception.Message)" }
+      } finally { [TestProgram]::Close($running) }
+    }
   }
   $result = @{ i = $i; answers = $seen; found = $found; module = $module; failed = $failed }
   "case $(ConvertTo-Json -Compress -InputObject $result)"
@@ -529,7 +555,7 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     const made = [app, join(root, "Other"), join(root, "Claw")];
     made.push(join(root, "Claw'trate"), join(root, "Claw\u2019trate"));
     for (const folder of made) mkdirSync(folder);
-    // The app's folder by its 8.3 name, which this volume must give it, and by a letter of its own.
+    // The app's folder by its 8.3 name, if this volume gives it one, and by a letter of its own.
     const short = (
       await runUpdatePowerShell(
         "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:CLAWTRATE_GUARD_APP).ShortPath",
@@ -537,7 +563,6 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
         60_000,
       )
     ).stdout.trim();
-    expect(short.toLowerCase()).not.toBe(app.toLowerCase());
     letter = [..."ZYXWVUTSRQPONM"].find((l) => !existsSync(`${l}:\\`));
     expect(letter).toBeDefined();
     execFileSync("subst", [`${letter}:`, root]);
@@ -587,21 +612,28 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
       if (line.startsWith("identity ")) identities = JSON.parse(line.slice("identity ".length));
       if (!line.startsWith("case ")) continue;
       const { i, ...result } = JSON.parse(line.slice("case ".length)) as Seen & { i: number };
-      seen.set(cases[i]!.name, result);
+      seen.set(cases[i]!.name, { ...result, failed: cases[i]!.unmet?.(at) ?? result.failed });
     }
   }, 150_000);
 
   afterAll(() => {
-    if (letter) execFileSync("subst", [`${letter}:`, "/D"]);
-    if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    try {
+      if (letter) execFileSync("subst", [`${letter}:`, "/D"]);
+    } finally {
+      if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    }
   });
 
   it.each(cases)("#309: $name", ({ name, allowed, launch }) => {
     const result = seen.get(name);
     // For a launch the installer must find the app exactly when the guard lets the update start.
-    expect({ answers: result?.answers, found: result?.found }, JSON.stringify(result)).toEqual({
+    expect(
+      { answers: result?.answers, found: result?.found, failed: result?.failed },
+      JSON.stringify(result),
+    ).toEqual({
       answers: Array.isArray(allowed) ? allowed : [allowed],
       found: launch ? allowed === true : null,
+      failed: null,
     });
   });
 
