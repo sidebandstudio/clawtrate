@@ -13,7 +13,7 @@ import {
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
 import { startEngine } from "../src/index.ts";
-import { LEARN_TEXT, NOTE_CLOSE, SKILL_TEXT } from "../src/situation.ts";
+import { LEARN_TEXT, MOVED_ON_TEXT, NOTE_CLOSE, SKILL_TEXT } from "../src/situation.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -379,6 +379,23 @@ describe("previewing a task's next turn", () => {
     expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
     expect(again.agent.started[0]?.context).toBe(context.note);
     expect(again.agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#4730: a conversation from before is told in its next turn's note, once, to say when longer work has moved on", async () => {
+    const { home, engine, agent, peer, taskId } = await setUp(true);
+    await turn(peer, taskId, "Hello");
+    expect(agent.opened[0]?.instructions).toContain(MOVED_ON_TEXT);
+    expect(agent.started[0]?.context).not.toContain(MOVED_ON_TEXT);
+    await engine.close();
+
+    const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
+    await turn(again.peer, taskId, "Still there?");
+    await turn(again.peer, taskId, "And now?");
+    expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
+    expect(again.agent.started.map(({ context }) => context?.includes(MOVED_ON_TEXT))).toEqual([
+      true,
+      false,
+    ]);
   });
 
   it("#3561: shortens a long part in the answer and keeps its full size", async () => {
