@@ -494,7 +494,8 @@ describe("A mention in a server", () => {
     const before = at.engine.deliveries.length;
     server.gateway.happen("MESSAGE_CREATE", server.message());
     server.gateway.happen("MESSAGE_CREATE", server.message());
-    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.full("Discord")]));
+    // Everyone there reads it, so it says nothing of the reason.
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.serverCouldnt()]));
     await soon(() => expect(at.listener.health()).toContain("waiting=0"));
     // The answer that was ready can still be looked at, and Stop still works.
     await see(at);
@@ -646,13 +647,19 @@ describe("A direct message", () => {
     await everybodysDayIsUsedUp();
     for (const words of ["canary-one", "canary-two"])
       server.gateway.happen("MESSAGE_CREATE", server.direct(words));
-    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.full("Discord")]));
+    const line = LINES.full("Discord");
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([line]));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    server.world.pass(61 * MINUTE);
+    for (const words of ["canary-later", "canary-last"])
+      server.gateway.happen("MESSAGE_CREATE", server.direct(words));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([line, line]));
     await soon(() => expect(listener.health()).toContain("waiting=0"));
     server.world.pass(DAY);
     server.gateway.happen("MESSAGE_CREATE", server.direct("canary-three"));
     expect(await engine.seen("event")).toMatchObject({ text: "canary-three" });
-    expect(server.gateway.texts(DIRECT)[0]).toBe(LINES.full("Discord"));
-    expect(server.gateway.texts(DIRECT).slice(1)).not.toContain(LINES.full("Discord"));
+    expect(server.gateway.texts(DIRECT).slice(0, 2)).toEqual([line, line]);
+    expect(server.gateway.texts(DIRECT).slice(2)).not.toContain(line);
   });
 
   it("#4187: can be stopped, and then its line goes", async () => {

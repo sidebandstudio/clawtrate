@@ -70,6 +70,8 @@ describe("one day of an engine", () => {
     const own = engineKey();
     const flood = await world.engine({}, own);
     const other = await world.engine();
+    // One that nothing is linked to is closed long before.
+    await world.link(flood, { user: "U0BEN", linkId: "link-2" });
     await world.link(other);
     for (let i = 0; i <= FRAMES_A_MINUTE; i += 1)
       flood.send({ t: "got", linkId: "none", eventId: `e${i}`, result: "duplicate" });
