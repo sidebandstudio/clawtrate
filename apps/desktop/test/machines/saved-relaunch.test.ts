@@ -12,6 +12,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type * as Files from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -154,12 +155,14 @@ async function host(
   views: SavedViews = savedViews(kept.views, sealed, { writeMs: 5 }),
   computerStore: ComputerStore = sealedComputerStore(kept.computer, sealed),
   joinWaitMs?: number,
+  revokeWaitMs?: number,
 ) {
   const computers = await withOtherComputer({
     local,
     store: computerStore,
     open: (url) => hold(new WebSocket(url) as unknown as EngineSocket),
     deviceName: "Studio Mac",
+    ...(revokeWaitMs === undefined ? {} : { revokeWaitMs }),
   });
   const runtime = await withMachines({
     computers,
@@ -1163,6 +1166,21 @@ async function pairedTwo(local: Awaited<ReturnType<typeof thisMac>>, kept: Profi
   return { alder, birch, a, b, onAlder: onAlder!, onBirch: onBirch!, birchView };
 }
 
+/**
+ * The sessions the stopped engine at `home` lets in, from its own record: each one's id, scopes,
+ * token hash and whether it was claimed.
+ */
+function grantsAt(home: string) {
+  const record = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    return record
+      .prepare("SELECT id, scopes_json, token_hash, claimed FROM devices ORDER BY id")
+      .all();
+  } finally {
+    record.close();
+  }
+}
+
 /** The ids of the homes the app lists. */
 const homeIds = (runtime: Host) => runtime.client.state.botHomes?.map((home) => home.id) ?? [];
 
@@ -1418,6 +1436,136 @@ describe("#654: a person's own launch on Windows", () => {
     expect(homeIds(third)).not.toContain(b);
     await third.close();
     expectNothingPlain(kept, [...before.map(({ token }) => token), QUESTION]);
+  });
+
+  it("the second computer removed while both are away: the first reopens offline and connects again on the session, engine id and grant it had, with only its own chats, and the second is never dialed again, its session there left as it was", async () => {
+    const local = await thisMac();
+    const kept = windowsProfile(windowsSafeStorage());
+    // Every address the app dials, for computers and machines alike.
+    const dialed: string[] = [];
+    const hold = (socket: EngineSocket) => {
+      dialed.push((socket as unknown as WebSocket).url);
+      return socket;
+    };
+    const { alder, birch, a, b, onAlder, onBirch, birchView } = await pairedTwo(local, kept);
+    const before = await keptDevices(kept);
+    const words = [...before.map(({ token }) => token), QUESTION];
+    // The list as this app wrote it: each computer's address, session, name and engine id.
+    const sealed = listOf(
+      JSON.parse(await kept.box.decrypt(readFileSync(kept.computer))) as Computers,
+    );
+    expect(sealed.map(({ device }) => device.id).sort()).toEqual([onAlder, onBirch].sort());
+    expect(sealed.every(({ engineId }) => typeof engineId === "string" && engineId !== "")).toBe(
+      true,
+    );
+    const alderBefore = sealed.find(({ device }) => device.id === onAlder)!;
+    // The check below finds Birch's session while it is kept.
+    const plainBefore = await kept.box.decrypt(readFileSync(kept.computer));
+    expect(plainBefore.includes(onBirch)).toBe(true);
+    for (const each of [alder, birch]) {
+      each.owner.stop();
+      await each.engine.close();
+    }
+    // What each engine lets in, from its own record: one session each, this app's.
+    const [alderGrants, birchGrants] = [grantsAt(alder.home), grantsAt(birch.home)];
+    expect(alderGrants.map(({ id }) => id)).toEqual([onAlder]);
+    expect(birchGrants.map(({ id }) => id)).toEqual([onBirch]);
+
+    // Both away. Each opens with only its own, and Birch is removed here.
+    const second = await host(
+      local,
+      kept,
+      nowhere,
+      hold,
+      kept.box,
+      undefined,
+      undefined,
+      undefined,
+      250,
+    );
+    const [offA, offB] = await homesOf(second, [a, b]);
+    const [alderSidebar, birchSidebar] = [sidebarOf(offA!), sidebarOf(offB!)];
+    expect(alderSidebar.bots).toEqual(["Alder"]);
+    expect(birchSidebar.bots).toEqual(["Birch"]);
+    expect(alderSidebar.tasks.some((task) => birchSidebar.tasks.includes(task))).toBe(false);
+    expect(await second.forget(b)).toEqual(REMOVED);
+    expect(homeIds(second)).not.toContain(b);
+    expect(homeIds(second)).toContain(a);
+    await vi.waitFor(() => expect(existsSync(birchView)).toBe(false));
+    await second.close();
+    // The removal may try to reach Birch to end its session there; nothing dials it after this.
+    const removed = dialed.length;
+    // Only Alder is kept, as it was written, and nothing kept names Birch's session.
+    expect(await keptDevices(kept)).toEqual(before.filter(({ id }) => id !== onBirch));
+    const plain = await kept.box.decrypt(readFileSync(kept.computer));
+    expect(listOf(JSON.parse(plain) as Computers)).toEqual([alderBefore]);
+    expect(plain.includes(onBirch)).toBe(false);
+    expect(plain.includes(before.find(({ id }) => id === onBirch)!.token)).toBe(false);
+    expect(readdirSync(dirname(kept.computer)).filter((name) => name.includes("."))).toEqual([]);
+
+    // Started again, both still away: Alder alone, as it was kept.
+    const third = await host(local, kept, nowhere, hold, kept.box);
+    const [stillA] = await homesOf(third, [a]);
+    expect(stillA!.connected).toBe(false);
+    expect(sidebarOf(stillA!)).toEqual(alderSidebar);
+    expect(homeIds(third)).not.toContain(b);
+
+    // Both back. Alder connects again on its own session and lists only its own; Birch, which
+    // nothing here keeps, is never dialed.
+    const birchBack = await computerWith("Birch", { home: birch.home, port: birch.engine.port });
+    const alderBack = await computerWith("Alder", { home: alder.home, port: alder.engine.port });
+    const birchAt = `:${birch.engine.port}/`;
+    const sinceRemoved = () => dialed.slice(removed);
+    await third.retryBotHome(a);
+    const [backA] = await until(third.client.store, (state) => {
+      const home = state.botHomes?.find((each) => each.id === a);
+      return home?.connected && home.bots.length > 0 && [home];
+    });
+    expect(backA!.bots.map((bot) => bot.name)).toEqual(["Alder"]);
+    expect(sidebarOf(backA!).tasks).toEqual(expect.arrayContaining(alderSidebar.tasks));
+    expect(sidebarOf(backA!).tasks.some((task) => birchSidebar.tasks.includes(task))).toBe(false);
+    expect(homeIds(third)).not.toContain(b);
+    expect(await alderBack.devices()).toEqual([onAlder]);
+    await third.written();
+    await third.close();
+    expect(sinceRemoved().some((url) => url.includes(`:${alder.engine.port}/`))).toBe(true);
+    expect(sinceRemoved().some((url) => url.includes(birchAt))).toBe(false);
+    expect(await birchBack.devices()).toEqual([onBirch]);
+    const onBirchThere = (await birchBack.owner.read("devices.list", {})) as {
+      id: string;
+      connected: boolean;
+    }[];
+    expect(onBirchThere).toEqual([expect.objectContaining({ id: onBirch, connected: false })]);
+    // Connecting again kept Alder's entry, its engine id and session included, as it was.
+    const reconnected = listOf(
+      JSON.parse(await kept.box.decrypt(readFileSync(kept.computer))) as Computers,
+    );
+    expect(reconnected).toEqual([
+      expect.objectContaining({
+        host: alderBefore.host,
+        device: alderBefore.device,
+        engineId: alderBefore.engineId,
+      }),
+    ]);
+    const listed = readFileSync(kept.computer);
+
+    // Another start reads the same: Alder alone, and the read changes nothing.
+    const fourth = await host(local, kept, nowhere, hold, kept.box);
+    await homesOf(fourth, [a]);
+    expect(homeIds(fourth)).not.toContain(b);
+    await fourth.close();
+    expect(readFileSync(kept.computer).equals(listed)).toBe(true);
+    expect(sinceRemoved().some((url) => url.includes(birchAt))).toBe(false);
+    expect(await birchBack.devices()).toEqual([onBirch]);
+    // Each engine's record lets in the same session with the same scopes and token as before:
+    // nothing was granted again on Alder, and nothing was revoked on Birch.
+    for (const each of [alderBack, birchBack]) {
+      each.owner.stop();
+      await each.engine.close();
+    }
+    expect(grantsAt(alder.home)).toEqual(alderGrants);
+    expect(grantsAt(birch.home)).toEqual(birchGrants);
+    expectNothingPlain(kept, words);
   });
 
   it("a view the disk won't let go doesn't hold its computer's removal back: the computer is gone for good, and the view stays on disk, sealed and never read again", async () => {
