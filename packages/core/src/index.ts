@@ -64,6 +64,7 @@ export {
 export * from "./sidebar.ts";
 export * from "./main-conversation.ts";
 export * from "./usage.ts";
+export * from "./usage-history.ts";
 export * from "./gateway-settings.ts";
 export * from "./gateway-schema.ts";
 export { SESSIONS_LIMIT, type UsageBusy, type UsageReport } from "./usage-engine.ts";

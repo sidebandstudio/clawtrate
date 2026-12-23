@@ -41,6 +41,12 @@ export const signInWith = (name: string, where: string) =>
 /** A rename the engine answered with no reason: it may or may not have taken. */
 export const UNCONFIRMED = "Clawtrate couldn't confirm the new name.";
 
+/**
+ * The subscription being renamed, what its field holds and the name it opened on. Settings keeps
+ * it, so it outlasts this page being drawn again when the iPhone Duo folds or opens.
+ */
+export type Rename = { id: string; draft: string; was: string };
+
 const needsSignIn = (account: GatewayAccount) =>
   signedOut(account) || account.ownSignIn === "not-signed-in";
 
@@ -49,11 +55,15 @@ export function Providers({
   now,
   onOpenBot,
   contentStyle,
+  rename,
+  onRename,
 }: {
   state: Pick<ClawtrateState, "connection" | "accounts" | "bots" | "engineAgents">;
   now: number;
   onOpenBot: (botId: string) => void;
   contentStyle: ViewStyle;
+  rename: Rename | null;
+  onRename: (rename: Rename | null) => void;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
@@ -61,7 +71,6 @@ export function Providers({
   const connected = connection.status === "connected";
   const [pulling, setPulling] = useState(false);
   const opened = useOpenedOn(connection);
-  const [renaming, setRenaming] = useState<string | null>(null);
   // Each opening looks at every subscription on its own folder, as the desktop's does, so a row
   // says its own sign-in; and again once a dropped connection is back.
   useEffect(() => {
@@ -75,7 +84,7 @@ export function Providers({
   };
   const computer = connection.computer ?? "this computer";
   const groups = subscriptionGroups(accounts.accounts);
-  const shownRename = accounts.accounts.find((each) => each.id === renaming);
+  const shownRename = rename && accounts.accounts.find((each) => each.id === rename.id);
   const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
   const signedOutNow = accounts.accounts.filter(needsSignIn);
   // The engine gives a command only for an agent it starts no sign-in for. The command signs in the
@@ -140,7 +149,13 @@ export function Providers({
                       value={redact(account.label ?? "")}
                       testID={`provider-rename-${account.id}`}
                       disabled={!connected}
-                      onPress={() => setRenaming(account.id)}
+                      onPress={() =>
+                        onRename({
+                          id: account.id,
+                          draft: account.label ?? "",
+                          was: account.label ?? "",
+                        })
+                      }
                     />
                   </>
                 )}
@@ -195,12 +210,13 @@ export function Providers({
       </ScrollView>
       {/* Beside the list, not in it: a list that doesn't keep taps would take Done's first tap to
           put the keyboard away. */}
-      {shownRename && (
+      {rename && shownRename && (
         <RenameSheet
           account={shownRename}
           title={redact(subscriptionName(shownRename, accounts.accounts))}
           opened={opened}
-          close={() => setRenaming(null)}
+          rename={rename}
+          onRename={onRename}
         />
       )}
     </>
@@ -216,18 +232,20 @@ function RenameSheet({
   account,
   title,
   opened,
-  close,
+  rename,
+  onRename,
 }: {
   account: GatewayAccount;
   title: string;
   opened: GatewayStamp;
-  close: () => void;
+  rename: Rename;
+  onRename: (rename: Rename | null) => void;
 }) {
   const { send, redact, client } = useRuntime();
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
-  const [draft, setDraft] = useState(account.label ?? "");
-  const [was, setWas] = useState(account.label ?? "");
+  const { draft, was } = rename;
+  const close = () => onRename(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Sent once: a second tap before the answer sends nothing more.
@@ -253,7 +271,7 @@ function RenameSheet({
       setError(redact(message || UNCONFIRMED));
       // The field stays with what was typed; Done again renames over the name it has now.
       const now = client.store.get().accounts.accounts.find((each) => each.id === account.id);
-      setWas(now?.label ?? was);
+      onRename({ ...rename, was: now?.label ?? was });
       setBusy(false);
     } finally {
       pending.current = false;
@@ -299,11 +317,12 @@ function RenameSheet({
             testID="provider-rename-field"
             value={draft}
             onChangeText={(text) => {
-              setDraft(text);
+              onRename({ ...rename, draft: text });
               setError(null);
             }}
             autoFocus
-            selectTextOnFocus
+            // Drawn again with a name half typed, the field goes on from it rather than selecting it.
+            selectTextOnFocus={draft === was}
             editable={!busy}
             maxLength={account.nameMax}
             accessibilityLabel={W.name}
