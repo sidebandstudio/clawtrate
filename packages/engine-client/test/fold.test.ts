@@ -723,6 +723,33 @@ describe("F-721: an approval's action and when it was answered", () => {
   });
 });
 
+it("#5046: an approval that arrives in an open chat says why the bot asks and that only the owner may allow it, as after a reload", () => {
+  const options = [
+    { id: "accept", label: "Allow" },
+    { id: "decline", label: "Decline" },
+  ];
+  const asked = (requestId: string, more: Record<string, unknown>) =>
+    event("request.changed", {
+      ...{ turnId: "u3", requestId, kind: "approval", prompt: "Open the garden calendar" },
+      ...{ options, status: "open", ...more },
+    });
+  const record = applyEvents(empty, [
+    event("message.sent", {
+      ...{ messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u3" },
+    }),
+    event("turn.began", { turnId: "u3", canSteer: false }),
+    asked("rule", { ruleAsked: true }),
+    asked("owner", { ownerOnly: true }),
+    asked("other", {}),
+  ]);
+  const cards = transcriptOf("t1", record, 5).approvals;
+  expect(cards.map(({ ruleAsked, ownerOnly }) => [ruleAsked, ownerOnly])).toEqual([
+    [true, undefined],
+    [undefined, true],
+    [undefined, undefined],
+  ]);
+});
+
 it("#4211: a call waiting for approval is its waiting card, then runs again once answered", () => {
   const command = "rm -rf /srv/media/cache/thumbs";
   let record = applyEvents(empty, [
