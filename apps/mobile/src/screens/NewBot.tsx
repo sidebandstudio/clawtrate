@@ -75,13 +75,16 @@ const announce = (text: string) =>
 /**
  * The focused job field and its question above it, scrolled into the part of `view` the keyboard
  * leaves, as a chat's answer field is (Chat.tsx, `revealField`). A field taller than that room
- * keeps its last line, the one being typed, in view. `scrollY`: where `view` is scrolled to now.
+ * keeps its last line, the one being typed, in view. `scrollY`: where `view` last said it was.
+ * Lines typed land at once: a scroll still moving when the next line comes has left `scrollY`
+ * behind, so the next would stop short, its line behind the buttons (#4815).
  */
 function reveal(
   field: ComponentRef<typeof TextInput> | null,
   group: ComponentRef<typeof View> | null,
   view: ComponentRef<typeof ScrollView> | null,
   scrollY: number,
+  animated: boolean,
 ) {
   if (!field?.isFocused() || !view) return;
   view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
@@ -93,7 +96,7 @@ function reveal(
         const below = y + height + gap - (viewY + viewHeight);
         const fits = y + height - top + 2 * gap <= viewHeight;
         const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
-        if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated: true });
+        if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated });
       }),
     ),
   );
@@ -184,12 +187,12 @@ function NewBot({
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrollY = useRef(0);
   const jobGroup = useRef<ComponentRef<typeof View>>(null);
-  const revealJob = () =>
-    reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current);
+  const revealJob = (animated: boolean) =>
+    reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current, animated);
   // At the largest text sizes the keyboard leaves little room: the job field stays in it.
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () =>
-      reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current),
+      reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current, true),
     );
     return () => shown.remove();
   }, []);
@@ -630,8 +633,8 @@ function NewBot({
                   label={JOB_PROMPT}
                   value={draft.job}
                   onChange={(job) => setDraft({ job })}
-                  onFocus={revealJob}
-                  onContentSizeChange={revealJob}
+                  onFocus={() => revealJob(true)}
+                  onContentSizeChange={() => revealJob(false)}
                 />
                 {jobMissing && !hasJob && (
                   <Txt testID="new-bot-job-error" color="danger" accessibilityRole="alert">
