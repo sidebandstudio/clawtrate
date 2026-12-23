@@ -4,12 +4,14 @@
 //
 // Settings › Skills (#4321), with an engine that keeps the skills bots share:
 //   &skills=shared   two shared ones, one of them changed by a bot, and what each bot has of its own
+//   &skills=left     as shared, with one that didn't reach two of its bots, each saying why
 //   &skills=own      only the bots' own
 //   &skills=none     no skill at all
 import type {
   BotSkillRead,
   BridgeCommand,
   SharedSkillRead,
+  SkillFiles,
   SkillLibrary,
   SkillStanding,
 } from "@clawtrate/core";
@@ -20,8 +22,11 @@ type Kept = { text: string; hash: string };
 type Shared = {
   name: string;
   now: Kept;
-  files: string[];
+  /** Its scripts, by path. */
+  files: Record<string, string>;
   bots: Map<string, SkillStanding>;
+  /** What a bot changed for itself. */
+  copies: Map<string, { now: Kept; files: Record<string, string> }>;
 };
 type SkillCommand = Extract<
   BridgeCommand,
@@ -41,9 +46,14 @@ type LibraryCommand = Extract<
     type:
       | "listSharedSkills"
       | "readSharedSkill"
+      | "readSkillFiles"
       | "shareSkill"
       | "saveSharedSkill"
-      | "switchSharedSkill";
+      | "switchSharedSkill"
+      | "shareBotsChange"
+      | "undoSharedSkill"
+      | "deleteSharedSkill"
+      | "restoreSharedSkill";
   }
 >;
 
@@ -59,15 +69,22 @@ export const SKILL_COMMANDS: readonly string[] = [
 export const LIBRARY_COMMANDS: readonly string[] = [
   "listSharedSkills",
   "readSharedSkill",
+  "readSkillFiles",
   "shareSkill",
   "saveSharedSkill",
   "switchSharedSkill",
+  "shareBotsChange",
+  "undoSharedSkill",
+  "deleteSharedSkill",
+  "restoreSharedSkill",
 ] satisfies LibraryCommand["type"][];
 
-export type SkillsParam = "shared" | "own" | "none";
+export type SkillsParam = "shared" | "left" | "own" | "none";
 export const skillsParam = (params: URLSearchParams): SkillsParam | null => {
   const value = params.get("skills");
-  return value === "shared" || value === "own" || value === "none" ? value : null;
+  return value === "shared" || value === "left" || value === "own" || value === "none"
+    ? value
+    : null;
 };
 
 const TRIP_COSTS = `# Trip costs
@@ -82,6 +99,21 @@ const TRIP_COSTS = `# Trip costs
 | Room | Staying |
 
 Say what you left out, and why.`;
+const CONVERT = `import csv
+
+RATES = {"EUR": 1.0, "GBP": 1.17}
+
+for row in csv.reader(open("costs.csv")):
+    print(row[0], float(row[1]) * RATES[row[2]])
+`;
+/** How Marlow changed its own: a step, the words of another, and the script. */
+const MARLOWS_COSTS = TRIP_COSTS.replace(
+  "2. Put each cost",
+  "2. Ask about a receipt you can't read. Never guess.\n3. Put each cost",
+)
+  .replace("3. Run", "4. Run")
+  .replace("and why.", "and why, in one line each.");
+const MARLOWS_CONVERT = CONVERT.replace('"GBP": 1.17', '"GBP": 1.17, "CHF": 1.06');
 const PACKING = "Look up the weather first. List what to take by day, and leave out what is there.";
 
 /** What each bot has of its own: name, description and instructions. */
@@ -106,6 +138,12 @@ const OWN: Record<string, [string, string, string][]> = {
   ],
 };
 
+/** The engine's longest sentence for why a skill didn't reach a bot. */
+const LEFT_LONGEST =
+  "Clawtrate can't write to this bot's skills folder, so this skill isn't up to date there. The next run tries again.";
+const LEFT_OWN =
+  "This bot has its own skill with this name. Rename or remove it to get the shared one.";
+
 const hashOf = (text: string) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 export function skillCommands(
@@ -124,35 +162,77 @@ export function skillCommands(
     hash: hashOf(text).toString(16).padStart(64, "0"),
   });
   const shared = new Map<string, Shared>();
+  const deleted = new Map<string, Shared>();
+  /** The skills shared here so far: each gets an id of its own, also under a deleted one's name. */
+  let made = 0;
   const written = (name: string, description: string, text: string) =>
     kept(joinSkill("", name, { description, body: text }));
-  if (param === "shared" || param === "own")
+  if (param !== null && param !== "none")
     for (const [botId, skills] of Object.entries(OWN))
       for (const [name, ...rest] of skills) of(botId).own.set(name, written(name, ...rest));
   const standing = (botId: string, more: Partial<SkillStanding> = {}): [string, SkillStanding] => [
     botId,
     { botId, on: true, current: true, changed: false, ...more },
   ];
-  if (param === "shared") {
+  if (param === "shared" || param === "left") {
+    const left = param === "left" ? { left: LEFT_LONGEST } : {};
     shared.set("trip-costs", {
       name: "trip-costs",
       now: written("trip-costs", "Adds up what a trip cost, from its receipts", TRIP_COSTS),
-      files: ["scripts/convert.py"],
+      files: { "scripts/convert.py": CONVERT },
       bots: new Map([standing("clawtrate-main-bot"), standing("marlow", { changed: true })]),
+      copies: new Map([
+        [
+          "marlow",
+          {
+            now: written("trip-costs", "Adds up what a trip cost, from receipts", MARLOWS_COSTS),
+            files: { "scripts/convert.py": MARLOWS_CONVERT },
+          },
+        ],
+      ]),
     });
     shared.set("tide-table", {
       name: "tide-table",
       now: written("tide-table", "Reads the tide table of a harbor", "Ask which harbor."),
-      files: [],
-      bots: new Map([standing("otto"), standing("quartermaster", { current: false })]),
+      files: {},
+      bots: new Map([
+        standing("otto", { ...(param === "left" && { current: false, ...left }) }),
+        standing("quartermaster", { current: false, ...left }),
+      ]),
+      copies: new Map(),
     });
+    // One whose name a bot has a skill of its own by.
+    if (param === "left")
+      shared.set("backup-check", {
+        name: "backup-check",
+        now: written("backup-check", "Checks last night's backup", "Look at its log."),
+        files: {},
+        bots: new Map([standing("otto", { current: false, left: LEFT_OWN })]),
+        copies: new Map(),
+      });
   }
-  /** As the engine: refused for a bot with its own of the name. */
-  const turnOn = (id: string, skill: Shared, botId: string) => {
-    if (of(botId).own.has(skill.name)) {
-      const its = `already has its own skill named ${skill.name}`;
+  /** What each change an Undo can take back was before it, by what the Undo names. */
+  const before = new Map<string, () => void>();
+  const undoable = (id: string, what: string) => {
+    const was = shared.get(id);
+    const copy = was && { ...was, bots: new Map(was.bots), copies: new Map(was.copies) };
+    const own = [...bots].map(([botId, bot]) => [botId, new Map(bot.own)] as const);
+    before.set(`${id} ${what}`, () => {
+      if (copy) shared.set(id, copy);
+      else shared.delete(id);
+      for (const [botId, had] of own) of(botId).own = had;
+    });
+  };
+  /** As the engine: refused for a bot with another of its own by that name, unless it gives way. */
+  const turnOn = (id: string, skill: Shared, botId: string, archiveOwn = false) => {
+    const its = of(botId).own.get(skill.name);
+    if (archiveOwn || its?.hash === skill.now.hash) {
+      of(botId).own.delete(skill.name);
+      skill.copies.delete(botId);
+    } else if (its) {
+      const has = `already has its own skill named ${skill.name}`;
       throw Object.assign(
-        new Error(`${nameOf(botId)} ${its}. A bot can have only one skill of that name.`),
+        new Error(`${nameOf(botId)} ${has}. A bot can have only one skill of that name.`),
         { kind: "own-skill" },
       );
     }
@@ -185,7 +265,7 @@ export function skillCommands(
               hash,
               files: [
                 { path: "SKILL.md", executable: false },
-                ...files.map((path) => ({ path, executable: true })),
+                ...Object.keys(files).map((path) => ({ path, executable: true })),
               ],
               bots: [...on.values()],
             }),
@@ -199,14 +279,37 @@ export function skillCommands(
               hash,
             })),
           ),
+          deleted: [...deleted].map(([id, { name, bots: on }]) => ({
+            ...{ id, name, wasOn: [...on.keys()] },
+          })),
         } satisfies SkillLibrary;
       case "readSharedSkill": {
         const { text, hash } = sharedOf(command.skillId).now;
         const { description, body } = splitSkill(text);
         return { versionId: hash, description, text: body } satisfies SharedSkillRead;
       }
+      case "readSkillFiles": {
+        const { of: place } = command;
+        const from =
+          "name" in place
+            ? { now: of(place.botId).own.get(place.name), files: {} }
+            : "botId" in place
+              ? sharedOf(place.skillId).copies.get(place.botId)
+              : sharedOf(place.skillId);
+        if (!from?.now) throw new Error("That bot has no such skill.");
+        const { description, body } = splitSkill(from.now.text);
+        const head = from.now.text.slice(0, from.now.text.length - body.length);
+        const files = Object.entries<string>(from.files).map(([path, text]) => ({
+          ...{ path, text, executable: true, hash: kept(text).hash },
+        }));
+        return {
+          hash: kept([from.now.hash, ...files.map((file) => file.hash)].join()).hash,
+          main: { description, text: body, rest: "", head, executable: false },
+          files,
+        } satisfies SkillFiles;
+      }
       case "shareSkill": {
-        const { name, from, botIds } = command;
+        const { name, from, botIds, archiveOwn } = command;
         const its = "botId" in from ? of(from.botId).own.get(name) : undefined;
         if ("botId" in from && !its) throw new Error("That bot has no such skill.");
         const text =
@@ -217,14 +320,18 @@ export function skillCommands(
               ? ([from.description, from.text] as const)
               : (["", ""] as const)),
           );
-        const skill: Shared = { name, now: text, files: [], bots: new Map() };
-        for (const botId of botIds) turnOn(name, skill, botId);
+        const skill: Shared = {
+          ...{ name, now: text, files: {}, bots: new Map(), copies: new Map() },
+        };
+        const skillId = `${name}-${(made += 1)}`;
+        undoable(skillId, "share");
+        for (const botId of botIds) turnOn(skillId, skill, botId, archiveOwn);
         if ("botId" in from) {
           of(from.botId).own.delete(name);
           skill.bots.set(...standing(from.botId));
         }
-        shared.set(name, skill);
-        return { skillId: name, versionId: text.hash };
+        shared.set(skillId, skill);
+        return { skillId, versionId: text.hash };
       }
       case "saveSharedSkill": {
         const skill = sharedOf(command.skillId);
@@ -237,8 +344,39 @@ export function skillCommands(
       }
       case "switchSharedSkill": {
         const skill = sharedOf(command.skillId);
-        if (command.on) turnOn(command.skillId, skill, command.botId);
-        else skill.bots.delete(command.botId);
+        const { skillId, botId, on, archiveOwn } = command;
+        undoable(skillId, botId);
+        if (on) turnOn(skillId, skill, botId, archiveOwn);
+        else skill.bots.delete(botId);
+        return;
+      }
+      case "shareBotsChange": {
+        const { skillId, botId } = command;
+        const skill = sharedOf(skillId);
+        const copy = skill.copies.get(botId);
+        if (!copy) throw new Error("That bot has no such skill.");
+        undoable(skillId, copy.now.hash);
+        const next = { ...skill, ...copy, bots: new Map(skill.bots), copies: new Map() };
+        for (const [id, each] of next.bots) next.bots.set(id, { ...each, current: false });
+        next.bots.set(...standing(botId));
+        shared.set(skillId, next);
+        return { versionId: copy.now.hash };
+      }
+      case "deleteSharedSkill":
+        deleted.set(command.skillId, sharedOf(command.skillId));
+        shared.delete(command.skillId);
+        return;
+      case "restoreSharedSkill": {
+        const skill = deleted.get(command.skillId);
+        if (!skill) return;
+        shared.set(command.skillId, skill);
+        deleted.delete(command.skillId);
+        return;
+      }
+      case "undoSharedSkill": {
+        const { skillId, what } = command;
+        const named = what === "share" ? what : "botId" in what ? what.botId : what.versionId;
+        before.get(`${skillId} ${named}`)?.();
         return;
       }
     }
@@ -248,11 +386,17 @@ export function skillCommands(
     const taken = (name: string) =>
       [...bot.own.keys()].some((each) => each.toLowerCase() === name.toLowerCase());
     switch (command.type) {
-      case "listBotSkills":
+      case "listBotSkills": {
+        const missed = [...shared.values()].flatMap(({ name, bots: on }) => {
+          const why = on.get(command.botId)?.left;
+          return why === undefined ? [] : [{ name, why }];
+        });
         return {
           own: [...bot.own.keys()].map((name) => ({ name, editable: true })),
           agent: [],
+          ...(missed.length > 0 && { left: missed }),
         };
+      }
       case "readBotSkill": {
         const skill = bot.own.get(command.name);
         if (!skill) throw new Error("That bot has no such skill.");

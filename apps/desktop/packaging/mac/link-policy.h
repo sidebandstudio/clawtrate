@@ -122,3 +122,10 @@ static inline bool supportsLink(NSDictionary *info, NSString *identifier) {
         [info[@"CFBundleExecutable"] isEqual:@"Clawtrate"] &&
         [info[@"ClawtrateComputerLink"] isEqual:@"1"];
 }
+
+// The app from before bots could use a Mac through it: it says nothing of the connection. One that
+// says anything else isn't older.
+static inline bool beforeLink(NSDictionary *info, NSString *identifier) {
+    return [info[@"CFBundleIdentifier"] isEqual:identifier] &&
+        [info[@"CFBundleExecutable"] isEqual:@"Clawtrate"] && !info[@"ClawtrateComputerLink"];
+}

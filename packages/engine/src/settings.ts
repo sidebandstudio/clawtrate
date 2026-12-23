@@ -6,6 +6,8 @@ import {
   TURN_LIMIT_MIN_MINUTES,
   type EngineSettings,
 } from "./wire/frames.ts";
+import { settingKey, settingWritten } from "./setting-written.ts";
+import { t3Changed } from "./t3code/record.ts";
 import type { Decider, Projector } from "./types.ts";
 
 export interface SettingsView {
@@ -15,10 +17,16 @@ export interface SettingsView {
 /** Why a turn limit is refused, in the engine's words. */
 export const TURN_LIMIT_REFUSED = `The turn limit is whole minutes from ${TURN_LIMIT_MIN_MINUTES} to ${TURN_LIMIT_MAX_MINUTES}.`;
 
+/** Why a turn of the T3 Code switch is refused: only the owner turns it (#49). */
+export const T3_CODE_OWNER_ONLY = "Only the owner can turn this on or off.";
+
 /** The settings as kept; the defaults where the row has none. */
 export function readSettings(db: DatabaseSync): EngineSettings {
-  const row = db.prepare("SELECT turn_limit_minutes FROM settings WHERE id = 1").get();
-  return { turnLimitMinutes: Number(row?.turn_limit_minutes ?? TURN_LIMIT_DEFAULT_MINUTES) };
+  const row = db.prepare("SELECT turn_limit_minutes, t3_code FROM settings WHERE id = 1").get();
+  return {
+    turnLimitMinutes: Number(row?.turn_limit_minutes ?? TURN_LIMIT_DEFAULT_MINUTES),
+    ...(row?.t3_code === 1 && { t3Code: true as const }),
+  };
 }
 
 export const settingsView = (db: DatabaseSync): SettingsView => ({
@@ -31,20 +39,58 @@ const isTurnLimit = (value: unknown): value is number =>
   (value as number) <= TURN_LIMIT_MAX_MINUTES;
 
 export const SETTINGS_DECIDERS: Record<string, Decider> = {
-  /** Each setting given, checked; one that is as it was writes nothing. */
+  /**
+   * Each setting given, checked; one that is as it was writes nothing. T3 Code's switch is turned
+   * only by the original owner, by their credential or on a device they marked as theirs
+   * (`Command.from.owner`), or by the engine itself once the owner allowed it on its card.
+   */
   "settings.set"(state, command) {
-    const { turnLimitMinutes } = command.payload;
-    if (!isTurnLimit(turnLimitMinutes)) return { refused: TURN_LIMIT_REFUSED };
-    if (state.settings().turnLimitMinutes === turnLimitMinutes) return { events: [], effects: [] };
-    return { events: [{ kind: "settings.changed", payload: { turnLimitMinutes } }], effects: [] };
+    const { turnLimitMinutes, t3Code } = command.payload;
+    if (turnLimitMinutes === undefined && t3Code === undefined)
+      return { refused: TURN_LIMIT_REFUSED };
+    if (turnLimitMinutes !== undefined && !isTurnLimit(turnLimitMinutes))
+      return { refused: TURN_LIMIT_REFUSED };
+    if (t3Code !== undefined && typeof t3Code !== "boolean")
+      return { refused: "T3 Code is on or off." };
+    if (t3Code !== undefined && command.from !== undefined && !command.from.owner)
+      return { refused: T3_CODE_OWNER_ONLY };
+    const now = state.settings();
+    const changed = {
+      ...(turnLimitMinutes !== undefined &&
+        now.turnLimitMinutes !== turnLimitMinutes && { turnLimitMinutes }),
+      ...(t3Code !== undefined && (now.t3Code === true) !== t3Code && { t3Code }),
+    };
+    if (Object.keys(changed).length === 0) return { events: [], effects: [] };
+    // A bot's line of an earlier change of the limit loses its Undo.
+    const replaced =
+      changed.turnLimitMinutes === undefined
+        ? []
+        : settingWritten(state, settingKey("turn-limit", "every-bot"), command.id);
+    // Off, nothing sent there is asked about any more, also once it is on again.
+    const watched = changed.t3Code === false ? state.t3Watched() : [];
+    return {
+      events: [
+        { kind: "settings.changed", payload: changed },
+        ...watched.map((row) => t3Changed(row, { watch: "ended" })),
+        ...replaced,
+      ],
+      effects: [],
+    };
   },
 };
 
 export const SETTINGS_PROJECTORS: Record<string, Projector> = {
+  /** Each setting the event names; an event from before T3 Code's switch names only the limit. */
   "settings.changed"(db, event) {
+    const now = readSettings(db);
+    const { turnLimitMinutes, t3Code } = event.payload;
     db.prepare(
-      `INSERT INTO settings (id, turn_limit_minutes) VALUES (1, ?)
-       ON CONFLICT (id) DO UPDATE SET turn_limit_minutes = excluded.turn_limit_minutes`,
-    ).run(Number(event.payload.turnLimitMinutes));
+      `INSERT INTO settings (id, turn_limit_minutes, t3_code) VALUES (1, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET turn_limit_minutes = excluded.turn_limit_minutes,
+         t3_code = excluded.t3_code`,
+    ).run(
+      Number(turnLimitMinutes ?? now.turnLimitMinutes),
+      (typeof t3Code === "boolean" ? t3Code : now.t3Code === true) ? 1 : 0,
+    );
   },
 };

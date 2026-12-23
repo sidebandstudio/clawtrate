@@ -458,7 +458,7 @@
       "version": "0.503.0",
       "license": "ISC",
       "licenseText": "ISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.",
-      "note": "packages/ui/src/icons.tsx draws six of Lucide's icons, their paths unchanged and their stroke the app's.",
+      "note": "packages/ui/src/icons.tsx draws ten of Lucide's icons, their paths unchanged and their stroke the app's.",
       "shipsIn": ["desktop"],
       "files": [
         {
@@ -806,6 +806,17 @@
           "url": "https://github.com/websockets/ws",
           "license": "MIT / ISC",
           "credit": "ws (Einar Otto Stangvik), Undici (Matteo Collina and Node.js Undici contributors), JSON5 (Aseem Kishore and contributors), Croner (Hexagon), toqr (Phil Pluckthun), and @ungap/structured-clone (Andrea Giammarchi)."
+        }
+      ]
+    },
+    {
+      "title": "Pictures made for Clawtrate",
+      "items": [
+        {
+          "name": "Bot team banners",
+          "url": "https://github.com/sidebandstudio/clawtrate/tree/main/packages/ui/src/assets",
+          "license": "MIT",
+          "credit": "team-homes.webp, team-outreach.webp and team-release.webp were made for Clawtrate, painted by code from shapes and colors. They use no one else's pictures."
         }
       ]
     },

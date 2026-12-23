@@ -1,0 +1,36 @@
+- status
+- region "Otto":
+  - button "Back to Usage": Usage
+  - heading "Otto" [level=3]
+  - radiogroup "Usage range":
+    - radio "24h"
+    - radio "7d"
+    - radio "30d" [checked]
+    - radio "90d"
+  - group "Choose a metric to chart":
+    - button "Total tokens 9.14M" [pressed]
+    - button "API equivalent $10.57 Prices cover 75% of tokens"
+    - button "Cached input 5.66M"
+    - button "About how usage is calculated"
+  - button "Codex" [disabled]
+  - slider "Inspect daily total tokens. Use the arrow keys.": "29"
+  - text: Daily · Oct 18 – Nov 16
+  - button "View data"
+  - group "Limits for Otto":
+    - heading "Limits for Otto" [level=4]
+    - text: New work paused 1.64M of 1.5M tokens · Pause new work Current week Resets Mon, Nov 23, 12:00 AM 1,640,000 tokens
+    - paragraph: Only an Owner or a Manager can change a bot's limit.
+  - group "What it went to":
+    - heading "What it went to" [level=4]
+    - radiogroup "Group its work by":
+      - radio "Tasks" [checked]
+      - radio "Routines"
+      - radio "Sources"
+    - text: Weekly cleanup 3 runs · 1 reported only part 69% Why is the backup slow? 6 runs 29% Rename the photo folders 1 run 2%
+    - paragraph: Shares of what Otto used, not of your plan's limit.
+  - group "Subscription":
+    - heading "Subscription" [level=4]
+    - button "Codex": Codex ChatGPT Pro
+  - paragraph: Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
+  - status
+- status

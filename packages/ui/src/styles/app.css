@@ -1170,6 +1170,17 @@ textarea {
   margin-top: var(--chat-gap, var(--space-4));
 }
 
+/* And what the bot does after the person's message, as far from it: every card of the family, a
+   question's and an approval's among them (#4731). */
+.turn[data-role="user"] + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + .history-section
+  > :is(.action, .thought, .run-line, .card, .messaged, .peer-line):first-child {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
 .history-section:has(> .card:last-child)
   + .history-section
   > .turn[data-role="assistant"]:first-child,
@@ -1270,6 +1281,37 @@ textarea {
 .event-line[data-side="center"] {
   margin-right: auto;
   margin-left: auto;
+}
+
+/* A quiet line that opens what it says when pressed. */
+.engine-line-open {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.engine-line-open > span {
+  white-space: nowrap;
+}
+
+.engine-line-open .icon {
+  width: 12px;
+  height: 12px;
+  margin-left: 5px;
+  color: var(--text-faint);
+  vertical-align: -1px;
+}
+
+.engine-line-open:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* The shell's .jump-latest: a pill centred over the foot of the transcript,
@@ -5043,6 +5085,11 @@ button.settings-card-open:hover {
 
 .task-list .task-more {
   font-size: var(--text-sm);
+}
+
+/* A routine's runs start under its name, past its clock. */
+.task-list > li[data-run] > .task {
+  padding-left: 33px;
 }
 
 .task-list .archived-group {

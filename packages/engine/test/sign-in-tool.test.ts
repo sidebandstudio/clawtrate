@@ -35,10 +35,11 @@ import {
   SIGN_IN_LIMIT_MS,
   SIGN_IN_LOOK_MS,
   startEngine,
+  type EngineRecord,
   type SetUpEnd,
   type StartSetUpProgram,
 } from "../src/index.ts";
-import { subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { ADD_REFUSALS, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED } from "../src/tools/asking.ts";
 import { SETTINGS_RULES } from "../src/tools/index.ts";
 import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
@@ -49,7 +50,15 @@ import { ownerOnly, type From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { CommitResult, Effect } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const ASK = "Sign in to Codex";
@@ -215,13 +224,24 @@ async function engineWith(
     log?: (line: string) => void;
     /** What the bots are made with besides, in place of Claude Code and working without asking. */
     bot?: Frame;
+    /** Puts into the record what it opens on, before the engine starts. */
+    before?: (record: EngineRecord, db: DatabaseSync) => void;
   } = {},
 ) {
-  const { stand = standIn(), log } = options;
+  const { stand = standIn(), log, before } = options;
   const home = join(tempDir("engine-sign-in-"), "home");
+  if (before !== undefined) {
+    mkdirSync(home, { mode: 0o700 });
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    before(record, db);
+    db.close();
+    record.close();
+  }
   const clock = manualClock();
   const opened: OpenSessionInput[] = [];
-  const capabilities = { canSteer: true };
+  const capabilities = { canSteer: true, asksEveryTime: true };
   const adapterFor = (kind: string): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
@@ -343,7 +363,7 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     e.stand.signIn();
     shown = await e.ended(1);
     expect(item(shown, "sign")).toMatchObject({ status: "completed", engineTitle: "Codex" });
-    expect(replies(shown)).toEqual(["Your ChatGPT plan is signed in."]);
+    expect(replies(shown)).toEqual(["Codex is signed in."]);
     expect(lines(shown)).toEqual([
       {
         kind: "subscription-checked",
@@ -362,7 +382,7 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     await e.say(ASK);
     const shown = await e.ended(1);
     expect(item(shown, "sign")).toMatchObject({ status: "completed" });
-    expect(replies(shown)).toEqual(["Your ChatGPT plan was already signed in."]);
+    expect(replies(shown)).toEqual(["Codex was already signed in."]);
     expect(lines(shown)).toEqual([]);
     expect(e.stand.launches).toEqual([]);
   });
@@ -373,10 +393,7 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     await e.launched(1);
     e.stand.signIn();
     const shown = await e.ended(1);
-    expect(replies(shown)).toEqual([
-      "Your ChatGPT plan is signed in.",
-      "Your ChatGPT plan was already signed in.",
-    ]);
+    expect(replies(shown)).toEqual(["Codex is signed in.", "Codex was already signed in."]);
     expect(lines(shown)).toHaveLength(1);
     expect(e.stand.launches).toHaveLength(1);
   });
@@ -390,7 +407,7 @@ describe("#4127: a bot opens an agent's own sign-in page", () => {
     expect(item(shown, "sign")).toMatchObject({ status: "running" });
     expect(e.stand.children[0]!.ends).toBe(0);
     e.stand.signIn();
-    expect(replies(await e.ended(1))).toContain("Your ChatGPT plan is signed in.");
+    expect(replies(await e.ended(1))).toContain("Codex is signed in.");
   });
 });
 
@@ -445,7 +462,7 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     await e.say("Go ahead");
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Your ChatGPT plan is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
   });
 
   it("#4127: a device's answer to the bot's question in the owner's turn stops it, the owner's own doesn't", async () => {
@@ -470,7 +487,7 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     await answerBy(e.peer);
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Your ChatGPT plan is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
   });
 
   it("#4127: only the owner allows the sign-in card: a paired device's Allow is refused and opens no page, its Decline is taken", async () => {
@@ -491,7 +508,7 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     expect(await answer(e.peer, "allow_once")).toMatchObject({ ok: true });
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(1)).at(-1)).toBe("Your ChatGPT plan is signed in.");
+    expect(replies(await e.ended(1)).at(-1)).toBe("Codex is signed in.");
 
     await e.say("Not now");
     expect(await answer(device, "decline")).toMatchObject({ ok: true });
@@ -647,7 +664,7 @@ describe("#4127: Stop ends the sign-in", () => {
     await e.say(ASK);
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe("Your ChatGPT plan is signed in.");
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
     expect(e.stand.launches).toHaveLength(1);
   });
 
@@ -675,7 +692,7 @@ describe("#4127: Stop ends the sign-in", () => {
     look.open();
     await e.say(ASK);
     shown = await e.ended(3);
-    expect(replies(shown).at(-1)).toBe("Your ChatGPT plan was already signed in.");
+    expect(replies(shown).at(-1)).toBe("Codex was already signed in.");
     expect(e.stand.launches).toHaveLength(1);
     expect(lines(shown)).toEqual([]);
   });
@@ -692,7 +709,7 @@ describe("#4127: one sign-in per agent at a time", () => {
     e.stand.signIn();
     for (const task of [e.taskId, other]) {
       const shown = await e.ended(1, task);
-      expect(replies(shown)).toEqual(["Your ChatGPT plan is signed in."]);
+      expect(replies(shown)).toEqual(["Codex is signed in."]);
       expect(lines(shown)).toHaveLength(1);
     }
     expect(e.stand.launches).toHaveLength(1);
@@ -721,7 +738,7 @@ describe("#4127: one sign-in per agent at a time", () => {
     await e.ended(1, other);
     expect(e.stand.children[0]!.ends).toBe(0);
     e.stand.signIn();
-    expect(replies(await e.ended(1))).toEqual(["Your ChatGPT plan is signed in."]);
+    expect(replies(await e.ended(1))).toEqual(["Codex is signed in."]);
   });
 
   it("#4127: one the person started in Settings is waited for, not started again", async () => {
@@ -731,7 +748,7 @@ describe("#4127: one sign-in per agent at a time", () => {
     await e.say(ASK);
     await e.when(called("sign"));
     e.stand.signIn();
-    expect(replies(await e.ended(1))).toEqual(["Your ChatGPT plan is signed in."]);
+    expect(replies(await e.ended(1))).toEqual(["Codex is signed in."]);
     expect(e.stand.launches).toHaveLength(1);
   });
 });
@@ -749,8 +766,7 @@ describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
     });
     await e.say(ASK);
     const shown = await e.ended(1);
-    const open =
-      "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Work. Finish that first.";
+    const open = "Codex\u00a0·\u00a0Work is already signing in. Finish that first.";
     expect(refusal(shown, "sign")).toBe(open);
     expect(replies(shown)).toEqual([open]);
     expect(lines(shown)).toEqual([]);
@@ -762,9 +778,7 @@ describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
     await e.say(ASK);
     await e.launched(2);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe(
-      "Your ChatGPT plan\u00a0·\u00a0Default is signed in.",
-    );
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
   });
 });
 
@@ -823,6 +837,111 @@ describe("#4119: a bot that asks first adds a named subscription", () => {
   });
 });
 
+describe("#3617: with a team, a bot adds a subscription only for the owner", () => {
+  const ADD = "Add my side account";
+  const side = { [ADD]: [tool("side", "add_subscription", { agent: "codex", name: "Side" })] };
+
+  /** An engine whose bots ask first, with a device of a Manager's, a Member's and the owner's. */
+  async function shared(team = true) {
+    const tokens: Record<string, string> = {};
+    const before = (record: EngineRecord, db: DatabaseSync) => {
+      const device = (person: string | null, owners = false) =>
+        addDevice(record, db, person, ["read", "operate", "manage"], owners);
+      Object.assign(tokens, { kit: device("kit"), sam: device("sam"), own: device(null, true) });
+      if (!team) return;
+      addPerson(db, "kit", "manager");
+      addPerson(db, "sam", "member");
+    };
+    const e = await engineWith(side, { bot: { permissions: "ask" }, before });
+    const by = async (credential: string | undefined) => {
+      const device = await connect(e.engine.port);
+      device.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      await until(device, (frame) => frame.t === "welcome");
+      return device;
+    };
+    const kit = await by(tokens.kit);
+    const names = async () =>
+      ((await shellOf(e.peer)).subscriptions as Frame[])
+        .filter((each) => each.isDefault !== true)
+        .map((each) => each.name);
+    const allow = (device: Peer, { turnId, id: requestId }: Frame) =>
+      send(device, "command", "request.answer", {
+        ...{ turnId, requestId, answer: { optionId: "allow_once" } },
+      });
+    const undo = async (device: Peer) => {
+      const added = (await e.when(() => true)).messages as Frame[];
+      const line = added.map((each) => each.line as Frame | undefined).find((each) => each?.addId);
+      return send(device, "command", "subscription.add.undo", { addId: line!.addId });
+    };
+    /** Asks as `device` for one, and gives its card once it is up. */
+    const card = async (device: Peer) => {
+      expect(await e.say(ADD, { by: device })).toMatchObject({ ok: true });
+      return openCard(await e.when((shown) => openCard(shown) !== undefined))!;
+    };
+    return {
+      ...e,
+      kit,
+      sam: await by(tokens.sam),
+      own: await by(tokens.own),
+      names,
+      allow,
+      undo,
+      card,
+    };
+  }
+
+  for (const [who, whose] of [
+    ["kit", "a Manager's"],
+    ["sam", "a Member's"],
+  ] as const) {
+    it(`#3617: a turn with ${whose} words adds no subscription, and is told so with no card`, async () => {
+      const e = await shared();
+      expect(await e.say(ADD, { by: e[who] })).toMatchObject({ ok: true });
+      const over = turnsEnded(1);
+      const shown = await e.when((each) => over(each) || openCard(each) !== undefined);
+      expect(shown.requests).toEqual([]);
+      expect(refusal(shown, "side")).toBe(ADD_REFUSALS.notTheOwner);
+      expect(await e.names()).toEqual([]);
+    });
+  }
+
+  it("#3617: the owner asks for a subscription from any device of theirs, and only the owner's own app allows its card", async () => {
+    const e = await shared();
+    const up = await e.card(e.own);
+    expect(up).toMatchObject({ kind: "approval", ownerOnly: true });
+    expect(await e.allow(e.kit, up)).toMatchObject({
+      ok: false,
+      reason: "Only the owner can allow this.",
+    });
+    expect(await e.names()).toEqual([]);
+    expect(await e.allow(e.peer, up)).toMatchObject({ ok: true });
+    expect(item(await e.ended(1), "side")).toMatchObject({ status: "completed" });
+    expect(await e.names()).toEqual(["Side"]);
+  });
+
+  it("#3617: only the owner's devices undo a subscription a bot added", async () => {
+    const e = await shared();
+    await e.allow(e.peer, await e.card(e.peer));
+    await e.ended(1);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
+    expect(await e.undo(e.sam)).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.own)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
+  });
+
+  it("#3617: with no team, any paired device asks for a subscription, allows its card and undoes it", async () => {
+    const e = await shared(false);
+    const up = await e.card(e.kit);
+    expect(up.ownerOnly).toBeUndefined();
+    expect(await e.allow(e.kit, up)).toMatchObject({ ok: true });
+    await e.ended(1);
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
+  });
+});
+
 describe("#4119: a bot signs in a named subscription", () => {
   /** An engine whose turns for `ASK` sign in the input each holds, and a named Codex one, Work. */
   async function named(count = 1) {
@@ -849,15 +968,15 @@ describe("#4119: a bot signs in a named subscription", () => {
     let shown = await e.when(called("sign-0"));
     expect(item(shown, "sign-0")).toMatchObject({
       status: "running",
-      engineTitle: "your ChatGPT plan\u00a0·\u00a0Work",
+      engineTitle: "Codex\u00a0·\u00a0Work",
     });
     e.stand.signIn();
     shown = await e.ended(1);
     expect(item(shown, "sign-0")).toMatchObject({
       status: "completed",
-      engineTitle: "your ChatGPT plan\u00a0·\u00a0Work",
+      engineTitle: "Codex\u00a0·\u00a0Work",
     });
-    expect(replies(shown)).toEqual(["Your ChatGPT plan\u00a0·\u00a0Work is signed in."]);
+    expect(replies(shown)).toEqual(["Codex\u00a0·\u00a0Work is signed in."]);
     expect(lines(shown)).toEqual([
       {
         kind: "subscription-checked",
@@ -891,9 +1010,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     await e.say(ASK);
     await e.launched(1);
     e.stand.signIn();
-    expect(replies(await e.ended(3)).at(-1)).toBe(
-      "Your ChatGPT plan\u00a0·\u00a0Work is signed in.",
-    );
+    expect(replies(await e.ended(3)).at(-1)).toBe("Codex\u00a0·\u00a0Work is signed in.");
   });
 
   it("#4119: an id that isn't listed, or is another agent's, is refused before anything opens", async () => {
@@ -927,7 +1044,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     const up = openCard(shown)!;
     expect(up).toMatchObject({
       kind: "approval",
-      prompt: `Open Codex's sign-in page for your ChatGPT plan\u00a0·\u00a0${name} on the bot's computer`,
+      prompt: `Open the sign-in page for Codex\u00a0·\u00a0${name} on the bot's computer`,
       ownerOnly: true,
     });
     const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
@@ -963,7 +1080,7 @@ describe("#4119: a bot signs in a named subscription", () => {
       made[0]!,
     );
     expect(record.view((state) => signInFor(state, "codex", made[0]))?.name).toBe(
-      "your ChatGPT plan\u00a0·\u00a0Work gnp X",
+      "Codex\u00a0·\u00a0Work gnp X",
     );
   });
 
@@ -975,8 +1092,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     });
     await e.say(ASK);
     const shown = await e.ended(1);
-    const open =
-      "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Default. Finish that first.";
+    const open = "Codex is already signing in. Finish that first.";
     expect(refusal(shown, "sign-0")).toBe(open);
     expect(replies(shown)).toEqual([open]);
     expect(e.stand.children[0]!.ends).toBe(0);
@@ -985,9 +1101,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     await e.say(ASK);
     await e.launched(2);
     e.stand.signIn();
-    expect(replies(await e.ended(2)).at(-1)).toBe(
-      "Your ChatGPT plan\u00a0·\u00a0Work is signed in.",
-    );
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex\u00a0·\u00a0Work is signed in.");
   });
 
   it("#4425: a named one's sign-in that didn't finish says whose it was as Settings does", async () => {
@@ -997,7 +1111,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     await e.launched(1);
     e.stand.children[0]!.exit(1);
     const shown = await e.ended(1);
-    const signIn = "The sign-in for your ChatGPT plan\u00a0·\u00a0Work";
+    const signIn = "The sign-in for Codex\u00a0·\u00a0Work";
     expect(refusal(shown, "sign-0")).toBe(`${signIn} ended before it was finished.`);
     expect(refusal(shown, "sign-1")).toBe(
       `${signIn} was already ended in this turn, so it can't open again now. ` +
@@ -1012,8 +1126,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     mkdirSync(home);
     await e.say(ASK);
     const shown = await e.ended(1);
-    const moved =
-      "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.";
+    const moved = "Codex\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.";
     expect(refusal(shown, "sign-0")).toBe(moved);
     expect(replies(shown)).toEqual([moved]);
     expect(lines(shown)).toEqual([]);
@@ -1357,7 +1470,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
       expect(openCard(await e.when(() => true))).toMatchObject({ id: up.id });
       expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
       const shown = await e.ended(1);
-      expect(replies(shown)).toEqual(["Your ChatGPT plan was already signed in."]);
+      expect(replies(shown)).toEqual(["Codex was already signed in."]);
       expect(shown.requests).toHaveLength(1);
     },
   );
@@ -1390,7 +1503,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
     expect(refusal(await e.ended(1), "sign")).toBe("The Codex sign-in couldn't start.");
     await e.say(ASK);
     const shown = await e.ended(2);
-    expect(replies(shown).at(-1)).toBe("Your ChatGPT plan is signed in.");
+    expect(replies(shown).at(-1)).toBe("Codex is signed in.");
     expect(launches).toHaveLength(2);
 
     await e.engine.close();
@@ -1402,7 +1515,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
         return stat.isFile() ? [readFileSync(path, "latin1")] : [];
       });
     const everywhere = [...e.peer.texts, ...logged, ...files(e.home)].join("\n");
-    expect(everywhere).toContain("Your ChatGPT plan is signed in.");
+    expect(everywhere).toContain("Codex is signed in.");
     for (const secret of secrets) expect(everywhere).not.toContain(secret);
   });
 });

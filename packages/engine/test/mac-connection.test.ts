@@ -277,7 +277,7 @@ describe.runIf(process.platform !== "win32")("the private Mac child", () => {
     expect(f.calls()).toEqual(["--inspect", "--inspect"]);
   });
 
-  it.each(["copies", "outside"] as const)(
+  it.each(["copies", "outside", "absent", "old"] as const)(
     "#4270: the answer %s is its own, and takes back an earlier ready or missing one",
     async (state) => {
       const f = fixture();

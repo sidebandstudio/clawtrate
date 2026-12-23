@@ -29,6 +29,34 @@ export interface AgentCapabilities {
    * gives back on the done item (`WorkItemEvent.engineReceipt`). Not given: no receipts.
    */
   readonly engineReceipts?: boolean;
+  /**
+   * This agent's calls of the engine's tools carry the ticket made for each
+   * (`ToolServer.ticket`). Not given: they don't.
+   */
+  readonly engineTickets?: boolean;
+  /**
+   * A session can be held to answer from what it is given alone (`OpenSessionInput.answersOnly`),
+   * by a program recent enough. Not given: it can't.
+   */
+  readonly answersOnly?: true;
+  /**
+   * A session in the `ask` mode can be held to ask before every change
+   * (`OpenSessionInput.asksEveryTime`). Not given: it can't. Of a program whose
+   * version decides it, as it was last looked at: "needs-update" where it can't because it is an
+   * older version than one that can, and "unknown" before a look and once it has changed since,
+   * when `asksEveryTimeNow` asks it.
+   */
+  readonly asksEveryTime?: boolean | "unknown" | "needs-update";
+  /**
+   * A session that asks every time can be kept to the bot's folder too
+   * (`OpenSessionInput.ownFolderOnly`). Not given: it can't.
+   */
+  readonly ownFolderOnly?: true;
+  /**
+   * A session can be held to ask before each use of a connected tool
+   * (`OpenSessionInput.askFirst`), by a program recent enough. Not given: it can't.
+   */
+  readonly askFirst?: true;
 }
 
 export interface ToolServer {
@@ -70,11 +98,45 @@ export interface OpenSessionInput {
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
   /**
+   * The session answers from what it is given alone: `instructions` are all its instructions, and a
+   * turn's text reaches it as written. A picture sent with a turn goes in its message; any other
+   * file is named there and nothing more, never by its path. Its program gets no tool of any kind,
+   * no tool server, skill or plugin, and nothing of the person's own hooks, settings, instructions
+   * or memory, in `cwd`, an empty folder of the caller's. Hooks an administrator set for the
+   * computer still run. It saves nothing, so the session says no id to resume. A turn is one
+   * answer, and none is given where the program says it was started with more. Only for an agent
+   * whose capabilities say `answersOnly`: opening fails with `CantAnswerOnlyError` when its
+   * program, as it is then, can't be held to it.
+   */
+  readonly answersOnly?: true;
+  /**
+   * In the `ask` mode, every call is put to the person, whatever the program's own settings say, but
+   * for the engine's own tools and those known only to read or keep notes. Nothing is left to run
+   * later by the program itself, and the hooks set up there don't run. Only for an agent whose
+   * capabilities say `asksEveryTime`: opening fails with `CantAskEveryTimeError` when its program,
+   * as it is then, can't be held to it.
+   */
+  readonly asksEveryTime?: boolean;
+  /**
+   * With `asksEveryTime`: every web address and search is put to the person too, no file outside
+   * `cwd` and no skill but the bot's own is read, only a file in `filesFolder`, and a turn's text
+   * reaches the program as written. The person's own settings, instructions, memory and connectors
+   * aren't there, nor any tool server but `toolServer`. Only for an agent whose capabilities say
+   * `ownFolderOnly`: opening fails with `CantAskEveryTimeError` when it can't be held to it.
+   */
+  readonly ownFolderOnly?: true;
+  /**
    * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
    * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them. One about the
    * engine's own tools can be given to any: the engine holds it (`heldByEngine`).
    */
   readonly rules?: BotRules;
+  /**
+   * The tools the bot asks about before each use (`checkAskFirst`), in every mode. The engine asks
+   * about its own itself. For a connected one the adapter puts each call to the person, or refuses
+   * to open the session.
+   */
+  readonly askFirst?: readonly string[];
   /** A working computer's own settings, checked before a request is shortened for display. */
   readonly workSettings?: OwnSettings;
   /**
@@ -90,6 +152,11 @@ export interface OpenSessionInput {
    * sent.
    */
   readonly beforeActing?: () => void;
+  /**
+   * Ends the opening: an adapter that hears it closes what it started, and `openSession` fails. It
+   * says nothing of a session that has opened.
+   */
+  readonly signal?: AbortSignal;
   /**
    * With `toolServer`: the engine's own words for a card about a call of one of its tools, from
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
@@ -189,6 +256,9 @@ export type AskOnceAnswer =
         | { readonly kind: "declined" | "incomplete"; readonly answerChars?: number };
     };
 
+/** Where an agent's program runs for a short question to the program itself. */
+export type ProgramInput = Pick<OpenSessionInput, "env" | "cwd" | "home">;
+
 export interface AgentAdapter {
   readonly kind: string;
   /** Only programs that can report when a reply starts can use the long wait. */
@@ -196,6 +266,13 @@ export interface AgentAdapter {
   /** This question call takes previews without enabling any tools. */
   readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
+  /**
+   * For an agent whose `asksEveryTime` goes by its program's version: whether it holds of the
+   * program as it is now. Only a yes of the same file is answered without asking its version
+   * again: one started through another program stays the same file when it is updated. Never
+   * rejects.
+   */
+  asksEveryTimeNow?(input: ProgramInput): Promise<boolean>;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
    * One short call of the agent's own program, with no tools, nothing saved and no tool server,
@@ -568,6 +645,8 @@ export interface RequestEvent {
   readonly textCut?: true;
   /** An approval of one of the engine's tools that only the engine's owner may allow. */
   readonly ownerOnly?: true;
+  /** An approval of a tool the bot asks about before each use (`OpenSessionInput.askFirst`). */
+  readonly ruleAsked?: true;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */
@@ -634,6 +713,8 @@ export interface ToolsEvent {
   readonly tools: readonly string[];
   /** There, even if empty, from an agent whose program can hold a rule for some servers only. */
   readonly unheld?: readonly string[];
+  /** Tools of its servers no rule can take away alone, each in `serverForm`; left out for none. */
+  readonly unheldTools?: readonly string[];
 }
 
 export type TurnFailure =

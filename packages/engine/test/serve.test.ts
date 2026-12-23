@@ -50,7 +50,7 @@ import {
   runTunnelOn,
   SERVE_FILE,
 } from "../src/serve.ts";
-import { LAN_FOLDER, LAN_KEY_FILE, pinOf } from "../src/lan/key.ts";
+import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN, pinOf } from "../src/lan/key.ts";
 import { KEY_GONE } from "../src/key-words.ts";
 import { LAN_NO_ADDRESS } from "../src/lan/lan.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
@@ -79,6 +79,8 @@ import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
 /** The run's owner's secret, looked for afterwards in the home and the output. */
 const RUN_SECRET = "serve-run-secret-7c41-2b9e-4d80-a6f3-1e5d";
 const HOST = "box.tailnet.example";
+/** How long a check waits for the engine's own work, longer than a busy computer needs. */
+const WORK = { timeout: 10_000 };
 /** A code's id, as the engine makes one: a random UUID. */
 const CODE_ID = expect.stringMatching(
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
@@ -1004,8 +1006,9 @@ describe("the control socket", () => {
     // Asked with no host, the code waits on the look for the tunnel's host; past the request's
     // deadline it is still answered.
     const waiting = askControl(home, { request: "code" }, process.platform);
-    await vi.waitFor(() =>
-      expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+    await vi.waitFor(
+      () => expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+      WORK,
     );
     clock.advance(CONTROL_DEADLINE_MS);
 
@@ -1028,10 +1031,12 @@ describe("the control socket", () => {
     look.open();
     expect(await waiting).toMatchObject({ ok: true, host: HOST, code: expect.any(String) });
     for (const { got } of closing) expect(got()).toBe("");
-    await vi.waitFor(async () =>
-      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
-        ok: true,
-      }),
+    await vi.waitFor(
+      async () =>
+        expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+          ok: true,
+        }),
+      WORK,
     );
   });
 
@@ -1058,10 +1063,12 @@ describe("the control socket", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     look.open();
-    await vi.waitFor(async () =>
-      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
-        ok: true,
-      }),
+    await vi.waitFor(
+      async () =>
+        expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+          ok: true,
+        }),
+      WORK,
     );
     // A turn on is a look, then for the first an add and a look after it: four turns at most.
     const looks = stand.calls.filter((call) => call.join(" ") === "version");
@@ -1096,8 +1103,9 @@ describe("the control socket", () => {
         socket.once("error", reject);
       });
     const code = piped('{"request":"code"}\n');
-    await vi.waitFor(() =>
-      expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+    await vi.waitFor(
+      () => expect(stand.calls.map((call) => call.join(" "))).toContain("serve status --json"),
+      WORK,
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
     look.open();
@@ -1126,7 +1134,7 @@ describe("the control socket", () => {
       (answer) => answer,
       (error: Error) => error.message,
     );
-    await vi.waitFor(() => expect(stand.calls.length).toBeGreaterThan(2));
+    await vi.waitFor(() => expect(stand.calls.length).toBeGreaterThan(2), WORK);
     await engine.close();
     look.open();
     expect(await waiting).toBe("The engine's answer could not be read.");
@@ -1377,6 +1385,10 @@ describe("the local network through the control socket", () => {
     );
     expect(refusalOf(refused)).toBe("key-gone");
     expect(existsSync(key)).toBe(false);
+    // Nor is a code with a link to this computer itself: none could be checked.
+    await expect(pairIn(personHome, ["--home", home, "--here"])).rejects.toMatchObject({
+      reason: "key-gone",
+    });
     expect(await command(runLanOn, personHome, home, "--new-key")).toContain(
       "listens on the local network",
     );
@@ -1559,6 +1571,7 @@ describe("how long a request waits", () => {
       tunnelHost: () => host,
       lan: () => undefined,
       noKey: () => undefined,
+      markFromTerminal: () => {},
     };
     return { engine: { port: 1, engineId: "engine", owner }, made };
   }
@@ -1693,7 +1706,7 @@ describe("how long a request waits", () => {
       (error: Error) => error.message,
     );
     // Once the turn on has begun: the request's line is in, and only the tunnel's clock runs.
-    await vi.waitFor(() => expect(begun).toBe(1));
+    await vi.waitFor(() => expect(begun).toBe(1), WORK);
     for (let at = 0; at < TUNNEL_REQUEST_MS; at += each) {
       clock.advance(each);
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1925,8 +1938,14 @@ describe("pair", () => {
     const serving = await serveHere(personHome, home);
     const text = await pairIn(personHome, ["--home", home, "--here"]);
     const code = codeOf(text);
+    // Its link names this computer itself and the engine's key: only there does it lead anywhere.
+    const { key } = JSON.parse(await pairIn(personHome, ["--home", home, "--here", "--json"]));
+    const link = `clawtrate://pair\\?host=127\\.0\\.0\\.1%3A${serving.engine.port}&code=${code}&key=${key}`;
+    expect(key).toMatch(PIN_PATTERN);
     expect(text).toMatch(
-      new RegExp(`^Code: ${code}\nGood once, until .+, from this computer only\\.\n$`),
+      new RegExp(
+        `^Code: ${code}\nGood once, until .+, from this computer only\\.\nLink: ${link}\n$`,
+      ),
     );
     expect(existsSync(join(home, SERVE_FILE))).toBe(false);
     // The code lets a client in on the engine's own loopback name and port.
@@ -1940,11 +1959,16 @@ describe("pair", () => {
 
   it("--here is given alone, and says to run serve when no engine runs", async () => {
     const { personHome, home } = homes();
-    for (const other of [["--host", HOST], ["--tailscale"], ["--new-key"]]) {
+    for (const other of [["--host", HOST], ["--tailscale"]]) {
       await expect(pairIn(personHome, ["--home", home, "--here", ...other])).rejects.toThrow(
-        new Refusal("--here can't be given with --host, --tailscale or --new-key.", "usage"),
+        new Refusal("--here can't be given with --host or --tailscale.", "usage"),
       );
     }
+    await expect(
+      pairIn(personHome, ["--home", home, "--here", "--new-key", "--json"]),
+    ).rejects.toThrow(
+      new Refusal("--here can't be given with both --new-key and --json.", "usage"),
+    );
     await expect(pairIn(personHome, ["--home", home, "--here"])).rejects.toMatchObject({
       reason: "no-engine",
     });

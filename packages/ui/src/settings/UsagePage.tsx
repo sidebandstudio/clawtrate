@@ -10,6 +10,7 @@ import {
   gatewayStamp,
   limitName,
   type Bot,
+  type BotWeek,
   type GatewayAccount,
   type LimitWindow,
   type UsageGrouping,
@@ -32,6 +33,7 @@ import { engineAgentLogo } from "../agent-logos.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
+import { canChangeBots } from "../bots/line-words.ts";
 import { LOW_LEFT, providerName, providerPlan, subscriptionGroups } from "../bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { fullDate, machineName } from "../format.ts";
@@ -51,6 +53,9 @@ import {
 import { Choice, useLimitsRead, useNow, useWindowShown } from "../usage/parts.tsx";
 import { planCards, type UseGrouping } from "../usage/plan-use.ts";
 import { PRICE_SOURCES } from "../usage/prices.ts";
+import { BotLimits } from "../usage/BotLimits.tsx";
+import { useBotWeeks, useWeekLimit, WeekLimitButton } from "../usage/WeekLimit.tsx";
+import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import {
   deviceTimeZone,
   LIMITS_LOADING,
@@ -85,6 +90,7 @@ import {
   type Missing,
   type UsageFigureKind,
 } from "./usage-chart.ts";
+import "../usage/week-limit.css";
 import "./usage-page.css";
 
 const RANGE_NAMES: ReadonlyArray<readonly [UsageRange, string]> = USAGE_RANGES.map(
@@ -99,6 +105,17 @@ const FIGURES: readonly UsageFigureKind[] = ["total", "cost", "cached"];
 const USAGE = "Usage";
 /** A reading older than this says so where it is shown, not only behind the "i". */
 const OLD_READING_MS = 15 * 60_000;
+/** The engine's refusal of what its runs used, to who may not see it (its `USAGE_REFUSED`). */
+export const USAGE_REFUSED = "Only a Manager or the owner can see this.";
+/**
+ * What a read of it that wasn't answered comes to: null from an engine that doesn't keep it, a
+ * refusal by the engine's own sentence, which arrives inside the message over the desktop's IPC,
+ * else a failure, which can be tried again.
+ */
+export function unread(error: unknown): null | "refused" | "failed" {
+  if (isNotAvailable(error)) return null;
+  return error instanceof Error && error.message.includes(USAGE_REFUSED) ? "refused" : "failed";
+}
 /** Read again when a run ends, at most this often. */
 const READ_AGAIN_MS = 60_000;
 
@@ -128,7 +145,7 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
   const [answer, setAnswer] = useState<{
     key: string;
     at: number;
-    history: UsageHistory | null | "failed";
+    history: UsageHistory | ReturnType<typeof unread>;
   } | null>(null);
   // Another section shown: its answer goes, so coming back reads it anew.
   if (!active && answer !== null) setAnswer(null);
@@ -136,11 +153,11 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
     if (!active) asked.current = null;
     if (!active || !shown || !online || asked.current === wanted) return;
     asked.current = wanted;
-    const answered = (history: UsageHistory | null | "failed") => {
+    const answered = (history: UsageHistory | ReturnType<typeof unread>) => {
       if (asked.current !== wanted) return;
       setAnswer((was) =>
         // A later read of the same range that fails leaves the figures read before it.
-        history === "failed" && was?.key === key && was.history !== "failed"
+        history === "failed" && was?.key === key && typeof was.history !== "string"
           ? was
           : { key, at: Date.now(), history },
       );
@@ -152,17 +169,13 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
         range,
         timeZone: deviceTimeZone(),
       })
-      .then(
-        answered,
-        // An engine client that doesn't answer it: an older engine, the limits alone.
-        (error: unknown) => answered(isNotAvailable(error) ? null : "failed"),
-      );
+      .then(answered, (error: unknown) => answered(unread(error)));
     // The connection is read through `wanted`: one read for each connection, range and Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, wanted, active, shown, online]);
 
   const held = online && answer?.key === key ? answer : null;
-  const history = held && held.history !== "failed" ? held.history : null;
+  const history = held && typeof held.history !== "string" ? held.history : null;
   // A run that ended has used more: read again, at most once a minute while the page is in view.
   const running = Object.values(tasksByBot)
     .flat()
@@ -193,6 +206,8 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
     /** An engine that doesn't keep it. */
     unavailable: held !== null && held.history === null,
     failed: held?.history === "failed",
+    /** Not this person's to see: a run that ends doesn't ask again. */
+    refused: held?.history === "refused",
     loading: online && held === null,
     online,
     retry: () => {
@@ -642,7 +657,9 @@ function Report({
     now - at > OLD_READING_MS ? `Read ${readWhen(at, now)}` : null,
   ].filter((each) => each !== null);
   const nothing = empty
-    ? (["No recorded usage", "Try a different account or date range."] as const)
+    ? history.ran === false
+      ? (["Nothing used yet", "What your bots use shows here after their first reply."] as const)
+      : (["No recorded usage", "Try a different account or date range."] as const)
     : none[figure] === "unreported"
       ? (["Not reported", "The work in this range didn't report what it used."] as const)
       : none[figure] === "unpriced"
@@ -1130,10 +1147,18 @@ function accountsOf(history: UsageHistory, bot: string, accounts: readonly strin
   return [...kept.values()];
 }
 
-/** Each bot with use, its own small line and total, opening its own trend. */
+/**
+ * Each bot with use, its own small line and total, opening its own trend; and, on an engine that
+ * can hold one, its weekly limit. There a bot that used nothing in the range is listed too, after
+ * the others, so a limit can be set before its first run.
+ */
 function ByBot({
   lines,
+  idle,
+  weeks,
+  onLimit,
   history,
+  known,
   figure,
   accounts,
   bots,
@@ -1142,7 +1167,13 @@ function ByBot({
   onOpen,
 }: {
   lines: readonly ChartLine[];
+  /** Those with no use, and the account each is on. */
+  idle: readonly { bot: Bot; account: string | null }[];
+  weeks: ReadonlyMap<string, BotWeek>;
+  onLimit: (botId: string) => void;
   history: UsageHistory;
+  /** Whether all the time shown was counted: if not, what a bot from before that used isn't known. */
+  known: boolean;
   figure: UsageFigureKind;
   accounts: readonly string[] | null;
   bots: readonly Bot[];
@@ -1150,13 +1181,25 @@ function ByBot({
   tone: (bot: string) => number;
   onOpen: (key: string) => void;
 }) {
-  if (lines.length === 0) return null;
+  const { connection } = useClawtrateState();
+  if (lines.length === 0 && idle.length === 0) return null;
+  const limits = [...lines.map((line) => line.key), ...idle.map(({ bot }) => bot.id)].some(
+    (key) => bots.find((each) => each.id === key)?.weekLimit !== undefined,
+  );
+  const limitOf = (bot: Bot | undefined) =>
+    bot?.weekLimit !== undefined && (
+      <WeekLimitButton bot={bot} week={weeks.get(bot.id) ?? null} row onOpen={onLimit} />
+    );
+  const may = canChangeBots(connection);
+  // Since when all was counted: a bot made later has used nothing, which is known.
+  const since = Math.max(history.countedFrom ?? 0, history.cut ?? 0);
   return (
     <SettingsGroup
       heading="By bot"
       action={<span className="u-head-note">{FIGURE_NAMES[figure]}</span>}
+      foot={limits && !may ? WEEK_LIMIT_WORDS.managers : undefined}
     >
-      <div className="u-bots" data-testid="usage-bots">
+      <div className="u-bots" data-testid="usage-bots" data-limits={(limits && may) || undefined}>
         {lines.map((line) => {
           const name = names.bot(line.key);
           const on = accountsOf(history, line.key, accounts);
@@ -1164,35 +1207,76 @@ function ByBot({
             on.length === 1 ? names.account(on[0]!.key, on[0]) : `${on.length} accounts`;
           const total =
             line.none === "unreported" ? MISSING_WORDS.unreported : valueText(figure, line.total);
+          const bot = bots.find((each) => each.id === line.key);
           return (
-            <button
-              type="button"
-              key={line.key}
-              className="u-bot"
-              data-bot={line.key}
-              data-testid="usage-bot"
-              aria-label={`${name}, ${where}, ${line.none ? MISSING_WORDS[line.none] : total}. Open its usage.`}
-              onClick={() => onOpen(line.key)}
-            >
-              <Face bot={bots.find((each) => each.id === line.key)} className="u-bot-face" />
-              <span className="u-bot-name">
-                <b>
-                  <bdi>{name}</bdi>
-                </b>
-                <small>
-                  <bdi>{where}</bdi>
-                </small>
-              </span>
-              <Spark values={line.values} tone={tone(line.key)} />
-              <b
-                className="u-bot-total"
-                data-none={line.none ?? undefined}
-                title={line.none === "unpriced" ? MISSING_WORDS.unpriced : undefined}
+            <div key={line.key} className="u-bot-row">
+              <button
+                type="button"
+                className="u-bot"
+                data-bot={line.key}
+                data-testid="usage-bot"
+                aria-label={`${name}, ${where}, ${line.none ? MISSING_WORDS[line.none] : total}. Open its usage.`}
+                onClick={() => onOpen(line.key)}
               >
-                {total}
-              </b>
-              <ChevronIcon />
-            </button>
+                <Face bot={bot} className="u-bot-face" />
+                <span className="u-bot-name">
+                  <b>
+                    <bdi>{name}</bdi>
+                  </b>
+                  <small>
+                    <bdi>{where}</bdi>
+                  </small>
+                </span>
+                <Spark values={line.values} tone={tone(line.key)} />
+                <b
+                  className="u-bot-total"
+                  data-none={line.none ?? undefined}
+                  title={line.none === "unpriced" ? MISSING_WORDS.unpriced : undefined}
+                >
+                  {total}
+                </b>
+                <ChevronIcon />
+              </button>
+              {limitOf(bot)}
+            </div>
+          );
+        })}
+        {idle.map(({ bot, account }) => {
+          const where = account === null ? null : names.account(account);
+          const counted = known || (bot.createdAt ?? 0) >= since;
+          const none = valueText(figure, counted ? 0 : null);
+          return (
+            <div key={bot.id} className="u-bot-row">
+              <button
+                type="button"
+                className="u-bot"
+                data-bot={bot.id}
+                data-testid="usage-bot"
+                aria-label={`${[bot.name, where, counted ? none : MISSING_WORDS.uncounted].filter(Boolean).join(", ")}. Open its usage.`}
+                onClick={() => onOpen(bot.id)}
+              >
+                <Face bot={bot} className="u-bot-face" />
+                <span className="u-bot-name">
+                  <b>
+                    <bdi>{bot.name}</bdi>
+                  </b>
+                  {where && (
+                    <small>
+                      <bdi>{where}</bdi>
+                    </small>
+                  )}
+                </span>
+                <b
+                  className="u-bot-total"
+                  data-none={counted ? undefined : "uncounted"}
+                  title={counted ? undefined : MISSING_WORDS.uncounted}
+                >
+                  {none}
+                </b>
+                <ChevronIcon />
+              </button>
+              {limitOf(bot)}
+            </div>
           );
         })}
       </div>
@@ -1333,6 +1417,7 @@ export function useUsagePage({
   shown,
   away,
   toNav,
+  announce,
   onOpenAccount,
 }: {
   title: ReactNode;
@@ -1344,6 +1429,7 @@ export function useUsagePage({
   /** A subscription's page, opened from here, is shown: its way back is to what was left. */
   away: boolean;
   toNav: ReactNode;
+  announce: (text: string) => void;
   /** Opens a subscription's page in Providers. */
   onOpenAccount: (account: string) => void;
 }): SectionView {
@@ -1356,6 +1442,9 @@ export function useUsagePage({
   if (!active && !away && bot !== null) setBot(null);
   const read = useHistory(range, active, shown);
   useLimitsRead(active && shown);
+  // Where the use isn't theirs to see, neither is a bot's week.
+  const weeks = useBotWeeks(bots, active && shown && !read.refused);
+  const weekLimit = useWeekLimit(announce);
   const { history } = read;
   const zone = deviceTimeZone();
   const known = subscriptionGroups(state.accounts.accounts).flatMap((group) => group.accounts);
@@ -1404,10 +1493,11 @@ export function useUsagePage({
       )
     : [];
 
+  const choices = !read.unavailable && !read.refused;
   const top = (
     <PageAction>
       <div className="u-top">
-        {!read.unavailable && (bot === null || accounts !== null) && (
+        {choices && (bot === null || accounts !== null) && (
           <AccountsChoice
             all={[...all.values()]}
             chosen={accounts}
@@ -1415,7 +1505,7 @@ export function useUsagePage({
             name={names.account}
           />
         )}
-        {!read.unavailable && (
+        {choices && (
           <Choice
             label="Usage range"
             name="usage-range"
@@ -1471,6 +1561,8 @@ export function useUsagePage({
             Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
           </p>
         )}
+        {weekLimit.notice}
+        {weekLimit.dialog}
       </div>
     </SettingsPage>
   );
@@ -1495,6 +1587,14 @@ export function useUsagePage({
       ),
       body: page(
         <>
+          {read.online && own?.weekLimit !== undefined && (
+            <BotLimits
+              bot={own}
+              week={weeks.get(own.id) ?? null}
+              onOpen={weekLimit.open}
+              onRemove={weekLimit.remove}
+            />
+          )}
           {history && own && on.length > 0 && (
             <WhatUsed
               bot={own}
@@ -1534,10 +1634,25 @@ export function useUsagePage({
     };
   }
 
+  // Listed for its limit, though it used nothing here: every bot of the subscriptions chosen.
+  const idle = bots
+    .filter(
+      (each) => each.weekLimit !== undefined && !report?.bots.some((line) => line.key === each.id),
+    )
+    .map((each) => ({
+      bot: each,
+      account:
+        state.accounts.bindings.find((binding) => binding.botId === each.id)?.account ?? null,
+    }))
+    .filter(({ account }) => accounts === null || (account && accounts.includes(account)));
   const byBot = report && history && (
     <ByBot
       lines={report.bots}
+      idle={idle}
+      weeks={weeks}
+      onLimit={weekLimit.open}
       history={history}
+      known={report.view.known.every(Boolean)}
       figure={figure}
       accounts={accounts}
       bots={bots}
@@ -1552,7 +1667,7 @@ export function useUsagePage({
     body: page(
       <>
         {grouping === "bot" && byBot}
-        <PlanLimits tone={accountTone} onOpenAccount={onOpenAccount} />
+        {!read.refused && <PlanLimits tone={accountTone} onOpenAccount={onOpenAccount} />}
         {grouping === "account" && byBot}
       </>,
     ),
@@ -1560,12 +1675,20 @@ export function useUsagePage({
   };
 }
 
-/** Why there are no figures: out of reach, or a read that failed, with Try again. */
-function Status({ read, machine }: { read: Read; machine: string }) {
-  if (read.online && !read.failed) return null;
+/** Why there are no figures: out of reach, not theirs to see, or a failed read, with Try again. */
+export function Status({
+  read,
+  machine,
+}: {
+  read: Pick<Read, "online" | "failed" | "refused" | "retry">;
+  machine: string;
+}) {
+  if (read.online && !read.failed && !read.refused) return null;
   return (
     <p className="b-hint" role="status" data-testid="usage-status">
-      {read.online ? (
+      {read.online && read.refused ? (
+        USAGE_REFUSED
+      ) : read.online ? (
         <>
           Couldn't read what your bots used from {machine}.{" "}
           <button type="button" className="link-button" onClick={read.retry}>

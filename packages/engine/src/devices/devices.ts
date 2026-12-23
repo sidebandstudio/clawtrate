@@ -7,18 +7,28 @@ import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
 import { noKeyOf, type EngineKey } from "../lan/key.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
-import type { Payload } from "../types.ts";
 import type { From } from "../turns/speaker.ts";
+import type { Payload } from "../types.ts";
 import {
   isDeviceName,
   type DeviceSummary,
   type JoinRequest,
+  type ShellJoining,
   type Scope,
   type Sharing,
 } from "../wire/frames.ts";
 import { pushKeyFrom, type PushKey } from "./brief.ts";
+import { MARK_WORDS } from "./mark-words.ts";
+import type { MarkWays } from "./mark.ts";
 import { pushChoicesFrom, type PushChoices } from "./push.ts";
 import type { DeviceRows, Joined } from "./rows.ts";
+
+/**
+ * Quotation marks of every kind, a run of them as one, and the signs that look like one: those that
+ * look like half of one, such as an accent on its own, only two or more together.
+ */
+const QUOTES =
+  /[\p{Quotation_Mark}\u02ba\u02dd\u02ee\u02f5\u02f6\u05f4\u2032-\u2037\u2057\u275b-\u2760\u3003\u{1f676}-\u{1f678}]+|[\u0060\u00b4\u02bc]{2,}/gu;
 
 /** A code is good this long after it is made. */
 export const PAIR_CODE_TTL_MS = 5 * 60_000;
@@ -89,6 +99,7 @@ export type JoinEnd = "declined" | "expired";
 interface Join extends JoinRequest {
   cancel: () => void;
   ended: (end: JoinEnd) => void;
+  there: () => boolean;
   /** Opens the session and lets the device in. */
   letIn: () => void;
 }
@@ -99,12 +110,19 @@ export interface Asker {
   here?: boolean;
   /** It can show a wait for a yes. */
   waits?: true;
+  /** Whether it is known that nobody can let it in: then no wait starts. Read only for one. */
+  nobody?(): boolean;
+  /** Whether it is still there to be let in: one that is leaving gets no session. */
+  there?(): boolean;
   ended(end: JoinEnd): void;
   letIn(session: Redeemed): void;
 }
 
 /** What `redeem` did with a code. */
-export type Redemption = { session: Redeemed } | { waiting: JoinRequest } | { refused: "protocol" };
+export type Redemption =
+  | { session: Redeemed }
+  | { waiting: JoinRequest }
+  | { refused: "protocol" | "nobody" };
 
 /**
  * When a device that gives a code made for the control socket waits for a yes from a device already
@@ -170,7 +188,7 @@ export interface DevicesOptions {
   /** Read by `redeem` alone. "never" by default. */
   waitForYes?: WaitForYes;
   /** The owner said a device is theirs, or no longer is. */
-  marked?(id: string): void;
+  marked?(id: string, ownerDevice: boolean): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -197,9 +215,12 @@ export interface Devices {
    * `waitForYes`: a device either gets its session now; or waits, its code used up, until a yes
    * opens it and calls `asker.letIn`, or until `asker.ended` (a no, `JOIN_WAIT_MS` past, sharing
    * turned off, or pushed out past `MAX_WAITING_JOINS`); or, when it can't show a wait, is refused
-   * `protocol`, a version it doesn't share, with its code still good.
+   * `protocol`, a version it doesn't share, or, when nobody can let it in (`asker.nobody`), is
+   * refused `nobody`, each with its code still good.
    */
   redeem(code: Code, name: string, asker?: Asker): Redemption;
+  /** Whether a device that gives `code` now would wait for a yes. */
+  waits(code: Code): boolean;
   /** Whether a device ever connected with its session, and whether one runs on this computer. */
   joined(): Joined | undefined;
   /** The device waiting with `id` has gone: its request ends, and nothing is called. */
@@ -209,17 +230,25 @@ export interface Devices {
    * answer stands. A refusal's sentence, or undefined once answered.
    */
   answer(id: string, yes: boolean, by: string | undefined): string | undefined;
-  /** The devices waiting for a yes, the longest waiting first. */
-  joins(): JoinRequest[];
+  /**
+   * The devices waiting for a yes, the longest waiting first, and the last one answered since the
+   * engine started; undefined while no device would wait.
+   */
+  joins(): Omit<ShellJoining, "letIn"> | undefined;
   /** Whether the device may say yes: it may change settings, and said it runs on another computer. */
   mayLetIn(id: string): boolean;
+  /** Whether it may, or may once it says where it runs: one that hasn't said yet counts. */
+  mightLetIn(id: string): boolean;
   /** Keeps where the device says it runs. Once on the engine's own computer, it stays there. */
   setHere(id: string, here: boolean): void;
   /**
    * The session `token` belongs to, while sharing is on, it has not expired and `via` is its
    * host; a use of it.
    */
-  authenticate(token: string, via: Via): { id: string; scopes: Scope[] } | undefined;
+  authenticate(
+    token: string,
+    via: Via,
+  ): { id: string; scopes: Scope[]; seenAt: number } | undefined;
   /**
    * A frame from the session's socket: whether it may be served. One past its time is ended
    * here, before its last use moves. `active` is false for the keep-alive `ping`.
@@ -234,9 +263,19 @@ export interface Devices {
   name(id: string): string | undefined;
   /** The person of the team the device belongs to; null for the original owner's and nobody's. */
   person(id: string): string | null;
+  /** Whether the person has a device here now. */
+  has(person: string): boolean;
   rename(id: string, name: string): boolean;
-  /** Mark or unmark a live device pairing without changing its scopes or extending its life. */
+  /**
+   * Mark or unmark a live device pairing without changing its scopes or extending its life; what
+   * changes nothing writes nothing.
+   */
   setOwnerDevice(id: string, ownerDevice: boolean): boolean;
+  /**
+   * A live device pairing that may be marked as the owner's own, with its name and when it joined:
+   * nobody's yet, not marked, able to act. Undefined for any other, and while sharing is off.
+   */
+  markable(id: string): { name: string; createdAt: number } | undefined;
   /** Holds only while the same pairing and the same ownership mark remain in force. */
   ownerApproval(id: string): () => boolean;
   /**
@@ -254,10 +293,14 @@ export interface Devices {
   }[];
   /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
   dropPush(id: string, address: string): void;
-  /** Only the local owner sees which devices they marked. Machines are listed separately. */
+  /**
+   * Only the local owner sees which devices they marked, and which they may mark, `team` with a
+   * team. Machines are listed separately.
+   */
   list(
     connected: (id: string) => boolean,
     view?: "devices" | "owner" | "machines",
+    team?: boolean,
   ): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
@@ -272,6 +315,13 @@ export interface Devices {
 
 /** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * An iPhone: the only app that gives an address for notifications, and by its first name, the one
+ * the app gave it as it paired. One renamed with notifications off isn't known as one.
+ */
+const isIPhone = ({ name, pushAddress }: Session): boolean =>
+  pushAddress !== null || /^iPhone\b/.test(name);
 
 export const isMachine = (session: { scopes: readonly Scope[] }): boolean =>
   session.scopes.includes("work");
@@ -293,6 +343,7 @@ export function createDevices(options: DevicesOptions): Devices {
   let sharing = rows.sharing();
   let joined = rows.joined();
   const waiting = new Map<string, Join>();
+  let answered: ShellJoining["answered"];
   // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
   // after failures would let any program on the network keep the owner from pairing at all.
   let codes: Code[] = [];
@@ -389,6 +440,7 @@ export function createDevices(options: DevicesOptions): Devices {
     const level: Joined = session.here === true ? "here" : "device";
     if (joined === "here" || joined === level) return;
     rows.setJoined((joined = level));
+    if (doorWaits()) options.joinsChanged?.();
   };
 
   /** A use of a live session: its last use moves, and is written once in a while. */
@@ -416,21 +468,31 @@ export function createDevices(options: DevicesOptions): Devices {
   const endJoin = (join: Join, end: JoinEnd): void => {
     if (unwait(join)) join.ended(end);
   };
-  const mayLetIn = (id: string): boolean => {
+  /** Whether a device that gives a code made for the control socket waits, as things are now. */
+  const doorWaits = (): boolean => {
+    const { waitForYes = "never" } = options;
+    return waitForYes === "always"
+      ? joined !== undefined
+      : waitForYes === "after-here" && joined === "here";
+  };
+  const waits = (code: Code): boolean => code.door && doorWaits();
+  const mightLetIn = (id: string): boolean => {
     const session = sessions.get(id);
     return (
       session !== undefined &&
       !expired(session) &&
       !isMachine(session) &&
-      session.here === false &&
+      session.here !== true &&
       session.scopes.includes("manage")
     );
   };
+  const mayLetIn = (id: string): boolean => mightLetIn(id) && sessions.get(id)?.here === false;
 
   const request = ({ id, codeId, name, askedAt, expiresAt }: Join): JoinRequest => ({
     id,
     codeId,
-    name,
+    // An app shows it in quotation marks of its own.
+    name: name.replace(QUOTES, "'"),
     askedAt,
     expiresAt,
   });
@@ -484,14 +546,9 @@ export function createDevices(options: DevicesOptions): Devices {
       return found?.work === work && fits(found.host, via) ? found : undefined;
     },
     redeem(code, name, asker) {
-      const { waitForYes = "never" } = options;
-      const waits =
-        code.door &&
-        (waitForYes === "always"
-          ? joined !== undefined
-          : waitForYes === "after-here" && joined === "here");
-      if (!waits) return { session: open(code, name, asker?.here) };
+      if (!waits(code)) return { session: open(code, name, asker?.here) };
       if (asker?.waits !== true) return { refused: "protocol" };
+      if (asker.nobody?.() === true) return { refused: "nobody" };
       codes = codes.filter((each) => each !== code);
       const askedAt = now();
       const join: Join = {
@@ -501,6 +558,7 @@ export function createDevices(options: DevicesOptions): Devices {
         askedAt,
         expiresAt: askedAt + JOIN_WAIT_MS,
         ended: asker.ended,
+        there: () => asker.there?.() ?? true,
         letIn: () => asker.letIn(open(code, name, asker.here)),
         cancel: clock.after(JOIN_WAIT_MS, () => endJoin(join, "expired")),
       };
@@ -510,6 +568,7 @@ export function createDevices(options: DevicesOptions): Devices {
       options.joinsChanged?.();
       return { waiting: request(join) };
     },
+    waits,
     joined: () => joined,
     drop(id) {
       const join = waiting.get(id);
@@ -520,15 +579,22 @@ export function createDevices(options: DevicesOptions): Devices {
       if (join === undefined) return NO_SUCH_REQUEST;
       if (yes && (by === undefined || !mayLetIn(by))) return LET_IN_ELSEWHERE;
       if (!yes) {
+        answered = { id, yes };
         endJoin(join, "declined");
         return undefined;
       }
+      if (join.there()) answered = { id, yes };
       unwait(join);
+      if (!join.there()) return NO_SUCH_REQUEST;
       join.letIn();
       return undefined;
     },
-    joins: () => [...waiting.values()].map(request),
+    joins: () =>
+      doorWaits() || waiting.size > 0
+        ? { requests: [...waiting.values()].map(request), ...(answered && { answered }) }
+        : undefined,
     mayLetIn,
+    mightLetIn,
     setHere(id, here) {
       const session = sessions.get(id);
       if (session === undefined || session.here === true || session.here === here) return;
@@ -545,8 +611,9 @@ export function createDevices(options: DevicesOptions): Devices {
       let found: Session | undefined;
       for (const session of live()) if (timingSafeEqual(session.hash, hash)) found = session;
       if (found === undefined || !fits(found.host, via)) return undefined;
+      const seenAt = found.lastUse;
       touch(found);
-      return { id: found.id, scopes: [...found.scopes] };
+      return { id: found.id, scopes: [...found.scopes], seenAt };
     },
     use(id, active = true) {
       const session = sessions.get(id);
@@ -571,6 +638,8 @@ export function createDevices(options: DevicesOptions): Devices {
     machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     name: (id) => sessions.get(id)?.name,
     person: (id) => sessions.get(id)?.personId ?? null,
+    has: (person) =>
+      [...sessions.values()].some((each) => each.personId === person && !expired(each)),
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
@@ -580,12 +649,26 @@ export function createDevices(options: DevicesOptions): Devices {
     },
     setOwnerDevice(id, ownerDevice) {
       const session = live().find((each) => each.id === id && !isMachine(each));
-      if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
-      const changed = session.ownerDevice !== ownerDevice;
-      if (changed) session.markVersion = (session.markVersion ?? 0) + 1;
+      if (session === undefined) return false;
+      if (session.ownerDevice === ownerDevice) return true;
+      if (!rows.setOwnerDevice(id, ownerDevice)) return false;
+      session.markVersion = (session.markVersion ?? 0) + 1;
       session.ownerDevice = ownerDevice;
-      if (changed) options.marked?.(id);
+      options.marked?.(id, ownerDevice);
       return true;
+    },
+    markable(id) {
+      const session = live().find((each) => each.id === id);
+      if (
+        !sharing ||
+        session === undefined ||
+        isMachine(session) ||
+        session.ownerDevice ||
+        session.personId !== null ||
+        !session.scopes.includes("operate")
+      )
+        return undefined;
+      return { name: session.name, createdAt: session.createdAt };
     },
     ownerApproval(id) {
       const session = sessions.get(id);
@@ -630,7 +713,7 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = null;
       rows.setPush(id, null, null, null);
     },
-    list: (connected, view = "devices") =>
+    list: (connected, view = "devices", team = false) =>
       live()
         .filter((session) => isMachine(session) === (view === "machines"))
         .map((session) => ({
@@ -641,7 +724,13 @@ export function createDevices(options: DevicesOptions): Devices {
           connected: connected(session.id),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
-          ...(view === "owner" && session.ownerDevice && { ownerDevice: true as const }),
+          ...(view === "owner" &&
+            (session.ownerDevice
+              ? { ownerDevice: true as const }
+              : session.personId === null && {
+                  mayMark: team ? ("team" as const) : ("alone" as const),
+                  ...(isIPhone(session) && { iphone: true as const }),
+                })),
         })),
     offs: () => offs,
     off() {
@@ -676,13 +765,15 @@ export interface Caller {
   door?: true;
   /** The original owner: their credential, or a device they marked as theirs. */
   owner?: true;
+  /** Who it is, as a command's messages keep them; undefined for one that may send none. */
+  from?: From;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   /** Whether its device session has ended since the call came, for a call that was held. */
   removed?: () => boolean;
   host: string;
-  /** What the connection that asks is allowed, and whether it is the original owner's own. */
-  from?: From;
+  /** It came in by the owner's own hosts, here or through a forward: no phone can use its host. */
+  ownHost?: true;
 }
 
 type Answered = ReturnType<DirectRequest>;
@@ -694,6 +785,7 @@ const LET_IN_ELSEWHERE = "To let it in, answer on another device.";
 const NO_SUCH_MACHINE = "No such machine.";
 const SHARING_TURNED_OFF = "Sharing was turned off. No code was made.";
 const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
+const NO_PHONE_HOST = "No phone can reach this computer yet.";
 const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
 const PUSH_BAD_ADDRESS = "That push address can't be used.";
@@ -722,6 +814,9 @@ export interface DevicesLan {
  * pin. A work code is made by the same rules for its host. Each answer names the engine's `key`,
  * for a device to check. With no key to show there is no code but one for this computer itself:
  * what brings a client to its loopback, SSH among them, has told the computer already.
+ * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
+ * with no host, or refused with none. `mark` is how a device is marked as the owner's own: with
+ * none, no device may ask. `nameOf` names a person of the team.
  */
 export function deviceCalls(
   devices: Devices,
@@ -730,6 +825,8 @@ export function deviceCalls(
   ownHost?: () => Promise<string | undefined>,
   lan?: DevicesLan,
   key?: EngineKey,
+  mark?: MarkWays,
+  nameOf?: (person: string) => string | undefined,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -737,7 +834,8 @@ export function deviceCalls(
     (work: boolean): DeviceCall =>
     (payload, caller) => {
       const names = Object.keys(payload);
-      if (names.some((name) => name !== "host" && name !== "lan")) {
+      const phone = payload.phone === true && names.length === 1 && !work;
+      if (!phone && names.some((name) => name !== "host" && name !== "lan")) {
         return { refused: "Only a host may be given." };
       }
       if (payload.lan !== undefined && (payload.lan !== true || payload.host !== undefined)) {
@@ -777,8 +875,9 @@ export function deviceCalls(
         host = hostName(payload.host) ?? null;
         if (host === null) return { refused: "The host is not a name or address with a port." };
       }
-      // A device lets others in only by the host it came in by itself.
-      if (caller.deviceId !== undefined) {
+      // A device lets others in only by the host it came in by itself. One on this computer that asks
+      // for a phone's code gets what the owner would: no phone could use its own host.
+      if (caller.deviceId !== undefined && !(phone && caller.ownHost)) {
         if (caller.host === LAN_HOST) {
           return host === null ? makeLan(lan?.shown()) : { refused: DEVICE_OWN_HOST };
         }
@@ -791,13 +890,15 @@ export function deviceCalls(
       const lanOrNone = (): Answered => {
         const shown = lan?.shown();
         if (shown !== undefined && shown.addresses.length > 0) return makeLan(shown);
-        return noKeyOf(key) ?? make(null);
+        return noKeyOf(key) ?? (phone ? { refused: NO_PHONE_HOST } : make(null));
       };
       if (ownHost === undefined) return lanOrNone();
       // Sharing turned off while the tunnel's host was looked up: no code turns it on again.
       const asked = devices.offs();
       return ownHost().then((own) => {
         if (devices.offs() !== asked) return { refused: SHARING_TURNED_OFF };
+        // A device removed meanwhile gets none: one made would also push out the oldest live code.
+        if (caller.removed?.()) return { refused: NO_SUCH_DEVICE };
         return own === undefined ? lanOrNone() : make(own);
       });
     };
@@ -845,19 +946,89 @@ export function deviceCalls(
       if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
+    // Only the owner, on the engine's own computer. A mark needs the code that device is shown.
     "device.owner.set"(payload, caller) {
       if (!caller.localOwner || caller.deviceId !== undefined) return { refused: "not allowed" };
       const id = deviceId(payload);
+      const withCode = payload.code !== undefined;
       if (
         typeof payload.ownerDevice !== "boolean" ||
-        Object.keys(payload).some((key) => key !== "deviceId" && key !== "ownerDevice")
+        (withCode && payload.ownerDevice !== true) ||
+        Object.keys(payload).some((key) => !["deviceId", "ownerDevice", "code"].includes(key))
       ) {
         return { refused: "Choose whether this is your device." };
       }
-      if (id === undefined || !devices.setOwnerDevice(id, payload.ownerDevice)) {
-        return { refused: NO_SUCH_DEVICE };
+      if (id === undefined) return { refused: NO_SUCH_DEVICE };
+      if (payload.ownerDevice) {
+        // A person's device stays theirs: the mark would say it is the owner's as well.
+        const person = devices.person(id);
+        if (person !== null) {
+          return { refused: `This device belongs to ${nameOf?.(person) ?? "someone else"}.` };
+        }
+        if (!withCode) return { refused: MARK_WORDS.needsCode };
+        if (mark === undefined || devices.markable(id) === undefined)
+          return { refused: NO_SUCH_DEVICE };
+        const taken = mark.requests.takeFor(id, payload.code);
+        if ("left" in taken) return { refused: MARK_WORDS.wrongCode };
+        try {
+          const marked = devices.setOwnerDevice(id, true);
+          taken.told(marked ? "marked" : "gone");
+          return marked ? { value: null } : { refused: NO_SUCH_DEVICE };
+        } catch (error) {
+          taken.told("failed");
+          throw error;
+        }
       }
+      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
+    },
+    // Whether the calling device is marked as the owner's own, and if not, where its code could be
+    // given: in the administrator's Terminal, or in the owner's app on the engine's own computer.
+    "device.owner.get"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined || mark === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      const mine = () => devices.ownerApproval(id)();
+      if (mine()) return { value: { mine: true } };
+      const none = { value: { mine: false, terminal: "no", app: false } };
+      if (devices.markable(id) === undefined) return none;
+      return mark.terminal().then((terminal): Answered => {
+        // Marked, removed or given to a person while `sudo` was asked.
+        if (mine()) return { value: { mine: true } };
+        if (devices.markable(id) === undefined) return none;
+        return { value: { mine: false, terminal, app: mark.ownerApp() } };
+      });
+    },
+    "device.owner.drop"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    // The calling device asks to be marked as the owner's own: its code, shown to it alone, and
+    // whether the administrator's Terminal can confirm it here, or the owner's app is there for it.
+    "device.owner.ask"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined || mark === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      if (devices.markable(id) === undefined) return { refused: MARK_WORDS.notMarkable };
+      return mark.terminal().then((terminal): Answered => {
+        // Removed, marked or given to a person while `sudo` was asked.
+        if (devices.markable(id) === undefined || caller.removed?.() === true)
+          return { refused: MARK_WORDS.notMarkable };
+        const { program } = mark;
+        const shown = terminal === "yes" && program !== undefined ? { program } : {};
+        return {
+          value: {
+            ...mark.requests.ask(id),
+            terminal,
+            app: mark.ownerApp(),
+            name: devices.name(id),
+            ...shown,
+          },
+        };
+      });
     },
     // A device's own push address and its choices, which replace those it gave before: only the
     // calling socket's device, never another's. No answer carries the address back.

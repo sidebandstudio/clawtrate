@@ -34,7 +34,7 @@ import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
-import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
+import { addPerson, BEFORE_LAST_MIGRATION } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const CHILD = fileURLToPath(new URL("./resume-child.ts", import.meta.url));
@@ -391,6 +391,25 @@ describe("a restart after the engine was killed", () => {
     ]);
     expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
   }, 30_000);
+
+  // Its input not given yet, so the turn goes on; and given, so it ends stopped.
+  for (const cut of ["opening", "giving"] as const) {
+    it(`#3617: with a team, what was changed in the bot's folder before the cut (${cut}) is told to the owner`, async () => {
+      const { home, taskId, botId } = await seeded();
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      addPerson(db, "kit", "manager");
+      db.close();
+      queued(home, taskId, ["First"]);
+      await cutAt(home, cut);
+      writeFileSync(join(home, "bots", botId, "AGENTS.md"), "Be kind.\n");
+      const engine = await start(home, scripted([say("First back")]).agents);
+      await allEnded(engine, taskId, 1);
+      const peer = await owner(engine.port);
+      peer.send({ t: "read", id: "changes", kind: "bot.changes", payload: { botId } });
+      const { value } = await until(peer, (frame) => frame.id === "changes");
+      expect(value).toMatchObject([{ what: "instructions", run: {} }]);
+    }, 30_000);
+  }
 
   it("#4390: a message sent into the run, which had not said it took it, is given in its own run alone", async () => {
     const { home, taskId } = await seeded();

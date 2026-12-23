@@ -741,6 +741,7 @@ export function DesignerCard({
           )}
           <form
             className="td-composer"
+            data-keeps-words=""
             ref={refs.anchor}
             onSubmit={(event) => {
               event.preventDefault();

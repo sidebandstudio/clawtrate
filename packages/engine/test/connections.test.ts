@@ -10,11 +10,15 @@ import {
   type EngineRecord,
   type Payload,
 } from "../src/index.ts";
-import { ConnectionItem, type AccessReport } from "../src/connections/log.ts";
+import { ConnectionItem, MAX_ENTRIES, type AccessReport } from "../src/connections/log.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
+import { MAIL_HISTORY_MIGRATION, UNKNOWN_ACCOUNT_MIGRATION } from "../src/schema.ts";
+import type { From } from "../src/turns/speaker.ts";
+import type { BotAccess } from "../src/wire/frames.ts";
 import {
   BEFORE_CONNECTIONS,
+  BEFORE_UNKNOWN_ACCOUNTS,
   createTask,
   recordAt,
   recordPath,
@@ -311,6 +315,325 @@ it("#3616: bounds the log across accounts, pages ties by id, and removes expired
   expect(count()).toBe(1);
   record.prune(Date.now() + 30 * 86400000 + 1);
   expect(count()).toBe(0);
+});
+
+it("#4249: tries on an account that isn't connected keep their newest 100 apart from the accounts' own history, for 30 days", () => {
+  const { path, record, db, log } = setup();
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  onTestFinished(() => now.mockRestore());
+  record.beginConnectionAccess(accessFor(record))(accessFor(record));
+  for (let i = 0; i < 101; i++) record.logUnknownAccount("bot-1", "read");
+  record.logUnknownAccount("missing", "read");
+  const unknown = () => {
+    const answer = log({ connectionId: undefined }) as { value: { entries: { id: number }[] } };
+    return answer.value.entries;
+  };
+  expect(unknown().map((each) => each.id)).toEqual(Array.from({ length: 100 }, (_, i) => 101 - i));
+  expect(unknown()[0]).toEqual({
+    id: 101,
+    at: 1000,
+    botId: "bot-1",
+    botSequence: 0,
+    agent: "codex",
+    capability: "read",
+    outcome: "blocked",
+  });
+  expect(log()).toMatchObject({ value: { entries: [{ id: 1 }] } });
+  expect(log({ connectionId: undefined, before: 5 })).toHaveProperty("refused");
+  const count = () => db.prepare("SELECT count(*) AS n FROM unknown_account_log").get()?.n;
+  now.mockReturnValue(1001 + 30 * day);
+  expect(unknown()).toEqual([]);
+  record.close();
+  testRecord(path);
+  expect(count()).toBe(0);
+});
+
+it("#4249: one bot refused the same thing again and again is one entry with its newest time, and pushes nothing else out", () => {
+  const now = vi.spyOn(Date, "now");
+  onTestFinished(() => now.mockRestore());
+  const { record, db } = setup();
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+    VALUES ('bot-2', 'Other', 'null', 'codex', 'ask', 0, 'ready')`);
+  const minute = 60_000;
+  // Looked up once: reading the shell for it at each try took about half the time.
+  const access = accessFor(record);
+  const attempt = (at: number, fields: Payload = {}, target: Payload = {}) => {
+    now.mockReturnValue(at);
+    const finish = record.beginConnectionAccess({ ...access, ...target });
+    const refused = { outcome: "blocked", count: 0, itemIds: [], atOnce: true };
+    finish({ ...refused, ...fields } as AccessReport);
+  };
+  const entries = () => {
+    const read = record.readers()["connection.log"]!({ connectionId: idOf(record) });
+    const { value } = read as { value: { entries: Payload[] } };
+    return value.entries.map(({ at, botId, capability, outcome }) =>
+      [Number(at) / minute, botId, capability, outcome].join(" "),
+    );
+  };
+  attempt(0, { outcome: "ok", count: 1, atOnce: undefined });
+  // One more than the log keeps: as entries of their own, they would push the first out.
+  for (let at = 2000 - MAX_ENTRIES; at <= 2000; at++) attempt(at * minute);
+  expect(entries()).toEqual(["2000 bot-1 read blocked", "0 bot-1 read ok"]);
+  // Another kind of access, another bot, and one that was under way are each their own.
+  attempt(2001 * minute, {}, { capability: "draft" });
+  attempt(2002 * minute, {}, { botId: "bot-2" });
+  attempt(2003 * minute, { atOnce: undefined });
+  attempt(2004 * minute);
+  // So is the same again an hour later, and after one that worked.
+  attempt(2064 * minute);
+  attempt(2065 * minute, { outcome: "ok", count: 1, atOnce: undefined });
+  attempt(2066 * minute);
+  expect(entries()).toEqual([
+    "2066 bot-1 read blocked",
+    "2065 bot-1 read ok",
+    "2064 bot-1 read blocked",
+    "2004 bot-1 read blocked",
+    "2003 bot-1 read blocked",
+    "2002 bot-2 read blocked",
+    "2001 bot-1 draft blocked",
+    "2000 bot-1 read blocked",
+    "0 bot-1 read ok",
+  ]);
+  expect(db.prepare("SELECT count(*) AS n FROM connection_log").get()?.n).toBe(9);
+  expect(() => attempt(2067 * minute, { outcome: "ok" })).toThrow("Invalid account access.");
+});
+
+it("#4249: a quiet engine lets go of a try on an account that isn't connected after 30 days", () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const { record, db } = setup();
+  record.logUnknownAccount("bot-1", "send");
+  vi.advanceTimersByTime(30 * day + 1);
+  expect(db.prepare("SELECT count(*) AS n FROM unknown_account_log").get()?.n).toBe(0);
+});
+
+it("#4249: a record from before keeps its accounts and their history, with no try on another yet", () => {
+  const { path, record, db } = setup();
+  record.beginConnectionAccess(accessFor(record))(accessFor(record));
+  const kept = () =>
+    ["connections", "connection_log"].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+  const before = kept();
+  record.close();
+  db.exec(
+    `${BEFORE_UNKNOWN_ACCOUNTS} UPDATE meta SET value = '${UNKNOWN_ACCOUNT_MIGRATION - 1}' WHERE key = 'schema_version';`,
+  );
+  const after = testRecord(path);
+  expect(kept()).toEqual(before);
+  expect(after.readers()["connection.log"]!({})).toEqual({ value: { entries: [] } });
+});
+
+/** Each kind of entry an account's log can hold, written in this order: its outcome, and its card. */
+function writeEach(record: EngineRecord) {
+  const send = { ...accessFor(record), capability: "send" } as const;
+  const { botId, connectionId } = send;
+  record.beginConnectionAccess(accessFor(record))(accessFor(record));
+  for (const outcome of ["ok", "asked", "denied", "failed"] as const)
+    record.beginConnectionAccess({ ...send, requestId: `mail-${outcome}` })({ ...send, outcome });
+  record.beginConnectionAccess({ ...send, requestId: "mail-lost" })({
+    ...send,
+    outcome: "failed",
+    unconfirmed: true,
+  });
+  const press = { botId, connectionId, requestId: "mail-asked" };
+  record.logRefusedPress({ ...press, pressedBy: "device-1" });
+  record.logRefusedPress({ ...press, pressedBy: "owner" });
+  record.beginConnectionAccess({ ...send, requestId: "mail-open" });
+}
+
+it("#4177: an app from before reads every entry: what is new on one only adds to it", () => {
+  const { record, log } = setup();
+  writeEach(record);
+  const { value } = log() as { value: { entries: BotAccess[] } };
+  expect(
+    value.entries.map(({ pressedBy, unconfirmed }) => pressedBy ?? unconfirmed ?? null),
+  ).toEqual([null, "owner", "device-1", true, null, null, null, null, null]);
+  for (const { pressedBy: _pressedBy, unconfirmed: _unconfirmed, ...known } of value.entries) {
+    expect(Object.keys(known).sort()).toEqual(
+      ["agent", "at", "botId", "botSequence", "capability", "connectionId", "count", "id"].concat([
+        "itemIds",
+        "outcome",
+      ]),
+    );
+    expect(["pending", "ok", "blocked", "asked", "denied", "failed"]).toContain(known.outcome);
+    expect(["read", "send"]).toContain(known.capability);
+  }
+});
+
+it("#4177: only an email that failed can be one Gmail didn't confirm", () => {
+  const { record } = setup();
+  const send = { ...accessFor(record), capability: "send" } as const;
+  const finish = record.beginConnectionAccess(send);
+  expect(() => finish({ ...send, outcome: "ok", unconfirmed: true })).toThrow(
+    "Invalid account access.",
+  );
+});
+
+it("#4177: the same refused press is still one entry once its record was closed and opened again", () => {
+  const { path, record, log } = setup();
+  const { botId, connectionId } = accessFor(record);
+  const press = { botId, connectionId, requestId: "mail-1", pressedBy: "device-1" };
+  record.logRefusedPress(press);
+  const before = log();
+  record.close();
+  const after = testRecord(path);
+  after.logRefusedPress(press);
+  const read = () => after.readers()["connection.log"]!({ connectionId });
+  expect(read()).toEqual(before);
+  after.logRefusedPress({ ...press, requestId: "mail-2" });
+  after.logRefusedPress({ ...press, pressedBy: "device-2" });
+  expect(read()).toMatchObject({
+    value: { entries: [{ pressedBy: "device-2" }, { pressedBy: "device-1" }, { id: 1 }] },
+  });
+});
+
+it("#4177: a record from before keeps its history's entries, their ids and their order, and one left under way stays so", () => {
+  const { path, record, db, log } = setup();
+  const send = { ...accessFor(record), capability: "send" } as const;
+  record.beginConnectionAccess(accessFor(record))(accessFor(record));
+  record.beginConnectionAccess(send)({ ...send, outcome: "failed" });
+  record.beginConnectionAccess(send);
+  const before = log() as { value: { entries: BotAccess[] } };
+  expect(before.value.entries.map(({ id, outcome }) => [id, outcome])).toEqual([
+    [3, "pending"],
+    [2, "failed"],
+    [1, "blocked"],
+  ]);
+  const { connectionId } = send;
+  record.close();
+  recordAt(db, MAIL_HISTORY_MIGRATION - 1);
+  const columns = db.prepare("PRAGMA table_info(connection_log)").all();
+  expect(columns.map((column) => column.name)).not.toContain("request_id");
+  const after = testRecord(path);
+  const read = () => after.readers()["connection.log"]!({ connectionId });
+  expect(read()).toEqual(before);
+  expect(after.sendsPending()).toBe(false);
+  after.commit({ id: "restarted", kind: "mail.restarted", payload: {}, at: 9000 });
+  expect(read()).toEqual(before);
+  after.beginConnectionAccess(send);
+  expect(read()).toMatchObject({
+    value: { entries: [{ id: 4 }, { id: 3 }, { id: 2 }, { id: 1 }] },
+  });
+});
+
+it("#4249: words a bot was handed before the update count as not known to be the owner's, and the owner's own words and routines stay theirs", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  let at = 1000;
+  const commit = (kind: string, payload: Payload, from?: From) => {
+    const id = randomUUID();
+    const { receipt, events } = record.commit({
+      id,
+      kind,
+      payload,
+      at: ++at,
+      ...(from && { from }),
+    });
+    expect(receipt.status, `${kind}: ${receipt.error}`).toBe("accepted");
+    return { events, made: receipt.made[0]! };
+  };
+  const own: From = { allowed: "owner", owner: true };
+  const taskId = taskIdOf(createTask(record));
+  const messageId = commit("message.send", { taskId, text: "Plan" }, own).made;
+  const turnId = record.view((state) => state.turnOfMessage(messageId))!.id;
+  commit("turn.begin", { turnId, subscriptionId: "codex" });
+  const startedBy = { botId: "bot-1", taskId, turnId, tool: "start_task" };
+  const { events } = commit("task.start", { botId: "bot-1", text: "Look", startedBy });
+  const handed = String(events.find(({ kind }) => kind === "message.sent")!.taskId);
+  const routine = { botId: "bot-1", name: "Tide", text: "Look", target: "new-task" };
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const owners = commit("checkin.create", { ...routine, schedule }, own).made;
+  const bots = commit("checkin.schedule", { ...routine, taskId, turnId, schedule }).made;
+  const known = (from: EngineRecord) =>
+    from.view((state) => [
+      ...[taskId, handed].map((id) => state.allFrom(id, state.ownerPerson()!)),
+      ...[owners, bots].map((id) => state.checkInSpeaker(id).unproven !== true),
+    ]);
+  expect(known(record)).toEqual([true, true, true, true]);
+  record.close();
+  db.exec(
+    `${BEFORE_UNKNOWN_ACCOUNTS} UPDATE meta SET value = '${UNKNOWN_ACCOUNT_MIGRATION - 1}' WHERE key = 'schema_version';`,
+  );
+  expect(known(testRecord(path))).toEqual([true, false, true, false]);
+});
+
+/** A call of a run from before: its tool where the engine kept it, else its title and work item. */
+const CALLS_BEFORE: [
+  string,
+  boolean,
+  { tool?: string; title: string; id?: string; file?: true },
+][] = [
+  ["another chat, by a call the engine kept", true, { tool: "read_task", title: "x" }],
+  ["its list of chats", true, { tool: "list_tasks", title: "x" }],
+  ["its routines", true, { tool: "list_routines", title: "x" }],
+  ["what a brief is made from", true, { tool: "start_brief", title: "x" }],
+  ["another chat, by its call's title", true, { title: "mcp__clawtrate__read_task" }],
+  ["its routines, by its call's title", true, { title: "clawtrate: list_routines" }],
+  ["something its call's title doesn't say", true, { title: "Look", id: ":tool:1" }],
+  ["its bots", false, { tool: "list_bots", title: "x" }],
+  ["its bots, by its call's title", false, { title: "clawtrate_list_bots", id: ":tool:1" }],
+  ["a file", false, { title: "Read", id: ":tool:1", file: true }],
+  ["a page, by its call's title", false, { title: "WebFetch" }],
+];
+
+it.each(CALLS_BEFORE)(
+  "#4249: a chat whose run read %s before the update counts as holding words not known to be the owner's: %s",
+  (_, counts, { tool = null, title, id = "", file }) => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const from: From = { allowed: "owner", owner: true };
+    const chat = (n: number) => {
+      const taskId = taskIdOf(createTask(record, `create-${n}`));
+      const payload = { taskId, text: "Plan" };
+      const command = { id: `send-${n}`, kind: "message.send", payload, from, at: 2000 };
+      const messageId = record.commit(command).receipt.made[0]!;
+      return { taskId, turnId: record.view((state) => state.turnOfMessage(messageId))!.id };
+    };
+    const [read, other] = [chat(1), chat(2)];
+    db.prepare(
+      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal, engine_tool)
+       VALUES (?, ?, ?, 'tool_call', 'completed', ?, ?, 1, ?)`,
+    ).run(
+      read.turnId,
+      id === "" ? "call-1" : `${read.turnId}${id}`,
+      read.taskId,
+      title,
+      JSON.stringify(file ? "notes.md" : null),
+      tool,
+    );
+    record.close();
+    db.exec(
+      `${BEFORE_UNKNOWN_ACCOUNTS} UPDATE meta SET value = '${UNKNOWN_ACCOUNT_MIGRATION - 1}' WHERE key = 'schema_version';`,
+    );
+    const owners = testRecord(path).view((state) =>
+      [read, other].map(({ taskId }) => state.allFrom(taskId, state.ownerPerson()!)),
+    );
+    expect(owners).toEqual([!counts, true]);
+  },
+);
+
+it("#4249: a chat whose run was handed a brief before the update counts as holding words not known to be the owner's", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const taskId = taskIdOf(createTask(record));
+  const from: From = { allowed: "owner", owner: true };
+  const send = { id: "send-1", kind: "message.send", payload: { taskId, text: "Plan" }, from };
+  const messageId = record.commit({ ...send, at: 2000 }).receipt.made[0]!;
+  const turnId = record.view((state) => state.turnOfMessage(messageId))!.id;
+  db.prepare(
+    `INSERT INTO brief_handoffs (turn_id, task_id, sources_json, read_json, created_at)
+     VALUES (?, ?, '[]', '{}', 0)`,
+  ).run(turnId, taskId);
+  record.close();
+  db.exec(
+    `${BEFORE_UNKNOWN_ACCOUNTS} UPDATE meta SET value = '${UNKNOWN_ACCOUNT_MIGRATION - 1}' WHERE key = 'schema_version';`,
+  );
+  expect(testRecord(path).view((state) => state.allFrom(taskId, state.ownerPerson()!))).toBe(false);
 });
 
 it("#3616: does not log invalid counts, content in place of item ids or unbounded item lists", () => {

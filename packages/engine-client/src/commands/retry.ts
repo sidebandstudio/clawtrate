@@ -67,7 +67,12 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
  * A new message of the same words, the tasks it linked and its files, by the ids the engine holds
  * them under. A file the engine no longer holds refuses the whole send, in its words.
  */
-function sendCopy(client: EngineClient, key: string, message: Message): Promise<string> {
+function sendCopy(
+  client: EngineClient,
+  key: string,
+  message: Message,
+  past?: true,
+): Promise<string> {
   const attachments = message.files.map((file) => ({
     fileName: file.name,
     mimeType: file.type,
@@ -89,6 +94,7 @@ function sendCopy(client: EngineClient, key: string, message: Message): Promise<
         ...(message.quotes?.length && { quotes: message.quotes }),
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
         ...links,
+        ...(past && { pastWeekLimit: true as const }),
       };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
@@ -108,10 +114,10 @@ function endedTurnsMessage(viewer: Viewer, key: string, runId: string): Message 
   return personMessage(viewer, key, turn.messageId);
 }
 
-const sendAgain = (viewer: Viewer, key: string, messageId: string) => {
+const sendAgain = (viewer: Viewer, key: string, messageId: string, past?: true) => {
   const message = personMessage(viewer, key, messageId);
   return once(viewer.client, key, message, async () => ({
-    messageId: await sendCopy(viewer.client, key, message),
+    messageId: await sendCopy(viewer.client, key, message, past),
   }));
 };
 
@@ -128,7 +134,7 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
   const message = endedTurnsMessage(viewer, key, command.runId);
   const { client } = viewer;
   const retried = await once(client, key, message, async () => {
-    const messageId = await sendCopy(client, key, message);
+    const messageId = await sendCopy(client, key, message, command.pastWeekLimit);
     try {
       await client.command("message.delete", { messageId: message.id });
       return { messageId };
@@ -153,7 +159,8 @@ async function dismissNotRun(command: NotRun, viewer: Viewer): Promise<void> {
 export const RETRY_COMMANDS = {
   async sendAgain(command, viewer) {
     const key = viewer.mine(command.key);
-    return { messageId: (await sendAgain(viewer, key, command.messageId)).messageId };
+    const { messageId, pastWeekLimit } = command;
+    return { messageId: (await sendAgain(viewer, key, messageId, pastWeekLimit)).messageId };
   },
   async retryMessage(command, viewer) {
     const key = viewer.mine(command.key);

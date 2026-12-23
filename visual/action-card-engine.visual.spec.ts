@@ -1,8 +1,8 @@
 // An action card on the engine, against approved baselines, dark, at 1440 and at phone width.
-// With commands shown, a card opened while the turn runs stays where it was tapped, above the bot's
-// reply and 8 px from it, as the turn ends, and the reply is drawn once; its Raw names the
-// command's arguments as Readable does. With commands hidden, the run line stays after the reply
-// and its list opens under it. The transcript is the engine client's fold of a made-up record
+// With commands shown, the turn's actions are one block under its working line, and then under the
+// line it ends with (#4730): a card opened while the turn runs stays where it was tapped, under the
+// bot's reply, as the turn ends, and the reply is drawn once; its Raw names the command's arguments
+// as Readable does. With commands hidden, the reply has no run line and none of its actions. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
 // of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
 // the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
@@ -14,7 +14,16 @@ import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  openRunActions,
+  picture,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const COMMAND = "cat AGENTS.md";
@@ -198,8 +207,9 @@ function refused(detail: string | null): TaskRecord {
 
 const transcript = (page: Page) => page.getByTestId("transcript");
 
-/** The command's card, opened where it is, on Readable. */
+/** The command's card, opened in its run's block, on Readable. */
 async function opened(page: Page) {
+  await openRunActions(page);
   const card = transcript(page)
     .locator("details.card.action")
     .filter({ has: page.locator(`:scope > summary[aria-label*="${COMMAND}"]`) });
@@ -211,15 +221,18 @@ async function opened(page: Page) {
   return card;
 }
 
-/** The reply's bubble, drawn once, and how far below the card's end it starts. */
-async function gapToReply(page: Page, card: Locator) {
+/** The reply's bubble, drawn once, and the card under it: where each stands in the window. */
+async function places(page: Page, card: Locator) {
   const reply = transcript(page).locator(".bubble", { hasText: REPLY });
   await expect(reply).toHaveCount(1);
   // A new card rises 4 px into place: measured where it comes to rest.
   await card.evaluate((node) => Promise.all(node.getAnimations().map((each) => each.finished)));
-  const end = await card.evaluate((node) => node.getBoundingClientRect().bottom);
-  const start = await reply.evaluate((node) => node.getBoundingClientRect().top);
-  return { end, start };
+  const box = (locator: Locator) =>
+    locator.evaluate((node) => {
+      const { top, bottom } = node.getBoundingClientRect();
+      return { top, bottom };
+    });
+  return { reply: await box(reply), card: await box(card) };
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -267,7 +280,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const theme of ["dark", "light"] as const) {
       if (size.phone && theme === "light") continue;
-      test(`#3705: an approval asks in plain words with the bot's reason, its call behind Details, in ${theme}`, async ({
+      test(`#3705: an approval asks in plain words with the bot's reason, its command on the card and in Details, in ${theme}`, async ({
         page,
       }) => {
         const held = record(false);
@@ -285,13 +298,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           "Always allow",
           "Don't allow",
         ]);
-        await expect(card.getByText(EXACT.command, { exact: true })).toBeHidden();
+        await expect(card.locator(".request-asked")).toHaveText(EXACT.command);
+        const whole = card.locator(".request-inset code");
+        await expect(whole).toBeHidden();
         await picture(card, `approval-engine-ask-${theme}-${size.name}.png`);
         await card.getByText("Details", { exact: true }).click();
-        await expect(card.getByText(EXACT.command, { exact: true }).first()).toBeVisible();
+        await expect(whole).toBeVisible();
+        await expect(whole).toHaveText(EXACT.command);
         await picture(card, `approval-engine-details-${theme}-${size.name}.png`);
       });
     }
+
+    test("#4187: a command that would close the person's accounts in the chat says so before Allow", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      const { exact: _, ...once } = EXACT;
+      const asked = exactApproval("open", null);
+      held.requests = [{ ...asked, action: { ...once, closesAccounts: true } }];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText(
+        "If you allow this, Otto can't use your accounts in this chat any more.",
+      );
+      await picture(card, `approval-engine-closes-dark-${size.name}.png`);
+    });
 
     test("#3705: an older engine's connector approval asks only about this send", async ({
       page,
@@ -690,7 +725,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
     });
 
-    test("opened while the turn runs, it stays above the reply, 8 px apart, as the turn ends", async ({
+    test("#4730: opened while the turn runs, it stays open where it is, under the reply, as the turn ends", async ({
       page,
     }) => {
       await onTurn(page, record(false));
@@ -714,22 +749,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await face(program)).toBe(await face(rest));
       }
       await settle(page);
-      const running = await gapToReply(page, card);
-      expect(running.start - running.end).toBe(8);
+      const running = await places(page, card);
+      expect(running.card.top).toBeGreaterThan(running.reply.bottom);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-running-dark-${size.name}.png`);
       await turnIs(page, record(true));
-      await expect(transcript(page).getByTestId("run-line")).toHaveCount(1);
+      // The line the turn ends with is open, as the working line was.
+      await expect(transcript(page).getByTestId("run-line")).toHaveAttribute("open", "");
+      await expect(transcript(page).locator(".status-line")).toHaveCount(0);
       await expect(card.getByRole("tab", { name: "Readable" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
-      // Moved into history's row, it neither rises nor fades in again.
+      // Moved into the ended turn's line, it neither rises nor fades in again.
       await expect(card).not.toHaveAttribute("data-fresh");
       await expect(card).toHaveAttribute("data-kept");
       await settle(page);
-      const ended = await gapToReply(page, card);
+      const ended = await places(page, card);
       // Nothing moved as the turn ended.
       expect(ended).toEqual(running);
       await page.mouse.move(0, 0);
@@ -737,7 +774,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-action-card-ended-dark-${size.name}.png`);
     });
 
-    test("F-293: opened cold, the command's details sit between its summary and the reply", async ({
+    test("F-293: opened cold, the command's details sit under its summary, in the run's line under the reply", async ({
       page,
     }) => {
       await onTurn(page, record(true));
@@ -746,11 +783,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const summary = await card.locator(":scope > summary").boundingBox();
       const panel = await card.getByRole("tabpanel").boundingBox();
       expect(panel!.y).toBeGreaterThanOrEqual(summary!.y + summary!.height);
-      const { start, end } = await gapToReply(page, card);
-      expect(start).toBeGreaterThan(end);
+      const { reply } = await places(page, card);
+      expect(summary!.y).toBeGreaterThan(reply.bottom);
     });
 
-    test("F-293: opened cold, each command stays between the messages around it", async ({
+    test("F-293 #4730: opened cold, the messages stand in the chat in order and the commands in the run's line in order", async ({
       page,
     }) => {
       const held = record(true);
@@ -770,20 +807,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           { ...held.items[0]!, id: "disk", title: "df -h", detail: "64% used", ordinal: 2 },
         ],
       });
-      const card = await opened(page);
-      await page.mouse.move(0, 0);
-      await settle(page);
-      const rows = transcript(page).locator(".bubble, details.card.action");
+      await openRunActions(page);
+      const rows = transcript(page).locator(
+        ".bubble, .run-line > summary, details.card.action > summary",
+      );
       await expect(rows).toHaveText([
         "Read your instructions",
         intro,
-        /AGENTS\.md/,
         REPLY,
-        /df\s*-h/,
         last,
+        /2 actions/,
+        /2 calls/,
       ]);
-      const { start, end } = await gapToReply(page, card);
-      expect(start).toBeGreaterThan(end);
+      await rows.last().click();
+      const steps = transcript(page).locator(".run-line details.step");
+      await expect(steps).toHaveCount(2);
+      await expect(steps.nth(0)).toHaveAttribute("data-call", "read-instructions");
+      await expect(steps.nth(1)).toHaveAttribute("data-call", "disk");
+      await page.mouse.move(0, 0);
+      await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-cold-dark-${size.name}.png`);
     });
 
@@ -808,6 +850,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         [null, "no-result"],
       ] as const) {
         await onTurn(page, refused(error));
+        // The turn finished, so the call is in its line like any other (#4730).
+        await expect(cardsInView(page)).toHaveCount(0);
+        await openRunActions(page);
         const card = transcript(page).locator("details.card.action");
         await card.locator(":scope > summary").click();
         await expect(card).toContainText("Couldn't create a bot");
@@ -974,9 +1019,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
         await transcript(page).getByRole("tab", { name: "Raw" }).click();
         await expect(transcript(page).getByRole("tabpanel")).toContainText("clawtrate: read_task");
-        // The running read is the live row's: opened, it is the action the row is on.
+        // The running read is in the live row's block, drawn as any tool row is (#4730).
         await live.click();
-        await expect(summary("running")).toHaveAccessibleName("A task. Still running.");
+        await expect(summary("running").getByRole("img", { name: "Clawtrate" })).toBeVisible();
+        await expect(summary("running").locator(".action-object")).toHaveText("Reading a task");
       });
     });
   }
@@ -1140,7 +1186,7 @@ for (const [size, theme] of [
     test("while a Clawtrate tool runs its live row stands alone, and opens in place to the action it is on and the earlier ones", async ({
       page,
     }) => {
-      await onTurn(page, titledTools(), "show", theme);
+      await onTurn(page, titledTools(), "hide", theme);
       const line = statusLine(page);
       await expect(line).toHaveAttribute("data-tool", "clawtrate");
       // The mark stands where the bot was; the bot stays named in the line and in the header.
@@ -1155,7 +1201,8 @@ for (const [size, theme] of [
       // The second action: the count joins the time in the pill, which ends in the chevron.
       await expect(line.locator(".status-meter")).toHaveText("2 actions0:04");
       await expect(line.locator(".status-meter .status-chevron")).toBeVisible();
-      // Its actions are under it, not drawn again above it, with commands shown.
+      expect(await turned(line.locator(".status-chevron"))).toBe("right");
+      // Its actions are under it, not drawn again above it.
       await expect(cardsInView(page)).toHaveCount(0);
       await expect(line).toHaveAttribute("aria-expanded", "false");
       const panel = transcript(page).getByTestId("status-panel");
@@ -1202,15 +1249,35 @@ for (const [size, theme] of [
       const later = titledTools("ended");
       await turnIs(page, later);
       await expect(line).not.toHaveAttribute("data-tool");
-      await expect(line.getByTestId("status-phrase")).toHaveText("Running commands");
+      await expect(line.getByTestId("status-phrase")).toHaveText("Using the computer");
       await expect(line).toHaveAttribute("aria-expanded", "true");
       await expect(line.locator(".status-chevron")).toBeVisible();
       // Every card drawn is in the panel, open: the two earlier actions, none above the row.
       await expect(cardsInView(page)).toHaveCount(2);
       await expect(panel.locator("details.card.action")).toHaveCount(2);
       await expect(panel.locator("details.action-now > summary")).toHaveAccessibleName(
-        "Running wc -l tides.csv. Still running.",
+        /Still running\.$/,
       );
+    });
+
+    test("#4730: with commands shown the live row of a Clawtrate tool opens to the run's actions in order, the one it is on last", async ({
+      page,
+    }) => {
+      await onTurn(page, titledTools(), "show", theme);
+      const line = statusLine(page);
+      await expect(line).toHaveAttribute("data-tool", "clawtrate");
+      await expect(cardsInView(page)).toHaveCount(0);
+      await line.click();
+      const cards = transcript(page).getByTestId("status-panel").locator("details.card.action");
+      await expect(cards).toHaveCount(2);
+      await expect(cards.nth(0)).toHaveAttribute("data-call", "read");
+      await expect(cards.nth(1)).toHaveAttribute("data-call", "render");
+      await expect(cards.nth(1)).toHaveAttribute("data-status", "running");
+      // The run ends: its fold is open, with the same two.
+      await turnIs(page, titledTools("finished"));
+      const fold = transcript(page).locator("details.run-line[data-fold]");
+      await expect(fold).toHaveAttribute("open", "");
+      await expect(fold.locator("details.card.action")).toHaveCount(2);
     });
 
     test("when the run ends its actions fold to one line, the count and the time in a pill with the chevron, opening to the list", async ({
@@ -1366,7 +1433,8 @@ for (const rate of [6, 30]) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await page.clock.install({ time: NOW });
-      await onTurn(page, titledTools(), "show", "dark");
+      // With commands hidden, where the line fades as its turn ends.
+      await onTurn(page, titledTools(), "hide", "dark");
       await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
       await expect(statusLine(page)).toHaveAttribute("data-tool", "clawtrate");
       const running = await motionIn(page);
@@ -1431,7 +1499,7 @@ for (const rate of [6, 30]) {
       expect(await chevron.evaluate((el) => getComputedStyle(el).transitionProperty)).toBe(
         "transform",
       );
-      expect(await turned(chevron)).toBe("down");
+      expect(await turned(chevron)).toBe("right");
       // Opened: the state is the control's and the panel's, then the motion is held at its end.
       await line.click();
       await expect(line).toHaveAttribute("aria-expanded", "true");
@@ -1439,14 +1507,14 @@ for (const rate of [6, 30]) {
       expect(await moves(panel)).toEqual([{ name: "panel-in", moves: ["opacity", "transform"] }]);
       await settleMotion(line);
       await settleMotion(panel);
-      expect(await turned(chevron)).toBe("up");
+      expect(await turned(chevron)).toBe("down");
       expect(await panel.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
       // Closed: hidden at once, the chevron turned back.
       await line.click();
       await expect(line).toHaveAttribute("aria-expanded", "false");
       await expect(panel).toBeHidden();
       await settleMotion(line);
-      expect(await turned(chevron)).toBe("down");
+      expect(await turned(chevron)).toBe("right");
       // The run ends: its fold opens and closes the same way.
       const finished = titledTools("finished");
       await turnIs(page, finished);
@@ -1456,17 +1524,17 @@ for (const rate of [6, 30]) {
       expect(await foldChevron.evaluate((el) => getComputedStyle(el).transitionProperty)).toBe(
         "transform",
       );
-      expect(await turned(foldChevron)).toBe("down");
+      expect(await turned(foldChevron)).toBe("right");
       await fold.locator(":scope > summary").click();
       await expect(fold).toHaveAttribute("open", "");
       await expect(fold.locator("details.card.action").first()).toBeVisible();
       await settleMotion(fold);
-      expect(await turned(foldChevron)).toBe("up");
+      expect(await turned(foldChevron)).toBe("down");
       await fold.locator(":scope > summary").click();
       await expect(fold).not.toHaveAttribute("open", "");
       await expect(fold.locator("details.card.action").first()).toBeHidden();
       await settleMotion(fold);
-      expect(await turned(foldChevron)).toBe("down");
+      expect(await turned(foldChevron)).toBe("right");
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     });
   });
@@ -1480,11 +1548,11 @@ const settleMotion = (target: Locator) =>
         animation.finish();
   });
 
-/** Which way a chevron points, by its turn: drawn pointing right, so a quarter turn points down. */
+/** Which way a chevron points, by its turn: drawn pointing right, a quarter turn points it down. */
 const turned = (target: Locator) =>
   target.evaluate((element) => {
     const matrix = new DOMMatrix(getComputedStyle(element).transform);
-    return matrix.b > 0.99 ? "down" : matrix.b < -0.99 ? "up" : `turned ${matrix.toString()}`;
+    return matrix.isIdentity ? "right" : matrix.b > 0.99 ? "down" : `turned ${matrix.toString()}`;
   });
 
 /** The animations on an element itself: their names and the properties their keyframes move. */

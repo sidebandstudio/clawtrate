@@ -20,6 +20,7 @@ import {
   type MadeHomeReason,
 } from "./home.ts";
 import { readMeta, writeMeta } from "../schema.ts";
+import { ownersTurn } from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -40,7 +41,8 @@ import {
   type LimitWindow,
   type ShellSubscription,
 } from "../wire/frames.ts";
-import { ownPart, subscriptionNameOf, type NamePlace } from "../wire/subscription-name.ts";
+import { ownPart, programNameOf } from "../wire/subscription-name.ts";
+import { settingKey, settingWritten } from "../setting-written.ts";
 
 export { SUBSCRIPTION_NAME_MAX_CHARS };
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
@@ -63,16 +65,13 @@ function asNamed(state: SubscriptionView, { id, agent, name, isDefault }: Subscr
   return { id, agent, name: isDefault ? null : name, plan };
 }
 
-/** What Settings calls `subscription`, for the place it stands in (`subscriptionNameOf`). */
-export const subscriptionName = (
-  state: SubscriptionView,
-  subscription: Subscription,
-  place: NamePlace,
-): string => subscriptionNameOf(subscription.agent, ownPartOf(state, subscription), place);
+/** What the engine's sentences call `subscription` (`programNameOf`), one line. */
+export const subscriptionName = ({ agent, name, isDefault }: Subscription): string =>
+  programNameOf(agent, isDefault ? null : cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS));
 
 /**
  * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,
- * naming it as Settings does (`subscriptionName`): for a turn, that it did not run; for a look or a
+ * naming it (`subscriptionName`): for a turn, that it did not run; for a look or a
  * sign-in, the refusal. Never given to an agent's program, but sign_in_agent tells its bot a
  * refused sign-in in these words.
  */
@@ -82,13 +81,11 @@ export function homeChangedLine(name: string, turn = false): string {
 }
 
 /**
- * Why a sign-in is refused while another of `agent`'s runs, with the name Settings gives the
- * subscription that one is for, as inside a sentence; without it when only the agent is known.
+ * Why a sign-in is refused while another of its agent's runs: `name` is the subscription that one
+ * is for (`subscriptionName`), or its agent's program when only that is known.
  */
-export const signingInLine = (agent: BotAgent, name: string | undefined): string => {
-  const whose = name === undefined ? "" : ` for ${name}`;
-  return `${AGENT_NAMES[agent]} is already signing in${whose}. Finish that first.`;
-};
+export const signingInLine = (name: string): string =>
+  `${name} is already signing in. Finish that first.`;
 
 export interface Subscription {
   /** The agent kind for a default one. */
@@ -719,6 +716,9 @@ export const ADD_REFUSALS = {
   turnOver:
     "The turn that asked for this is over or was stopped, so no subscription was added. Add one " +
     "only if the person asks again.",
+  notTheOwner:
+    "Only the owner can have a subscription added here: by asking for it in a message of their own, " +
+    "with nobody else's words in the run, or in Settings › Subscriptions.",
   oneATurn: "You have already added a subscription in this turn; one turn adds at most one.",
 } as const;
 
@@ -771,6 +771,8 @@ function checkBotAdd(state: StateView, { botId, taskId, turnId }: Payload) {
   if (turn === undefined || turn.id !== turnId || turn.stopRequested)
     throw new Refusal(ADD_REFUSALS.turnOver);
   if (!state.sentByClient(turn.messageId)) throw new Refusal(ADD_REFUSALS.notAsked);
+  // It is the original owner's alone to ask for.
+  if (!ownersTurn(state, turn.id)) throw new Refusal(ADD_REFUSALS.notTheOwner);
   // A line in this task since its turn began is this turn's: one task runs one turn at once.
   if (state.addedSince(task.id, turn.startedAt ?? turn.createdAt))
     throw new Refusal(ADD_REFUSALS.oneATurn);
@@ -860,7 +862,12 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const name = nameOf(command.payload.name);
         checkFreeName(state.subscriptions(), found.agent, name, found.id);
         const payload = { subscriptionId: found.id, name };
-        return { events: [{ kind: "subscription.renamed", payload }], effects: [] };
+        // A bot's line of an earlier rename loses its Undo; the name it has already renames nothing.
+        const replaced =
+          name === found.name
+            ? []
+            : settingWritten(state, settingKey("subscription-name", found.id), command.id);
+        return { events: [{ kind: "subscription.renamed", payload }, ...replaced], effects: [] };
       }),
 
     /**
@@ -911,7 +918,14 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const { moveBotsTo } = command.payload;
         const bots = state.bots().filter((bot) => bot.subscription === found.id);
         const payload = { subscriptionId: found.id };
-        const removed = { kind: "subscription.removed", payload };
+        // New bots that started on it start on the agent's default again: a newer write of that.
+        const replaced =
+          state.newBotSubscription(found.agent) === found.id
+            ? settingWritten(state, settingKey("new-bots-start", found.agent), command.id)
+            : [];
+        // Gone, it has no name to put back.
+        const named = settingWritten(state, settingKey("subscription-name", found.id), command.id);
+        const removed = [{ kind: "subscription.removed", payload }, ...replaced, ...named];
         // Its own folder is removed once it is gone, only if empty; a folder the person gave stays.
         const effects = found.homeMade
           ? [
@@ -930,7 +944,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
             const names = bots.map((bot) => bot.name).join(", ");
             throw new Refusal(`These bots run on it: ${names}. Move them first.`);
           }
-          return { events: [removed], effects };
+          return { events: removed, effects };
         }
         const to = typeof moveBotsTo === "string" ? state.subscription(moveBotsTo) : undefined;
         if (to === undefined) {
@@ -947,7 +961,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           ...cancelRetriesForMove(state, bot.id, to.id),
           { kind: "bot.subscribed", payload: { botId: bot.id, subscription: to.id } },
         ]);
-        return { events: [...moved, removed], effects };
+        return { events: [...moved, ...removed], effects };
       }),
 
     /**
@@ -979,7 +993,12 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (found.agent !== agent) throw new Refusal("That subscription is another agent's.");
         if ((state.newBotSubscription(agent as BotAgent) ?? agent) === found.id) return NOTHING;
         const payload = { agent, subscriptionId: found.id };
-        return { events: [{ kind: "subscription.default.set", payload }], effects: [] };
+        // A bot's line of an earlier change loses its Undo.
+        const replaced = settingWritten(state, settingKey("new-bots-start", agent), command.id);
+        return {
+          events: [{ kind: "subscription.default.set", payload }, ...replaced],
+          effects: [],
+        };
       }),
 
     /**
@@ -1087,7 +1106,8 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
      * subscription of `agent`, as Settings does, the one `subscription.add` with no folder, so the
      * engine makes its own; and a line in its task `taskId` with Undo. Only while the turn that
      * asked, `turnId`, still runs in that task and nobody stopped it, only when the person's own
-     * message started it, and once a turn. It moves no bot and changes where none start.
+     * message started it, with a team only with nobody's words in it but the owner's, and once a
+     * turn. It moves no bot and changes where none start.
      */
     "subscription.add.bot": (state, command, newId) =>
       decide(() => {
@@ -1118,7 +1138,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           payload: {
             messageId: newId(),
             role: "system",
-            text: `${bot.name} added ${subscriptionNameOf(line.agent, line.name, "inside")}.`,
+            text: `${bot.name} added ${programNameOf(line.agent, line.name)}.`,
             status: "whole",
             ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
             line,
@@ -1148,9 +1168,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const wasSignedIn =
           signedIn?.(subscription) === true || !state.neverSignedIn(subscription.id);
         if (onIt || used || wasSignedIn)
-          throw new Refusal(
-            ADD_UNDO_REFUSALS.inUse(subscriptionName(state, subscription, "start")),
-          );
+          throw new Refusal(ADD_UNDO_REFUSALS.inUse(subscriptionName(subscription)));
         const removal = { ...command, payload: { subscriptionId: subscription.id } };
         const removed = deciders["subscription.remove"]!(state, removal, newId);
         if ("refused" in removed) return removed;

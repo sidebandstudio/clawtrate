@@ -10,7 +10,8 @@ import {
   type CallRecord,
   type CallView,
 } from "../../../packages/ui/src/call-session.ts";
-import { listenCall, type CallReport } from "../src/main/call-listen.ts";
+import { listenCall, type CallHeard } from "../src/main/call-listen.ts";
+import { callSounds, type CallSound } from "../src/main/call-sound.ts";
 import { bindCall, callCheck, callsHere, type CallCheck } from "../src/main/call-window.ts";
 import type { StartSpeech } from "../src/main/dictate.ts";
 import { desktopCall } from "../src/preload/call.ts";
@@ -66,7 +67,7 @@ function answering(value: unknown) {
 function hearing({ mayAsk = true, access = granted as unknown } = {}) {
   const child = new Fake();
   const modes: string[] = [];
-  const sent: CallReport[] = [];
+  const sent: CallHeard[] = [];
   const session = listenCall(
     (mode) => {
       modes.push(mode);
@@ -135,7 +136,7 @@ describe("a call's listening on the Mac", () => {
     expect(sent.splice(0)).toEqual([{ kind: "paused" }]);
     session.resume();
     child.say({ words: "Too soon" }, { resumed: true }, { words: "Next" });
-    expect(sent).toEqual([{ kind: "words", text: "Next", final: false }]);
+    expect(sent).toEqual([{ kind: "resumed" }, { kind: "words", text: "Next", final: false }]);
   });
 
   it("#3665: a helper that doesn't go quiet, doesn't come on, or says something else ends the listening", () => {
@@ -438,6 +439,8 @@ function bound(calls: CallCheck, visible = true) {
   const open = vi.fn(async (_url: string) => {});
   const awake = vi.fn();
   const dictating = vi.fn((): boolean => false);
+  const sound = vi.fn((_which: CallSound) => {});
+  const times = vi.fn((_line: string) => {});
   let current = true;
   let quitting = false;
   const host = bindCall(
@@ -448,6 +451,8 @@ function bound(calls: CallCheck, visible = true) {
     open,
     awake,
     dictating,
+    sound,
+    times,
   );
   const pressed = vi.fn((): boolean => true);
   const page = desktopCall(renderer as unknown as IpcRenderer, pressed);
@@ -461,6 +466,8 @@ function bound(calls: CallCheck, visible = true) {
     open,
     awake,
     dictating,
+    sound,
+    times,
     pressed,
     navigate: () => {
       current = false;
@@ -532,6 +539,100 @@ function called({ speech, voice }: Pick<Check, "speech" | "voice">) {
   return { session, sent, view: () => view, sync, answer };
 }
 
+describe("the call's sounds", () => {
+  it("#4658: one plays as listening begins and goes on, one as words are taken, only once nothing more is heard, and none while muted", async () => {
+    const check = await windowCheck();
+    const { ears, mouths, sound } = check;
+    const { session, sync, answer, view } = called(check);
+    const played = () => sound.mock.calls.splice(0).map(([which]) => which);
+    session.start();
+    expect(played()).toEqual([]);
+    const ear = ears[0]!;
+    ear.say({ ready: true });
+    expect(played()).toEqual(["listening"]);
+    await vi.waitFor(() => expect(view()).toMatchObject({ phase: "listening" }));
+    ear.answers = false;
+    ear.say({ words: "Ask" }, { utterance: "Ask" });
+    expect(ear.written.at(-1)).toBe("pause");
+    expect(played()).toEqual([]);
+    ear.say({ paused: true });
+    expect(played()).toEqual(["taken"]);
+    sync({ working: true });
+    answer("r1", "Answer");
+    mouths[0]!.say({ done: true });
+    expect(ear.written.at(-1)).toBe("resume");
+    expect(played()).toEqual([]);
+    ear.say({ resumed: true });
+    expect(played()).toEqual(["listening"]);
+    // A reply that comes while the person talks pauses them: nothing of theirs was taken.
+    ear.answers = true;
+    ear.say({ words: "And" });
+    answer("r2", "One more");
+    expect(played()).toEqual([]);
+    session.mute();
+    mouths[1]!.say({ done: true });
+    expect(view()).toMatchObject({ phase: "listening", muted: true });
+    expect(played()).toEqual([]);
+    session.unmute();
+    expect(played()).toEqual([]);
+    ears[1]!.say({ ready: true });
+    expect(played()).toEqual(["listening"]);
+    session.hangUp();
+    expect(played()).toEqual([]);
+  });
+
+  it("#4658: a microphone that comes on while it is to stay quiet begins no listening", async () => {
+    const { ears, sound, speech } = await windowCheck();
+    const listening = speech.listen(heard());
+    listening.pause(() => {});
+    ears[0]!.say({ ready: true });
+    expect(sound).not.toHaveBeenCalled();
+    listening.resume();
+    expect(sound.mock.calls).toEqual([["listening"]]);
+    listening.cancel();
+  });
+
+  it("#4658: they are the Mac's own, and none plays with its interface sound effects off", () => {
+    const run = vi.fn((_file: string) => {});
+    for (const effects of ["", "1", "0"]) callSounds(() => effects, run)("listening");
+    callSounds(() => "", run)("taken");
+    expect(run.mock.calls.map(([file]) => file)).toEqual([
+      "/System/Library/Sounds/Tink.aiff",
+      "/System/Library/Sounds/Tink.aiff",
+      "/System/Library/Sounds/Pop.aiff",
+    ]);
+  });
+
+  it("#4658: the wait from the last word to the first sound and sentence is told once for each thing said, with no words", async () => {
+    vi.useFakeTimers();
+    const helper = launchHelper();
+    const check = bound(callCheck(helper.start, new AbortController().signal));
+    check.speech.offered!.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const { session, sync, answer } = called(check);
+    session.start();
+    const ear = helper.ears[0]!;
+    ear.say({ ready: true });
+    await vi.advanceTimersByTimeAsync(0);
+    for (const turn of [0, 1]) {
+      ear.say({ words: "What" });
+      await vi.advanceTimersByTimeAsync(300);
+      ear.say({ words: "What now" });
+      await vi.advanceTimersByTimeAsync(1_200);
+      ear.say({ utterance: "What now" });
+      sync({ working: true });
+      await vi.advanceTimersByTimeAsync(800);
+      answer(`r${turn}`, "Secret words here");
+      helper.mouths[turn]!.say({ spoken: 6 }, { spoken: 12 }, { done: true });
+      expect(check.times.mock.calls).toHaveLength(turn + 1);
+    }
+    expect(check.times.mock.calls).toEqual(
+      Array(2).fill(["After the last word: first sound 1200 ms, first sentence 2000 ms"]),
+    );
+    session.hangUp();
+  });
+});
+
 describe("the call's window", () => {
   it("#3665: a call of several turns hears, goes quiet, reads the reply, and hears again on one microphone", async () => {
     const check = await windowCheck();
@@ -564,9 +665,9 @@ describe("the call's window", () => {
     expect(awake.mock.calls).toEqual([[true], [false]]);
   });
 
-  it("#3665: the microphone first opens on a press of Call; in that call it comes back after a mute or a card, and never asks", async () => {
+  it("#3665: the microphone first opens on a press of Call; in that call it comes back after a mute or a card", async () => {
     const check = await windowCheck();
-    const { ears, pressed, speech, renderer, allow, awake } = check;
+    const { ears, pressed, speech, renderer, awake } = check;
     pressed.mockReturnValue(false);
     const report = heard();
     speech.listen(report);
@@ -591,16 +692,50 @@ describe("the call's window", () => {
     expect(ears[1]!.released).toBe(true);
     sync({ asking: false });
     expect(ears).toHaveLength(3);
-    // Access taken back meanwhile: a refusal, and still no question from the system.
+    // Access taken back meanwhile: the listening's own refusal ends the call.
     session.mute();
-    allow({ ...granted, microphone: "not-determined" });
     session.unmute();
-    expect(ears).toHaveLength(3);
-    expect(view()).toEqual({ phase: "off", line: { kind: "refused", what: "microphone" } });
+    expect(ears).toHaveLength(4);
+    ears[3]!.say({ refused: "microphone" });
+    await vi.waitFor(() =>
+      expect(view()).toEqual({ phase: "off", line: { kind: "refused", what: "microphone" } }),
+    );
     // The call is over: the microphone needs a press again.
     speech.listen(report);
     expect(report).toHaveBeenCalledTimes(2);
-    expect(ears).toHaveLength(3);
+    expect(ears).toHaveLength(4);
+  });
+
+  it("#4658: once a call's microphone was on, it comes back at once after Unmute and after a card, with no second check", async () => {
+    const helper = launchHelper();
+    // The launch's check and the press's answer; every check after them never would.
+    let checks = 0;
+    const start: StartSpeech = (mode, ...language) =>
+      mode === "--call-probe" && ++checks > 2 ? new Fake() : helper.start(mode, ...language);
+    const page = bound(callCheck(start, new AbortController().signal));
+    page.speech.offered!.subscribe(() => {});
+    await vi.waitFor(() => expect(page.speech.offered!.on()).toBe(true));
+    const { session, view, sync } = called(page);
+    session.start();
+    helper.ears[0]!.say({ ready: true });
+    await vi.waitFor(() => expect(view()).toMatchObject({ phase: "listening", ready: true }));
+    session.mute();
+    session.unmute();
+    expect(helper.ears).toHaveLength(2);
+    helper.ears[1]!.say({ ready: true });
+    await vi.waitFor(() => expect(view()).toMatchObject({ muted: false, ready: true }));
+    sync({ asking: true });
+    sync({ asking: false });
+    expect(helper.ears).toHaveLength(3);
+    helper.ears[2]!.say({ ready: true });
+    await vi.waitFor(() => expect(view()).toMatchObject({ asking: false, ready: true }));
+    expect(checks).toBe(2);
+    // The next call checks again before its first listening.
+    session.hangUp();
+    session.start();
+    expect(checks).toBe(3);
+    expect(helper.ears).toHaveLength(3);
+    session.hangUp();
   });
 
   it("#3665: a covered, hidden or minimized window keeps its call", async () => {

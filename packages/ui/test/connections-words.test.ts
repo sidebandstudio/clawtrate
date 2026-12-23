@@ -1,13 +1,27 @@
 // Settings › Connections' words: what an account needs, who has access on it, what a bot holds,
 // the question before Remove, an attempt's outcome, and which attempts are today's.
-import { HostReplyLost, type GoogleAccount, type GoogleActivity } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
 import {
+  HostReplyLost,
+  type Bot,
+  type GoogleAccount,
+  type GoogleActivity,
+  type GoogleSendActivity,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { mailWords } from "../src/cards/mail-words.ts";
+import { AbilityRows } from "../src/connections/AccountPage.tsx";
+import { ConnectionsList } from "../src/connections/ConnectionsList.tsx";
+import {
+  ABILITY_WORDS,
+  abilityLine,
   ACCESS_WORDS,
   accountNeeds,
   accountState,
   allowedFor,
   attemptName,
+  attemptWords,
   changeFailed,
   googleOff,
   googleOffWords,
@@ -17,6 +31,7 @@ import {
   outcomeWord,
   mayAsk,
   renewFor,
+  renewLine,
   SEND_ASK_OFFERED,
   sendWords,
   sendOf,
@@ -40,6 +55,70 @@ const desk: GoogleAccount = {
 };
 
 describe("Connections words", () => {
+  it("#4249: Read calendar and Read Gmail say that the bot then reads without asking, also where a setup change turned them off", () => {
+    expect(ABILITY_WORDS["calendar-read"].line).toBe("Reads events without asking each time.");
+    expect(ABILITY_WORDS.read.line).toBe("Reads messages without asking each time.");
+    expect(ABILITY_WORDS.draft.line).not.toContain("without asking");
+    for (const ability of ["read", "calendar-read"] as const)
+      expect(renewLine({}, { name: "Pip" }, ability)).toBe(
+        "Turned off when Pip's setup changed. Once it's on, Pip reads without asking each time.",
+      );
+    expect(renewLine({}, { name: "Pip" }, "draft")).toBe(
+      "Turned off when Pip's setup changed. Turn it on to allow it again.",
+    );
+  });
+
+  it("#4249: with several people on the engine, Read calendar and Read Gmail say that they ask each time, and Save drafts says the same as before", () => {
+    const asks = "Asks each time, because several people use this engine.";
+    for (const ability of ["read", "calendar-read"] as const) {
+      expect(abilityLine({}, ability)).toBe(ABILITY_WORDS[ability].line);
+      expect(abilityLine({ readsAsk: true }, ability)).toBe(asks);
+      expect(renewLine({ readsAsk: true }, { name: "Pip" }, ability)).toBe(
+        "Turned off when Pip's setup changed. Once it's on, Pip asks each time, because several people use this engine.",
+      );
+    }
+    expect(abilityLine({ readsAsk: true }, "draft")).toBe(ABILITY_WORDS.draft.line);
+    expect(renewLine({ readsAsk: true }, { name: "Pip" }, "draft")).toBe(
+      renewLine({}, { name: "Pip" }, "draft"),
+    );
+  });
+
+  it.each([
+    [undefined, "Reads events without asking each time."],
+    [true as const, "Asks each time, because several people use this engine."],
+  ])("#4249: a bot's switches on an account say how its reads ask (%s): %s", (readsAsk, line) => {
+    const rows = renderToStaticMarkup(
+      createElement(AbilityRows, {
+        account: { ...desk, ...(readsAsk && { readsAsk }) },
+        bot: { id: "pip", name: "Pip" } as Bot,
+        busy: false,
+        send: null,
+        offer: { groups: ["mail", "calendar"], disconnect: true },
+        onToggle: () => {},
+      }),
+    );
+    expect(rows).toContain(line);
+    expect(rows.includes("without asking each time")).toBe(!readsAsk);
+  });
+
+  it("#4249: where no Google account can be connected, the list says so of the bots' computer, and names nothing to install", () => {
+    const list = (notHere?: string) =>
+      renderToStaticMarkup(
+        createElement(ConnectionsList, {
+          accounts: [],
+          bots: [],
+          offer: undefined,
+          onOpen: () => {},
+          foot: notHere ? ACCESS_WORDS.notHereYet(notHere) : ACCESS_WORDS.listNote,
+        }),
+      ).replaceAll("&#x27;", "'");
+    const said = "Emails and Google accounts aren't available yet for bots on Studio.";
+    expect(list("Studio")).toContain(said);
+    expect(list("Studio")).not.toMatch(/install|open/i);
+    expect(list()).not.toContain("aren't available");
+    expect(list()).toContain(ACCESS_WORDS.listNote);
+  });
+
   it("#4249: says what an account needs after its address, in amber only when the owner has something to do", () => {
     expect(accountNeeds(desk)).toBeNull();
     expect(accountNeeds({ ...desk, confirmed: false })).toEqual({
@@ -159,6 +238,39 @@ describe("Connections words", () => {
       expect(outcomeWord(outcome)).toEqual({ word: "Refused", tone: "off" });
     expect(outcomeWord("failed").word).toBe("Failed");
     expect(outcomeWord("pending").word).toBe("Trying");
+  });
+
+  it("#4177: an email Gmail never confirmed reads as its card, and one that failed as failed", () => {
+    const email = { id: 1, at: 1, botId: "pip", botName: "Pip", ability: "send" as const };
+    const lost = attemptWords({ ...email, outcome: "failed", unconfirmed: true });
+    expect(lost).toEqual({
+      title: "Pip · Send email",
+      outcome: { word: "Not confirmed", tone: "warn" },
+      advice: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
+    });
+    const card = mailWords("unconfirmed", { from: "desk@example.com" }, "Pip", true);
+    expect([lost.outcome.word, lost.advice]).toEqual([card.title, card.line]);
+    expect(attemptWords({ ...email, outcome: "failed" })).toEqual({
+      title: "Pip · Send email",
+      outcome: { word: "Failed", tone: "danger" },
+    });
+  });
+
+  it("#4177: a refused press on Send is its device's or yours, never the bot's try", () => {
+    const press = (more: Pick<GoogleSendActivity, "botName" | "pressedBy">) =>
+      attemptWords({ id: 1, at: 1, botId: "pip", ability: "send", outcome: "blocked", ...more });
+    const refused = { word: "Refused", tone: "off" };
+    expect(press({ botName: "Pip", pressedBy: { device: "Kitchen iPad" } })).toEqual({
+      title: "Kitchen iPad · Send Pip's email",
+      outcome: refused,
+    });
+    expect(press({ botName: "Pip", pressedBy: { device: null } }).title).toBe(
+      "A removed device · Send Pip's email",
+    );
+    expect(press({ botName: null, pressedBy: "owner" }).title).toBe(
+      "You · Send a removed bot's email",
+    );
+    expect(press({ botName: "Pip" })).toEqual({ title: "Pip · Send email", outcome: refused });
   });
 
   it("keeps today's attempts, newest first", () => {

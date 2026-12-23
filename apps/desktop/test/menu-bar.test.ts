@@ -1,9 +1,6 @@
 import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { tempDir } from "../../../test/temp-dir.ts";
-import { addedOnceFile } from "../src/main/login-item.ts";
 import {
   caughtUp,
   computerMenuTemplate,
@@ -48,6 +45,18 @@ function engine(tasks: Record<string, TaskStatus[]>, otherComputer?: boolean): E
 }
 
 const words = (state: Engine) => menuBarOf("darwin", state);
+
+it("#4187: a reply that waits for Slack counts as a bot that needs you, and opens its chat at the card", () => {
+  const state = engine({ a: ["done"], b: ["done"] });
+  const wait = { seq: 7, stands: "post", service: "slack", place: "#rota", at: 1 } as const;
+  state.tasksByBot.b![0]!.serviceWaits = [wait];
+  expect(words(state)!.lines[0]).toMatchObject({
+    label: "b needs you",
+    action: { botId: "b", taskKey: "b:0", card: "approval" },
+  });
+  state.tasksByBot.b![0]!.serviceWaits = [{ ...wait, stands: "posting" }];
+  expect(words(state)!.lines[0]).toMatchObject({ kind: "state" });
+});
 
 describe("bots on this Mac keep working with the window closed", () => {
   it("F-737: stays in the menu bar when the last window closes, with the design's words", () => {
@@ -185,9 +194,7 @@ const behind = (
 };
 
 const STOPS = "Notifications on this Mac stop until you open Clawtrate again.";
-const KEEPS = `Your bots keep working. ${STOPS}`;
 const ONLY = `On this Mac, only bots that run in the background keep working. ${STOPS}`;
-const FIRST = ["Keep in menu bar", "Quit", "Cancel"];
 const WORKING = ["Keep working", "Quit and stop", "Cancel"];
 
 /**
@@ -198,15 +205,10 @@ const WORKING = ["Keep working", "Quit and stop", "Cancel"];
 function quits(
   now: { own: Engine | null; background: Background },
   answers: number[],
-  {
-    during = {},
-    asked = false,
-    up,
-  }: { during?: Record<number, () => void>; asked?: boolean; up?: () => void } = {},
+  { during = {}, up }: { during?: Record<number, () => void>; up?: () => void } = {},
 ) {
   const log: string[] = [];
   const shown: QuitDialog[] = [];
-  let marked = asked;
   let changed: (() => void) | undefined;
   const ask = quitAsker({
     now: () => now,
@@ -220,82 +222,67 @@ function quits(
       changed?.();
       changed = undefined;
     },
-    asked: { added: () => marked, mark: () => (log.push("kept"), (marked = true)) },
     quit: () => void log.push(`quit: ${ask()}`),
     stayed: (answer) => void log.push(answer),
   });
-  return { ask, log, shown, isAsked: () => marked };
+  return { ask, log, shown };
 }
 /** Once a held quit has been decided. */
 const decided = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("quitting while bots also run in the background on this Mac", () => {
   it.each([
-    ["background bots only", null, behind(), "Quit Clawtrate?", KEEPS, FIRST],
-    ["an own engine with no bots", engine({}), behind(), "Quit Clawtrate?", KEEPS, FIRST],
     [
-      "both, no own bot working",
-      engine({ Otto: ["idle"] }),
-      behind(),
-      "Quit Clawtrate?",
-      ONLY,
-      FIRST,
-    ],
-    [
-      "both, an own bot working",
+      "an own bot working",
       engine({ Otto: ["running"] }),
       behind(),
       "Otto is still working. Quit and stop it?",
       ONLY,
-      WORKING,
     ],
     [
-      "background bots only, not answering",
-      null,
-      behind({}, { answering: false }),
-      "Quit Clawtrate?",
-      STOPS,
-      FIRST,
-    ],
-    [
-      "both, not answering, two own bots working",
+      "two own bots working, the background ones not answering",
       engine({ Otto: ["running"], Ada: ["running"] }),
       behind({}, { answering: false }),
       "2 bots are still working. Quit and stop them?",
       STOPS,
-      WORKING,
     ],
-  ] as const)("#4124: the first quit asks, word for word: %s", (_, own, background, ...words) => {
-    const [message, detail, buttons] = words;
-    expect(quitAsk(own, background, false)?.dialog).toEqual({ message, detail, buttons });
-  });
+  ] as const)(
+    "#4124: a quit that stops a bot at work asks, word for word: %s",
+    (_, own, background, message, detail) => {
+      expect(quitAsk(own, background)?.dialog).toEqual({ message, detail, buttons: WORKING });
+    },
+  );
 
-  it("#4124: once asked, only a working bot of the app's own is asked about, every time", () => {
-    expect(quitAsk(null, behind(), true)).toBeNull();
-    expect(quitAsk(engine({ Otto: ["idle"] }), behind(), true)).toBeNull();
-    expect(quitAsk(engine({ Otto: ["running"] }), behind(), true)?.dialog).toEqual({
-      message: "Otto is still working. Quit and stop it?",
-      detail: ONLY,
-      buttons: WORKING,
-    });
+  it("#4760: a quit that stops no bot at work asks nothing, whatever runs in the background", () => {
+    for (const own of [null, engine({}), engine({ Otto: ["idle"] })])
+      for (const background of [
+        behind(),
+        behind({ Pip: ["running"] }),
+        behind({}, { answering: false }),
+      ]) {
+        const { ask, log, shown } = quits({ own, background }, []);
+        expect(ask()).toBeUndefined();
+        expect(shown).toEqual([]);
+        expect(log).toEqual([]);
+      }
   });
 
   it("#4124: a restart for an update asks about a working own bot as ever, and nothing about the background ones", () => {
-    expect(quitAsk(null, behind(), false, true)).toBeNull();
-    expect(quitAsk(engine({ Otto: ["idle"] }), behind(), false, true)).toBeNull();
+    expect(quitAsk(null, behind(), true)).toBeNull();
+    expect(quitAsk(engine({ Otto: ["idle"] }), behind(), true)).toBeNull();
     const own = engine({ Otto: ["running"] });
     const question = { message: "Otto is still working. Quit and stop it?", buttons: WORKING };
-    expect(quitAsk(own, behind(), false, true)?.dialog).toEqual(question);
+    expect(quitAsk(own, behind(), true)?.dialog).toEqual(question);
     const { ask, log } = quits({ own, background: behind() }, [1]);
     expect(ask(true)).toBe("stop");
     expect(log).toEqual([]);
   });
 
-  it("#4124: with no background bots quitting is as before: at once, and nothing is kept", () => {
+  it("#4124: with no background bots quitting is as before, and at once", () => {
     const question = { message: "Otto is still working. Quit and stop it?", buttons: WORKING };
     // No background engine, one the app was removed from, and one with no bots.
     for (const background of [null, behind({ Pip: ["idle"] }, { joined: false }), behind({})]) {
-      expect(quitAsk(null, background, false)).toBeNull();
+      expect(quitAsk(null, background)).toBeNull();
       const idle = quits({ own: engine({ Otto: ["idle"] }), background }, []);
       expect(idle.ask()).toBeUndefined();
       const working = quits({ own: engine({ Otto: ["running"] }), background }, [0, 2, 1]);
@@ -305,47 +292,24 @@ describe("quitting while bots also run in the background on this Mac", () => {
     }
   });
 
-  it("#4124: Keep in menu bar and Cancel leave it unasked; Quit is kept, then the app quits", async () => {
-    const { ask, log, shown, isAsked } = quits({ own: null, background: behind() }, [0, 2, 1]);
+  it("#4124: Keep working and Cancel are no quit; Quit and stop is held, then the app quits", async () => {
+    const now = { own: engine({ Otto: ["running"] }), background: behind() };
+    const { ask, log, shown } = quits(now, [0, 2, 1]);
     expect(ask()).toBe("keep");
     expect(ask()).toBe("cancel");
-    expect(isAsked()).toBe(false);
     // Held, until what was asked is known to be so still.
     expect(ask()).toBe("cancel");
     expect(log).toEqual([]);
     await decided();
-    expect(log).toEqual(["kept", "quit: stop"]);
+    expect(log).toEqual(["quit: stop"]);
     expect(shown).toHaveLength(3);
   });
 
-  it("#4124: Quit and stop with the same words about the background bots counts as asked too", async () => {
-    const own = engine({ Otto: ["running"] });
-    const { ask, log } = quits({ own, background: behind() }, [1]);
-    ask();
-    await decided();
-    expect(log).toEqual(["kept", "quit: stop"]);
-  });
-
-  it("#4124: that it asked outlives the app, in its data folder", async () => {
-    const path = join(tempDir("quit-"), "quit-asked");
-    const start = () =>
-      quitAsker({
-        now: () => ({ own: null, background: behind() }),
-        show: () => 1,
-        caughtUp: async () => {},
-        asked: addedOnceFile(path),
-        quit: () => {},
-        stayed: () => {},
-      });
-    expect(start()()).toBe("cancel");
-    await decided();
-    expect(start()()).toBeUndefined();
-  });
-
-  it("#4124: a second quit while the question is up, or while its Quit is held, asks nothing more", async () => {
+  it("#4124: a second quit while the question is up, or while its answer is held, asks nothing more", async () => {
     const second: unknown[] = [];
     const up = () => void second.push(ask());
-    const { ask, log, shown } = quits({ own: null, background: behind() }, [2, 1], { up });
+    const now = { own: engine({ Otto: ["running"] }), background: behind() };
+    const { ask, log, shown } = quits(now, [2, 1], { up });
     expect(ask()).toBe("cancel");
     expect(second).toEqual(["cancel"]);
     expect(shown).toHaveLength(1);
@@ -354,52 +318,51 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(ask()).toBe("cancel");
     await decided();
     expect(shown).toHaveLength(2);
-    expect(log).toEqual(["kept", "quit: stop"]);
+    expect(log).toEqual(["quit: stop"]);
   });
 
   it("#4124: a bot that starts working while the question is up is asked about before it is stopped", async () => {
-    const now = { own: engine({ Otto: ["idle"], Ada: ["idle"] }), background: behind() };
+    const now = { own: engine({ Otto: ["running"], Ada: ["idle"] }), background: behind() };
     const starts = (tasks: Record<string, TaskStatus[]>) => () => void (now.own = engine(tasks));
     const during = {
-      1: starts({ Otto: ["running"], Ada: ["idle"] }),
-      2: starts({ Otto: ["idle"], Ada: ["running"] }),
-      3: starts({ Otto: ["idle"], Ada: ["idle"] }),
+      1: starts({ Otto: ["idle"], Ada: ["running"] }),
+      2: starts({ Otto: ["idle"], Ada: ["idle"] }),
     };
-    const { ask, log, shown } = quits(now, [1, 1, 1], { during });
+    const { ask, log, shown } = quits(now, [1, 1], { during });
     ask();
     await decided();
     expect(shown.map(({ message }) => message)).toEqual([
-      "Quit Clawtrate?",
       "Otto is still working. Quit and stop it?",
       "Ada is still working. Quit and stop it?",
     ]);
-    // Ada finished meanwhile: nothing it said is untrue, so it quits.
-    expect(log).toEqual(["kept", "quit: stop"]);
+    // Ada finished meanwhile: the quit stops no bot at work, so it goes ahead.
+    expect(log).toEqual(["quit: stop"]);
   });
 
   it("#4124: background bots that stop answering while the question is up are no longer said to keep working", async () => {
-    for (const asked of [false, true]) {
-      const now = { own: engine({ Otto: ["running"] }), background: behind() };
-      const during = { 1: () => void (now.background = behind({}, { answering: false })) };
-      const { ask, log, shown } = quits(now, [1, 0], { during, asked });
-      ask();
-      await decided();
-      expect(shown.map(({ detail }) => detail)).toEqual([ONLY, STOPS]);
-      // Asked again, the person stays.
-      expect(log).toEqual(["keep"]);
-      ask();
-      expect(shown).toHaveLength(3);
-    }
+    const now = { own: engine({ Otto: ["running"] }), background: behind() };
+    const during = { 1: () => void (now.background = behind({}, { answering: false })) };
+    const { ask, log, shown } = quits(now, [1, 0], { during });
+    ask();
+    await decided();
+    expect(shown.map(({ detail }) => detail)).toEqual([ONLY, STOPS]);
+    // Asked again, the person stays.
+    expect(log).toEqual(["keep"]);
+    ask();
+    expect(shown).toHaveLength(3);
   });
 
   it("#4124: background bots that answer again while the question is up need no second question", async () => {
-    const now = { own: null, background: behind({}, { answering: false }) };
+    const now = {
+      own: engine({ Otto: ["running"] }),
+      background: behind({}, { answering: false }),
+    };
     const during = { 1: () => void (now.background = behind()) };
     const { ask, log, shown } = quits(now, [1], { during });
     ask();
     await decided();
     expect(shown).toHaveLength(1);
-    expect(log).toEqual(["kept", "quit: stop"]);
+    expect(log).toEqual(["quit: stop"]);
   });
 
   it("#4124: a held quit waits for each engine's answer, and never past its limit", async () => {
@@ -443,21 +406,18 @@ describe("the menu bar while bots also run in the background on this Mac", () =>
   const NOTIFICATIONS = "Quit and stop notifications on this Mac";
   const BOTS = "Quit and stop bots on this Mac";
 
-  it("#4124: the last line says what quitting does, before and after it was asked", () => {
+  it("#4760: the last line says what quitting does, with no question asked before it", () => {
     const idle = engine({ Otto: ["idle"] });
-    const working = engine({ Otto: ["running"] });
     for (const own of [null, idle]) {
-      expect(last(own, behind(), false)).toBe("Quit Clawtrate");
-      expect(last(own, behind(), true)).toBe(NOTIFICATIONS);
-      expect(last(own, behind({}, { answering: false }), true)).toBe(NOTIFICATIONS);
-      // Removed there: it notifies of nothing.
-      expect(last(own, behind({}, { joined: false }), true)).toBe("Quit Clawtrate");
+      expect(last(own, behind())).toBe(NOTIFICATIONS);
+      expect(last(own, behind({}, { answering: false }))).toBe(NOTIFICATIONS);
+      // Removed there, or no bots there: it notifies of nothing.
+      expect(last(own, behind({}, { joined: false }))).toBe("Quit Clawtrate");
+      expect(last(own, behind({}))).toBe("Quit Clawtrate");
     }
-    for (const asked of [false, true]) {
-      expect(last(working, behind(), asked)).toBe(BOTS);
-      // With no background engine, as before.
-      expect(last(idle, null, asked)).toBe(BOTS);
-    }
+    expect(last(engine({ Otto: ["running"] }), behind())).toBe(BOTS);
+    // With no background engine, as before.
+    expect(last(idle, null)).toBe(BOTS);
   });
 
   it("#4124: with only background bots the app stays in the menu bar, and shows their work", () => {
@@ -508,11 +468,17 @@ describe("the main process's own part of a quit", () => {
     );
   });
 
-  it("#4124: Keep in menu bar closes the window as the last close does, also when asked again", () => {
+  it("#4124: Keep working closes the window as the last close does, also when asked again", () => {
     expect(part("function confirmQuit(", "\n}")).toContain(
       'if (choice === "keep") window?.close();',
     );
     expect(part("const askQuit", "\n});")).toContain('if (choice === "keep") window?.close();');
+  });
+
+  it("#4760: after an update that installed with no window, an app that was in the Dock stays there, with or without bots here", () => {
+    expect(part("const next = afterLoginStart(", ");\n")).toMatch(
+      /^const next = afterLoginStart\(\s+openAsked,\s+cameBack === "dock" \|\| /,
+    );
   });
 
   it("#4124: the app opened on the background bots stays for them, at login too", () => {
@@ -520,4 +486,13 @@ describe("the main process's own part of a quit", () => {
     expect(part("const next = afterLoginStart(", ");\n")).toContain("menuState()");
     expect(main).toContain("if (thisMac || backgroundEngine?.engine) {");
   });
+});
+
+it("#4626: while a bot waits for the person, the Mac's menu says so and keeps Stop", () => {
+  const stop = vi.fn();
+  const waiting = { kind: "bot", name: "Otto", waiting: true, stop } as const;
+  expect(computerMenuTemplate(waiting, [])).toEqual([
+    { label: "Waiting while you use the Mac", enabled: false },
+    { label: "Stop computer use", click: stop },
+  ]);
 });

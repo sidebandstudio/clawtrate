@@ -16,6 +16,8 @@
 //   alone         desk alone, with only Otto allowed something on it
 //   asking        as on, with Pip allowed to save drafts and set to ask before sending on desk, and
 //                 a third attempt today: Pip's email, refused
+//   pressed       as asking, with two emails of Pip's today in place of the one: Gmail never confirmed
+//                 the older, and a Send pressed on another device was refused on the newer
 //   asked         as on, with Pip set to ask before sending before Pip last changed
 //   mixed         both connected, club for the calendar alone: Pip allowed on each, Otto on desk,
 //                 Marlow's access turned off as it changed, and the other bots with none
@@ -69,6 +71,8 @@ const SCENES = [
   "unreadable",
   "alone",
   "asking",
+  "guessed",
+  "pressed",
   "asked",
   "mixed",
   "partly",
@@ -135,8 +139,9 @@ let failing = false;
 let changesLeft = Infinity;
 /** Every change on club is refused (`partly`). */
 let clubFails = false;
-/** What today's attempts read as: two on desk, none at all, or club's unreadable. */
-let reads: "two" | "none" | "unreadable" | "sending" = "two";
+/** What today's attempts read as: two on desk, and one on an account that isn't connected
+ *  (`guessed`), none at all, or club's unreadable. */
+let reads: "two" | "none" | "unreadable" | "sending" | "pressed" | "guessed" = "two";
 
 /** Every bot allowed something on desk (`granted`), in the bots' order. */
 const EVERY_BOT: GoogleAccount["bots"] = [
@@ -186,7 +191,11 @@ export function connectionsScene(
         ? "unreadable"
         : scene === "asking"
           ? "sending"
-          : "two";
+          : scene === "pressed"
+            ? "pressed"
+            : scene === "guessed"
+              ? "guessed"
+              : "two";
   const desk: GoogleAccount =
     scene === "disconnected"
       ? { ...DESK, state: "disconnected", offered: [] }
@@ -194,7 +203,7 @@ export function connectionsScene(
         ? { ...DESK, bots: EVERY_BOT }
         : scene === "reconnect"
           ? away(DESK)
-          : scene === "asking"
+          : scene === "asking" || scene === "pressed"
             ? {
                 ...DESK,
                 bots: [{ botId: "pip", allowed: ["draft"], renew: [], send: "ask", stored: true }],
@@ -283,11 +292,26 @@ function activity(connectionId: string): GoogleActivity[] {
   ];
 }
 
-/** Pip's email on desk, two minutes before the page's clock, refused (`asking`). */
+/** Pip's try on an account that isn't connected, a minute before the page's clock (`guessed`). */
+function guesses(): GoogleActivity[] {
+  if (reads !== "guessed") return [];
+  const at = Date.now() - 60_000;
+  return [{ id: 1, at, botId: "pip", botName: "Pip", ability: "read", outcome: "blocked" }];
+}
+
+/**
+ * Pip's email on desk, two minutes before the page's clock, refused (`asking`); or one Gmail never
+ * confirmed then, and a minute later a press on another's Send, refused (`pressed`).
+ */
 function sends(connectionId: string): GoogleSendActivity[] {
-  if (connectionId !== DESK.id || reads !== "sending") return [];
+  if (connectionId !== DESK.id || (reads !== "sending" && reads !== "pressed")) return [];
   const at = Date.now() - 2 * 60_000;
-  return [{ id: 3, at, botId: "pip", botName: "Pip", ability: "send", outcome: "denied" }];
+  const email = { id: 3, at, botId: "pip", botName: "Pip", ability: "send" as const };
+  if (reads === "sending") return [{ ...email, outcome: "denied" }];
+  return [
+    { ...email, id: 5, at: at + 60_000, outcome: "blocked", pressedBy: { device: "Kitchen iPad" } },
+    { ...email, outcome: "failed", unconfirmed: true },
+  ];
 }
 
 /** The list with `account` as it is now, in its place, or last when it is new. */
@@ -307,11 +331,18 @@ const withAccount = (state: ClawtrateState, account: GoogleAccount): ClawtrateSt
 
 const after = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
+/** The presses answered as made while the connection was replaced. */
+let moves = 0;
+
 async function signIn(
   ask: GoogleSignInAsk,
   get: () => ClawtrateState,
   set: (state: ClawtrateState) => void,
 ): Promise<GoogleSignIn> {
+  if (moves < Number(answers.get("moves") ?? 0)) {
+    moves += 1;
+    return { kind: "moved" };
+  }
   const ends = answers.get("ends");
   const moveOn = (state: ClawtrateState): ClawtrateState =>
     state.connections
@@ -439,6 +470,8 @@ export function connectionsCommand(
     command.type !== "readGoogleSendActivity"
   )
     return undefined;
+  if (command.connectionId === null)
+    return Promise.resolve(command.type === "readGoogleActivity" ? guesses() : []);
   const state = get();
   const held = state.connections;
   const account = held?.accounts.find((each) => each.id === command.connectionId);

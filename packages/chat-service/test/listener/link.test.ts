@@ -174,7 +174,7 @@ describe("The listener and the service", () => {
             text: "",
             files: [],
           });
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(8_000);
       }
       const most = Math.max(
         ...sent.map((from) => sent.filter((at) => at >= from && at <= from + 60_000).length),
@@ -189,11 +189,20 @@ describe("The listener and the service", () => {
   it("#4187: neither side takes a call or a message that isn't on the list", async () => {
     const at = { channel: CHANNEL, message: "1" };
     expect(callOf({ call: "remove", ...at, extra: "x" })).toEqual({ call: "remove", ...at });
+    // Where the button leads is the listener's own to say.
+    const line = { call: "post", channel: CHANNEL, content: "x" };
+    const open = { press: "open", url: "https://example.com" };
+    expect(callOf({ ...line, button: open })).toEqual({ ...line, button: { press: "open" } });
+    const once = { call: "post", channel: CHANNEL, content: "x", nonce: "a".repeat(25) };
+    expect(callOf({ ...once, extra: "x" })).toEqual(once);
     for (const call of [
       { call: "ban", ...at },
       { call: "post", channel: "../guilds", content: "x" },
       { call: "post", channel: CHANNEL, content: "x".repeat(2_001) },
       { call: "post", channel: CHANNEL, content: " " },
+      { ...once, nonce: "a".repeat(26) },
+      { ...once, nonce: "a b" },
+      { ...once, nonce: 1 },
       { call: "post", channel: CHANNEL, content: "x", button: { press: "post", id: "a" } },
       { call: "edit", channel: CHANNEL, message: "1/../2", content: "x" },
       { call: "thread", ...at, name: "" },
@@ -268,6 +277,7 @@ describe("The listener and the service", () => {
     const asked: string[] = [];
     const posts = createPosts({
       login: LOGIN,
+      origin: "https://chat.example",
       now: () => now,
       fetch: (async (url: string) => {
         asked.push(url);
@@ -331,6 +341,9 @@ describe("The listener and the service", () => {
       value: { outcome: "uncertain" },
     });
     expect(server.gateway.files).toHaveLength(1);
+    // Neither side keeps or says what it is called.
+    const kept = [server.world.host.everything(), server.world.lines];
+    expect(JSON.stringify(kept)).not.toContain("plan.pdf");
     // Another one goes through after the one that was cut.
     expect(await post("send-4")).toEqual({ status: 200, value: { outcome: "posted" } });
     expect(server.gateway.files).toHaveLength(2);

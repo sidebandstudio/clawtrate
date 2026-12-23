@@ -1,0 +1,24 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, connecting to this Mac."
+  - button "Settings"
+- separator "Sidebar width"
+- paragraph: Waiting for your yes on another device.
+- paragraph: "No other device? Run this in Terminal on this Mac:"
+- code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine --here
+- button "Copy command"
+- paragraph: It prints a link. Press Enter link and paste it here.
+- status: Waiting for your yes on another device.
+- button "Cancel"
+- button "Enter link"
+- status

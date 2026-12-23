@@ -1,0 +1,26 @@
+- region "Send this email?":
+  - heading "Send this email?" [level=2]
+  - paragraph: Otto asks to send it from desk@example.com.
+  - article "The email":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - term: Bcc
+    - definition: keeper@example.com
+    - heading "Disk report for the week" [level=3]
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
+    - group "Files":
+      - button "Disk use by rack.csv, CSV, 1.2 KB. Open in the Work pane.": Disk use by rack.csv CSV · 1.2 KB
+      - button "Save Disk use by rack.csv": Save
+      - status
+      - button "Notes from Tuesday's cleanup of the racks, with what went to the archive and what comes next.txt, Text, 860 B. Open in the Work pane.": Notes from Tuesday's cleanup of the racks, with what went to the archive and what comes next.txt Text · 860 B
+      - button "Save Notes from Tuesday's cleanup of the racks, with what went to the archive and what comes next.txt": Save
+      - status
+      - button "Rack photos.zip, ZIP archive, 3.1 MB. Open in the Work pane.": Rack photos.zip ZIP archive · 3.1 MB
+      - button "Save Rack photos.zip": Save
+      - status
+  - button "Send"
+  - button "Don’t send"

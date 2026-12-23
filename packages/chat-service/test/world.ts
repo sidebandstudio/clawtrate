@@ -26,20 +26,25 @@ export const APP = "900000000000000001";
 export const TEAM = "T0TEAM";
 export const ANA = "U0ANA";
 
-export async function createWorld(more: { listenerKey?: string } = {}) {
+export async function createWorld({
+  origin = ORIGIN,
+  ...more
+}: { listenerKey?: string; origin?: string } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
   const discord = createDiscordStandIn();
   const slack = createSlackStandIn(discord.fetch);
   const lines: string[] = [];
   let shift = 0;
-  const now = () => Date.now() + shift;
+  // Each look at the clock is a millisecond after the one before, as on a slow machine, so what two
+  // of them decide between comes out the same on every one.
+  const now = () => Date.now() + (shift += 1);
   let host: NodeHost;
   const start = async (seal = 7) => {
     host = await startNodeHost({
       database: join(folder, "kept.sqlite"),
       sealKey: Buffer.alloc(32, seal).toString("base64url"),
       settings: {
-        origin: ORIGIN,
+        origin,
         slack: {
           clientId: "stand-in-client",
           clientSecret: "stand-in-client-secret",
@@ -207,7 +212,7 @@ export async function createWorld(more: { listenerKey?: string } = {}) {
       body?: RequestInit["body"],
       at = now(),
     ) {
-      const text = chatFileText({ origin: ORIGIN, method, path, at, ...given });
+      const text = chatFileText({ origin, method, path, at, ...given });
       const headers: Record<string, string> = {
         "x-clawtrate-key": own.key,
         "x-clawtrate-at": String(at),

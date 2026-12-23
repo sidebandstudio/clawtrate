@@ -20,6 +20,7 @@
     "./key-words": "./src/key-words.ts",
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
+    "./mark-words": "./src/devices/mark-words.ts",
     "./question-words": "./src/question-words.ts",
     "./memory-items": "./src/memory/items.ts",
     "./skill-file": "./src/bots/skill-file.ts",
@@ -32,6 +33,7 @@
   },
   "dependencies": {
     "@clawtrate/agents": "workspace:*",
+    "@clawtrate/core": "workspace:*",
     "@clawtrate/import": "workspace:*",
     "@homebridge/ciao": "1.3.12",
     "@modelcontextprotocol/sdk": "1.32.2",

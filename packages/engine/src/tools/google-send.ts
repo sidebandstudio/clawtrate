@@ -2,7 +2,11 @@
 // each bot on each account, never Allow. When it is Ask, the engine shows the exact email in one
 // card, and sends that email alone, once, only when the person who connected the account approves
 // it: the approval names the email's digest, and the message that goes is the one the card was made
-// from. It carries no files. A newer email from the same task voids an earlier one still waiting.
+// from. Files it carries come from the bot's own folder or from the person in this chat: the engine
+// keeps a copy of each before the card opens, the person can open each on it, and the email is made
+// again from those copies, going only while its digest, files and all, is still the card's and the
+// bot's files are still the ones shown. A newer email from the same task voids an earlier one still
+// waiting.
 // Right before the email goes, the engine checks that nobody stopped it since. "Sent" is recorded
 // only with Gmail's receipt, and an answer that never came is never sent again. Every attempt,
 // refused ones included, goes in the account's access history, which keeps no content. No run asks
@@ -14,13 +18,26 @@ import { randomUUID } from "node:crypto";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { z } from "zod";
 import type { GoogleUse } from "../connections/accounts.ts";
-import { GoogleRefused, mailMessage, MAX_ADDRESSES } from "../connections/google-api.ts";
+import {
+  GoogleRefused,
+  mailMessage,
+  mailMessageWithFiles,
+  MAX_ADDRESSES,
+} from "../connections/google-api.ts";
 import type { GrantUse } from "../connections/record.ts";
 import type { AccessReport } from "../connections/log.ts";
 import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
 import type { StateView } from "../types.ts";
-import type { AgentRequest, MailSend, MailState } from "../wire/frames.ts";
+import {
+  type AgentRequest,
+  type ConnectionCapability,
+  MAX_MESSAGE_FILES,
+  type MailSend,
+  type MailState,
+} from "../wire/frames.ts";
 import { wordsMayUse } from "../turns/speaker.ts";
+import { shownName } from "../bots/index.ts";
+import { EMAIL, type OutgoingFile, outgoingName, readOutgoing } from "./outgoing.ts";
 import {
   attempts,
   defineTool,
@@ -36,6 +53,9 @@ import {
 /** What the bot is told when its rules refuse an email once its card was answered. */
 export const RULED_OUT = "Not sent. A rule set while this waited doesn't allow it.";
 
+/** Where the owner chooses what each bot may do with an account. */
+export const WHERE = "Settings › Connections";
+
 /** What the bot is told in place of the account's address, when the words may not use it. */
 const THE_ACCOUNT = "the account";
 
@@ -43,10 +63,11 @@ const THE_ACCOUNT = "the account";
 const leading = (address: string): string => (address === THE_ACCOUNT ? "The account" : address);
 
 /** Why the bot may not ask to send from an account now. */
-function refusal(why: Exclude<GrantUse, "ask" | "allow"> | "changed", address: string): string {
+function refusal(
+  why: Exclude<GrantUse, "ask" | "allow" | "off"> | "changed",
+  address: string,
+): string {
   switch (why) {
-    case "off":
-      return `You may not send Gmail from ${address}. Only the owner can set it to ask first.`;
     case "stale":
       return `Your permission to send Gmail from ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can set it again.`;
     case "unconfirmed":
@@ -72,20 +93,53 @@ export function wordsMay(context: ToolContext, connectionId: string): boolean {
   });
 }
 
+/** Whether the bot has access to the account for this, whatever became of that access since. */
+export const hasAccess = (
+  { record, botId }: ToolContext,
+  connectionId: string,
+  capability: ConnectionCapability,
+): boolean => record.view((state) => state.grantSince(connectionId, botId, capability)) !== null;
+
 /**
- * The accounts this bot may ask to send from, for a call that named none it knows: none these words
- * may not use.
+ * The one answer for an account the bot can't use for this here: one it has no access to, one the
+ * engine doesn't know, or one these words may not use. It goes by the bot's own access alone and
+ * never by the address, so it tells nothing of any other account. `where` are the addresses it may
+ * use, and `what` it may do on none.
  */
-function askable(context: ToolContext): string {
+export function elsewhere(
+  context: ToolContext,
+  capability: ConnectionCapability,
+  what: string,
+  where: (addresses: string) => string,
+  none: string,
+): string {
   const { botId, record } = context;
-  const addresses = (record.shell().connections ?? [])
-    .filter((account) => record.view((s) => s.grantUse(account.id, botId, "send")) === "ask")
-    .filter((account) => wordsMay(context, account.id))
-    .map((account) => account.address);
-  return addresses.length
-    ? `Name the Google account by its address. You may ask to send Gmail from: ${addresses.join(", ")}.`
-    : "No Google account lets you send Gmail. Only the owner can set it to ask first.";
+  const allows = capability === "send" ? "ask" : "allow";
+  const held = (record.shell().connections ?? []).filter(({ id }) =>
+    hasAccess(context, id, capability),
+  );
+  const theirs = held.filter(({ id }) => wordsMay(context, id));
+  const usable = theirs.filter(
+    ({ id }) => record.view((state) => state.grantUse(id, botId, capability)) === allows,
+  );
+  if (usable.length > 0) return where(usable.map(({ address }) => address).join(", "));
+  return theirs.length < held.length ? notTheirs(what) : none;
 }
+
+/** What the bot is told where the words may not use an account it has access to. */
+export const notTheirs = (what: string): string =>
+  `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`;
+
+/** `elsewhere` for sending. */
+const askable = (context: ToolContext): string =>
+  elsewhere(
+    context,
+    "send",
+    "send Gmail",
+    (addresses) =>
+      `Name the Google account by its address. You may ask to send Gmail from: ${addresses}.`,
+    `No Google account lets you send Gmail. Only the owner can set it to ask first, in ${WHERE}.`,
+  );
 
 interface Input {
   to: string[];
@@ -93,6 +147,7 @@ interface Input {
   bcc?: string[] | undefined;
   subject: string;
   body: string;
+  files?: string[] | undefined;
 }
 
 /**
@@ -128,11 +183,18 @@ const written = (from: string, { to, cc = [], bcc = [], subject, body }: Input):
 
 /**
  * What makes two emails the same one: the account, To, Cc, Bcc, the subject and the text, to the
- * character and in order. Never the digest, which another version of the engine may make otherwise
- * from the same words. Files must join this and the digest together, once an email can carry any.
+ * character and in order, and the files (`filesOf`). Never the digest, which another version of
+ * the engine may make otherwise from the same words.
  */
 const wordsOf = ({ from, to, cc, bcc, subject, body }: Written): string =>
   JSON.stringify([from, to, cc, bcc, subject, body]);
+
+/**
+ * An email's files, in order, to compare: each one's name and the hash of its bytes, so a file
+ * changed under the same name is another; with `names`, the names alone.
+ */
+const filesOf = (files: readonly { name: string; hash: string }[] = [], names = false): string =>
+  JSON.stringify(files.map(({ name, hash }) => (names ? name : [name, hash])));
 
 /** What became of a card's email. One skipped is declined, also when its call ended before that. */
 const outcomeOf = ({ status, action }: AgentRequest): MailState | undefined =>
@@ -159,21 +221,76 @@ function outcome({ record, taskId, signal }: ToolContext, known: () => boolean):
   });
 }
 
+/** The most one whole email may be, its files in it: the most Gmail sends. */
+export const MAX_MAIL_MESSAGE_BYTES = 36_700_160;
+
 /**
- * The email exactly as it would go; refused when an address is not simple. The card and the message
- * are made from the same words.
+ * The email exactly as it would go, as `built` made it from its words and files; refused when an
+ * address is not simple, or when it is too large with its files. One without files gives its raw
+ * form; one with files is made again from the engine's copies to go.
  */
-function compose(email: Written) {
-  const built = mailMessage(email);
+function compose(
+  email: Written,
+  built: { raw: string; digest: string } | { message: Buffer; digest: string } | undefined,
+) {
   if (built === undefined)
     return refuse(
       `Each address must be a plain address, such as name@example.com, with at most ${MAX_ADDRESSES} in To, Cc and Bcc together.`,
     );
+  if ("message" in built && built.message.byteLength > MAX_MAIL_MESSAGE_BYTES)
+    return refuse(
+      `With its files, this email is over ${MAX_MAIL_MESSAGE_BYTES / (1024 * 1024)} MB, the most one email can be. Nothing was sent.`,
+    );
   const mail: MailSend = { ...email, digest: built.digest, state: "waiting" };
-  return { mail, raw: built.raw };
+  return { mail, raw: "raw" in built ? built.raw : undefined };
 }
 
 const addresses = z.array(z.string().max(254)).max(MAX_ADDRESSES);
+
+/** What the bot is told when the engine's own copies are no longer the files the person saw. */
+export const COPIES_GONE =
+  "Clawtrate no longer has the files exactly as the person saw them, so this email was not sent. The person needs to ask you to prepare it again.";
+
+/**
+ * An email with files, made again to go from the engine's copies (`copies`, the card's): only while
+ * the bot's files at `paths` are still the ones `shown` and the message is still the one `digest`
+ * names. Else what the bot is told instead. Each file is read by itself, so the one named is the one
+ * that changed.
+ */
+async function fromCopies(
+  context: ToolContext,
+  email: Written,
+  paths: readonly string[],
+  shown: readonly OutgoingFile[],
+  digest: string,
+  copies: readonly { name: string; type: string; size: number; hash: string }[],
+): Promise<{ message: Buffer } | { why: string }> {
+  for (const [at, path] of paths.entries()) {
+    const [now] = await readOutgoing(context, [path], undefined, EMAIL).catch((error: unknown) => {
+      if (error instanceof ToolRefusal) return [];
+      throw error;
+    });
+    const was = shown[at]!;
+    if (now?.name !== was.name || now.hash !== was.hash)
+      return {
+        why: `${shownName(was.name)} changed or was removed since the person saw this email, so it was not sent. Ask again if it should still go.`,
+      };
+  }
+  try {
+    const built = await mailMessageWithFiles(
+      email,
+      copies.map(({ name, type, size, hash }) => ({
+        name,
+        type,
+        bytes: context.files.read(hash, 0, size),
+      })),
+    );
+    if (built?.digest === digest) return { message: built.message };
+  } catch {
+    // A copy that can't be read is no copy of what the person saw.
+  }
+  return { why: COPIES_GONE };
+}
 
 export function sendGmail(use: GoogleUse) {
   // What voids each email a task has waiting for the person, once it asks to send a newer one.
@@ -185,8 +302,9 @@ export function sendGmail(use: GoogleUse) {
     description:
       "Asks to send one plain-text email from a connected Google account, if the owner set " +
       "sending Gmail from it to ask first. The person who connected the account sees the exact " +
-      "email, with its account, To, Cc, Bcc, subject and text, and decides; this call waits " +
-      "for that. Only that exact email can go, and it carries no files. Asking again in this " +
+      "email, with its account, To, Cc, Bcc, subject, text and files, can open each file, and " +
+      "decides; this call waits for that. Only that exact email can go, with those exact files: " +
+      "if one changes or is removed before it goes, nothing is sent. Asking again in this " +
       "task replaces an email still waiting. Returns whether it was sent, declined or not sent. " +
       "If Gmail did not confirm it, never send it again: ask the person to check Gmail's Sent " +
       "folder first. Addresses are plain, such as name@example.com. What you read from an " +
@@ -203,14 +321,57 @@ export function sendGmail(use: GoogleUse) {
       bcc: addresses.optional().describe("Who gets a copy the others don't see."),
       subject: z.string().max(300).describe("The subject."),
       body: z.string().max(20_000).describe("The text of the email."),
+      files: z
+        .array(z.string().min(1).max(4096))
+        .optional()
+        .describe(
+          "Files to send with it: each a path inside your folder, such as out/report.pdf, or the " +
+            `path you were told of a file the person gave you in this chat. At most ${MAX_MESSAGE_FILES}, ` +
+            `and ${EMAIL.most / (1024 * 1024)} MB together.`,
+        ),
     },
     async run({ account, ...input }, context) {
       const { botId, taskId, record, signal } = context;
-      const found = record.view((state) => state.connectionFor(account.trim()));
-      if (!found) return refuse(askable(context));
-      const connectionId = found.id;
-      const from = record.view((state) => state.connection(connectionId))!.address;
+      const address = account.trim();
+      // Its address is read with it, before the files are: that takes time.
+      const found = record.view((state) => {
+        const held = state.connectionFor(address);
+        return held && state.connection(held.id);
+      });
+      const paths = input.files ?? [];
+      // The files as the bot's folder has them now, with their bytes; or why one can't go, which a
+      // retry still answers with an email of the same words and names that went.
+      const bytes: Uint8Array[] = [];
+      let files: OutgoingFile[] = [];
+      let unread: ToolRefusal | undefined;
+      try {
+        // A bot on another machine sends an email without files as ever.
+        if (paths.length > 0)
+          files = await readOutgoing(context, paths, (each) => bytes.push(each), EMAIL);
+      } catch (error) {
+        if (!(error instanceof ToolRefusal)) throw error;
+        unread = error;
+      }
+      const withFiles = (email: Written) =>
+        mailMessageWithFiles(
+          email,
+          files.map(({ name, type }, at) => ({ name, type, bytes: bytes[at]! })),
+        );
+      if (!found) {
+        record.logUnknownAccount(botId, "send");
+        // What is wrong with the email or its files is said first for every address, as below.
+        if (unread) throw unread;
+        const email = written(address, input);
+        compose(email, files.length === 0 ? mailMessage(email) : await withFiles(email));
+        return refuse(askable(context));
+      }
+      const { id: connectionId, address: from } = found;
       const email = written(from, input);
+      const names = JSON.stringify(paths.map((path) => outgoingName(context, path)));
+      /** Whether a card's email is this one: the same words and files, or names for one unread. */
+      const same = (mail: MailSend) =>
+        wordsOf(mail) === wordsOf(email) &&
+        (unread ? filesOf(mail.files, true) === names : filesOf(mail.files) === filesOf(files));
       // What the bot is told names the account only while the turn's words may use it: someone
       // else's words may join while the card waits.
       const named = () => (wordsMay(context, connectionId) ? from : THE_ACCOUNT);
@@ -231,11 +392,7 @@ export function sendGmail(use: GoogleUse) {
           (state: StateView, turn: string) =>
             state
               .mailAsked(turn)
-              .filter(
-                (card) =>
-                  outcomes.includes(outcomeOf(card)!) &&
-                  wordsOf(card.action!.mail!) === wordsOf(email),
-              );
+              .filter((card) => outcomes.includes(outcomeOf(card)!) && same(card.action!.mail!));
         /** The running turn, when it or one it retries asked for this email with that outcome. */
         const askedIn = (...outcomes: MailState[]) =>
           record.view((state) => {
@@ -255,10 +412,18 @@ export function sendGmail(use: GoogleUse) {
         mayHaveGone ||= askedIn("sending", "unconfirmed") !== undefined;
         if (!mayHaveGone) {
           if (madeBefore(context, stands("sent"))) return { text: confirmed(), existed: true };
-          if (madeBefore(context, stands("declined"))) return { text: declined, existed: true };
+          if (!unread && madeBefore(context, stands("declined")))
+            return { text: declined, existed: true };
         }
       }
-      const finish = record.beginConnectionAccess({ connectionId, botId, capability: "send" });
+      // The card's own id, known to the account's history before the card opens.
+      const cardId = `mail-${randomUUID()}`;
+      const finish = record.beginConnectionAccess({
+        connectionId,
+        botId,
+        capability: "send",
+        requestId: cardId,
+      });
       /**
        * Writes now, and once more at once if that fails. One that fails twice is tried again later
        * (`retryLater`), the same write, so the call never waits on it.
@@ -276,15 +441,28 @@ export function sendGmail(use: GoogleUse) {
       };
       let logged = false;
       // The first outcome is the row's: one not written yet follows with it, never another.
-      const log = (outcome: AccessReport["outcome"], count = 0) => {
+      const log = (outcome: AccessReport["outcome"], count = 0, unconfirmed = false) => {
         if (logged) return;
         logged = true;
-        settle(() => finish({ outcome, count, itemIds: [] }));
+        // Refused before it had a card, so nothing of it was put to anyone.
+        const atOnce = outcome === "blocked" && requestId === undefined;
+        settle(() =>
+          finish({
+            outcome,
+            count,
+            itemIds: [],
+            ...(atOnce && { atOnce }),
+            ...(unconfirmed && { unconfirmed }),
+          }),
+        );
       };
       const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
+        // `since`: the grant this call began under. One with none hears nothing of the account.
+        const began = since !== undefined;
+        if (!began && (context.noAccess || !hasAccess(context, connectionId, "send"))) return "off";
         // A confirmed disconnect under way stops the account here, as its record does.
         if (use.stopping(connectionId)) return "disconnected";
-        const why = record.view((state) => state.grantUse(connectionId, botId, "send"));
+        const why = record.view((state) => state.grantUse(connectionId, botId, "send", began));
         // Send is never Allow; a record that said so is read as Off.
         if (why === "allow") return "off";
         const now = record.view((state) => state.grantSince(connectionId, botId, "send"));
@@ -295,11 +473,18 @@ export function sendGmail(use: GoogleUse) {
       const renamed = () =>
         record.view((state) => state.connection(connectionId))?.address !== from;
       const replaced = new AbortController();
-      // The engine closed the card while it waited: the owner disconnected the account, or turned
-      // sending off for this bot on it. The reason is read as it closes.
+      // The engine closed the card while it waited: the owner disconnected the account, its sign-in
+      // ended, or the owner turned sending off for this bot on it. The reason is read as it closes.
       const closed = new AbortController();
       let requestId: string | undefined;
       let turnId = "";
+      // The engine's own copies of the files, held from the store's sweep until the card has them.
+      const held: string[] = [];
+      const letGo = () => {
+        if (held.length === 0) return;
+        for (const hash of held.splice(0)) context.files.release(hash);
+        context.sweepFiles();
+      };
       // What an approved email ends as if anything fails from here: not sent before Gmail has it,
       // not confirmed once it may, and then what Gmail said.
       let ending: { state: "not-sent" | "unconfirmed" } | { state: "sent"; receipt: string } = {
@@ -310,6 +495,11 @@ export function sendGmail(use: GoogleUse) {
       const halted = "This was stopped before the email went, so it was not sent.";
       const gone = () =>
         `${leading(named())} is not connected any more, so this email was not sent.`;
+      // The account needs to sign in again, and not because the owner disconnected it.
+      const signInEnded = () => {
+        const account = record.view((state) => state.connection(connectionId));
+        return account?.state === "needs-reconnect" && !account.revokePending;
+      };
       const turnedOff = () =>
         `Not sent. Sending was turned off for ${record.view((state) => state.bot(botId))?.name ?? "this bot"}.`;
       // Someone stopped it since the approval: the call ended, the turn or its task was stopped,
@@ -327,33 +517,51 @@ export function sendGmail(use: GoogleUse) {
         });
       const mark = (state: MailState, receipt?: string) =>
         requestId !== undefined &&
-        context.commit("mail.state", { turnId, requestId, state, ...(receipt && { receipt }) });
+        context.commit("mail.state", {
+          turnId,
+          requestId,
+          state,
+          ...(receipt && { receipt }),
+          ...(state === "refused" && signInEnded() && { signInEnded: true }),
+        });
 
       try {
         if (mayHaveGone) return refuse(unconfirmed());
+        if (unread) throw unread;
         // Nothing reaches Google for an email that can't go, whatever the grant.
-        const { mail, raw } = compose(email);
+        // An email without files is made at once, so its card opens with nothing waited for.
+        const { mail, raw } = compose(
+          email,
+          files.length === 0 ? mailMessage(email) : await withFiles(email),
+        );
         // Every word in the turn when the bot asks; words that join while the card waits are not
-        // judged again, as the person who connected the account decides on the card. Never names
-        // the account, as the words may be someone else's.
-        if (!wordsMay(context, connectionId))
-          return refuse(
-            "Not everything said in this task is known to be from the person who connected this account, so you may not send Gmail from it here.",
-          );
+        // judged again, as the person who connected the account decides on the card.
+        if (!wordsMay(context, connectionId)) return refuse(askable(context));
         const why = grantNow();
+        if (why === "off") return refuse(askable(context));
         if (why !== "ask") return refuse(refusal(why, from));
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
         turnId = runningTurn(context);
-        requestId = `mail-${randomUUID()}`;
+        // The copies are kept before the card opens: what the person opens is what goes.
+        try {
+          for (const each of bytes.splice(0)) held.push(context.files.hold(each));
+        } catch {
+          return refuse(
+            "Clawtrate couldn't keep a copy of the files for the person to open, so the email was not sent.",
+          );
+        }
+        requestId = cardId;
         record.pendingMail.set(requestId, {
           turnId,
           connectionId,
           digest: mail.digest,
           stop: () =>
             closed.abort(
-              record.view((state) => state.connection(connectionId))?.revokePending
-                ? "disconnected"
-                : "off",
+              signInEnded()
+                ? "ended"
+                : record.view((state) => state.connection(connectionId))?.revokePending
+                  ? "disconnected"
+                  : "off",
             ),
         });
         const request = {
@@ -367,6 +575,7 @@ export function sendGmail(use: GoogleUse) {
           ],
           status: "open",
           action: { kind: "access", mail },
+          ...(files.length > 0 && { mailFiles: files }),
         };
         // A newer email in this task voids any still waiting, never one already answered.
         const { requestId: id } = request;
@@ -379,13 +588,22 @@ export function sendGmail(use: GoogleUse) {
         others.add(replace);
         waiting.set(taskId, others);
         let opened = false;
+        let unopened: string | undefined;
         let answer: RequestAnswer | undefined;
         try {
           answer = await context
             .awaitAnswer(
               turnId,
               requestId,
-              () => (opened = context.commit("turn.request", request).events.length > 0),
+              () => {
+                try {
+                  const { receipt, events } = context.commit("turn.request", request);
+                  unopened = receipt.error ?? undefined;
+                  return (opened = events.length > 0);
+                } finally {
+                  letGo();
+                }
+              },
               AbortSignal.any([signal, replaced.signal, closed.signal]),
             )
             .finally(() => {
@@ -400,14 +618,14 @@ export function sendGmail(use: GoogleUse) {
           return refuse(RULED_OUT);
         }
         if (closed.signal.aborted) {
-          if (closed.signal.reason === "off") {
+          if (closed.signal.reason !== "disconnected") {
             log("blocked");
-            return refuse(turnedOff());
+            return refuse(closed.signal.reason === "ended" ? gone() : turnedOff());
           }
           log("denied");
           return refuse(`The owner disconnected ${named()}, so this email was not sent.`);
         }
-        if (!opened) return refuse("This task has no turn running.");
+        if (!opened) return refuse(unopened ?? "This task has no turn running.");
         if (answer === undefined) {
           if (replaced.signal.aborted) {
             mark("voided");
@@ -441,6 +659,19 @@ export function sendGmail(use: GoogleUse) {
           mark("voided");
           log("denied");
           return refuse(moved);
+        }
+        // The bot's files once more, and the message made again from the engine's copies: one file
+        // changed or gone, or a message that isn't the card's any more, and nothing goes.
+        let sending: string | Buffer | undefined = raw;
+        if (sending === undefined) {
+          const copies = record.view((s) => s.request(turnId, requestId!)?.action?.mail?.files);
+          const made = await fromCopies(context, email, paths, files, mail.digest, copies ?? []);
+          if ("why" in made) {
+            mark("voided");
+            log("denied");
+            return refuse(made.why);
+          }
+          sending = made.message;
         }
         let token: string;
         try {
@@ -489,7 +720,7 @@ export function sendGmail(use: GoogleUse) {
         let sent: string;
         try {
           ending = { state: "unconfirmed" };
-          sent = await use.api.send(token, raw, signal);
+          sent = await use.api.send(token, sending, signal);
         } catch (error) {
           const status = error instanceof GoogleRefused ? error.status : 0;
           // Gmail said no: it was not sent. Anything else, it may have been: never sent again.
@@ -501,7 +732,7 @@ export function sendGmail(use: GoogleUse) {
             return refuse(`Gmail refused to send the email from ${named()}, so it was not sent.`);
           }
           settle(() => mark("unconfirmed"));
-          log("failed");
+          log("failed", 0, true);
           return refuse(unconfirmed());
         }
         ending = { state: "sent", receipt: sent };
@@ -515,13 +746,15 @@ export function sendGmail(use: GoogleUse) {
         const end = ending;
         settle(() => mark(end.state, "receipt" in end ? end.receipt : undefined));
         const sent = end.state === "sent";
-        log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
+        if (end.state === "unconfirmed") log("failed", 0, true);
+        else log(error instanceof ToolRefusal ? "blocked" : sent ? "ok" : "failed", sent ? 1 : 0);
         // Whatever failed here, the bot is told what became of the email, so it never sends again
         // one that went or may have.
         if (sent) return confirmed();
         if (ending.state === "unconfirmed") return refuse(unconfirmed());
         throw error;
       } finally {
+        letGo();
         if (requestId) record.pendingMail.delete(requestId);
       }
     },

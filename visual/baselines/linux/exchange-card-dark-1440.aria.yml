@@ -73,11 +73,11 @@
         - listitem:
           - text: Otto sent
           - time: 5:01 PM
-          - text: The nightly backup failed twice this week. How much room is left on the build server's disks?
+          - paragraph: The nightly backup failed twice this week. How much room is left on the build server's disks?
         - listitem:
           - text: Marlow replied
           - time: 5:04 PM
-          - text: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB, so the data disk is the tight one.
+          - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB, so the data disk is the tight one.
       - button "Open this message in Marlow's task": Open in Marlow
       - button "Open full exchange"
     - group: Messaged Marlow · Can you clear the build caches older than two weeks? Tell me how much that frees. Replied

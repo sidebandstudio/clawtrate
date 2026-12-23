@@ -11,9 +11,18 @@ import {
   type Task,
 } from "@clawtrate/core";
 import type { Payload } from "@clawtrate/engine/wire";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { askControl } from "../../engine/src/control.ts";
 import { RESTART_RETRY_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryWait } from "../src/clock.ts";
-import { createEngineUpdates, RESTART_WAIT_MS, WAIT_AGAIN_MS } from "../src/engine-update.ts";
+import {
+  createEngineUpdates,
+  RESTART_WAIT_MS,
+  TURNS_WAIT_MS,
+  WAIT_AGAIN_MS,
+} from "../src/engine-update.ts";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
 import { createEngineClient, type EngineSocket } from "../src/index.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../src/requests.ts";
@@ -274,6 +283,71 @@ describe("updating", () => {
     expect(s.shown()).toEqual({ phase: "restarting" });
     s.clock.advance(1);
     expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
+  });
+
+  it("#4704: says the engine waits for its bots, then is restarting once that wait ends", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(false);
+    expect(s.shown()).toEqual({ phase: "updating" });
+    s.updates.waits(true);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    // Neither a check, a dismiss nor an update that waits reaches it.
+    s.updates.check();
+    s.updates.dismiss();
+    s.updates.update(false);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    expect(s.calls).toHaveLength(1);
+    s.updates.waits(false);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-2", "2.0.0");
+    expect(s.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+  });
+
+  it("#4704: ends the engine's wait for its bots with Update now, and is restarting", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(true);
+    s.updates.update(true);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    expect(s.calls.map((call) => call.payload)).toEqual([{}, { now: true }]);
+    s.calls[1]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(RESTART_WAIT_MS);
+    expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
+  });
+
+  it("#4704: does not take a drop while the engine waits for its bots for its restart", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    // Update now can't reach an engine this client lost.
+    s.updates.update(true);
+    s.clock.advance(RESTART_WAIT_MS);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    expect(s.calls).toHaveLength(1);
+    // The same start: it still waits, and the update still running is joined.
+    s.welcome("start-1", "1.0.0");
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls.map((call) => call.payload)).toEqual([{}, {}]);
+
+    const t = stand();
+    t.updates.update(false);
+    t.updates.waits(true);
+    t.calls[0]!.fail(new OutcomeUnknownError());
+    await t.settle();
+    t.clock.advance(TURNS_WAIT_MS + RESTART_WAIT_MS - 1);
+    expect(t.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    t.clock.advance(1);
+    expect(t.shown()).toEqual({ phase: "failed", reason: "not-connected", asked: true });
+    // A welcome after it starts nothing.
+    t.welcome("start-1", "1.0.0");
+    expect(t.calls).toHaveLength(1);
   });
 
   it("is refused at once while not connected, and forgets an update of an engine it left", async () => {
@@ -537,6 +611,52 @@ describe("through the session", () => {
     expect(me.sockets.at(-1)!.requested).toBe(first.address);
     await me.apply({ type: "dismissEngineUpdate" });
     expect(me.client.state.engineUpdate).toBeUndefined();
+  });
+
+  it("#4704: says the engine waits for a bot's turn, then is restarting once another device asks for now", async () => {
+    const answers: ((printed: string) => void)[] = [];
+    // The control socket's path has to be short: macOS's own temporary folder is long.
+    const parent = process.platform === "darwin" && tmpdir().length > 20 ? "/tmp" : undefined;
+    const home = join(tempDir("update-", parent), "home");
+    // The bot's turn runs until the engine stops.
+    const forever = { sleep: () => new Promise<void>(() => {}) };
+    const first = await engine([[{ type: "pause", ms: 1 }]], {
+      agent: { clock: forever },
+      home,
+      control: { platform: process.platform },
+      update: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    const me = await peer(first.address);
+    const ada = await bot(me);
+    const chat = botMainConversation(ada, me.client.state.tasksByBot[ada] ?? []).key;
+    await me.apply({ type: "updateEngine" });
+    await expect.poll(() => answers.length).toBe(1);
+    // A turn starts during the download, and the program, done with it, waits for the turn.
+    await me.apply({ type: "openSession", key: chat });
+    await me.apply({ type: "sendMessage", key: chat, text: "Hi", mode: "auto", attachmentIds: [] });
+    const asked = () => askControl(home, { request: "status", waiting: true }, process.platform);
+    await expect.poll(async () => (await asked()).turnsRunning).toBe(true);
+    expect(
+      await until(
+        me.client,
+        (state) => state.engineUpdate?.phase === "updating" && state.engineUpdate,
+      ),
+    ).toEqual({ phase: "updating", waitsForBots: true });
+    // Another device, which did not start the update, says the restart is next once it asks for now.
+    const other = await peer(first.address);
+    await until(other.client, (state) => state.bots.length > 0);
+    await other.apply({ type: "updateEngine", now: true });
+    expect(other.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    await until(me.client, (state) => state.engineUpdate?.phase === "restarting");
+    expect(await asked()).toMatchObject({ ok: true, turnsRunning: false });
+    answers[0]!('{"refused":"no-feed"}\n');
+    expect(
+      await until(
+        me.client,
+        (state) => state.engineUpdate?.phase === "failed" && state.engineUpdate,
+      ),
+    ).toEqual({ phase: "failed", reason: "no-feed", asked: true });
+    expect(answers).toHaveLength(1);
   });
 
   it("joins the update still running after a drop that was not the restart", async () => {

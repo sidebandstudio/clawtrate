@@ -1,23 +1,31 @@
 import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
+import type { ChangesView } from "./bots/changes.ts";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
 import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
+import type { Outside } from "./chat/tables.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
+import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
+import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
+import type { SettingChangeView } from "./setting-changes.ts";
 import type { SettingsView } from "./settings.ts";
+import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
-import type { From, Speaker } from "./turns/speaker.ts";
+import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
   AgentRequest,
   Call,
+  ChatGiven,
+  ChatService,
   HandoffStop,
   LinkState,
   Message,
@@ -119,6 +127,8 @@ export interface Receipt {
   refusedFor: string | null;
   /** For a refusal a client acts on, what it is about (`RefusalKind`); null otherwise. */
   refusedKind: RefusalKind | null;
+  /** What such a refusal carries beside its words, as `week-limit`'s; null for none. */
+  refusedDetail: Payload | null;
 }
 
 /** What a decider may read. */
@@ -147,15 +157,19 @@ export interface StateView
     BotView,
     BriefView,
     RunLimitView,
+    WeekLimitView,
     MakeView,
     BotTeamView,
     BotTeamChatView,
     CheckInView,
+    ChangesView,
     CallView,
     ConnectionView,
     ImportView,
     SubscriptionView,
-    SettingsView {
+    SettingsView,
+    T3View,
+    SettingChangeView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /**
@@ -201,6 +215,7 @@ export interface StateView
    * sent it. Reads only who each is from, never the task's messages themselves. `pressed`: an
    * answer that only chose one of the question's options. `unknown`: said since the team began, by
    * no person the engine knows; one with no person and without it reads as the original owner's.
+   * What was said in a bot team's open chat is one of them, from everyone who spoke there.
    */
   wordsOf(
     turn: Pick<Turn, "taskId" | "messageId">,
@@ -211,22 +226,74 @@ export interface StateView
     late: boolean;
     pressed: boolean;
     unknown: boolean;
+    /** Only on what was said in a bot team's open chat (`turns/chat-note.ts`). */
+    said?: SaidThere;
   })[];
   /** The original owner's reference (`local_person`), or null before anything made it. */
   ownerPerson(): string | null;
   /** Whether this engine has a team: it does from the first person added, also once they are gone. */
   team(): boolean;
+  /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
+  severalPeople(): boolean;
+  /** A person of the team besides the original owner, as they are now; one removed stays known. */
+  person(id: string): { name: string; role: Role; removed: boolean } | undefined;
+  /** The people in the team now besides the original owner, in the order they were added. */
+  people(): { id: string; name: string; role: Role }[];
+  /** The name the original owner gave themselves; undefined until they do. */
+  ownerName(): string | undefined;
   /**
-   * With a team, each person whose words the task holds, once: of its messages, of the replies and
-   * results that came back to it, and of the replies its waiting calls were given. Null among them
-   * when words came since the team began from no person the engine knows, a routine's among them.
+   * Each person whose words the task holds, once: of its messages, of the replies and
+   * results that came back to it, and of the replies its waiting calls were given. With a team, null
+   * among them when words came since it began from no person the engine knows, a routine's among
+   * them. `SEVERAL` among them for a message from Slack or Discord, but not with `forWork`, and for a
+   * chat that read someone else's words (`outside`).
    * An answer that only chose one of a question's options isn't among them.
    */
-  peopleIn(taskId: string): (string | null)[];
-  /** Someone of the team besides the original owner, also once they are gone. */
-  person(id: string): { name: string } | undefined;
+  peopleIn(taskId: string, forWork?: boolean): (string | null)[];
+  /**
+   * Whether every word the task holds, and all its runs were given of other chats, is known to be
+   * from `person`: with no person, or carried from where others spoke, it isn't. Stricter than
+   * `peopleIn`: an answer that only chose an option counts, and so do words from before a team.
+   */
+  allFrom(taskId: string, person: string): boolean;
+  /**
+   * Whether the task's name is known to be `person`'s: they gave it, or the engine made it of the
+   * task's words, all theirs. One a person typed before that was kept is nobody's known.
+   */
+  namedFrom(taskId: string, person: string): boolean;
+  /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
+  heardService(): boolean;
+  /** The service a message in the task came through, if any did. */
+  chatService(taskId: string): ChatService | undefined;
+  /** Whether the turn was given words from Slack or Discord of another chat, by a tool or a brief's list. */
+  readService(turnId: string): boolean;
+  /** Whether the turn used one of the owner's connected accounts, one under way among them. */
+  usedAccount(turnId: string): boolean;
+  /**
+   * Whose real work the message `messageId` started from their private chat (`chat/work.ts`), and
+   * whether it still may go on; undefined for every other message.
+   */
+  workOf(messageId: string): { service: ChatService; person: string; holds: boolean } | undefined;
+  /**
+   * What first brought someone else's words into a chat a message came to through Slack or Discord,
+   * other than a message there; undefined while nothing did, and for any other chat.
+   */
+  outside(taskId: string): Outside | undefined;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
+  /**
+   * The chats that are the person's own: they started each, and nobody else has sent a message
+   * there, by a routine either. An answer to a question isn't one.
+   */
+  ownChats(person: string | null): ReadonlySet<string>;
+  /**
+   * Of each of these messages, by its id, whose words it holds (`speakerOf`) and who sent it: null
+   * for nobody's device, undefined for a message no person sent. One with no person from before
+   * the team began is the original owner's, as in `wordsOf`.
+   */
+  writersOf(
+    messageIds: readonly string[],
+  ): ReadonlyMap<string, { person: string | null; sender: string | null | undefined }>;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
@@ -254,12 +321,14 @@ export interface StateView
   /**
    * The bot's tasks not archived, newest first by their last message, else by when each was made,
    * at most `limit` from those after `before`: each with that time and its row, which order them,
-   * and how many more there are.
+   * and how many more there are. With `from`, a task of the bot's, only that task, those it
+   * started and those a message in it links, counted alone.
    */
   ownTasks(
     botId: string,
     before: { at: number; row: number } | undefined,
     limit: number,
+    from?: string,
   ): {
     tasks: { id: string; lastMessageAt: number | null; at: number; row: number }[];
     more: number;
@@ -284,8 +353,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hash of the bot's instructions as the task's saved conversation was last given them, where
-   * the engine gives them for its program (`givenInstructions`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
+   * (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**
@@ -352,8 +421,16 @@ export interface StateView
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
   stopAskingRefused(taskId: string): boolean;
+  /** The bot's open card asking for control of this Mac, in any of its tasks (`macControl`). */
+  macControlCard(botId: string): AgentRequest | undefined;
+  /** Whether the person said no to such a card in the task and hasn't written there since. */
+  macControlRefused(taskId: string): boolean;
+  /** Who answered the request, as recorded; null for nobody known. */
+  answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** Every request of the turn, in the order they came. */
+  requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */
   mailAsked(turnId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */
@@ -365,6 +442,8 @@ export interface StateView
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
    */
   unansweredMail(): AgentRequest[];
+  /** The tasks with an open card only the owner may allow (`AgentRequest.byOwner`). */
+  ownersCards(): string[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
@@ -416,10 +495,15 @@ export interface StateView
    * person's own that a client sent; undefined for any other id.
    */
   heldFile(taskId: string, id: string): StoredFile | undefined;
-  /** The files put before `before` and not sent with a message, oldest first. */
-  unsentFiles(before: number): StoredFile[];
-  /** The bytes of every file put and not sent with a message, across the engine. */
+  /**
+   * The files not sent with a message, oldest first: those put before `before`, and of those kept
+   * for a message taken back or refused, the ones kept from before `keptBefore`.
+   */
+  unsentFiles(before: number, keptBefore: number): StoredFile[];
+  /** The bytes of every file put and not sent, across the engine, those kept for a message aside. */
   unsentFileBytes(): number;
+  /** The bytes of the files kept for the task's email cards still waiting for an answer. */
+  waitingCardBytes(taskId: string): number;
 }
 
 /**
@@ -453,6 +537,23 @@ export interface Handoff {
   taskOnly: boolean;
 }
 
+/**
+ * What the line of `Message.chatGiven` keeps besides: the messages of a bot team's open chat its
+ * bot is given, as `StateView.saidInChat` names them, oldest first. No client is sent it.
+ */
+export interface ChatNote {
+  read: { id: string; at: number }[];
+  /** The team's name then. */
+  team: string;
+  /** The task of the same bot whose request was last given what was said before. */
+  before?: string;
+  said: SaidThere;
+}
+
+/** A line that says a bot is given an open chat, with the task it is in and the chat's. */
+export type KeptChatNote = ChatNote &
+  Pick<ChatGiven, "left" | "more"> & { taskId: string; chatId: string };
+
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {
   id: string;
@@ -477,9 +578,10 @@ export type Decision =
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
   /**
    * `refusedFor`: when it is refused for one of the ids the command sent, that id. `refusedKind`:
-   * when it is a refusal a client acts on, what it is about.
+   * when it is a refusal a client acts on, what it is about, and `refusedDetail` what it carries
+   * beside its words.
    */
-  | { refused: string; refusedFor?: string; refusedKind?: RefusalKind };
+  | { refused: string; refusedFor?: string; refusedKind?: RefusalKind; refusedDetail?: Payload };
 
 /** Pure: no I/O, no clock, no ids of its own. The time is the command's and ids come from `newId`. */
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;

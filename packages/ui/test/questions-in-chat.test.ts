@@ -390,19 +390,16 @@ describe("a bot's questions in a long turn on the engine", () => {
 
   it("#4163: an answered question stays before the reply that uses it, and the run line counts every call", () => {
     const html = render(answered(true), { commands: true, thinking: true });
-    const reply = html.indexOf("Roses it is.");
     const at = places(html, [
       "Plan the garden",
       `data-testid="question-quote"`,
       "<p>Roses</p>",
       "Roses it is.",
+      `data-testid="run-line"`,
+      ...["i1", "i2", "i3"].map((call) => `data-call="${call}"`),
     ]);
     expect(at.every((place) => place >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    for (const call of ["i1", "i2", "i3"]) {
-      expect(html.indexOf(`data-call="${call}"`)).toBeGreaterThan(-1);
-      expect(html.indexOf(`data-call="${call}"`)).toBeLessThan(reply);
-    }
     expect(html).not.toContain(`data-testid="question-card"`);
     // Every call the engine recorded is drawn: the line has no "shown" count.
     expect(html).toContain(`<span class="run-count">3 actions</span>`);
@@ -410,17 +407,17 @@ describe("a bot's questions in a long turn on the engine", () => {
   });
 
   for (const asks of [true, false])
-    it(`#4199: an answer comes after the calls made before it (${asks ? "with the ask_question call" : "no call for the question"})`, () => {
+    it(`#4199: an answer keeps its place, and the calls made before it are in the run's block, before what it thought on it (${asks ? "with the ask_question call" : "no call for the question"})`, () => {
       const html = render(answered(asks), { commands: true, thinking: true });
       const calls = ["i1", "i2", ...(asks ? ["i3"] : [])].map((call) => `data-call="${call}"`);
       const at = places(html, [
         "Plan the garden",
-        ...calls,
         `data-testid="question-quote"`,
         "<p>Roses</p>",
-        // What the bot thought on the answer, after it, even right after the call that asked.
-        `data-thought="reasoning:r1"`,
         "Roses it is.",
+        `data-testid="run-line"`,
+        ...calls,
+        `data-thought="reasoning:r1"`,
       ]);
       expect(at.every((place) => place >= 0)).toBe(true);
       expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -428,16 +425,16 @@ describe("a bot's questions in a long turn on the engine", () => {
       expect(html).toContain(`<span class="run-count">${calls.length} actions</span>`);
     });
 
-  it("#4237: a steer comes after the calls made before it, and the thinking on it after the steer", () => {
+  it("#4237: a steer keeps its place, and the calls made before it are in the run's block, before the thinking on it", () => {
     const html = render(steered(), { commands: true, thinking: true });
     const calls = ['data-call="i1"', 'data-call="i2"'];
     const at = places(html, [
       "Plan the garden",
-      ...calls,
       "Only the back yard",
-      // What the bot thought on the steer, after it, even right after the call before it.
-      `data-thought="reasoning:r1"`,
       "The back yard gets roses.",
+      `data-testid="run-line"`,
+      ...calls,
+      `data-thought="reasoning:r1"`,
     ]);
     expect(at.every((place) => place >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -455,20 +452,297 @@ describe("a bot's questions in a long turn on the engine", () => {
     expect(html).not.toContain("run-count");
   });
 
-  it("#4237 #3888: with commands shown, the calls before a steer come before it, once each, and the run line counts them", () => {
+  it("#4237 #3888: with commands shown, the calls before a steer are in the run line, once each, and it counts them", () => {
     const html = render(steered(), { commands: true, thinking: false });
     const calls = ['data-call="i1"', 'data-call="i2"'];
     const at = places(html, [
       "Plan the garden",
-      ...calls,
       "Only the back yard",
       "The back yard gets roses.",
       `data-testid="run-line"`,
+      ...calls,
     ]);
     expect(at.every((place) => place >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     for (const call of calls) expect(html.split(call)).toHaveLength(2);
     expect(html).toContain(`<span class="run-count">2 actions</span>`);
     expect(html).not.toContain("run-shown");
+  });
+
+  /** Ada's turn: a note, two calls, a steer, a word on it and a third call, then what `more` says. */
+  const working = (
+    more: () => StoredEvent[] = () => [],
+    bots: { id: string; name: string }[] = [],
+  ) => {
+    const ran = (itemId: string, status: string, more = {}) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId,
+        kind: "command",
+        status,
+        title: "ls",
+        ...more,
+      });
+    const record = applyEvents(empty(), [
+      person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      said("b1", "I'll look at the beds first.", 2),
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "r1",
+        kind: "thinking",
+        status: "completed",
+        title: "Thinking",
+        detail: "The beds come first.",
+      }),
+      ran("i1", "completed"),
+      ran("i2", "completed", { title: "cat seeds.md" }),
+      ...steer("s1", "Only the back yard", 3, { callsBefore: 2 }),
+      event("bot.message", {
+        messageId: "b2",
+        turnId: "u1",
+        text: "Just the back, then.",
+        status: "whole",
+        ordinal: 4,
+        callsBefore: 2,
+      }),
+      ran("i3", "running", { title: "cat soil.md" }),
+      ...more(),
+    ]);
+    return { ...transcriptOf(KEY, record, 5, undefined, bots), loadedAt: 5 };
+  };
+  const SHOWN = { commands: true, thinking: true };
+  const CALLS = ["i1", "i2", "i3"].map((call) => `data-call="${call}"`);
+  const TALK = [
+    "Plan the garden",
+    "I&#x27;ll look at the beds first.",
+    "Only the back yard",
+    "Just the back, then.",
+  ];
+
+  it("#4730: while a bot works, its actions are one closed block under its working line, and every message keeps its place", () => {
+    const html = render(working(), SHOWN);
+    const at = places(html, [
+      ...TALK,
+      `data-testid="status-line"`,
+      `data-testid="status-panel" hidden=""`,
+      ...CALLS,
+    ]);
+    expect(at.every((place) => place >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    // What it thought before its first action is inside that action, not among its words.
+    expect(html).not.toContain("data-thought");
+    for (const call of CALLS) expect(html.split(call)).toHaveLength(2);
+    expect(html).toMatch(/<button[^>]*class="status-line"[^>]*aria-expanded="false"/);
+    expect(html).not.toContain(`data-testid="run-line"`);
+  });
+
+  it("#4730: once the run ends, the same block is under its run line and nothing the bot said moved", () => {
+    const ended = () => [
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "i3",
+        kind: "command",
+        status: "completed",
+        title: "cat soil.md",
+      }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    ];
+    const live = render(working(), SHOWN);
+    const html = render(working(ended), SHOWN);
+    const at = places(html, [...TALK, `data-testid="run-line"`, ...CALLS]);
+    expect(at.every((place) => place >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(html).not.toContain(`data-testid="status-line"`);
+    // The same list, in the same order, live and ended.
+    const listed = (from: string) =>
+      [...from.matchAll(/data-(?:call|first|thought)="([^"]+)"/g)].map((each) => each[1]);
+    expect(listed(html)).toEqual(listed(live));
+  });
+
+  it("#4730: an action a run failed on stays in the chat, out of its block", () => {
+    const html = render(
+      working(() => [
+        event("item.changed", {
+          turnId: "u1",
+          itemId: "i3",
+          kind: "command",
+          status: "failed",
+          title: "cat soil.md",
+        }),
+        event("turn.ended", { turnId: "u1", status: "failed" }),
+      ]),
+      SHOWN,
+    );
+    const line = html.indexOf(`data-testid="run-line"`);
+    const at = places(html, ["Just the back, then.", CALLS[2]!]);
+    expect(at.every((place) => place >= 0 && place < line)).toBe(true);
+    for (const call of CALLS.slice(0, 2)) expect(html.indexOf(call)).toBeGreaterThan(line);
+  });
+
+  /** The third call done, then a call of the engine's own tool that failed, and how the turn ended. */
+  const endedOnOwnTool = (status: "finished" | "failed") => () => [
+    event("item.changed", {
+      turnId: "u1",
+      itemId: "i3",
+      kind: "command",
+      status: "completed",
+      title: "cat soil.md",
+    }),
+    event("item.changed", {
+      turnId: "u1",
+      itemId: "i4",
+      kind: "tool_call",
+      status: "failed",
+      title: "clawtrate: read_task",
+      detail: "That task is gone.",
+      engineTool: "read_task",
+    }),
+    event("turn.ended", { turnId: "u1", status }),
+  ];
+
+  it("#4730: a failed last action is in the line of a run that finished, and in the chat of one that couldn't, also when it was a Clawtrate tool", () => {
+    const place = (html: string) => ({
+      call: html.indexOf(`data-call="i4"`),
+      line: html.indexOf(`data-testid="run-line"`),
+    });
+    const finished = render(working(endedOnOwnTool("finished")), SHOWN);
+    const inLine = place(finished);
+    expect(inLine.line).toBeGreaterThan(-1);
+    expect(inLine.call).toBeGreaterThan(inLine.line);
+    // The closed line says nothing of it.
+    const summary = finished.slice(inLine.line, finished.indexOf("</summary>", inLine.line));
+    expect(summary).toContain("4 actions");
+    expect(summary).not.toMatch(/fail|couldn/i);
+
+    const failed = place(render(working(endedOnOwnTool("failed")), SHOWN));
+    expect(failed.call).toBeGreaterThan(-1);
+    expect(failed.call).toBeLessThan(failed.line);
+  });
+
+  it("#4730: a message to another bot is its card alone, never a row of the block, while the run works and once it ends", () => {
+    const messaged = (more: () => StoredEvent[] = () => []) =>
+      render(
+        working(
+          () => [
+            event("item.changed", {
+              turnId: "u1",
+              itemId: "i4",
+              kind: "tool_call",
+              status: "completed",
+              title: "clawtrate: message_bot",
+              startedTaskId: "p2",
+              messagedBotId: "pip",
+            }),
+            ...more(),
+          ],
+          [{ id: "pip", name: "Pip" }],
+        ),
+        SHOWN,
+      );
+    const live = messaged();
+    const ended = messaged(() => [event("turn.ended", { turnId: "u1", status: "finished" })]);
+    for (const html of [live, ended]) {
+      expect(html.match(/data-testid="messaged-card"/g)).toHaveLength(1);
+      const block = html.slice(html.indexOf(`class="run-actions"`));
+      for (const call of CALLS) expect(block).toContain(call);
+      expect(block).not.toContain(`data-call="i4"`);
+      expect(block).not.toContain("message_bot");
+      expect(block).not.toContain(`data-testid="messaged-card"`);
+    }
+  });
+
+  it("#48: a message to T3 Code is its card alone, with no row of its own, while the run works, once it ends and when it ended on that message failing", () => {
+    const handed = (more: () => StoredEvent[], failed: boolean, switches: typeof SHOWN) =>
+      render(
+        working(() => [
+          event("t3.call.changed", {
+            ...{ turnId: "u1", itemId: "i4", tool: "send", title: "Beds", project: "project-1" },
+            ...{ computer: "studio", sent: "Draw the back beds." },
+            ...(failed ? { outcome: "failed", reason: "It is archived." } : { outcome: "sent" }),
+          }),
+          event("item.changed", {
+            ...{ turnId: "u1", itemId: "i4", kind: "tool_call" },
+            status: failed ? "failed" : "completed",
+            title: "clawtrate: send_to_t3_thread",
+            engineTool: "send_to_t3_thread",
+            ...(failed && { detail: "It is archived." }),
+          }),
+          ...more(),
+        ]),
+        switches,
+      );
+    const finished = () => [event("turn.ended", { turnId: "u1", status: "finished" })];
+    const failed = () => [
+      event("turn.ended", {
+        ...{ turnId: "u1", status: "failed", handed: true },
+        ...{ failureKind: "other", failureMessage: "The turn ended early." },
+      }),
+    ];
+    for (const commands of [true, false])
+      for (const [ends, notSent] of [
+        [() => [], false],
+        [finished, false],
+        [finished, true],
+        [failed, true],
+      ] as const) {
+        const html = handed(ends, notSent, { commands, thinking: commands });
+        expect(html.match(/data-testid="t3-card"/g)).toHaveLength(1);
+        // The one place that names the call is the card.
+        expect(html.match(/data-(?:call|first)="i4"/g)).toHaveLength(1);
+        expect(html).toMatch(/<details class="card messaged"[^>]* data-call="i4"/);
+        // The closed card doesn't say why, so the failed turn still says where that is.
+        if (ends === failed) expect(html).toContain("The reason is under Details.");
+        if (!commands) continue;
+        const at = html.indexOf(`class="run-actions"`);
+        expect(at).toBeGreaterThan(html.indexOf(`data-testid="t3-card"`));
+        for (const call of CALLS) expect(html.slice(at)).toContain(call);
+      }
+  });
+
+  it("#48: when an agent names calls of two runs alike, each run draws its own", () => {
+    const turn = (turnId: string, ordinal: number, call: () => StoredEvent[]) => [
+      person(`m-${turnId}`, `Do ${turnId}`, ordinal, { startsTurn: turnId }),
+      event("turn.began", { turnId, canSteer: true }),
+      ...call(),
+      event("bot.message", {
+        ...{ messageId: `b-${turnId}`, turnId, text: "Done.", status: "whole" },
+        ordinal: ordinal + 1,
+      }),
+      event("turn.ended", { turnId, status: "finished" }),
+    ];
+    const sent = (turnId: string, words: string) => () => [
+      event("item.changed", {
+        ...{ turnId, itemId: "call-1", kind: "tool_call", status: "completed" },
+        ...{ title: "clawtrate: send_to_t3_thread", engineTool: "send_to_t3_thread" },
+      }),
+      event("t3.call.changed", {
+        ...{ turnId, itemId: "call-1", tool: "send", title: "Beds", project: "project-1" },
+        ...{ computer: "studio", sent: words, outcome: "sent" },
+      }),
+    ];
+    const drawn = (first: () => StoredEvent[], second: () => StoredEvent[]) => {
+      const events = [...turn("u1", 1, first), ...turn("u2", 3, second)];
+      const record = applyEvents(empty(), events);
+      return render({ ...transcriptOf(KEY, record, 5), loadedAt: 5 }, SHOWN);
+    };
+    const both = drawn(sent("u1", "First words."), sent("u2", "Second words."));
+    expect(both.match(/aria-label="Messaged T3 Code: [^"]*"/g)).toEqual([
+      'aria-label="Messaged T3 Code: First words. Sent."',
+      'aria-label="Messaged T3 Code: Second words. Sent."',
+    ]);
+    const ids = [...both.matchAll(/id="(card-t3-code-[^"]*)"/g)].map(([, id]) => id);
+    expect(new Set(ids).size).toBe(2);
+
+    // The second run's is an ordinary command: the first run's card doesn't take its row.
+    const one = drawn(sent("u1", "First words."), () => [
+      event("item.changed", {
+        ...{ turnId: "u2", itemId: "call-1", kind: "command", status: "completed", title: "ls" },
+      }),
+    ]);
+    expect(one.match(/data-testid="t3-card"/g)).toHaveLength(1);
+    const block = one.indexOf(`class="run-actions"`);
+    expect(block).toBeGreaterThan(-1);
+    expect(one.slice(block)).toContain(`data-call="call-1"`);
   });
 });

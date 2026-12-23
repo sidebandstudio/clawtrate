@@ -6,6 +6,7 @@ import {
   type AccountsState,
   type Bot,
   type ConnectionState,
+  type GatewayAccount,
   type WorkMachine,
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
@@ -142,6 +143,7 @@ export function moveSheet({
   accounts,
   connection,
   picked,
+  nameOf = subscriptionName,
 }: {
   bot: Pick<Bot, "id" | "name" | "worksOn" | "needsSubscription">;
   to: string | null;
@@ -149,6 +151,8 @@ export function moveSheet({
   accounts: Pick<AccountsState, "accounts" | "bindings">;
   connection: Pick<ConnectionState, "computer" | "canManage">;
   picked: string | null | undefined;
+  /** What a subscription here is called; as the iPhone names it where none is given. */
+  nameOf?: (account: GatewayAccount, accounts: readonly GatewayAccount[]) => string;
 }) {
   // In a sentence: "this Mac", or the engine's computer by its name.
   const home = machineName(connection);
@@ -165,7 +169,7 @@ export function moveSheet({
           .map((each) => ({
             account: each.id,
             agent: each.provider,
-            name: subscriptionName(each, accounts.accounts),
+            name: nameOf(each, accounts.accounts),
           }))
       : target?.connected
         ? (target.agents ?? [])

@@ -181,6 +181,61 @@ describe("task.exchange", () => {
     expect(e.page(kept.taskId, {}, "otto")).toEqual({ messages: [], asked: 0, earlier: null });
   });
 
+  it("#4745: gives a reply without the notes on the way to it, and what there is when the run said nothing else", () => {
+    const e = exchange();
+    const otto = e.source();
+    const replied = (asked: ReturnType<typeof e.ask>, said: [text: string, note: boolean][]) => {
+      e.commit("turn.begin", { turnId: asked.turnId });
+      const notes: string[] = [];
+      for (const [text, note] of said) {
+        const messageId = randomUUID();
+        e.commit("turn.message", { turnId: asked.turnId, messageId, text, whole: true });
+        if (note) notes.push(messageId);
+      }
+      if (notes.length > 0)
+        e.commit("turn.progress", { turnId: asked.turnId, messageIds: notes, progress: true });
+      e.end(asked.turnId);
+    };
+    const gate = e.ask(otto, "fern", "Is the gate open?");
+    replied(gate, [
+      ["I'll look at the gate first.", true],
+      ["It is.", false],
+      ["Since nine.", false],
+    ]);
+    const harbour = e.ask(otto, "fern", "And the harbour?");
+    replied(harbour, [["Checking the harbour.", true]]);
+    expect(e.texts(e.page(otto.taskId))).toEqual([
+      "otto: Is the gate open?",
+      "fern: It is.\n\nSince nine.",
+      "otto: And the harbour?",
+      "fern: Checking the harbour.",
+    ]);
+  });
+
+  it("#4745: a reply that comes back after its call stopped waiting, or that its program gave up, leaves out the notes on the way to it", () => {
+    const e = exchange();
+    for (const back of [false, true]) {
+      const otto = e.source();
+      const asked = e.ask(otto, "fern", "Is the gate open?");
+      e.commit("turn.begin", { turnId: asked.turnId });
+      const note = randomUUID();
+      e.commit("turn.message", {
+        turnId: asked.turnId,
+        messageId: note,
+        text: "Looking.",
+        whole: true,
+      });
+      e.commit("turn.progress", { turnId: asked.turnId, messageIds: [note], progress: true });
+      e.say(asked.turnId, "It is.");
+      e.end(asked.turnId);
+      e.commit("handoff.late", { taskId: asked.taskId, ...(back && { back }) });
+      const came = e.record
+        .snapshot(otto.taskId)
+        .messages.filter((message) => message.fromTask === asked.taskId);
+      expect(came.map(({ text }) => text)).toEqual(["It is."]);
+    }
+  });
+
   it("#4326: has no reply until the other bot is done, and none from a run that failed", () => {
     const e = exchange();
     const otto = e.source();

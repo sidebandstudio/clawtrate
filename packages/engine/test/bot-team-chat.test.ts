@@ -8,11 +8,19 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
+import { AT_WORK, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "../src/bots/teams.ts";
 import { startEngine, type EngineRecord } from "../src/index.ts";
 import { MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../src/turns/first-message.ts";
-import { replyTurnText, unfinishedIntro, unfinishedTurnText } from "../src/turns/handoff.ts";
+import {
+  briefIntro,
+  briefTurnText,
+  HISTORY_OPEN,
+  replyTurnText,
+  unfinishedIntro,
+  unfinishedTurnText,
+} from "../src/turns/handoff.ts";
+import { OPEN_CHAT_TEXT } from "../src/situation.ts";
 import type { Message } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
@@ -155,6 +163,84 @@ describe("a bot team's chat", () => {
     expect(e.tried("botTeam.chat", { teamId: e.teamId }).receipt.error).toBe(BOT_TEAM_GONE);
   });
 
+  it("#4322: which chats have a run going is read from the tasks at work, never from every run there was", () => {
+    const path = recordPath();
+    testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${AT_WORK}`).all();
+    const steps = plan.map((step) => String(step.detail)).join("\n");
+    expect(steps).toMatch(/SEARCH turns (?:EXISTS )?USING/);
+    expect(steps).not.toContain("SCAN turns");
+  });
+
+  it("#4322: the shell says which tasks are a team's chats, who is in each and whether a Stop would end a run", () => {
+    const e = homes();
+    const teamChat = (taskId: string) =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === taskId)?.teamChat;
+    const chat = e.chat();
+    const idle = {
+      ...{ teamId: e.teamId, route: "lead" },
+      ...{ botIds: ["pip", "june", "otto"], atWork: false },
+    };
+    expect(teamChat(chat)).toEqual(idle);
+    const lead = e.says(chat);
+    const june = e.asks(lead, "june");
+    const kai = e.asks(e.begin("june", june.taskId), "kai");
+    const own = e.says(String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId));
+    expect(teamChat(chat)).toEqual({ ...idle, atWork: true });
+    expect([june.taskId, own.taskId].map(teamChat)).toEqual([undefined, undefined]);
+    // The lead is done, and its helpers are not.
+    e.ends(lead, "finished");
+    expect(teamChat(chat)?.atWork).toBe(true);
+    e.commit("botTeam.stop", { taskId: chat });
+    expect(teamChat(chat)).toEqual(idle);
+    expect(e.turns(kai.taskId)).toEqual([]);
+
+    // Another bot leads the team now: this chat keeps its own lead and bots.
+    e.commit("botTeam.update", {
+      ...{ teamId: e.teamId, revision: 1, leadBotId: "june" },
+      members: [{ botId: "june" }, { botId: "kai" }],
+    });
+    expect(teamChat(chat)).toEqual(idle);
+    expect(teamChat(e.chat())?.botIds).toEqual(["june", "kai"]);
+    e.commit("botTeam.remove", { teamId: e.teamId });
+    expect(teamChat(chat)).toBeUndefined();
+    e.commit("botTeam.restore", { teamId: e.teamId });
+    expect(teamChat(chat)).toEqual(idle);
+  });
+
+  it("#4322: what the person started in a helper's own task, or has waiting, is not work a Stop ends", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const { taskId } = e.asks(lead, "otto");
+    e.answers(e.begin("otto", taskId), "Booked");
+    e.ends(lead, "finished");
+    e.ends(e.begin("pip", chat), "finished");
+    e.says(taskId, "otto", "Move it to noon");
+    const atWork = () =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === chat)?.teamChat?.atWork;
+    expect(e.atWork()).toEqual(["otto"]);
+    expect(atWork()).toBe(false);
+  });
+
+  it("#4322: a Stop tells of the helpers in the order they were asked", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const asked = ["otto", "june", "kai", "otto", "june", "kai"].map((bot) => e.asks(lead, bot));
+    const { events } = e.commit("botTeam.stop", { taskId: chat });
+    const told = events.filter(({ kind }) => kind === "handoff.stop");
+    expect(told.map(({ payload }) => payload.taskId)).toEqual(asked.map(({ taskId }) => taskId));
+  });
+
   it("#4322: opens none while the team has no lead", () => {
     const e = homes();
     e.db.exec("UPDATE bots SET status = 'removed' WHERE id = 'pip'");
@@ -201,6 +287,13 @@ describe("a bot team's chat", () => {
     e.asks(e.says(chat), "otto");
   });
 });
+
+/** Whether the shell says someone is at work in the chat. */
+const atWork = (e: ReturnType<typeof homes>, chat: string) =>
+  e
+    .record()
+    .shell()
+    .tasks.find(({ id }) => id === chat)?.teamChat?.atWork;
 
 describe("Stop in a bot team's chat", () => {
   it("#4322: leaves nobody in the chat running: a helper that waits for an approval, one from an earlier run, one below another", () => {
@@ -262,6 +355,26 @@ describe("Stop in a bot team's chat", () => {
     const next = e.says(chat);
     const late = e.record().view((state) => state.lateReplies(next.turnId));
     expect(late.map(({ text }) => text)).toEqual(["Two flats", "Booked"]);
+  });
+
+  it("#49: news of a T3 Code thread that waits is kept for the next run", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.commit("settings.set", { t3Code: true });
+    const lead = e.says(chat);
+    const call = { id: "sent-1", ...lead, tool: "send", threadId: "thread-a", sent: "Hi." };
+    e.commit("t3.call", { ...call, project: "project-1" });
+    e.commit("t3.call", { id: "sent-1", outcome: "sent" });
+    const text = "The T3 Code thread is done.";
+    e.commit("t3.heard", { ids: ["sent-1"], heard: "finished", text });
+    expect(e.turns(chat).map(({ status }) => status)).toEqual(["running", "queued"]);
+    e.commit("botTeam.stop", { taskId: chat });
+    e.ends(lead, "stopped");
+    expect(e.atWork()).toEqual([]);
+    expect(e.messages(chat).filter(({ t3Code }) => t3Code)).toMatchObject([{ text }]);
+    const next = e.says(chat);
+    const late = e.record().view((state) => state.lateReplies(next.turnId));
+    expect(late.map((each) => each.text)).toEqual([text]);
   });
 
   it("#4322: takes back a retry, and leaves what the person started by themselves", () => {
@@ -370,6 +483,120 @@ describe("Stop in a bot team's chat", () => {
     }
   });
 
+  it("#4741: reaches a run below a task that was deleted, or one whose bot was purged", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const below = ["june", "otto"].map((botId) => {
+      const helper = e.begin(botId, e.asks(lead, botId).taskId);
+      const kai = e.begin("kai", e.asks(helper, "kai").taskId);
+      e.ends(helper, "finished");
+      return { helper, kai };
+    });
+    e.ends(lead, "finished");
+    e.commit("task.delete", { taskId: below[0]!.helper.taskId });
+    e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = 'otto'").run();
+    e.commit("bot.settle", { botId: "otto", work: "purge", ok: true });
+    expect(e.atWork()).toEqual(["kai", "kai"]);
+    expect(atWork(e, chat)).toBe(true);
+
+    e.commit("botTeam.stop", { taskId: chat });
+    expect(e.atWork()).toEqual([]);
+    expect(atWork(e, chat)).toBe(false);
+  });
+
+  it('#4741: leaves a run below a deleted task that the person began there, or a "@" from the chat began', () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const june = e.begin("june", e.asks(lead, "june").taskId);
+    e.ends(june, "finished");
+    e.ends(lead, "finished");
+    // The person writes in June's task, and that run of June's asks Kai.
+    e.begin("kai", e.asks(e.says(june.taskId, "june", "Move it to noon"), "kai").taskId);
+    // Otto, sent a "@" from the chat, asks Kai too: once Otto's task is gone, the two read the same.
+    e.commit("task.handTo", { taskId: chat, botId: "otto", text: "And the rent?" });
+    const handed = e.messages(chat).find(({ handedTo }) => handedTo)!.handedTo!.taskId;
+    e.begin("kai", e.asks(e.begin("otto", handed), "kai").taskId);
+    for (const taskId of [june.taskId, handed]) e.commit("task.delete", { taskId });
+    expect(e.atWork()).toEqual(["kai", "kai"]);
+    expect(atWork(e, chat)).toBe(false);
+
+    e.commit("botTeam.stop", { taskId: chat });
+    expect(e.atWork()).toEqual(["kai", "kai"]);
+  });
+
+  it('#4741: reaches a run below a deleted task under a "@" from the chat', () => {
+    const e = homes();
+    const chat = e.chat();
+    e.commit("task.handTo", { taskId: chat, botId: "june", text: "Find us one" });
+    const handed = e.messages(chat).find(({ handedTo }) => handedTo)!.handedTo!.taskId;
+    const june = e.begin("june", handed);
+    const kai = e.begin("kai", e.asks(june, "kai").taskId);
+    e.begin("otto", e.asks(kai, "otto").taskId);
+    for (const run of [kai, june]) e.ends(run, "finished");
+    e.commit("task.delete", { taskId: kai.taskId });
+    expect(e.atWork()).toEqual(["otto"]);
+    expect(atWork(e, chat)).toBe(true);
+
+    e.commit("botTeam.stop", { taskId: chat });
+    expect(e.atWork()).toEqual([]);
+  });
+
+  it("#4741: a routine a helper set in its task, once that task is deleted, runs outside the chat", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const june = e.begin("june", e.asks(lead, "june").taskId);
+    const scheduled = e.commit("checkin.schedule", {
+      ...{ botId: "june", taskId: june.taskId, text: "Check the listings", target: "new-task" },
+      schedule: { kind: "once", at: 99_000_000 },
+    });
+    const checkInId = (scheduled.events[0]?.payload.checkIn as { id: string }).id;
+    for (const run of [june, lead]) e.ends(run, "finished");
+    e.commit("task.delete", { taskId: june.taskId });
+    const ran = e.commit("checkin.run", { checkInId }).events;
+    const taskId = String(ran.find(({ kind }) => kind === "task.created")?.taskId);
+    expect(e.record().view((state) => state.botTeamChat(taskId))).toBeUndefined();
+    expect(e.record().view((state) => state.tasksUnder(chat))).toEqual([]);
+  });
+
+  it("#4741: work below a deleted routine run, or below a deleted task under one, isn't the chat's", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    // Two routines Pip set in the chat, each run in a task of its own, where Pip asks Kai, who
+    // asks Otto.
+    const below = [1, 2].map(() => {
+      const scheduled = e.commit("checkin.schedule", {
+        ...{ botId: "pip", taskId: chat, text: "Check the listings", target: "new-task" },
+        schedule: { kind: "once", at: 99_000_000 },
+      });
+      const checkInId = (scheduled.events[0]?.payload.checkIn as { id: string }).id;
+      const ran = e.commit("checkin.run", { checkInId }).events;
+      const routine = e.begin(
+        "pip",
+        String(ran.find(({ kind }) => kind === "task.created")?.taskId),
+      );
+      const kai = e.begin("kai", e.asks(routine, "kai").taskId);
+      const otto = e.begin("otto", e.asks(kai, "otto").taskId);
+      for (const run of [kai, routine]) e.ends(run, "finished");
+      return { routine, kai, otto };
+    });
+    e.ends(lead, "finished");
+    e.commit("task.delete", { taskId: below[0]!.routine.taskId });
+    e.commit("task.delete", { taskId: below[1]!.kai.taskId });
+    const chatOf = (taskId: string) => e.record().view((state) => state.botTeamChat(taskId));
+    const tasks = [below[0]!.kai, below[0]!.otto, below[1]!.otto].map(({ taskId }) => taskId);
+    expect(tasks.map(chatOf)).toEqual([undefined, undefined, undefined]);
+    expect(e.record().view((state) => state.tasksUnder(chat))).toEqual([]);
+
+    // Otto's run fails: Kai is told nothing, and starts no run.
+    e.ends(below[0]!.otto, "failed", BROKE);
+    expect(e.messages(below[0]!.kai.taskId).filter(({ fromTask }) => fromTask)).toEqual([]);
+    expect(e.atWork()).toEqual(["otto"]);
+  });
+
   it("#4322: is only for a team's chat, and does nothing when nobody works there", () => {
     const e = homes();
     const chat = e.chat();
@@ -441,6 +668,19 @@ describe("a helper's run that didn't finish", () => {
     expect(heard(e, two.chat)).toMatchObject([{ text: BROKE_LINE, told: true }]);
   });
 
+  it("#4741: a Stop while the time limit ends a run tells the lead nothing", () => {
+    const e = homes();
+    for (const stop of ["botTeam.stop", "turn.stop"]) {
+      const { chat, june } = asked(e);
+      e.commit("turn.limit", { turnId: june.turnId });
+      e.commit(stop, { taskId: chat, turnId: june.turnId });
+      e.ends(june, "stopped");
+      expect(heard(e, chat)).toEqual([]);
+      expect(e.atWork()).toEqual([]);
+      expect(e.turns(june.taskId)[0]).toMatchObject({ status: "stopped", stopReason: null });
+    }
+  });
+
   it("#4322: a call that still waits is told by itself; one whose wait ended is told with no run", () => {
     const e = homes();
     const waits = asked(e, { replyBack: false });
@@ -451,6 +691,24 @@ describe("a helper's run that didn't finish", () => {
     e.ends(late.june, "failed", BROKE);
     expect(heard(e, late.chat)).toMatchObject([{ text: BROKE_LINE }]);
     expect(e.atWork()).toEqual([]);
+  });
+
+  it("#4741: one that failed as the call's wait ended, before it heard, is told to the lead once", () => {
+    const e = homes();
+    const waited = asked(e, { replyBack: false });
+    e.ends(waited.june, "failed", BROKE);
+    expect(heard(e, waited.chat)).toEqual([]);
+    e.commit("handoff.late", { taskId: waited.june.taskId });
+    e.commit("handoff.late", { taskId: waited.june.taskId });
+    const line = { text: BROKE_LINE, fromBot: "june", fromTask: waited.june.taskId, told: true };
+    expect(heard(e, waited.chat)).toEqual([line]);
+    expect(e.atWork()).toEqual([]);
+    // Its program gave the call up while the lead's run went on: the word starts a run there.
+    const gaveUp = asked(e, { replyBack: false });
+    e.ends(gaveUp.june, "failed", BROKE);
+    e.commit("handoff.late", { taskId: gaveUp.june.taskId, back: true });
+    expect(heard(e, gaveUp.chat)).toEqual([{ ...line, fromTask: gaveUp.june.taskId }]);
+    expect(e.atWork()).toEqual(["pip"]);
   });
 
   it("#4322: a restart that ends two helpers' runs tells the lead of each", () => {
@@ -485,7 +743,7 @@ describe("a helper's run that didn't finish", () => {
 });
 
 /** A whole engine with the team Homes: each bot's runs play its scripts, in order. */
-async function engine(scripts: Record<string, ScriptStep[][]>) {
+async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead") {
   const clock = manualClock();
   clock.advance(RESET);
   /** What each bot's program was given: its session's text, then each turn's. */
@@ -545,10 +803,11 @@ async function engine(scripts: Record<string, ScriptStep[][]>) {
   };
   const follow = (taskId: string) => peer.send({ t: "follow", stream: "task", taskId });
   peer.send({ t: "follow", stream: "shell" });
+  const bots: Record<string, string> = {};
   for (const name of ["Pip", "June"]) {
-    const botId = await command("bot.create", {
+    const botId = (bots[name] = await command("bot.create", {
       ...{ name, job: "", agent: "codex", permissions: "full" },
-    });
+    }));
     await until(
       (frame) =>
         frame.t === "shell" &&
@@ -556,7 +815,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>) {
     );
   }
   const teamId = await command("botTeam.create", {
-    ...{ name: "Homes", goal: "Find a flat.", leadBotId: "pip" },
+    ...{ name: "Homes", goal: "Find a flat.", leadBotId: "pip", route },
     members: [
       { botId: "pip", role: "" },
       { botId: "june", role: "Reads the listings" },
@@ -564,7 +823,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>) {
   });
   const chat = await command("botTeam.chat", { teamId });
   follow(chat);
-  return { clock, opened, given, command, happened, follow, until, teamId, chat };
+  return { clock, opened, given, bots, command, happened, follow, until, teamId, chat };
 }
 
 const ASK_JUNE: ScriptStep = {
@@ -676,5 +935,68 @@ describe("a bot team through the engine", () => {
     );
     expect(shown.requests).toMatchObject([{ status: "closed" }]);
     expect(e.given.pip).toHaveLength(1);
+  });
+
+  it("#4322: a helper asked through the lead is given its brief alone, and in an open chat what was said there ahead of it", async () => {
+    const context = async (route: string) => {
+      const scripts = {
+        pip: [[ASK_JUNE], []],
+        june: [[{ type: "say" as const, pieces: ["Two."] }]],
+      };
+      const e = await engine(scripts, route);
+      await e.command("message.send", { taskId: e.chat, text: "Find us a flat" });
+      await e.happened("message.sent", (each) => each.text === "Two.");
+      expect(e.given.june![0]!.text).toBe(briefTurnText);
+      expect(e.opened.pip![0]!.includes(OPEN_CHAT_TEXT)).toBe(route === "open");
+      expect(e.opened.june![0]).not.toContain(OPEN_CHAT_TEXT);
+      return e.given.june![0]!.context;
+    };
+    const alone = await context("lead");
+    expect(alone.startsWith(`${HISTORY_OPEN}\n\n${briefIntro("Pip")}\n\n[The bot Pip, `)).toBe(
+      true,
+    );
+    expect(alone.split(HISTORY_OPEN)).toHaveLength(2);
+    expect(alone).not.toContain("Find us a flat");
+    const open = await context("open");
+    expect(open.split(HISTORY_OPEN)).toHaveLength(3);
+    expect(open).toContain("\n> Find us a flat\n");
+    expect(open.indexOf("> Find us a flat")).toBeLessThan(open.indexOf(briefIntro("Pip", true)));
+    expect(open).not.toContain("You are not given its conversation.");
+  });
+
+  it('#4322: a bot a person writes to with "@" is given the open chat with it, and read_task reads that again in its own task', async () => {
+    const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
+    const scripts: Record<string, ScriptStep[][]> = {
+      pip: [[say("Hello.")]],
+      june: [[say("Two.")]],
+    };
+    const e = await engine(scripts, "open");
+    const send = async (kind: string, payload: Frame) => {
+      const messageId = await e.command(kind, { taskId: e.chat, ...payload });
+      return e.happened("message.sent", (each) => each.messageId === messageId);
+    };
+    const first = await send("message.send", { text: "Find us a flat" });
+    await e.happened("turn.ended", (each) => each.turnId === first.startsTurn);
+    const june = e.bots.June!;
+    const handed = await send("task.handTo", { botId: june, text: "Any flats?" });
+    await e.happened("message.sent", (each) => each.text === "Two.");
+    expect(e.given.june![0]!.text).toBe("Any flats?");
+    expect(e.given.june![0]!.context).toContain("\n> Find us a flat\n");
+    expect(e.given.june![0]!.context).toContain("\n> Hello.\n");
+
+    const taskId = String((handed.handedTo as Frame).taskId);
+    scripts.june!.push([
+      { type: "tool", id: "read", tool: "read_task", input: { task_id: taskId }, tell: true },
+    ]);
+    await send("task.handTo", { botId: june, text: "And now?" });
+    const told = await e.happened("message.sent", (each) => String(each.text).includes("left_out"));
+    const again = e.given.june![1]!.context;
+    expect(again).not.toContain("Find us a flat");
+    expect(again).toContain(`task_id ${taskId}: read_task reads it there.`);
+    const { messages } = JSON.parse(String(told.text)) as {
+      messages: { role: string; text: string }[];
+    };
+    expect(messages.map(({ role }) => role)).toEqual(["person", "system", "bot"]);
+    expect(messages[1]!.text).toContain("> Find us a flat");
   });
 });

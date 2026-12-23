@@ -10,6 +10,7 @@ import {
   drawsDraftCard,
   MAX_OUTBOX,
   namesOutgoing,
+  refusedWeekLimit,
   saidErrorRows,
   type OutgoingMessage,
   type Transcript,
@@ -45,6 +46,7 @@ import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { NewerNote } from "./search/found.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
+import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { saveFilesWord } from "./message-files.ts";
 import {
   CUT_WORDS,
@@ -1244,6 +1246,11 @@ export function ThreadView({
   /** The replies sent from here that history does not hold yet, as the outbox last showed each. */
   const sent = useRef(new Map<string, ReplyReceipt>());
   const [added, setAdded] = useState(0);
+  /** By thread, as the errors are: a reply refused at the bot's weekly limit, its words back. */
+  const [limits, setLimits] = useState<Record<string, AtWeekLimit | null>>({});
+  const atLimit = limits[draftKey];
+  const setAtLimit = (next: AtWeekLimit | null) =>
+    setLimits((all) => ({ ...all, [draftKey]: next }));
   const watched = env?.transcript;
   const announce = env?.announce;
   useEffect(() => {
@@ -1315,11 +1322,12 @@ export function ThreadView({
   const run = currentRun(transcript);
   const stopping = run?.state === "stopping";
   const asking = questionPending(transcript, run);
-  const send = async () => {
+  const send = async (pastWeek = false) => {
     const body = text.trim();
     if (!body) return;
     setText("");
     setError(null);
+    setAtLimit(null);
     // The reply sent goes to the end, wherever the reader was, and the end is followed from there.
     following.current = true;
     toEnd();
@@ -1331,13 +1339,17 @@ export function ThreadView({
         mode: "auto",
         attachmentIds: [],
         replyToId: messageId,
+        ...(pastWeek && { pastWeekLimit: true as const }),
       });
       sent.current.set(answer.messageId, { id: answer.messageId, mode: "new", runId: null });
       setAdded((count) => count + 1);
     } catch (failure) {
       // The refused words come back, ahead of anything typed since.
       setText((current) => (current.trim() ? `${body}\n${current}` : body));
-      setError(failure instanceof Error ? failure.message : String(failure));
+      const reason = failure instanceof Error ? failure.message : String(failure);
+      const refused = refusedWeekLimit(failure);
+      if (refused) setAtLimit({ refused, reason });
+      else setError(reason);
     }
   };
   const line = (
@@ -1458,6 +1470,21 @@ export function ThreadView({
             <p className="thread-error" role="alert">
               Couldn't send this reply: {error}
             </p>
+          )}
+          {atLimit && (
+            <WeekLimitRefusal
+              key={draftKey}
+              at={atLimit}
+              title="Couldn't send this reply."
+              disabled={!env.connected || !text.trim()}
+              announce={env.announce}
+              fallbackFocus={field}
+              onSend={() => {
+                field.current?.focus();
+                void send(true);
+              }}
+              onOver={() => setAtLimit(null)}
+            />
           )}
           <div className="thread-field">
             <textarea

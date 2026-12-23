@@ -2,10 +2,12 @@
 // of its own, and makes a bot and a task there.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { CHAT_LINK_SCHEME } from "../packages/core/src/chat-link.ts";
 import { chromium, expect, test, type Browser, type Page, type Request } from "@playwright/test";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -669,6 +671,97 @@ test("hands a second launch to the running app instead of starting another", asy
   expect(() => process.kill(APP_PID, 0), "the first app is still running").not.toThrow();
   await page.waitForTimeout(500);
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
+});
+
+test("#103: the system opens Clawtrate's links with this app, by the command the app reads", () => {
+  if (!WINDOWS) {
+    // macOS reads the scheme from the bundle and hands each link over as `open-url`.
+    const types = execFileSync(
+      "plutil",
+      ["-extract", "CFBundleURLTypes", "json", "-o", "-", join(APP, "Contents", "Info.plist")],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(types)).toEqual([
+      {
+        CFBundleURLName: "Clawtrate link",
+        CFBundleTypeRole: "Editor",
+        CFBundleURLSchemes: [CHAT_LINK_SCHEME],
+      },
+    ]);
+    return;
+  }
+  // Only the installer registers it (installer.nsh); a folder that was never installed has none.
+  test.skip(
+    !existsSync(join(APP, "Uninstall Clawtrate.exe")),
+    "the app in win-unpacked was never installed",
+  );
+  const key = `HKCU\\Software\\Classes\\${CHAT_LINK_SCHEME}`;
+  /** A string value under the key, or null when it isn't there. */
+  const value = (path: string, name: string | null): string | null => {
+    const read = spawnSync("reg", ["query", path, ...(name === null ? ["/ve"] : ["/v", name])], {
+      encoding: "utf8",
+    });
+    if (read.status !== 0) return null;
+    return /\sREG_SZ(?: {4}(.*?))?\r?$/m.exec(read.stdout)?.[1] ?? "";
+  };
+  expect(value(key, null)).toBe("URL:Clawtrate link");
+  expect(value(key, "URL Protocol")).toBe("");
+  const command = value(`${key}\\shell\\open\\command`, null);
+  // The app, quoted, then `--` and the link: what `linkArgument` reads (src/main/links.ts).
+  const parts = /^"([^"]+)" -- "%1"$/.exec(command ?? "");
+  expect(parts, `the registered command: ${command}`).not.toBeNull();
+  expect(realpathSync.native(parts![1]!).toLowerCase()).toBe(
+    realpathSync.native(packagedExecutable(APP)).toLowerCase(),
+  );
+});
+
+test("#4760: closing and reopening the window keeps the chat and the unsent words", async () => {
+  test.skip(process.platform !== "darwin", "Mac only: elsewhere closing the window quits");
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Words not sent yet");
+  const loadedAt = () => page.evaluate(() => performance.timeOrigin);
+  const before = await loadedAt();
+  // File › Close Window, as the person chooses it: the native menu, through System Events. A
+  // question from macOS about permission ends the check at the time limit instead of holding it.
+  execFileSync(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      `tell application "System Events" to tell (first application process whose unix id is ${APP_PID})
+      set frontmost to true
+      click menu item "Close Window" of menu "File" of menu bar 1
+    end tell`,
+    ],
+    { timeout: 12_000 },
+  );
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+  expect(() => process.kill(APP_PID, 0), "the app still runs").not.toThrow();
+  // Opening Clawtrate again, as a second launch does.
+  const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+  const again = spawn(
+    packagedExecutable(APP),
+    [`--user-data-dir=${USER_DATA}`, `--clawtrate-setup-sandbox=${SANDBOX}`],
+    { cwd: place.cwd, env: place.env, stdio: "ignore" },
+  );
+  const code = await Promise.race([
+    new Promise<number | null>((resolve) => again.once("exit", resolve)),
+    sleep(15_000).then(() => "running" as const),
+  ]);
+  if (code === "running") again.kill();
+  expect(code, "the second launch's exit code").toBe(0);
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
+  expect(await loadedAt(), "the same page, never loaded again").toBe(before);
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue("Words not sent yet");
+  // The box empty again for the tests after this one.
+  await composer.fill("");
 });
 
 test("runs its renderer in the operating system's sandbox", () => {

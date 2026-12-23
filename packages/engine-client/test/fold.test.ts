@@ -1268,6 +1268,33 @@ describe("the shell and the connection", () => {
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });
 
+  it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
+    const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
+    const with$ = (
+      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      from = initialState,
+    ) =>
+      foldShell(
+        from,
+        {
+          ...shell("Garden"),
+          ...(tunnel && { tunnel: { looking: false, working: false, command: "", ...tunnel } }),
+        },
+        read,
+      );
+    // Not looked yet: neither there nor missing.
+    expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
+    const missing = with$({ on: false, available: false, reason: "not-found" });
+    expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    const ready = with$({ on: false, available: true }, missing);
+    expect(tunnelOf(ready)).toEqual({ on: false, available: true });
+    expect(with$({ on: false, available: true }, ready)).toBe(ready);
+    // A look that failed says nothing of it, and an engine that can't look gives none.
+    const failed = with$({ on: false, available: false, reason: "failed" }, ready);
+    expect(failed.connection).not.toHaveProperty("tunnel");
+    expect(with$(undefined, ready).connection).not.toHaveProperty("tunnel");
+  });
+
   it("F-713 #2535: carries whether this computer joined another engine, and its move there", () => {
     const moving = {
       joined: true,
@@ -3084,6 +3111,24 @@ describe("a bot's questions and the person's answers", () => {
     expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
       ["pending", null],
     ]);
+  });
+
+  it("#3617: a question open again no longer says who answered it", () => {
+    const answered = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+    ]);
+    const requests = answered.requests.map((each) => ({ ...each, answeredBy: { name: "sam" } }));
+    const cancelled = event("turn.cancelled", { turnId: "u2", messageId: "a1" });
+    const [open] = applyEvents({ ...answered, requests }, [cancelled]).requests;
+    expect(open).toMatchObject({ status: "open", answer: null });
+    expect(open).not.toHaveProperty("answeredBy");
   });
 
   it("#4331: an answer an archive set aside stays with its question, answered, and waits on no turn", () => {

@@ -8,7 +8,8 @@
   gap: 8px;
 }
 
-.sp-icon:has(> .cx-link-face),
+/* Every mark on the links' card is as wide as a bot's face, so the rows' words start in one place. */
+.sp-card:has(.cx-link-face) .sp-icon,
 .sp-icon > .cx-link-face {
   width: 28px;
 }
@@ -17,24 +18,25 @@
   height: 28px;
 }
 
-/* The switch under the bot that answers, and what it means, line by line. */
+/* What a switch means, line by line: behind its "i", and in the question before it goes on. */
 .cx-means {
   display: grid;
   gap: 6px;
   margin: 0;
-  padding: 0 22px 17px;
+  padding: 0;
   list-style: none;
+}
+
+.cx-link-card > .cx-means {
+  gap: 10px;
   font-size: var(--text-md);
+  line-height: 1.5;
   color: var(--text-muted);
 }
 
-/* Under a row with an icon, the lines start at its words. */
-.cx-use[data-icon] .cx-means {
-  padding-left: 57px;
-}
-
-.cx-use > .sp-row {
-  padding-bottom: 10px;
+/* It starts at its row's words. */
+.cx-use > .info-tip-card {
+  margin: 0 22px 17px 64px;
 }
 
 @container sp-page (max-width: 600px) {
@@ -44,23 +46,14 @@
     align-items: stretch;
   }
 
-  .cx-means {
-    padding: 0 18px 15px;
-    font-size: var(--text-sm);
-  }
-
-  .cx-use[data-icon] .cx-means {
-    padding-left: 50px;
+  .cx-use > .info-tip-card {
+    margin: 0 18px 15px 57px;
   }
 }
 
 @media (max-width: 687px) {
-  .cx-means {
-    padding-inline: 16px;
-  }
-
-  .cx-use[data-icon] .cx-means {
-    padding-left: 48px;
+  .cx-use > .info-tip-card {
+    margin-inline: 55px 16px;
   }
 
   /* What a service will ask for is a long sentence: its buttons go under it. */
@@ -87,6 +80,22 @@
 .cx-second {
   display: block;
   margin-top: 4px;
+}
+
+/* A channel only Slack can show, beside when it was linked, or under that where there is no room. */
+.cx-open {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+.sp-title:has(> .cx-open) {
+  flex-wrap: wrap;
+}
+
+.cx-link-card > .cx-open {
+  justify-self: start;
 }
 
 .cx-lock-line {

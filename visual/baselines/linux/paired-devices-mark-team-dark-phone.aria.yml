@@ -1,0 +1,25 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: Phone Connected · Joined Nov 14, 5:40 PM
+    - 'button "This is mine: Phone"': This is mine
+    - button "Rename Phone": Rename
+    - button "Remove Phone": Remove
+    - dialog "Is Phone yours?":
+      - heading "Is Phone yours?" [level=2]
+      - paragraph: Say yes only if nobody else uses it. It can do what only you can, such as approve emails your bots write and connect your other computers. It can also have your bots read the accounts you connected, and manage your team and bots as you.
+      - textbox "Code from Phone"
+      - paragraph: On Phone, go to Settings › Computers, choose Studio and press Mark as yours. If the button isn't there, update Clawtrate on Phone.
+      - button "Cancel"
+      - button "Yes, it's mine"
+  - button "Details"
+  - status
+- status

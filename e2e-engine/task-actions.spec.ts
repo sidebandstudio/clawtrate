@@ -128,9 +128,10 @@ test("F-022: a reply in a task neither window has open marks it unread in both; 
     stamp,
   }));
   const unread = (on: Page) =>
-    tasksOf(on, "Kalmia").locator('[data-testid="task"][data-unread="true"]');
+    tasksOf(on, "Kalmia").locator('[data-testid="routine-runs"][data-unread="true"]');
   for (const on of [page, second]) await expect(unread(on)).toHaveCount(1);
   await unread(page).click();
+  await tasksOf(page, "Kalmia").locator("li[data-run]").getByTestId("task").click();
   await expect(said(page, HELLO)).toHaveCount(1);
   for (const on of [page, second]) await expect(unread(on)).toHaveCount(0);
 });

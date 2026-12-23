@@ -44,5 +44,5 @@
   - status: Up to date. Checked at 5:41 PM.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: Devbox Engine 0.0.9 Up to date
+    - button "Devbox No newer version yet": Devbox Engine 0.0.9 No newer version yet
 - status

@@ -11,22 +11,16 @@
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
     - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
-    - button "Slack": Slack Ask a bot from your Slack direct messages.
-    - button "Discord": Discord Ask a bot privately from Discord.
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
-  - dialog "Link Pip here?":
-    - heading "Link Pip here?" [level=2]
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - 'dialog "Let Pip answer in #rota?"':
+    - 'heading "Let Pip answer in #rota?" [level=2]'
     - text: Pip
     - button "Change"
     - term: Discord server
     - definition: Riverside Rowing
-    - term: Place
-    - definition: "#rota"
-    - term: Where you used /clawtrate link
-    - definition: 9:02 AM
     - term: Who sees the answers
     - definition: Only you, until you post one
-    - paragraph: Pip can answer from its own files. Its answers go to Discord.
+    - paragraph: Pip can answer from its own files.
     - button "Cancel"
     - button "Link"
   - status

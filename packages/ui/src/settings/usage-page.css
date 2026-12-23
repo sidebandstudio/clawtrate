@@ -686,11 +686,33 @@
 }
 
 /* By bot. */
-.u-bot {
+.u-bot-row {
   display: flex;
   align-items: center;
   gap: 14px;
-  width: 100%;
+}
+.u-bot-row > .button,
+.u-bot-state {
+  flex: none;
+  min-width: 78px;
+  margin-right: 20px;
+  text-align: center;
+}
+/* Where the others have a button, one that can't have a limit keeps its column. */
+.u-bots[data-limits] .u-bot:last-child {
+  margin-right: 92px;
+}
+.u-bot-state {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--u-detail);
+}
+.u-bot {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
   padding: 13px 20px 13px 22px;
   background: transparent;
   border: 0;
@@ -699,10 +721,13 @@
   text-align: left;
   cursor: pointer;
 }
-.u-bot + .u-bot {
+.u-bot:not(:last-child) {
+  padding-right: 0;
+}
+.u-bot-row + .u-bot-row {
   border-top: 1px solid var(--border);
 }
-.u-bot:hover {
+.u-bot-row:hover {
   background: var(--bg-hover);
 }
 .u-bot:focus-visible {
@@ -840,6 +865,16 @@
   }
   .u-spark {
     display: none;
+  }
+  .u-bot-row {
+    gap: 8px;
+  }
+  .u-bot-row > .button,
+  .u-bot-state {
+    margin-right: 10px;
+  }
+  .u-bots[data-limits] .u-bot:last-child {
+    margin-right: 86px;
   }
   .u-bot {
     gap: 9px;

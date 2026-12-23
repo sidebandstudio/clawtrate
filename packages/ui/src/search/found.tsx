@@ -4,6 +4,7 @@
 
 import type { Transcript } from "@clawtrate/core";
 import { createContext, useContext } from "react";
+import { flushSync } from "react-dom";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
 import { markJump } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
@@ -164,6 +165,8 @@ export function openForWords(item: HTMLElement, term: string): void {
   const line = item.querySelector(".peer-line-first");
   if (line && foundWords(item, term).some((words) => inFull(words, line))) return;
   item.open = true;
+  // Its words are drawn as a reply now, not when the browser says it opened: the landing measures them.
+  flushSync(() => item.dispatchEvent(new Event("toggle")));
   markJump(item);
   item.dataset.foundOpened = "";
   item.querySelector("summary")?.addEventListener("click", pressed);

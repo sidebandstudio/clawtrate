@@ -1,0 +1,96 @@
+/* A bot team's chat (TeamChat.tsx): its heading and the "Who can see this?" sheet. */
+
+.title-pill-faces {
+  display: flex;
+  flex: none;
+}
+
+.title-pill-faces > .avatar {
+  border-radius: 50%;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1.5px var(--bg-raised);
+}
+
+.title-pill-faces > .avatar + .avatar {
+  margin-left: -5px;
+}
+
+.title-pill[data-team] {
+  padding-right: 10px;
+}
+
+/* Who leads is said at every width, and gives way before the name does. */
+.conversation-header .title-pill[data-team] .title-pill-task {
+  display: block;
+  flex: 0 4 auto;
+}
+
+.title-pill[data-team] > .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--text-faint);
+  transform: rotate(90deg);
+}
+
+@media (min-width: 688px) {
+  .b-dialog:has(.team-who) {
+    width: 420px;
+  }
+}
+
+.team-who .b-hint {
+  margin-top: 0;
+  text-wrap: pretty;
+}
+
+.team-who-bots {
+  display: grid;
+  gap: 2px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-who-bots > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.team-who-bots > li > .avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+
+/* A removed bot's face: the outline of its place. */
+.team-who-gone {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1.4px dashed color-mix(in srgb, var(--text) 30%, transparent);
+  border-radius: 50%;
+}
+
+.team-who-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-who-words > bdi {
+  font-weight: var(--weight-medium);
+}
+
+.team-who-words > span,
+.team-who-state {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.team-who-state {
+  flex: none;
+}

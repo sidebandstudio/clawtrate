@@ -822,6 +822,7 @@ export function PageWhere({
       {prefix && <span className="pdf-where-prefix">{prefix}</span>}
       <input
         className="pdf-page-input"
+        data-keeps-words=""
         type="text"
         inputMode="numeric"
         aria-label={label}

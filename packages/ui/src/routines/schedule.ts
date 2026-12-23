@@ -340,7 +340,8 @@ export function runOutcome(
   if (run.status === "skipped") {
     const why = run.error?.split("\n")[0];
     // The engine's own sentence, which goes on after the colon here.
-    const words = run.skip === "run-limit" ? why?.replace(/^Its/u, "its") : why;
+    const words =
+      run.skip === "run-limit" || run.skip === "week-limit" ? why?.replace(/^Its/u, "its") : why;
     return { text: words ? `Skipped: ${words}` : "Skipped", mark: "stopped" };
   }
   // On the engine, how the turn the run started went, while it is kept; else that it started.

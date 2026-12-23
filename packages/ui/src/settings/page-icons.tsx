@@ -1,4 +1,4 @@
-// Row icons Advanced needs that the app's set (icons.tsx) doesn't have, drawn the same
+// Row icons General and Advanced need that the app's set (icons.tsx) doesn't have, drawn the same
 // way: a 16px grid and a 1.6px round stroke.
 
 import type { SVGProps } from "react";
@@ -35,5 +35,14 @@ export const BookIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 4.5C6.5 3.3 4.5 3 2 3.25v9c2.5-.25 4.5.05 6 1.25 1.5-1.2 3.5-1.5 6-1.25v-9C11.5 3 9.5 3.3 8 4.5Z" />
     <path d="M8 4.5v9" />
+  </Icon>
+);
+
+/** A small book of its own with a person on its cover. */
+export const AboutYouIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 12.5v-9A1.5 1.5 0 0 1 4.5 2H13v12H4.5a1.5 1.5 0 0 1 0-3H13" />
+    <circle cx="8" cy="5.25" r="1.25" />
+    <path d="M5.9 8.75a2.1 2.1 0 0 1 4.2 0" />
   </Icon>
 );

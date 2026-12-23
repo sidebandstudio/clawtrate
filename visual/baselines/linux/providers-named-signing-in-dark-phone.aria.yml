@@ -1,7 +1,7 @@
 - status
-- region "Your ChatGPT plan · Side project":
+- region "Codex · Side project":
   - button "Back to Providers"
-  - heading "Your ChatGPT plan · Side project" [level=3]
+  - heading "Codex · Side project" [level=3]
   - paragraph: Sign in with the account for Side project.
   - list:
     - listitem:

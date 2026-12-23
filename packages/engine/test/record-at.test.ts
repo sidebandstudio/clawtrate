@@ -78,17 +78,19 @@ function withoutNews(db: DatabaseSync): string[] {
 }
 
 /**
- * Takes out who each message, routine and reply is from, and when a reply was given: no record
- * before migration 85 kept them.
+ * Takes out who each message, routine and reply is from, who named a task, and when a reply was
+ * given: no record before migration 85 kept them.
  */
 function withoutSpeakers(db: DatabaseSync): void {
   db.exec(`
     UPDATE messages SET person_id = NULL, allowed = NULL;
     UPDATE check_ins SET person_id = NULL, allowed = NULL;
     UPDATE handoffs SET person_id = NULL, allowed = NULL, given_at = NULL;
+    UPDATE tasks SET title_person = NULL;
     DELETE FROM meta WHERE key = 'local_person';
-    UPDATE events SET payload_json = json_remove(payload_json, '$.speaker')
-      WHERE json_extract(payload_json, '$.speaker') IS NOT NULL;
+    UPDATE events SET payload_json = json_remove(payload_json, '$.speaker', '$.titledBy')
+      WHERE coalesce(json_extract(payload_json, '$.speaker'),
+        json_extract(payload_json, '$.titledBy')) IS NOT NULL;
   `);
 }
 

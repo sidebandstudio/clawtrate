@@ -1,0 +1,1088 @@
+// Which calls of the Google tools put a card to the person when their bot asks before changes
+// (#4249): through the engine's own tool endpoint, with a stand-in for Google. A read the owner
+// switched on has none, and a call the bot has no access for is refused before one.
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { DatabaseSync } from "node:sqlite";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { expect, it, onTestFinished } from "vitest";
+import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { googleAccounts } from "../src/connections/accounts.ts";
+import { freezeBrief } from "../src/briefs/state.ts";
+import { localPerson } from "../src/connections/record.ts";
+import { createToolEndpoint, TOOLS } from "../src/index.ts";
+import type { From } from "../src/turns/speaker.ts";
+import { googleServer } from "./google-server.ts";
+import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { owner, serve, type Frame } from "./socket.ts";
+
+const DESK = "desk@example.com";
+const CLUB = "club@example.com";
+const NOBODY = "nobody@example.com";
+const BOT = "bot-1";
+const OWNERS: From = { allowed: "owner", owner: true };
+/** Someone not known to be the person who connected the accounts. */
+const UNKNOWN: From = { allowed: "manage", owner: false };
+/** Someone else's of the team, once `addPerson` made one. */
+const SAMS: From = { allowed: "operate", owner: false, person: "sam" };
+const DRAFT = { to: ["ferry@example.com"], subject: "Plans", body: "Hello" };
+
+const READS = [
+  { tool: "read_calendar", capability: "calendar-read", what: "read Calendar" },
+  { tool: "read_gmail", capability: "read", what: "read Gmail" },
+] as const;
+const ALL = [
+  ...READS.map((each) => ({ ...each, input: {} })),
+  { tool: "save_gmail_draft", capability: "draft", what: "save Gmail drafts", input: DRAFT },
+  { tool: "send_gmail", capability: "send", what: "send Gmail", input: DRAFT },
+] as const;
+
+/** Google's own id for the account at `address`, the same each time it signs in. */
+const subjectOf = (address: string) => {
+  const part = address === DESK ? "1" : "2";
+  return `${part}-0-0-0-0` as const;
+};
+
+/** A bot that asks before changes, the owner's desk and club accounts, and no access at first. */
+async function setup() {
+  const remote = await googleServer();
+  onTestFinished(remote.close);
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  db.exec("UPDATE bots SET permissions = 'ask'");
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+    VALUES ('bot-2', 'Other', 'null', 'codex', 'ask', 0, 'ready')`);
+  const accounts = googleAccounts(record, remote.google);
+  onTestFinished(accounts.close);
+  const server = await serve(record, { callers: accounts.callers });
+  const me = await owner(server.port);
+  const engine = {
+    async call(kind: string, payload: Frame) {
+      const id = randomUUID();
+      me.send({ t: "call", kind, payload, id });
+      for (;;) {
+        const answer = await me.next();
+        if (answer.id === id) return answer.value;
+      }
+    },
+  };
+  const idOf = (address: string) =>
+    record.shell().connections!.find((each) => each.address === address)!.id;
+  /** Connects the account, or `connectionId`, that same account, again. */
+  const signIn = async (address: string, connectionId?: string) => {
+    remote.fake.address = address;
+    remote.fake.subject = subjectOf(address);
+    const groups = ["mail" as const, "calendar" as const];
+    await signInGoogle(
+      engine,
+      connectionId === undefined
+        ? { kind: "connection.connect", groups }
+        : { kind: "connection.reconnect", connectionId, groups },
+      { remote: false },
+      new AbortController().signal,
+      remote.browser,
+    );
+  };
+  for (const address of [DESK, CLUB]) await signIn(address);
+  let at = 5000;
+  const commit = (kind: string, payload: Frame, from?: From) => {
+    const id = randomUUID();
+    const result = record.commit({ id, kind, payload, at: ++at, ...(from && { from }) });
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const grant = (capability: string, mode = "allow", address = DESK, botId = BOT) =>
+    commit("grant.set", {
+      connectionId: idOf(address),
+      botId,
+      capability,
+      mode,
+      reviewed: record.shell().sequence,
+    });
+  remote.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  remote.fake.messages = [{ id: "m1", snippet: "Harbour lunch", payload: { headers: [] } }];
+  remote.fake.api.length = 0;
+
+  const home = tempDir("google-asks-");
+  const endpoint = createToolEndpoint({ record, botsRoot: home, home, google: accounts.use! });
+  onTestFinished(() => endpoint.close());
+  const http = createServer((request, response) => endpoint.handle(request, response));
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => http.close(() => resolve())));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+  endpoint.listening(url);
+
+  const send = (taskId: string, from: From = OWNERS) =>
+    commit("message.send", { taskId, text: "Hello" }, from).receipt.made[0]!;
+  const begin = (turnId: string) =>
+    commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+  /** The chat's running turn, with its session's tools. */
+  const session = async (taskId: string, asks = true) => {
+    const turnId = record.view((state) => state.runningTurn(taskId))!.id;
+    const { botId } = record.view((state) => state.task(taskId))!;
+    const granted = endpoint.grant(botId, taskId, { asks, asksChanges: asks })!;
+    const mcp = new Client({ name: "test", version: "1" });
+    const headers = { Authorization: `Bearer ${granted.toolServer.bearerToken}` };
+    await mcp.connect(
+      new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }),
+    );
+    onTestFinished(() => mcp.close());
+    const call = async (name: string, input: Frame = {}, account = DESK) => {
+      const result = await mcp.callTool({ name, arguments: { account, ...input } });
+      const text = (result.content as { text: string }[])[0]!.text;
+      return { text, refused: result.isError === true };
+    };
+    const cards = () => record.snapshot(taskId).requests;
+    /** The card the task puts up next. */
+    const card = () =>
+      new Promise<string>((resolve) => {
+        const stop = record.subscribe((event) => {
+          const { status, requestId } = event.payload as Frame;
+          if (event.kind !== "request.changed" || event.taskId !== taskId || status !== "open")
+            return;
+          stop();
+          resolve(String(requestId));
+        });
+      });
+    const answer = (requestId: string, optionId: string) => {
+      commit("request.answer", { turnId, requestId, answer: { optionId } }, OWNERS);
+      endpoint.answer(turnId, requestId, { optionId });
+    };
+    /** Whether a call there puts up a card, which the owner then allows. */
+    const asksTo = async (name: string, input: Frame = {}) => {
+      const opened = card();
+      const reply = call(name, input);
+      const requestId = await Promise.race([opened, reply.then(() => undefined)]);
+      if (requestId !== undefined) answer(requestId, "allow_once");
+      expect(await reply).toMatchObject({ refused: false });
+      return requestId !== undefined;
+    };
+    const asksToRead = () => asksTo("read_calendar");
+    return { taskId, turnId, call, cards, card, answer, asksTo, asksToRead };
+  };
+  /** The turn `messageId` starts, running. */
+  const started = (messageId: string, asks = true) => {
+    const turn = record.view((state) => state.turnOfMessage(messageId))!;
+    begin(turn.id);
+    return session(turn.taskId, asks);
+  };
+  /** A chat of bot-1's whose turn runs, from one message. */
+  const chat = async (from: From = OWNERS, asks = true) =>
+    started(send(taskIdOf(commit("task.create", { botId: BOT, title: "" }, from)), from), asks);
+  const end = (turnId: string, more: Frame = { status: "finished" }) =>
+    commit("turn.end", { turnId, ...more });
+  /** A message that joins the chat's running turn, and is given to it. */
+  const join = (taskId: string, by: From = OWNERS) =>
+    commit("message.hand", { messageId: send(taskId, by) });
+  /** The owner's next message in the chat, once its turn is over. */
+  const next = ({ taskId, turnId }: { taskId: string; turnId: string }) => {
+    end(turnId);
+    return started(send(taskId));
+  };
+  /** The turn the message a command sent for a bot starts. */
+  const from = ({ events }: ReturnType<typeof commit>) => {
+    const sent = events.find(({ kind }) => kind === "message.sent")!;
+    return started(String(sent.payload.messageId));
+  };
+  /** What the bot asks another, or starts itself, in its turn. */
+  const start = (
+    { taskId, turnId }: { taskId: string; turnId: string },
+    botId = "bot-2",
+    replyBack = false,
+  ) => {
+    const tool = botId === BOT ? "start_task" : "message_bot";
+    const startedBy = { botId: BOT, taskId, turnId, tool };
+    const task = { botId, text: "Plan", startedBy, ...(replyBack && { replyBack }) };
+    return from(commit("task.start", task));
+  };
+  /** Each attempt on the account, oldest first. */
+  const history = (address = DESK) => {
+    const read = record.readers()["connection.log"]!({ connectionId: idOf(address) }) as {
+      value: { entries: { capability: string; outcome: string }[] };
+    };
+    return read.value.entries.map(({ capability, outcome }) => [capability, outcome]).reverse();
+  };
+  /** Each try on an account that isn't connected, oldest first. */
+  const guesses = () => {
+    const read = record.readers()["connection.log"]!({}) as {
+      value: { entries: { botId: string; capability: string; outcome: string }[] };
+    };
+    return read.value.entries
+      .map(({ botId, capability, outcome }) => [botId, capability, outcome])
+      .reverse();
+  };
+  return {
+    ...{ ...remote, record, db, commit, grant, idOf, history, guesses },
+    ...{ signIn, send, join, session, begin, end, chat, next, from, start },
+  };
+}
+
+it.each(READS)(
+  "#4249: a bot that asks before changes uses $tool with no card once its switch is on, and Activity lists it",
+  async ({ tool, capability }) => {
+    const s = await setup();
+    s.grant(capability);
+    const { call, cards } = await s.chat();
+    const read = await call(tool);
+    expect(read).toMatchObject({ refused: false });
+    expect(read.text).toContain("Harbour lunch");
+    expect(cards()).toEqual([]);
+    expect(s.history()).toEqual([[capability, "ok"]]);
+  },
+);
+
+it("#4249: a switch that is on covers only its bot, its account and its kind of access", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  s.grant("calendar-read", "allow", CLUB, "bot-2");
+  const { call, cards } = await s.chat();
+  // The other kind of access on that account, and that kind on the account another bot may read.
+  expect((await call("read_gmail")).refused).toBe(true);
+  expect((await call("read_calendar", {}, CLUB)).refused).toBe(true);
+  expect(cards()).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+  expect(s.history()).toEqual([["read", "blocked"]]);
+  expect(s.history(CLUB)).toEqual([["calendar-read", "blocked"]]);
+});
+
+it("#4249: saving a draft still asks each time with its switch on, and saves nothing before the yes", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, answer } = await s.chat();
+  let opened = card();
+  let reply = call("save_gmail_draft", DRAFT);
+  answer(await opened, "decline");
+  expect((await reply).refused).toBe(true);
+  expect(s.fake.drafts).toHaveLength(0);
+  opened = card();
+  reply = call("save_gmail_draft", DRAFT);
+  const requestId = await opened;
+  expect(s.fake.drafts).toHaveLength(0);
+  answer(requestId, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(s.fake.drafts).toHaveLength(1);
+});
+
+it("#4249: sending still puts up its own card with an email's exact words", async () => {
+  const s = await setup();
+  s.grant("send", "ask");
+  const { call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("send_gmail", DRAFT);
+  const requestId = await opened;
+  expect(cards()).toMatchObject([{ action: { mail: { from: DESK, ...DRAFT } } }]);
+  answer(requestId, "decline");
+  await reply;
+  expect(s.fake.sent).toHaveLength(0);
+});
+
+it.each(READS)(
+  "#4249: $tool asks where its switch doesn't cover the call",
+  async ({ tool, capability }) => {
+    const s = await setup();
+    s.grant(capability);
+    const { call, card, answer } = await s.chat(UNKNOWN);
+    const opened = card();
+    const reply = call(tool);
+    const requestId = await opened;
+    expect(s.fake.api).toEqual([]);
+    answer(requestId, "allow_once");
+    expect(await reply).toMatchObject({ refused: false });
+    expect(s.history()).toEqual([[capability, "ok"]]);
+  },
+);
+
+it("#4249: a read asks first when not every word is known to be from the person who connected the account", async () => {
+  const s = await setup();
+  s.grant("read");
+  const { taskId, call, cards, card, answer } = await s.chat();
+  // After the search's answer, before the request for the message it found.
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    s.send(taskId, UNKNOWN);
+  };
+  const read = await call("read_gmail");
+  expect(read).toEqual({
+    refused: true,
+    text: "A message came while this ran, so the person decides whether you read Gmail here. Clawtrate held back the result. Try again, and it asks them.",
+  });
+  expect(s.fake.api).toHaveLength(1);
+  expect(cards()).toEqual([]);
+  expect(s.history()).toEqual([["read", "blocked"]]);
+  const opened = card();
+  const again = call("read_gmail");
+  answer(await opened, "allow_once");
+  expect((await again).text).toContain("Harbour lunch");
+});
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+/** What a chat can hold beside the owner's own words, and whether its reads ask from then on. */
+const HEARD: [string, boolean, (s: Setup, there: { taskId: string; turnId: string }) => unknown][] =
+  [
+    ["only the owner's messages", false, (s, { taskId }) => s.join(taskId)],
+    ["a message not known to be the person's", true, (s, { taskId }) => s.join(taskId, UNKNOWN)],
+    [
+      "an option not known to be the person's choice",
+      true,
+      (s, { turnId }) => {
+        const options = [{ id: "a", label: "Sunday" }];
+        const card = { kind: "question", prompt: "Which day?", options, status: "open" };
+        s.commit("turn.request", { turnId, requestId: "q1", ...card });
+        s.commit("request.answer", { turnId, requestId: "q1", answer: { optionId: "a" } }, UNKNOWN);
+      },
+    ],
+  ];
+
+it.each(HEARD)(
+  "#4249: once a chat holds %s, a read asks in each later turn, and in what the bot starts there: %s",
+  async (_, asks, hear) => {
+    const s = await setup();
+    s.grant("calendar-read");
+    s.grant("calendar-read", "allow", DESK, "bot-2");
+    const first = await s.chat();
+    hear(s, first);
+    expect(await first.asksToRead()).toBe(asks);
+    let there = await s.next(first);
+    there = await s.next(there);
+    expect(await there.asksToRead()).toBe(asks);
+    // Another bot it messages, and what that one starts, a task of its own and a routine it makes.
+    const other = await s.start(there);
+    expect(await other.asksToRead()).toBe(asks);
+    expect(await (await s.next(other)).asksToRead()).toBe(asks);
+    expect(await (await s.start(there, BOT)).asksToRead()).toBe(asks);
+    const { taskId, turnId } = there;
+    const routine = { name: "Tide", text: "Look", schedule: { kind: "every", ms: 3_600_000 } };
+    const made = { botId: BOT, taskId, turnId, ...routine, target: "new-task" };
+    const checkInId = s.commit("checkin.schedule", made).receipt.made[0]!;
+    const run = () => s.commit("checkin.run", { checkInId }, OWNERS);
+    const ran = await s.from(run());
+    expect(await ran.asksToRead()).toBe(asks);
+    s.end(ran.turnId);
+    // The owner's own words for it are the owner's.
+    s.commit("checkin.update", { checkInId, name: "Mine", text: "Look at the tide" }, OWNERS);
+    expect(await (await s.from(run())).asksToRead()).toBe(false);
+  },
+);
+
+it("#4249: an answer from a bot whose chat holds words not known to be that person's makes later reads ask", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  for (const unknown of [false, true]) {
+    const mine = await s.chat();
+    const other = await s.start(mine, "bot-2", true);
+    if (unknown) s.join(other.taskId, UNKNOWN);
+    s.commit("turn.message", {
+      turnId: other.turnId,
+      messageId: randomUUID(),
+      text: "Here.",
+      whole: true,
+    });
+    s.end(mine.turnId);
+    s.end(other.turnId);
+    const back = s.record.view((state) => state.activeTurns(mine.taskId))[0]!;
+    s.begin(back.id);
+    const there = await s.session(mine.taskId);
+    expect(await there.asksToRead()).toBe(unknown);
+    expect(await (await s.next(there)).asksToRead()).toBe(unknown);
+  }
+});
+
+it("#4249: once a run read a chat with words not known to be that person's, its own chat's reads ask, and those of a chat that didn't have no card", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const [mine, unknown] = [await s.chat(), await s.chat(UNKNOWN)];
+  for (const [of, asks] of [
+    [mine, false],
+    [unknown, true],
+  ] as const) {
+    const there = await s.chat();
+    expect(await there.call("read_task", { task_id: of.taskId })).toMatchObject({ refused: false });
+    expect(await there.asksToRead()).toBe(asks);
+    const later = await s.next(there);
+    expect(await later.asksToRead()).toBe(asks);
+    expect(await (await s.start(later, BOT)).asksToRead()).toBe(asks);
+  }
+});
+
+/** A routine of the bot's that `from` makes, which runs in a task of its own. */
+const routineOf = (s: Setup, from: From, name = "Tide") => {
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const routine = { botId: BOT, name, text: "Look", schedule, target: "new-task" };
+  return s.commit("checkin.create", routine, from).receipt.made[0]!;
+};
+
+it.each([
+  ["the owner's alone", OWNERS, false],
+  ["one not known to be the owner's", UNKNOWN, true],
+])(
+  "#4249: once a bot listed its routines, %s, its chat's reads ask from then on: %s",
+  async (_, maker, asks) => {
+    const s = await setup();
+    s.grant("calendar-read");
+    routineOf(s, OWNERS);
+    routineOf(s, maker, "Harbour");
+    const there = await s.chat();
+    expect((await there.call("list_routines")).text).toContain("Harbour");
+    expect(await there.asksToRead()).toBe(asks);
+    expect(await (await s.next(there)).asksToRead()).toBe(asks);
+  },
+);
+
+/** Who last gave a chat of the owner's its name, and whether listing that name makes reads ask. */
+const NAMED: [string, boolean, (s: Setup, taskId: string) => unknown][] = [
+  ["the owner's first message", false, () => {}],
+  ["the owner", false, (s, taskId) => s.commit("task.rename", { taskId, title: "Tide" }, OWNERS)],
+  ["its bot", false, (s, taskId) => s.commit("task.named", { taskId, title: "Tide" })],
+  [
+    "someone not known to be the owner",
+    true,
+    (s, taskId) => s.commit("task.rename", { taskId, title: "Tide" }, UNKNOWN),
+  ],
+  [
+    "someone, before that was kept",
+    true,
+    (s, taskId) => {
+      s.commit("task.rename", { taskId, title: "Tide" }, OWNERS);
+      s.db.prepare("UPDATE tasks SET title_person = NULL WHERE id = ?").run(taskId);
+    },
+  ],
+];
+
+it.each(NAMED)(
+  "#4249: once a bot listed a chat of the owner's named by %s, its own chat's reads ask: %s",
+  async (_, asks, name) => {
+    const s = await setup();
+    s.grant("calendar-read");
+    const named = await s.chat();
+    name(s, named.taskId);
+    const there = await s.chat();
+    expect((await there.call("list_tasks")).text).toContain(named.taskId);
+    expect(await there.asksToRead()).toBe(asks);
+    expect(await (await s.next(there)).asksToRead()).toBe(asks);
+  },
+);
+
+it("#4249: a name the owner gave someone else's chat is the owner's, and one its first message gave it isn't", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const theirs = await s.chat(UNKNOWN);
+  s.commit("task.rename", { taskId: theirs.taskId, title: "Tide" }, OWNERS);
+  const first = await s.chat();
+  await first.call("list_tasks");
+  expect(await first.asksToRead()).toBe(false);
+  await s.chat(UNKNOWN);
+  const second = await s.next(first);
+  await second.call("list_tasks");
+  expect(await second.asksToRead()).toBe(true);
+});
+
+it("#4249: a chat someone else renamed asks before a read, also once the owner named it again after a run was told", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const { taskId, turnId } = await s.chat();
+  s.commit("task.rename", { taskId, title: "Harbour" }, UNKNOWN);
+  // No run was told that name yet.
+  s.commit("task.rename", { taskId, title: "Tide" }, OWNERS);
+  const there = await s.next({ taskId, turnId });
+  s.commit("turn.hand", { turnId: there.turnId });
+  expect(await there.asksToRead()).toBe(false);
+  s.commit("task.rename", { taskId, title: "Harbour" }, UNKNOWN);
+  expect(await there.asksToRead()).toBe(true);
+  const later = await s.next(there);
+  s.commit("turn.hand", { turnId: later.turnId });
+  s.commit("task.rename", { taskId, title: "Tide" }, OWNERS);
+  expect(await later.asksToRead()).toBe(true);
+});
+
+it("#4249: a routine is known to be the owner's only when its name and its message both are", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const ran = async (checkInId: string) => {
+    const run = await s.from(s.commit("checkin.run", { checkInId }, OWNERS));
+    const asks = await run.asksToRead();
+    s.end(run.turnId);
+    return asks;
+  };
+  const change = (checkInId: string, words: Frame, from: From) =>
+    s.commit("checkin.update", { checkInId, ...words }, from);
+  const mine = routineOf(s, OWNERS);
+  expect(await ran(mine)).toBe(false);
+  change(mine, { name: "Morning tide" }, OWNERS);
+  expect(await ran(mine)).toBe(false);
+  // Someone else's name for it, though its message stays the owner's.
+  change(mine, { name: "Harbour" }, UNKNOWN);
+  expect(await ran(mine)).toBe(true);
+  // New words for the message leave that name, and a new name leaves someone else's message.
+  change(mine, { text: "Look at the tide" }, OWNERS);
+  expect(await ran(mine)).toBe(true);
+  const theirs = routineOf(s, UNKNOWN);
+  change(theirs, { name: "Tide" }, OWNERS);
+  expect(await ran(theirs)).toBe(true);
+  for (const each of [mine, theirs]) {
+    change(each, { name: "My tide", text: "Look at the tide again" }, OWNERS);
+    expect(await ran(each)).toBe(false);
+  }
+});
+
+it("#4249: a bot that paused a routine someone else named was given that name, so its chat's reads ask", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const [mine, theirs] = [routineOf(s, OWNERS), routineOf(s, UNKNOWN, "Harbour")];
+  const there = await s.chat();
+  for (const [routine_id, asks] of [
+    [mine, false],
+    [theirs, true],
+  ] as const) {
+    await there.asksTo("pause_routine", { routine_id });
+    expect(await there.asksToRead()).toBe(asks);
+  }
+});
+
+/** What a bot puts in a routine's place, and the line in its chat that says so. */
+const changedByBot = (s: Setup, { taskId }: { taskId: string }, checkInId: string) => {
+  const change = { botId: BOT, taskId, checkInId, change: "message", text: "Look west" };
+  const { events } = s.commit("checkin.bot.change", change);
+  return String(events.find(({ kind }) => kind === "message.sent")!.payload.messageId);
+};
+
+it("#4249: Undo of a bot's change of a routine puts back whether its words were known to be the owner's", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const there = await s.chat();
+  const { taskId, turnId } = await s.chat(UNKNOWN);
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const bots = { botId: BOT, name: "Harbour", text: "Look", schedule, target: "new-task" };
+  const theirs = s.commit("checkin.schedule", { ...bots, taskId, turnId }).receipt.made[0]!;
+  // From the owner, though someone else's words are behind it.
+  s.db
+    .prepare("UPDATE check_ins SET person_id = ?, unproven = 1 WHERE id = ?")
+    .run(localPerson(s.db), theirs);
+  for (const [checkInId, asks] of [
+    [routineOf(s, OWNERS), false],
+    [theirs, true],
+  ] as const) {
+    s.commit("checkin.line.undo", { messageId: changedByBot(s, there, checkInId) }, OWNERS);
+    const ran = await s.from(s.commit("checkin.run", { checkInId }, OWNERS));
+    expect(await ran.asksToRead()).toBe(asks);
+    s.end(ran.turnId);
+  }
+});
+
+it("#4249: Undo of a bot's change from before the update leaves a routine whose words aren't known to be the owner's", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const there = await s.chat();
+  const checkInId = routineOf(s, OWNERS);
+  const messageId = changedByBot(s, there, checkInId);
+  const kept = s.db.prepare("SELECT undo_json FROM check_ins WHERE id = ?").get(checkInId)!;
+  const undo = JSON.parse(String(kept.undo_json));
+  expect(undo.speaker).toMatchObject({ owner: true, unproven: false });
+  delete undo.speaker.unproven;
+  s.db
+    .prepare("UPDATE check_ins SET undo_json = ? WHERE id = ?")
+    .run(JSON.stringify(undo), checkInId);
+  s.commit("checkin.line.undo", { messageId }, OWNERS);
+  const ran = await s.from(s.commit("checkin.run", { checkInId }, OWNERS));
+  expect(await ran.asksToRead()).toBe(true);
+});
+
+/** A routine of the other bot's, not known to be the owner's, which `there` reads the name of. */
+const readsOthers = async (s: Setup, there: Awaited<ReturnType<Setup["chat"]>>, botId = BOT) => {
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const routine = { botId, name: "Harbour", text: "Look", schedule, target: "new-task" };
+  s.commit("checkin.create", routine, UNKNOWN);
+  expect((await there.call("list_routines")).text).toContain("Harbour");
+};
+
+it.each([
+  ["holds the owner's words alone", false, () => {}],
+  [
+    "holds a message not known to be the owner's",
+    true,
+    (s: Setup, { taskId }: { taskId: string }) => s.join(taskId, UNKNOWN),
+  ],
+  [
+    "read words not known to be the owner's",
+    true,
+    (s: Setup, other: Awaited<ReturnType<Setup["chat"]>>) => readsOthers(s, other, "bot-2"),
+  ],
+] as const)(
+  "#4249: a reply a call waited for, from a bot whose chat %s, makes that chat's reads ask: %s",
+  async (_, asks, hear) => {
+    const s = await setup();
+    s.grant("calendar-read");
+    const there = await s.chat();
+    const other = await s.start(there, "bot-2");
+    await hear(s, other);
+    const reply = { messageId: randomUUID(), text: "Here.", whole: true };
+    s.commit("turn.message", { turnId: other.turnId, ...reply });
+    s.end(other.turnId);
+    s.commit("handoff.replied", { taskId: other.taskId });
+    expect(await there.asksToRead()).toBe(asks);
+    expect(await (await s.next(there)).asksToRead()).toBe(asks);
+  },
+);
+
+it("#4249: a file that comes back from a task whose run read words not known to be the owner's makes reads ask", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  for (const unknown of [false, true]) {
+    const there = await s.chat();
+    const startedBy = { botId: BOT, taskId: there.taskId, turnId: there.turnId };
+    const task = { botId: BOT, text: "Plan", handoff: "here" };
+    const start = { ...task, startedBy: { ...startedBy, tool: "start_task" } };
+    const other = await s.from(s.commit("task.start", start));
+    if (unknown) await readsOthers(s, other);
+    const file = { name: "plan.txt", type: "text/plain", size: 4, hash: "0".repeat(64) };
+    s.commit("file.send", { taskId: other.taskId, ...file });
+    s.end(other.turnId);
+    const back = s.record.snapshot(there.taskId).messages.filter(({ file: sent }) => sent);
+    expect(back).toHaveLength(1);
+    expect(await there.asksToRead()).toBe(unknown);
+  }
+});
+
+it("#4249: a brief routine's run handed a list with words not known to be the owner's asks before a read", async () => {
+  for (const [from, asks] of [
+    [OWNERS, false],
+    [UNKNOWN, true],
+  ] as const) {
+    const s = await setup();
+    s.grant("calendar-read");
+    const work = await s.chat(from);
+    s.end(work.turnId);
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: BOT, name: "Morning", text: "Plan", target: "new-task", schedule };
+    const checkInId = s.commit("checkin.create", routine, OWNERS).receipt.made[0]!;
+    const brief = { purpose: "brief", reads: [{ kind: "overnight" }] };
+    const deliver = { chat: true, phone: false };
+    s.commit("checkin.update", { checkInId, ...brief, name: "Day", text: "Go", deliver }, OWNERS);
+    const ran = await s.from(s.commit("checkin.run", { checkInId }, OWNERS));
+    const ids = { botId: BOT, taskId: ran.taskId, turnId: ran.turnId, asksChanges: true };
+    freezeBrief(s.record, ids, (given) => s.commit("brief.hand", given));
+    const handed = s.record.view((state) => state.briefHandoff(ran.turnId));
+    expect(JSON.stringify(handed?.sources)).toContain(work.taskId);
+    expect(await ran.asksToRead()).toBe(asks);
+  }
+});
+
+it("#4249: a read asks where nobody this engine knows connected the account", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  s.db.exec("UPDATE connections SET connected_by = 'else'");
+  expect(await (await s.chat(UNKNOWN)).asksToRead()).toBe(true);
+  expect(await (await s.chat()).asksToRead()).toBe(true);
+});
+
+/** A chat of the bot's with a message from Slack. */
+const slackChat = (s: Setup) => {
+  const message = { botId: BOT, person: localPerson(s.db), text: "Hello", via: "slack" };
+  const { events } = s.commit("chat.message", { ...message, waits: false });
+  return String(events.find(({ kind }) => kind === "message.sent")!.taskId);
+};
+
+it("#4249: a chat with words from Slack is not the owner's alone, and an account is refused there with no card", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const taskId = slackChat(s);
+  const allFrom = (id: string) => s.record.view((state) => state.allFrom(id, state.ownerPerson()!));
+  expect(allFrom(taskId)).toBe(false);
+  expect(allFrom((await s.chat()).taskId)).toBe(true);
+  s.begin(s.record.view((state) => state.activeTurns(taskId))[0]!.id);
+  const { call, cards } = await s.session(taskId);
+  expect((await call("read_calendar")).refused).toBe(true);
+  expect(cards()).toEqual([]);
+});
+
+it("#4249: a chat whose run read words from Slack before the update asks before a read", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const there = await s.chat();
+  s.db.prepare("UPDATE turns SET read_service = 1 WHERE id = ?").run(there.turnId);
+  expect(await (await s.next(there)).asksToRead()).toBe(true);
+});
+
+/** What a call can hand over once its turn is over, by its tool and input. */
+const LATE: [string, (s: Setup) => Promise<Frame> | Frame][] = [
+  ["read_task", async (s) => ({ task_id: (await s.chat(UNKNOWN)).taskId })],
+  [
+    "list_tasks",
+    async (s) => {
+      const { taskId } = await s.chat();
+      s.commit("task.rename", { taskId, title: "Harbour" }, UNKNOWN);
+      return {};
+    },
+  ],
+  ["list_routines", (s) => (routineOf(s, UNKNOWN, "Harbour"), {})],
+];
+
+it.each(LATE)(
+  "#4249: what %s gives once its turn is over counts in the chat's next runs",
+  async (tool, prepare) => {
+    const s = await setup();
+    s.grant("calendar-read");
+    const input = await prepare(s);
+    const there = await s.chat();
+    s.end(there.turnId);
+    expect(await there.call(tool, input)).toMatchObject({ refused: false });
+    expect(await (await s.next(there)).asksToRead()).toBe(true);
+  },
+);
+
+it("#4249: words from Slack are not given to a call once its turn is over, so its chat's next run reads with no card", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const there = await s.chat();
+  s.end(there.turnId);
+  const read = await there.call("read_task", { task_id: slackChat(s) });
+  expect(read).toMatchObject({ refused: true });
+  expect(await (await s.next(there)).asksToRead()).toBe(false);
+});
+
+it("#4249: each tool is known to hand over names or words of the record, or not to", () => {
+  const routines = ["pause", "resume", "remove"].map((what) => `${what}_routine`);
+  const changes = ["change_routine_schedule", "change_routine_message"];
+  // Each keeps whose they are with the turn (`TurnReads`).
+  const kept = ["read_task", "list_tasks", "list_routines", "start_brief", ...routines, ...changes];
+  // What comes back to these is a message, a reply or an answer, kept with who it is from.
+  const answered = ["ask_question", "message_bot", "start_task"];
+  const none = [
+    ...["rename_bot", "set_bot_picture", "send_file", "preview_page", "render_page"],
+    ...["message_task", "schedule_check_in", "make_bot", "publish_brief", "propose_brief"],
+    ...["remember", "forget", "replace_memory", "set_job", "set_instructions", "set_asking"],
+    ...["set_effort", "set_fast_mode", "set_run_limit", "set_week_limit"],
+    ...["set_messages_from", "set_reads_about_you", "ask_again"],
+    ...["list_subscriptions", "set_bot_model"],
+    ...["add_subscription", "refresh_models", "sign_in_agent"],
+    ...["set_new_bots_start", "rename_subscription", "set_run_time_limit"],
+    ...["list_computers", "connect_computer_again"],
+    // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
+    ...["list_bot_teams", "propose_bot_team"],
+  ];
+  expect(TOOLS.map(({ name }) => name).sort()).toEqual([...kept, ...answered, ...none].sort());
+});
+
+it.each([
+  ["the owner's words alone", false],
+  ["words not known to be the person's too", true],
+])("#4249: a run tried again whose chat holds %s asks before a read: %s", async (_, asks) => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const { taskId, turnId } = await s.chat();
+  if (asks) s.join(taskId, UNKNOWN);
+  s.end(turnId, { status: "failed", failureKind: "usage-limit", resetsAt: 9_000 });
+  s.commit("turn.retry.schedule", { turnId }, OWNERS);
+  s.commit("turn.retry", { turnId });
+  const again = s.record.view((state) => state.activeTurns(taskId)).find((each) => each.retryOf)!;
+  expect(again.retryOf).toBe(turnId);
+  s.begin(again.id);
+  expect(await (await s.session(taskId)).asksToRead()).toBe(asks);
+});
+
+it("#4249: the owner's own routine reads with no card", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const schedule = { kind: "once", at: 86_400_000 };
+  const routine = { botId: BOT, name: "Morning", text: "Plan the day", schedule };
+  const checkInId = s.commit("checkin.create", routine, OWNERS).receipt.made[0]!;
+  const ran = await s.from(s.commit("checkin.run", { checkInId }, OWNERS));
+  expect(await ran.asksToRead()).toBe(false);
+});
+
+it("#4249: a read whose account is connected again meanwhile gives nothing of the first, and the next has no card", async () => {
+  const s = await setup();
+  s.grant("read");
+  const { call, cards } = await s.chat();
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    await s.signIn(DESK, s.idOf(DESK));
+  };
+  const read = await call("read_gmail");
+  expect(read).toEqual({
+    refused: true,
+    text: `${DESK} was connected again while this ran, so Clawtrate held back the result. Try again.`,
+  });
+  expect((await call("read_gmail")).text).toContain("Harbour lunch");
+  expect(cards()).toEqual([]);
+});
+
+it("#4249: once a second person joined the engine, each read asks and the account says so, until they are removed", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const saysSo = () => s.record.shell().connections!.map(({ readsAsk }) => readsAsk === true);
+  let there = await s.chat();
+  expect(await there.asksToRead()).toBe(false);
+  expect(saysSo()).toEqual([false, false]);
+  addPerson(s.db);
+  expect(await there.asksToRead()).toBe(true);
+  expect(await there.asksToRead()).toBe(true);
+  expect(saysSo()).toEqual([true, true]);
+  there = await s.next(there);
+  expect(await there.asksToRead()).toBe(true);
+  s.db.exec("UPDATE people SET removed_at = 1");
+  expect(await there.asksToRead()).toBe(false);
+  expect(saysSo()).toEqual([false, false]);
+});
+
+it("#4249: a read under way when a second person joins the engine gives nothing, and the next asks", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const { call, cards, asksToRead } = await s.chat();
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    addPerson(s.db);
+  };
+  expect(await call("read_calendar")).toEqual({
+    refused: true,
+    text: "Several people use this engine now, so the person decides whether you read Calendar here. Clawtrate held back the result. Try again, and it asks them.",
+  });
+  expect(cards()).toEqual([]);
+  expect(s.history()).toEqual([["calendar-read", "blocked"]]);
+  expect(await asksToRead()).toBe(true);
+});
+
+it("#4249: with a team, a read is refused with no card once someone else wrote in the chat", async () => {
+  const s = await setup();
+  addPerson(s.db);
+  s.grant("calendar-read");
+  const { taskId, call, cards, asksToRead } = await s.chat();
+  expect(await asksToRead()).toBe(true);
+  s.send(taskId, SAMS);
+  expect(await call("read_calendar")).toEqual({
+    refused: true,
+    text: "Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not read Calendar here.",
+  });
+  expect(cards()).toHaveLength(1);
+  expect(s.history()).toEqual([
+    ["calendar-read", "ok"],
+    ["calendar-read", "blocked"],
+  ]);
+});
+
+it("#4249: with a team, a run that read someone else's chat is refused a draft with no card", async () => {
+  const s = await setup();
+  addPerson(s.db);
+  s.grant("draft");
+  const sams = taskIdOf(createTask(s.record, randomUUID(), 4000));
+  s.send(sams, SAMS);
+  const { call, cards } = await s.chat();
+  expect(await call("read_task", { task_id: sams })).toMatchObject({ refused: false });
+  expect(await call("save_gmail_draft", DRAFT)).toEqual({
+    refused: true,
+    text: "This run read a chat sam wrote in, so it can't use the owner's connected accounts. The next message can.",
+  });
+  expect(cards()).toEqual([]);
+  expect(s.history()).toEqual([["draft", "blocked"]]);
+});
+
+it("#4249: a switch turned off after the read began stops the next request to Google", async () => {
+  const s = await setup();
+  s.grant("read");
+  const { call, cards } = await s.chat();
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    s.grant("read", "off");
+  };
+  const read = await call("read_gmail");
+  expect(read.refused).toBe(true);
+  expect(read.text).not.toContain("Harbour lunch");
+  expect(s.fake.api).toHaveLength(1);
+  expect(cards()).toEqual([]);
+  expect(s.history()).toEqual([["read", "blocked"]]);
+});
+
+it("#4249: a bot's rule against a Google tool wins over a switch that is on", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  s.commit("bot.update", { botId: BOT, rules: { deny: ["mcp__clawtrate__read_calendar"] } });
+  s.db.exec("UPDATE bots SET pending = 0, bot_sequence = 0, grant_since = 0");
+  const { call, cards } = await s.chat();
+  expect(await call("read_calendar")).toEqual({
+    refused: true,
+    text: "Not allowed for this bot: using clawtrate's read_calendar.",
+  });
+  expect(cards()).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+  expect(s.history()).toEqual([["calendar-read", "blocked"]]);
+});
+
+it.each(ALL)(
+  "#4249: $tool with no access is refused with no card, and says only where the bot may use it",
+  async ({ tool, capability, what, input }) => {
+    const s = await setup();
+    const { call, cards } = await s.chat();
+    // Nowhere yet, whether the address it names is connected or a guess.
+    for (const address of [DESK, NOBODY]) {
+      const none = await call(tool, input, address);
+      expect(none.refused).toBe(true);
+      expect(none.text).toContain(`No Google account lets you ${what}.`);
+      expect(none.text).toContain("Settings › Connections");
+      for (const each of [DESK, CLUB, NOBODY]) expect(none.text).not.toContain(each);
+    }
+    s.grant(capability, capability === "send" ? "ask" : "allow", CLUB);
+    for (const address of [DESK, NOBODY]) {
+      const elsewhere = await call(tool, input, address);
+      expect(elsewhere.refused).toBe(true);
+      expect(elsewhere.text).toContain(CLUB);
+      for (const each of [DESK, NOBODY]) expect(elsewhere.text).not.toContain(each);
+    }
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+    // The same refused again is one line.
+    expect(s.history()).toEqual([[capability, "blocked"]]);
+    // Each guess is listed too, and what the bot guessed is kept nowhere.
+    expect(s.guesses()).toEqual([
+      [BOT, capability, "blocked"],
+      [BOT, capability, "blocked"],
+    ]);
+    expect(JSON.stringify(s.db.prepare("SELECT * FROM unknown_account_log").all())).not.toContain(
+      NOBODY,
+    );
+  },
+);
+
+it.each(ALL)(
+  "#4249: $tool called once the bot's turn is over is refused with no card, and Activity lists it",
+  async ({ tool, capability, input }) => {
+    const s = await setup();
+    s.grant(capability, capability === "send" ? "ask" : "allow");
+    const { turnId, call, cards } = await s.chat();
+    s.end(turnId);
+    expect((await call(tool, input)).refused).toBe(true);
+    expect((await call(tool, input, NOBODY)).refused).toBe(true);
+    expect(cards()).toEqual([]);
+    expect(s.history()).toEqual([[capability, "blocked"]]);
+    expect(s.guesses()).toEqual([[BOT, capability, "blocked"]]);
+    expect(s.fake.api).toEqual([]);
+  },
+);
+
+it("#4249: a draft asked for by a run that handed off its work is listed as refused", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, cards } = await s.chat();
+  const handed = await call("start_task", { message: "Plan the day", handoff: "here" });
+  expect(handed).toMatchObject({ refused: false });
+  expect((await call("save_gmail_draft", DRAFT)).text).toBe("This turn handed off its work.");
+  expect(s.history()).toEqual([["draft", "blocked"]]);
+  expect(cards()).toEqual([]);
+});
+
+it("#4249: a draft whose switch went off while its card waited is refused after the yes, once in Activity", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", DRAFT);
+  const requestId = await opened;
+  s.grant("draft", "off");
+  answer(requestId, "allow_once");
+  expect((await reply).refused).toBe(true);
+  expect(s.fake.drafts).toHaveLength(0);
+  expect(s.history()).toEqual([["draft", "blocked"]]);
+});
+
+it.each(ALL)(
+  "#4249: $tool on an account that isn't connected is listed once for each try, also for a bot that doesn't ask, and when a rule refuses it",
+  async ({ tool, capability, input }) => {
+    const s = await setup();
+    const { call } = await s.chat(OWNERS, false);
+    expect((await call(tool, input, NOBODY)).refused).toBe(true);
+    expect(s.guesses()).toEqual([[BOT, capability, "blocked"]]);
+    s.commit("bot.update", { botId: BOT, rules: { deny: [`mcp__clawtrate__${tool}`] } });
+    expect((await call(tool, input, NOBODY)).text).toMatch(/^Not allowed for this bot/);
+    expect(s.guesses()).toEqual([
+      [BOT, capability, "blocked"],
+      [BOT, capability, "blocked"],
+    ]);
+    expect(s.history()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+  },
+);
+
+/** What an account can be like while a bot has no access to it. */
+const STATES = {
+  "signed out": "UPDATE connections SET state = 'needs-reconnect'",
+  "connected with half its permissions": "UPDATE connections SET scopes_json = '[]'",
+  "of no confirmed identity": "UPDATE connections SET subject_key = NULL",
+  "connected and ready": "SELECT 1",
+} as const;
+/** An email or a draft nobody could be sent: refused for its own words. */
+const BAD = { ...DRAFT, to: ["not an address"] };
+/** An email with a file the bot doesn't have: refused for the file. */
+const NO_FILE = { ...DRAFT, files: ["out/report.pdf"] };
+
+for (const [state, sql] of Object.entries(STATES))
+  it.each(ALL)(
+    `#4249: a bot with no access hears of an account that is ${state} what it hears of a guess, from $tool`,
+    async ({ tool, capability, input }) => {
+      const s = await setup();
+      addPerson(s.db);
+      const sams = taskIdOf(createTask(s.record, randomUUID(), 4000));
+      s.send(sams, SAMS);
+      const mode = capability === "send" ? "ask" : "allow";
+      for (const elsewhere of [false, true]) {
+        if (elsewhere) s.grant(capability, mode, CLUB);
+        s.db.exec(`${sql} ${sql.startsWith("UPDATE") ? `WHERE address = '${DESK}'` : ""}`);
+        // Asking first or not, in the owner's chat, one that read someone else's, and someone else's.
+        for (const asks of [true, false]) {
+          const mine = await s.chat(OWNERS, asks);
+          const reader = await s.chat(OWNERS, asks);
+          if (asks) await reader.call("read_task", { task_id: sams });
+          const theirs = await s.chat(OWNERS, asks);
+          s.send(theirs.taskId, SAMS);
+          for (const { call, cards } of [mine, reader, theirs]) {
+            const refused = [
+              ...("to" in input ? [BAD] : []),
+              ...(tool === "send_gmail" ? [NO_FILE] : []),
+            ];
+            for (const words of [input, ...refused]) {
+              const real = await call(tool, words);
+              for (const address of [NOBODY, ` ${DESK} `, ` ${NOBODY} `])
+                expect(await call(tool, words, address)).toEqual(real);
+              expect(real.refused).toBe(true);
+              for (const each of [DESK, NOBODY]) expect(real.text).not.toContain(each);
+            }
+            expect(cards()).toEqual([]);
+          }
+        }
+      }
+      expect(s.fake.api).toEqual([]);
+    },
+  );
+
+it.each(ALL)(
+  "#4249: where someone else wrote, $tool answers alike for an account the bot may use and for a guess",
+  async ({ tool, capability, what, input }) => {
+    const s = await setup();
+    addPerson(s.db);
+    s.grant(capability, capability === "send" ? "ask" : "allow");
+    const { taskId, call, cards } = await s.chat();
+    s.send(taskId, SAMS);
+    const text = `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`;
+    for (const address of [DESK, CLUB, NOBODY])
+      expect(await call(tool, input, address)).toEqual({ refused: true, text });
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+  },
+);
+
+it("#4249: a bot hears that an account needs the owner to reconnect it only for a call it began with access", async () => {
+  const s = await setup();
+  s.grant("read");
+  const { call } = await s.chat();
+  s.fake.apiStatus = 401;
+  s.fake.refreshStatus = 400;
+  expect((await call("read_gmail")).text).toBe(
+    `${DESK} needs the owner to reconnect it before you can use it.`,
+  );
+  // Its access went with the sign-in.
+  expect((await call("read_gmail")).text).toBe(
+    "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
+  );
+});

@@ -1,0 +1,171 @@
+// What the person a device belongs to may ask the engine for, once the engine has a team. A
+// device's scopes stay the most it may ever do (`wire/scopes.ts`); its person's role narrows them.
+// Both are read from the record at each request, never kept from the hello, so a change counts
+// from the next one on a connection already open. With no team nothing here applies.
+import type { StateView } from "../types.ts";
+import type { AgentRequest, Scope } from "../wire/frames.ts";
+
+/** A person's role in a team. The original owner has no row in `people`, and so none. */
+export type Role = "owner" | "manager" | "member";
+
+/**
+ * Whose a device is, on an engine with a team: `original` for the original owner's, a person's by
+ * their role, `unassigned` for one the owner hasn't marked and no person has, or `removed` for a
+ * person who is no longer in the team.
+ */
+export type Standing = "original" | Role | "unassigned" | "removed";
+
+/** Why a Member's yes to a bot's change is refused. */
+export const ALLOW_REFUSED = "Only a Manager or the owner can allow this.";
+/** Why a Member's delete of a chat is refused. */
+export const DELETE_REFUSED = "Only a Manager or the owner can delete a chat.";
+/** Why a Member's new main chat is refused: the one there is everyone's. */
+export const NEW_MAIN_REFUSED = "Only a Manager or the owner can start a new main chat.";
+/** Why a Member's message goes to no bot whose program the engine can't have ask first. */
+export const CANT_ASK_REFUSED =
+  "This bot can't ask before it makes changes, so only Managers and the owner can use it.";
+/** Why a Member can't answer, skip or decline in a turn their own words didn't start. */
+export const ANSWER_REFUSED = "Only a Manager or the owner can answer this.";
+
+/** Why a yes of anyone but the owner is refused to what is theirs alone to allow. */
+export const OWNER_ALLOWS = "Only the owner can allow this.";
+const OWNER_DOES = "Only the owner can do this.";
+/** Why a Member's Run now is refused. */
+const RUN_REFUSED = "Only a Manager or the owner can run a routine.";
+/** Why a Member is told nothing of what runs used, a bot's this week among them. */
+const USAGE_REFUSED = "Only a Manager or the owner can see this.";
+
+/** The kinds whose refusal released apps know by its exact words, and say in their own. */
+const BARE: ReadonlySet<string> = new Set([
+  "device.revoke",
+  "device.rename",
+  "engine.update.check",
+  "engine.update",
+]);
+const ownerDoes = (kind: string): string => (BARE.has(kind) ? "not allowed" : OWNER_DOES);
+
+/**
+ * Devices, codes and the other computers bots work on: an unassigned device may not ask for these
+ * either. Any device may still revoke itself, and no other of the same person's (`server.ts`).
+ */
+const PEOPLE_KINDS: ReadonlySet<string> = new Set([
+  "device.code.create",
+  "device.revoke",
+  "device.rename",
+  "device.join.answer",
+  "machine.code.create",
+  "machine.remove",
+  "machine.move.allow",
+  "bots.move",
+]);
+
+/**
+ * These read another product's home, one person's files on this computer: the original owner's
+ * alone. Another Owner doesn't get them by that role, nor a device that is nobody's. A bot from a
+ * Clawtrate file is made with `bot.create`, which a Manager may.
+ */
+const IMPORT_KINDS: ReadonlySet<string> = new Set([
+  "import.start",
+  "import.stop",
+  "import.settle",
+  "import.undo.task",
+  "import.homes",
+  "import.preview",
+  "import.result",
+  "import.started",
+]);
+
+/**
+ * The engine's computer, its programs and subscriptions: a team's owner alone, though `manage` is
+ * enough without a team. An unassigned device keeps them.
+ */
+const COMPUTER_KINDS: ReadonlySet<string> = new Set([
+  "subscription.add",
+  "subscription.rename",
+  "subscription.remove",
+  "subscription.default.set",
+  "subscription.removal",
+  "agent.install",
+  "agent.sign-in.away",
+  "agent.sign-in.code",
+  "agent.sign-in.away.stop",
+  "engine.update.check",
+  "engine.update",
+  // Where a bot works, and the sign-in there it runs on.
+  "bot.relocate",
+  "computer.set",
+  "computer.level",
+  "computer.level.undo",
+  "computer.settings",
+  "computer.view",
+  "computer.control",
+  "computer.input",
+]);
+
+/**
+ * Whose the device is now: `owners` for one the owner marked as theirs, else `person`'s, else
+ * nobody's. Undefined with no team.
+ */
+export function standingOf(
+  state: StateView,
+  owners: boolean,
+  person: string | null,
+): Standing | undefined {
+  if (!state.team()) return undefined;
+  if (owners) return "original";
+  if (person === null) return "unassigned";
+  const known = state.person(person);
+  return known === undefined || known.removed ? "removed" : known.role;
+}
+
+/** What is left of a device's own scopes. */
+export function scopesFor(
+  standing: Standing | undefined,
+  scopes: readonly Scope[],
+): readonly Scope[] {
+  if (standing === "removed") return [];
+  if (standing !== "member") return scopes;
+  return scopes.filter((scope) => scope === "read" || scope === "operate");
+}
+
+/** Why a request of `kind` is refused whatever the scopes; undefined when the role allows it. */
+export function roleRefusal(standing: Standing | undefined, kind: string): string | undefined {
+  if (standing === undefined || standing === "original") return undefined;
+  if (IMPORT_KINDS.has(kind)) return OWNER_DOES;
+  // What a bot adds, or changes of the owner's settings, is the original owner's to ask for and
+  // allow, so its Undo is theirs too.
+  if (kind === "subscription.add.undo" || kind === "setting.undo") return OWNER_DOES;
+  if (standing === "owner") return undefined;
+  if (PEOPLE_KINDS.has(kind)) return ownerDoes(kind);
+  if (standing !== "unassigned" && COMPUTER_KINDS.has(kind)) return ownerDoes(kind);
+  if (standing !== "member") return undefined;
+  if (kind === "checkin.run") return RUN_REFUSED;
+  if (kind === "usage.buckets" || kind === "bot.week") return USAGE_REFUSED;
+  if (kind === "task.main.new") return NEW_MAIN_REFUSED;
+  return kind === "task.delete" ? DELETE_REFUSED : undefined;
+}
+
+/**
+ * Whether the approval is about this computer's use: a yes to it, an install it needs, or control
+ * for a bot that may only look.
+ */
+export const forThisMac = ({ action }: Pick<AgentRequest, "action">): boolean =>
+  action?.computer !== undefined ||
+  action?.installClawtrate === true ||
+  action?.macControl !== undefined;
+
+/**
+ * Whether a yes to the approval may be this person's: never a Member's, an email and a request of
+ * the owner's alone only the original owner's, and this computer's use (`forThisMac`) never a
+ * Manager's. Who may decline is the server's to say (`maySettle`).
+ */
+export function mayAllow(
+  standing: Standing | undefined,
+  request: Pick<AgentRequest, "action" | "ownerOnly" | "byOwner">,
+): boolean {
+  if (standing === undefined || standing === "original") return true;
+  if (standing === "member" || standing === "removed") return false;
+  const { action, ownerOnly, byOwner } = request;
+  if (action?.mail !== undefined || ownerOnly === true || byOwner === true) return false;
+  return !(standing === "manager" && forThisMac(request));
+}

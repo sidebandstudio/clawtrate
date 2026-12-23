@@ -88,6 +88,8 @@ type Entry = {
   expiresAt: number;
 };
 
+/** Why a message is refused when a file it names is no longer kept. */
+export const FILE_NOT_KEPT = "A file is no longer available; add it again.";
 /** Why a file is refused when there is no room left for it, unless the store is given its own. */
 const NO_ROOM = "Too many files are waiting to be sent.";
 
@@ -229,6 +231,12 @@ export class AttachmentStore {
     return ids.every((id) => !this.entries.has(id) || this.entries.get(id)?.homeId === homeId);
   }
 
+  /** Those of these ids the store holds no file for: unknown, or expired. */
+  missing(ids: readonly string[]): string[] {
+    this.sweep();
+    return ids.filter((id) => !this.entries.has(id));
+  }
+
   /** The files for these ids, in order. Throws if any is unknown or expired. */
   get(ids: readonly string[]): OutgoingAttachment[] {
     this.sweep();
@@ -236,7 +244,7 @@ export class AttachmentStore {
       throw new Error("Too many files for one message.");
     return ids.map((id) => {
       const entry = this.entries.get(id);
-      if (!entry) throw new Error("A file is no longer available; add it again.");
+      if (!entry) throw new Error(FILE_NOT_KEPT);
       return entry.attachment;
     });
   }

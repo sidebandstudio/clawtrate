@@ -11,7 +11,7 @@
 // The first line reads only the four packages each pinned commit needs (older-releases.json) into
 // that folder, from this checkout's remote; nothing is written into the checkout.
 import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   cpSync,
   copyFileSync,
@@ -30,6 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.ts";
+import { MAC_LEVEL_WORDS, macControlRequest } from "../src/bots/mac-level.ts";
 import { STOP_ASKING_WORDS, stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
@@ -38,8 +39,17 @@ import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
-import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
-import { manualClock, SECRET, serve } from "./socket.ts";
+import { createFileStore } from "../src/tools/files.ts";
+import { createUploads } from "../src/tools/uploads.ts";
+import {
+  addPerson,
+  BEFORE_LAST_MIGRATION,
+  recordPath,
+  testConnection,
+  testRecord,
+} from "./helpers.ts";
+import type { ToolEndpoint } from "../src/tools/server.ts";
+import { manualClock, owner, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
@@ -125,10 +135,22 @@ type Look = {
 };
 
 /** The release's client, connected to the engine on `port`, following `taskId`. */
-async function app(dir: string, port: number, taskId: string, mode?: "manual") {
+async function app(
+  dir: string,
+  port: number,
+  taskId: string,
+  mode?: "manual",
+  credential = SECRET,
+) {
   const child = spawn(
     process.execPath,
-    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId, ...(mode ? [mode] : [])],
+    [
+      join(dir, "driver.mjs"),
+      `ws://127.0.0.1:${port}/ws`,
+      credential,
+      taskId,
+      ...(mode ? [mode] : []),
+    ],
     { cwd: dir, stdio: ["pipe", "pipe", "pipe"] },
   );
   let errors = "";
@@ -1210,6 +1232,71 @@ describe.each(ROWS)(
   },
 );
 
+// The card proposing a bot team is a line kind no released app draws, and its receipt an event none
+// knows: each leaves the card out, in a snapshot and live, and shows the bot's own words.
+describe.each(ROWS)(
+  "$tag, given a card proposing a bot team",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4322: an older app shows the bot's words and leaves the card out, saved or not", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      e.ok("bot.create", { name: "Bo", job: "", agent: "codex" });
+      const worker = e.record().startWorker({
+        handlers: botEffectHandlers(e.record(), tempDir("older-clients-bots-")),
+      });
+      await worker.drain();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const team = { leadBotId: "ada", members: [{ botId: "ada" }, { botId: "bo" }] };
+      /** A turn that proposes a bot team and says so. */
+      const proposing = (name: string) => {
+        e.ok("message.send", { taskId, text: "Set up a bot team" });
+        const { id: turnId } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("botTeam.propose", { botId: "ada", taskId, turnId, name, ...team });
+        const messageId = randomUUID();
+        e.ok("turn.message", { turnId, messageId, text: "I can set that up.", whole: true });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return messageId;
+      };
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const card = (each: (typeof messages)[number]) => each.line?.kind === "bot-team-proposed";
+        return {
+          cards: messages.filter(card),
+          rest: messages.filter((each) => !card(each)).map((each) => each.id),
+        };
+      };
+      const said = proposing("Homes");
+      expect(held().cards).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const all = (seen: Look) => held().rest.every((id) => seen.history.includes(id));
+      const kept = await older.look(all);
+      expect(kept.history).toEqual(held().rest);
+      expect(kept.history).toContain(said);
+
+      // Live: the card is saved, then another is proposed.
+      const card = held().cards[0]!;
+      const { proposalId } = card.line as { proposalId: string };
+      e.ok("botTeam.create", {
+        name: "Homes",
+        ...team,
+        proposal: { messageId: card.id, proposalId },
+      });
+      expect(held().cards[0]!.line).toMatchObject({ receipt: { did: "created" } });
+      proposing("Flats");
+      const live = await older.look(all);
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A bot's own change to what it runs on, its Undo, and its check of a subscription are line kinds
 // no released app draws: each leaves them out, in a snapshot and live, and draws the rest as before.
 describe.each(ROWS)(
@@ -2125,6 +2212,101 @@ describe.each(ROWS)(
   },
 );
 
+// A person's role narrows what their device may do. An app from before still shows Allow to a Member:
+// the engine refuses it in words the app shows, and with no team the same device's Allow works.
+describe.each(ROWS)(
+  "$tag, on a device that belongs to a Member of a team",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3617: its Allow works with no team and on one is refused in plain words, as its Deny is but in a turn its own message started, and its leaving is taken, with nothing thrown", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Tidy the notes" });
+      const { id: turnId } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      const ask = (requestId: string, turn = turnId) =>
+        e.ok("turn.request", {
+          turnId: turn,
+          requestId,
+          kind: "approval",
+          prompt: "Tidy the notes?",
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Decline" },
+          ],
+          status: "open",
+        });
+      const answered = (requestId: string, turn = turnId) =>
+        e.record().view((state) => state.request(turn, requestId)?.answer ?? null);
+      const token = randomUUID() + randomUUID();
+      const rows = e.record().deviceRows();
+      rows.setSharing(true);
+      rows.insert({
+        id: "sams",
+        name: "Phone",
+        scopes: ["read", "operate", "manage"],
+        tokenHash: createHash("sha256").update(token).digest("hex"),
+        host: null,
+        createdAt: Date.now(),
+        lastSeenAt: Date.now(),
+        claimed: true,
+        pushAddress: null,
+        pushChoices: null,
+        pushKey: null,
+      });
+      const db = new DatabaseSync(e.path);
+      onTestFinished(() => db.close());
+      db.exec("UPDATE devices SET person_id = 'sam'");
+      const { port } = await serve(e.record());
+
+      ask("alone");
+      const before = await app(dir, port, taskId, undefined, token);
+      const works = { pressed: "allow", refused: null, thrown: [] };
+      expect(await before.ask("press allow")).toEqual(works);
+      expect(answered("alone")).toEqual({ optionId: "allow_once" });
+
+      addPerson(db);
+      ask("shared");
+      const older = await app(dir, port, taskId, undefined, token);
+      expect(await older.ask("press allow")).toEqual({
+        pressed: "allow",
+        refused: expect.stringContaining("Only a Manager or the owner can allow this."),
+        thrown: [],
+      });
+      expect(answered("shared")).toBeNull();
+      expect(await older.ask("press deny")).toEqual({
+        pressed: "deny",
+        refused: expect.stringContaining("Only a Manager or the owner can answer this."),
+        thrown: [],
+      });
+      expect(answered("shared")).toBeNull();
+
+      // In a chat of their own, whose turn their message started.
+      const sams = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const sent = e.record().commit({
+        id: randomUUID(),
+        kind: "message.send",
+        payload: { taskId: sams, text: "Tidy the notes" },
+        at: 2000,
+        from: { allowed: "operate", owner: false, person: "sam" },
+      });
+      expect(sent.receipt.status).toBe("accepted");
+      const own = e.turns(sams).at(-1)!.id;
+      e.ok("turn.begin", { turnId: own, subscriptionId: "codex" });
+      ask("own", own);
+      const there = await app(dir, port, sams, undefined, token);
+      expect(await there.ask("press deny")).toEqual({ ...works, pressed: "deny" });
+      expect(answered("own", own)).toEqual({ optionId: "decline" });
+      // As it leaves the machine, it takes its own device away there.
+      expect(await older.ask("leave sams")).toEqual({ left: true, refused: null, thrown: [] });
+      expect(rows.all()).toEqual([]);
+      for (const each of [before, older, there])
+        expect(each.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 describe.each(ROWS)(
   "$tag, showing a message a bot sent itself from another task of its own",
   { timeout: 120_000 },
@@ -2258,6 +2440,145 @@ describe.each(CARDS)(
       expect(status()).toBe("closed");
       const { state } = (await older.ask("state")) as { state: Held };
       expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A released app knows nothing of how long the engine keeps the files of a message taken back
+// (#4791): it takes one back and sends it as it always did, and the file is there days later.
+describe.each(CARDS)(
+  "$tag, taking back a message with a file",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4791: sends it with its file days later, as it always sent one at once", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      // The engine's own uploads, on a clock this test moves: its look for files to remove runs then.
+      const home = tempDir("older-files-");
+      const files = createFileStore(home);
+      let ahead = 0;
+      const timers = new Set<() => void>();
+      const clock = {
+        now: () => Date.now() + ahead,
+        after(_ms: number, fn: () => void) {
+          timers.add(fn);
+          return () => void timers.delete(fn);
+        },
+      };
+      const record = e.record();
+      const uploads = createUploads({ record, files, sweep() {}, home, clock });
+      onTestFinished(() => uploads.close());
+      const { port } = await serve(record, { callers: uploads.callers });
+      const older = await app(dir, port, taskId);
+      await older.look((seen) => seen.status === "ready");
+      const attached = await older.ask("attach seeds.txt");
+      expect(attached).toEqual({ sent: { messageId: expect.any(String) }, thrown: [] });
+      const { sent } = attached as { sent: { messageId: string } };
+      expect(await older.ask(`takeback ${sent.messageId}`)).toEqual({
+        text: "Read it",
+        files: ["seeds.txt"],
+        thrown: [],
+      });
+      const rows = () => {
+        const db = new DatabaseSync(e.path);
+        try {
+          return db.prepare("SELECT name, message_id AS messageId FROM files").all();
+        } finally {
+          db.close();
+        }
+      };
+      expect(rows()).toEqual([{ name: "seeds.txt", messageId: null }]);
+
+      // Two days on.
+      ahead = 2 * 24 * 3_600_000;
+      for (const look of [...timers]) look();
+      const again = (await older.ask("resend")) as { sent: { messageId: string }; thrown: [] };
+      expect(again.thrown).toEqual([]);
+      expect(rows()).toEqual([{ name: "seeds.txt", messageId: again.sent.messageId }]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot on View only of its engine's Mac (#4657): an app from before it draws the Mac's card in the
+// words it was given, and the card for control as a question whose choices do what they say. The
+// line of the bot's own change is of a kind no such app draws: it is left out.
+describe.each(CARDS)(
+  "$tag, following a task of a bot on View only of its Mac",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4657: shows both cards with their buttons, each choice does what it says, and the line is left out", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const level = () => e.record().view((state) => state.bot("ada")?.macViewOnly);
+      let turnId = "";
+      const begin = () => {
+        // At the server's own time, which an app's answer is kept with.
+        e.ok("message.send", { taskId, text: "You may click there too" }, Date.now());
+        turnId = e.turns(taskId).at(-1)!.id;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      };
+      begin();
+      e.ok("computer.level.own", { botId: "ada", taskId });
+      const line = e.record().snapshot(taskId).messages.at(-1)!;
+      expect(line.line?.kind).toBe("mac-view-only");
+      const looks = "Ada wants to see this Mac";
+      e.ok("turn.request", {
+        turnId,
+        requestId: "look",
+        kind: "approval",
+        prompt: looks,
+        options: [
+          { id: "allow_once", label: "Allow for this task" },
+          { id: "always_allow", label: "Always allow" },
+        ],
+        status: "open",
+        action: { kind: "access", computer: "consent", macLevel: "view" },
+      });
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      type Cards = { cards: { words: string; offers: string[] }[]; thrown: string[] };
+      /** The app draws this many cards, the last one with `words`; what that one offers. */
+      const drawn = async (count: number, words: string) => {
+        let offers: string[] = [];
+        await vi.waitFor(async () => {
+          const seen = (await older.ask("cards none")) as Cards;
+          expect(seen.thrown).toEqual([]);
+          expect(seen.cards).toHaveLength(count);
+          const card = seen.cards.find((each) => each.words === words);
+          expect(card).toBeDefined();
+          offers = card!.offers;
+        }, 5000);
+        return offers;
+      };
+      expect((await drawn(1, looks)).length).toBeGreaterThan(0);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      const { prompt } = MAC_LEVEL_WORDS;
+      begin();
+      e.ok("turn.request", macControlRequest(turnId, "control-1", "Ada"));
+      expect(await drawn(2, prompt("Ada"))).toEqual(["Allow", "Don't allow"]);
+      expect(await older.ask("choose Don't allow")).toEqual({ chosen: "Don't allow", thrown: [] });
+      e.ok("computer.level.given", { turnId, requestId: "control-1" });
+      expect(level()).toBe(true);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      begin();
+      e.ok("turn.request", macControlRequest(turnId, "control-2", "Ada"));
+      await drawn(3, prompt("Ada"));
+      expect(await older.ask("choose Allow")).toEqual({ chosen: "Allow", thrown: [] });
+      // The bot's own call raises the level once the answer is in.
+      e.ok("computer.level.given", { turnId, requestId: "control-2" });
+      expect(level()).toBe(false);
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      const last = e.record().snapshot(taskId).messages.at(-1)!.id;
+      const { history } = await older.look((seen) => seen.history.includes(last));
+      expect(history).not.toContain(line.id);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
@@ -2538,6 +2859,86 @@ describe.each(PINNED)(
       });
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
+
+    it("#4322: shows a bot team's open chat, and a bot's task it started, as ordinary tasks, and sends there", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const members = [{ botId: "ada" }, { botId: "bo" }];
+      const team = { name: "Garden", leadBotId: "ada", members, route: "open" };
+      const teamId = e.ok("botTeam.create", team).receipt.made[0];
+      const chat = e.ok("botTeam.chat", { teamId }).receipt.made[0]!;
+      e.ok("message.send", { taskId: chat, text: "Plan the beds" });
+      const lead = e.turns(chat)[0]!.id;
+      e.ok("turn.begin", { turnId: lead, subscriptionId: "codex" });
+      const [asked] = e.ok("task.start", {
+        botId: "bo",
+        text: "Which soil?",
+        startedBy: { botId: "ada", taskId: chat, turnId: lead, tool: "message_bot" },
+        replyBack: true,
+      }).receipt.made;
+      const line = e.record().snapshot(asked!).messages.at(-1)!;
+      expect(line.chatGiven).toMatchObject({ messages: 1 });
+      const { port } = await serve(e.record());
+      for (const taskId of [chat, asked!]) {
+        const older = await app(dir, port, taskId);
+        const all = e.record().snapshot(taskId).messages;
+        const last = taskId === chat ? all[0]! : line;
+        await older.look((seen) => [...seen.history, ...seen.outbox].includes(last.id));
+        const { words } = (await older.ask("words")) as { words: { role: string; text: string }[] };
+        expect(words.at(-1)).toEqual({
+          role: last.role === "system" ? "system" : "user",
+          text: last.text,
+        });
+        const { sent } = (await older.ask("send And the beans?")) as {
+          sent?: { messageId: string };
+        };
+        expect(e.record().snapshot(taskId).messages.at(-1)).toMatchObject({
+          ...{ id: sent?.messageId, text: "And the beans?" },
+        });
+        expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+      }
+    });
+  },
+);
+
+// A bot's change of a setting keeps its sentence as the message's text and the change beside it
+// (#3873), so a released app shows the sentence as it is, with no Undo.
+describe.each(PINNED)(
+  "$tag, following a chat where its bot changed a setting",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3873: shows the whole sentence of a bot's setting change", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const home = realpathSync(tempDir("work-home-"));
+      const work = String(
+        e.ok("subscription.add", { agent: "codex", name: "Work", home }).receipt.made[0],
+      );
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await older.look((seen) => seen.status === "ready");
+      e.ok("message.send", { taskId, text: "Start new Codex bots on Work." });
+      const turnId = e.turns(taskId)[0]!.id;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("setting.change.bot", {
+        botId: "ada",
+        taskId,
+        turnId,
+        setting: "new-bots-start",
+        of: "codex",
+        to: work,
+      });
+      const changed = e.record().snapshot(taskId).messages.at(-1);
+      expect(changed?.change).toMatchObject({ to: work });
+      await older.look((seen) => seen.history.includes(changed!.id));
+      const seen = (await older.ask("words")) as { words: { role: string }[]; thrown: string[] };
+      expect(seen.thrown).toEqual([]);
+      expect(seen.words.filter(({ role }) => role === "system")).toEqual([
+        { role: "system", text: changed!.text },
+      ]);
+    });
   },
 );
 
@@ -2582,6 +2983,86 @@ describe.each(PINNED)(
           { messageId: toBo.messageId, botId: "bo", role: "user" },
         ]),
       );
+    });
+  },
+);
+
+// A bot at its weekly limit refuses a person's new message, with its kind and words (#4659). A
+// release from before the limit knows no such kind: its send is refused with the words, which it
+// shows as any refusal's, and its outbox lets go of the message, so the composer gives back what was
+// typed. The engine keeps nothing of it.
+describe.each(PINNED)(
+  "$tag, sending to a bot at its weekly limit",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4659: an older app's refused send shows the reason and keeps what was typed", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const clock = manualClock();
+      // A Wednesday noon: the week the run ends in is the one the send comes in.
+      clock.advance(Date.parse("2026-12-09T12:00:00Z"));
+      const taskId = String(e.ok("task.create", { botId: "ada" }, clock.now()).events[0]?.taskId);
+      const weekLimit = { tokens: 1000, pause: true, once: false };
+      e.ok("bot.update", { botId: "ada", weekLimit }, clock.now());
+      e.ok("message.send", { taskId, text: "Go" }, clock.now());
+      const turnId = e.turns(taskId)[0]!.id;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" }, clock.now());
+      const tokens = { read: 600, reread: 300, written: 100 };
+      const usage = [{ of: "turn", count: { tokens }, conversation: null }];
+      e.ok("turn.end", { turnId, status: "finished", usage }, clock.now());
+      const { port } = await serve(e.record(), { clock });
+      const older = await app(dir, port, taskId);
+      const before = await older.look((seen) => seen.runs.length === 1);
+      clock.advance(1000);
+
+      const answered = (await older.ask("send One more thing")) as { error?: string };
+      expect(answered.error).toBe(
+        "Ada has used its 1,000 tokens this week. New work can start on Monday.",
+      );
+      const after = await older.look(() => true);
+      expect(after.history).toEqual(before.history);
+      expect(after.outbox).toEqual([]);
+      expect(
+        e
+          .record()
+          .snapshot(taskId)
+          .messages.map((message) => message.text),
+      ).toEqual(["Go"]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A task whose own yes to the engine's Mac stands (#4657) says so in its row of the list
+// (`mayUseMac`): an app from before that lists, opens and draws the task as any other.
+describe.each(PINNED)(
+  "$tag, listing a task that may use the Mac already",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4657: lists and opens it as before, holds nothing of the yes, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Water the ferns" });
+      e.ok("computer.permission", { botId: "ada", taskId, on: true });
+      // An engine with a Mac to use, as far as the list goes.
+      const tools = { computer: {}, listening() {} } as unknown as ToolEndpoint;
+      const { port } = await serve(e.record(), { tools });
+      const now = await owner(port);
+      now.send({ t: "follow", stream: "shell" });
+      for (;;) {
+        const frame = await now.next();
+        if (frame.t !== "shell") continue;
+        expect(frame.tasks).toMatchObject([{ id: taskId, mayUseMac: true }]);
+        break;
+      }
+      const older = await app(dir, port, taskId);
+      const held = await holding(older);
+      expect(held.thrown).toEqual([]);
+      expect(held.tasks.ada).toEqual([taskId]);
+      const message = e.record().snapshot(taskId).messages[0]!.id;
+      await older.look((seen) => seen.history.concat(seen.outbox).includes(message));
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

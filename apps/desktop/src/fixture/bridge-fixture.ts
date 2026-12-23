@@ -143,14 +143,23 @@ import {
   type ComputerParams,
 } from "./computer.ts";
 import { callCommands } from "./calls.ts";
+import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
-import { servicesCommand } from "./service-links.ts";
+import { servicesBack, servicesCommand } from "./service-links.ts";
+import { waitsCommand } from "./service-waits.ts";
+import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
-import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
+import {
+  atWeekLimit,
+  fixtureUsage,
+  NO_USAGE_PARAMS,
+  usageCommand,
+  type UsageParams,
+} from "./usage.ts";
 import {
   fixtureGatewaySettings,
   gatewaySettingsCommand,
@@ -1029,7 +1038,11 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
-  if (options.skills) state = { ...state, connection: { ...state.connection, library: true } };
+  if (options.skills)
+    state = {
+      ...state,
+      connection: { ...state.connection, library: true, libraryOwn: true },
+    };
   const gatewaySettings = fixtureGatewaySettings(
     options.settings ?? null,
     now,
@@ -1242,6 +1255,22 @@ export function createFixtureBridge(
       sent.push(command);
       return linked;
     }
+    const waited = waitsCommand(command, () => state, set);
+    if (waited) {
+      sent.push(command);
+      return waited;
+    }
+    const t3Code = t3CodeCommand(command, () => state, set);
+    if (t3Code) {
+      // The look is a read a page makes as it opens, not something a person did.
+      if (command.type !== "lookT3Code") sent.push(command);
+      return t3Code;
+    }
+    const teamed = botTeamsCommand(command, () => state, set);
+    if (teamed) {
+      sent.push(command);
+      return teamed;
+    }
     const called = callCommand(command, () => state, set);
     if (called) {
       sent.push(command);
@@ -1391,13 +1420,19 @@ export function createFixtureBridge(
     if (
       command.type === "listMemoryItems" ||
       command.type === "changeMemoryItem" ||
-      command.type === "addMemoryItem"
+      command.type === "addMemoryItem" ||
+      command.type === "listProfileItems" ||
+      command.type === "changeProfileItem" ||
+      command.type === "addProfileItem"
     ) {
       sent.push(command);
-      if (command.type !== "listMemoryItems" && !state.connection.canManage)
+      const reads = command.type === "listMemoryItems" || command.type === "listProfileItems";
+      if (!reads && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
+    // Nobody but the person has changed the fixture's bots, or may: a test says otherwise itself.
+    if (command.type === "readBotChanges" || command.type === "listBotChangers") return [];
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
@@ -1540,6 +1575,8 @@ export function createFixtureBridge(
     }
     // The samples are no engine's record: a check that shows an exchange answers it itself.
     if (command.type === "readExchange") return { status: "unsupported" };
+    if (command.type === "readTeamEntries" || command.type === "readTeamAsked")
+      return { status: "unsupported" };
     if (command.type === "listHandedFiles") {
       // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
       // carry that it handed over, newest message first, in the gateway's own shapes.
@@ -2090,6 +2127,11 @@ export function createFixtureBridge(
   }
 
   async function answer<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    const limited = atWeekLimit(command, state, usageParams, Date.now());
+    if (limited) {
+      sent.push(command);
+      return limited as Promise<BridgeResultFor<C>>;
+    }
     const taskModel = options.taskModel
       ? taskModelAnswer(command, options.taskModel, () => state, set)
       : null;
@@ -2214,11 +2256,13 @@ export function createFixtureBridge(
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
       }
-      // Paired devices: one phone, connected, unless `paired=` says otherwise. A scene with its own
-      // list answers these itself.
+      // Paired devices: one phone, connected unless no phone can reach the engine, or as `paired=`
+      // says. A scene with its own list answers these itself.
       case "pairedDevices": {
         sent.push({ ...command });
         const now = Date.now();
+        const { tunnel, lan } = state.connection;
+        const connected = tunnel?.on !== false || lan?.listening === true;
         const read: PairedDevicesRead = {
           kind: "listed",
           stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
@@ -2230,16 +2274,22 @@ export function createFixtureBridge(
                     id: "device-iphone",
                     name: options.paired === "mac" ? "Studio-Mac" : "iPhone",
                     createdAt: now - 3 * 86_400_000,
-                    lastSeenAt: now,
-                    connected: true,
+                    lastSeenAt: connected ? now : now - 86_400_000,
+                    connected,
                   },
                 ],
           self: null,
         };
         return read as unknown as BridgeResultFor<C>;
       }
+      // This device's own mark: nothing to offer, unless a scene answers these itself.
+      case "ownMark":
+        return { kind: "none" } as unknown as BridgeResultFor<C>;
+      case "ownMarkCode":
+        return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":
-      case "pairedDeviceRemove": {
+      case "pairedDeviceRemove":
+      case "pairedDeviceMark": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
       }
@@ -2347,7 +2397,10 @@ export function createFixtureBridge(
       return () => linkListeners.delete(listener);
     },
     openLink(raw) {
-      const delivery = deliverChatLink(++linksOpened, raw);
+      const id = ++linksOpened;
+      const delivery = raw.startsWith("clawtrate://pair?")
+        ? { id, status: "pair" as const, link: raw }
+        : (servicesBack(id, raw, state) ?? deliverChatLink(id, raw));
       for (const listener of linkListeners) listener(delivery);
     },
     badge: null,

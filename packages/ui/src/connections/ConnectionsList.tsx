@@ -18,6 +18,7 @@ export function ConnectionsList({
   offer,
   onOpen,
   rows,
+  foot,
   children,
 }: {
   accounts: readonly GoogleAccount[];
@@ -26,16 +27,15 @@ export function ConnectionsList({
   onOpen: (id: string) => void;
   /** Other connections' rows, after the Google accounts'. */
   rows?: ReactNode;
+  /** The list's one grey line. */
+  foot?: string | undefined;
   /** Under the accounts, with what the list says of access at its end. */
   children?: ReactNode;
 }) {
   return (
     <SettingsPage>
       <div data-testid="connections">
-        <SettingsGroup
-          heading={ACCESS_WORDS.connectedApps}
-          foot={children ? undefined : ACCESS_WORDS.listNote}
-        >
+        <SettingsGroup heading={ACCESS_WORDS.connectedApps} foot={foot}>
           {/* One row for each connection, each provider's rows its own. */}
           <SettingsCard>
             {accounts.map((account) => (
@@ -57,13 +57,21 @@ export function ConnectionsList({
 }
 
 /** No account yet, where one can be connected. */
-export function NoConnections({ onAdd }: { onAdd: () => void }) {
+export function NoConnections({
+  notHere,
+  onAdd,
+}: {
+  /** No account can be connected here: the computer its bots run on, for the line that says so. */
+  notHere?: string | undefined;
+  onAdd: () => void;
+}) {
   return (
     <SettingsPage>
       <div className="cx-empty" data-testid="connections">
         <NodesIcon />
         <h4>{CONNECT_WORDS.empty}</h4>
         <p>{CONNECT_WORDS.emptyLine}</p>
+        {notHere !== undefined && <p>{ACCESS_WORDS.notHereYet(notHere)}</p>}
         <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>
           {CONNECT_WORDS.addAnApp}
         </button>

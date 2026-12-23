@@ -7,7 +7,7 @@ import type {
 } from "@clawtrate/engine";
 
 type Actor =
-  | { kind: "bot"; name: string }
+  | { kind: "bot"; name: string; waiting?: true | undefined }
   | { kind: "watching" | "controlling"; name: string | undefined };
 export type ComputerRequest =
   | { type: "computer-show"; session: number; actor: Actor }

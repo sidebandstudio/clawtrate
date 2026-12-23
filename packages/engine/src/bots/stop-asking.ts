@@ -54,7 +54,7 @@ export type AskingTurnedOff = Extract<TaskLine, { kind: "asking-turned-off" }>;
 const NOT_OPEN = { refused: "That question is no longer open." };
 
 /** Whether a person started the turn by writing to its bot: not a routine, a bot or a press. */
-function personWroteTurn(state: StateView, turn: Turn): boolean {
+export function personWroteTurn(state: StateView, turn: Turn): boolean {
   const { messageId } = turn;
   return (
     state.sentByClient(messageId) &&
@@ -64,7 +64,7 @@ function personWroteTurn(state: StateView, turn: Turn): boolean {
 }
 
 /** Whether the turn's run is going and nobody asked it to stop, in a task and of a bot in use. */
-function goesOn(state: StateView, turn: Turn | undefined): turn is Turn {
+export function goesOn(state: StateView, turn: Turn | undefined): turn is Turn {
   if (turn?.status !== "running" || turn.stopRequested) return false;
   const task = state.task(turn.taskId);
   return task?.archivedAt === null && state.bot(task.botId)?.status === "ready";

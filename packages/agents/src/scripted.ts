@@ -38,11 +38,14 @@ export type ScriptStep =
   /**
    * One message, streamed piece by piece; the last piece ends its streaming. With `found`, the
    * last engine tool call's result text comes after the pieces, as an agent says what it found.
+   * With `unfinished`, the last piece streams too: the message is never whole, as when its run
+   * ends first.
    */
   | {
       readonly type: "say";
       readonly pieces: readonly string[];
       readonly found?: true;
+      readonly unfinished?: true;
       readonly id?: string;
       readonly phase?: MessageEvent["phase"];
       readonly responseId?: string;
@@ -72,6 +75,7 @@ export type ScriptStep =
       readonly text?: string;
       readonly textCut?: true;
       readonly ownerOnly?: true;
+      readonly ruleAsked?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -86,6 +90,7 @@ export type ScriptStep =
       readonly type: "tools";
       readonly tools: readonly string[];
       readonly unheld?: readonly string[];
+      readonly unheldTools?: readonly string[];
     }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
@@ -152,6 +157,9 @@ const CAPABILITIES: AgentCapabilities = {
   canResumeAfterRestart: false,
   permissionModes: [],
   hasSpeedOption: false,
+  asksEveryTime: true,
+  ownFolderOnly: true,
+  engineTickets: true,
 };
 
 export class ScriptedAgent implements AgentAdapter {
@@ -360,7 +368,8 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [], action, itemId, text, textCut, ownerOnly } = step;
+        const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
+        const { ownerOnly, ruleAsked } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -374,6 +383,7 @@ class ScriptedSession implements AgentSession {
           ...(text === undefined ? {} : { text }),
           ...(textCut === undefined ? {} : { textCut }),
           ...(ownerOnly === undefined ? {} : { ownerOnly }),
+          ...(ruleAsked === undefined ? {} : { ruleAsked }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));
@@ -484,7 +494,7 @@ class ScriptedSession implements AgentSession {
     for (const [index, piece] of pieces.entries()) {
       if (this.#turn !== turn) return;
       text += piece;
-      const streaming = index < pieces.length - 1;
+      const streaming = step.unfinished === true || index < pieces.length - 1;
       this.#emitFor(turn, {
         type: "message",
         turnId: turn.id,

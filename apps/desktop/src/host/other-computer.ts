@@ -14,6 +14,7 @@ import {
   type BridgeSession,
   type ClawtrateState,
   type ConnectionError,
+  type JoinWait,
   type MachineResult,
   type MachineWait,
   type OtherComputer,
@@ -40,8 +41,10 @@ import {
   savedEngineUrl,
   PAIR_CODE_REFUSED,
   parseEngineLink,
+  wayOf,
   type EngineClient,
   type EngineClientOptions,
+  type EngineLink,
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
@@ -51,6 +54,7 @@ import { isDeviceName } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { showsKey } from "./key-way.ts";
 import { pairingId, savedBot, savedTask } from "./saved-view.ts";
 import { windowSession } from "./engine-runtime.ts";
 import type { DevicesOn } from "./paired-devices.ts";
@@ -455,9 +459,13 @@ export function deviceNameOf(hostname: string): string {
 
 /**
  * A socket with the browser's shape. `kept`: the computer whose session goes over it, and none when
- * only a code does.
+ * only a code does. `key`: the key an engine at this computer's own address has to show first.
  */
-export type Dial = (url: string, kept?: Pick<KeptComputer, "engineId">) => EngineSocket;
+export type Dial = (
+  url: string,
+  kept?: Pick<KeptComputer, "engineId">,
+  key?: string,
+) => EngineSocket;
 
 /**
  * A kept list read at launch beside the app's start. `take` puts it in place, `late` once the start
@@ -525,6 +533,8 @@ export type OtherComputerOptions = {
     shown(): BackgroundEngine | undefined;
     readonly engineId: string | null;
     follow(told: () => void): void;
+    /** Joins it by a link it made, for an app that runs on it (`ThisMac.enter`). */
+    enter?(link: EngineLink, waits: Waits, isPast: () => boolean): Promise<OtherComputerAnswer>;
   };
   now?: () => number;
   joinWaitMs?: number;
@@ -585,18 +595,36 @@ export type Setup = {
   readonly by: string | null;
   /** Whether the change that runs is a removal. */
   readonly removal: boolean;
+  /** The wait for a yes that the change that runs is in, if it is in one. */
+  readonly join: JoinWait | null;
+  waits: Waits;
+  /**
+   * Ends that wait, if there is one: the change then ends with nothing added. Answers whether there
+   * was one, once that change is over.
+   */
+  cancel(): Promise<boolean>;
+  /** The window that pressed for the change that runs is gone: ends its wait, now or once it has one. */
+  leave(): void;
 };
+
+/** Told of a pairing's wait for a yes as it starts, with what ends it, and null once it is over. */
+export type Waits = (wait: { join: JoinWait; cancel(): void } | null) => void;
 
 /** The runtime the windows use, and what only the host's own page may ask of it. */
 export type OtherComputerRuntime = EngineHostRuntime & {
   read(text: string): OtherComputerRead;
+  /** Whether this computer's own background engine is the one that made `link`: it shows its key. */
+  madeHere(link: EngineLink): Promise<boolean>;
+  /** Whether this app has known `link` for longer than its code lasts. */
+  isPast(link: EngineLink): boolean;
   /**
    * Adds the computer a setup code is for, beside the others, then switches to it as Switch does.
    * `by`: the window that pressed it. `homeId`: the listed computer whose page the code was pasted
    * on, to connect it again where it is, in use or not as it was; `addCode` says the rest. `busy`,
-   * with nothing done and the code dropped, while another change runs.
+   * with nothing done and the code dropped, while another change runs. `waits`: told of its wait for
+   * a yes in place of the setup.
    */
-  connect(text: string, by?: string, homeId?: string): Promise<OtherComputerAnswer>;
+  connect(text: string, by?: string, homeId?: string, waits?: Waits): Promise<OtherComputerAnswer>;
   use(computer: "this" | "other"): Promise<void>;
   /**
    * Removes it from this Mac, in the one change at a time: `removed`; `busy`, with nothing done,
@@ -618,7 +646,10 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   pairings(): Map<string, string>;
   /** Paired devices: the client in use, and this app's device there while that is the kept one's. */
   devicesOn(): DevicesOn | null;
-  /** Once every write asked of this list so far has landed or failed: before the app quits. */
+  /**
+   * Once every write asked of this list so far has landed or failed, and every wait for a yes that
+   * was left is over: before the app quits.
+   */
   written(): Promise<void>;
   /** Its kept list, which may come after the app has started. */
   readonly atLaunch: ListAtLaunch;
@@ -631,12 +662,16 @@ export type OtherComputerRuntime = EngineHostRuntime & {
    * computer whose page the code was pasted on. `gone`, with nothing done, once it isn't listed;
    * `another` when the code was for another computer, which is added and leaves that one as it is.
    * It never switches, except away from that one, in use with its session ended, to another added.
+   * `listed`: the engine of the computer over SSH whose page it was pasted on. A code for that one
+   * adds nothing: its session there is let go of, and the answer is `failed`.
    */
   addCode(
     text: string,
     open: (homeId: string) => boolean | Promise<boolean>,
     inUse: (homeId: string) => boolean,
     homeId?: string,
+    waits?: Waits,
+    listed?: string | null,
   ): Promise<OtherComputerAnswer>;
 };
 
@@ -652,7 +687,7 @@ export function botHome(
   current: boolean,
   state: ClawtrateState,
 ): BotHome {
-  const { connection, bots, tasksByBot, sidebar } = state;
+  const { connection, engineUpdate, bots, tasksByBot, sidebar } = state;
   const connected = connection.status === "connected" && connection.gatewayId !== null;
   return {
     id,
@@ -661,6 +696,8 @@ export function botHome(
     current,
     connected,
     gatewayId: connection.gatewayId,
+    ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
+    ...(engineUpdate && { engineUpdate }),
     ...(sidebar && { sidebar }),
     bots: connected ? bots : bots.map(savedBot),
     tasksByBot: connected
@@ -715,6 +752,12 @@ export async function revokeDevice(
   client.stop();
 }
 
+/**
+ * Whether `link` is one a computer made for itself (`pair --here`): its address is that computer's
+ * own, wherever it is pasted, and only its key says which computer that is.
+ */
+export const isOnItself = ({ loopback, key }: EngineLink): boolean => loopback && key !== undefined;
+
 /** How a pairing by a code ends: the new session with the connection that made it, still open; or not. */
 type Paired =
   | { device: PairedDevice; engineId: string; client: EngineClient }
@@ -729,6 +772,37 @@ export const waitsForYes = ({ state }: Pick<EngineClient, "state">) => {
   const { join } = state.connection;
   return join !== undefined && join.ended === undefined;
 };
+
+/**
+ * Leaves `client`'s wait for a yes, which ends it there, and stops the client. A yes may cross the
+ * leaving: `socket` is closed under the client and read on until it is closed, so a session made
+ * meanwhile (`device`) is still heard of, and ended there on a connection of its own, also when that
+ * closing doesn't end in time.
+ */
+export async function leaveWait(
+  client: EngineClient,
+  socket: EngineSocket | null,
+  device: () => PairedDevice | null,
+  waitMs: number,
+): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const end = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const timer = setTimeout(end, waitMs);
+    const stop = client.store.subscribe(({ connection: { status } }) => {
+      if (status !== "connecting" && status !== "connected") end();
+    });
+    socket?.close();
+  });
+  const made = device();
+  if (made === null) return client.stop();
+  // A socket that is still closing takes nothing any more.
+  client.pause();
+  await revokeDevice(client, [made.id], waitMs);
+}
 
 /**
  * Pairs with a code on a connection of its own, which never dials twice. Once paired, that
@@ -748,6 +822,12 @@ export function pairByCode(options: {
   here: NonNullable<EngineClientOptions["here"]>;
   /** The app quits: ends a wait for a yes. A pairing that waits for none goes on. */
   quit: AbortSignal;
+  waits: Waits;
+  /** How `url` reaches it (`JoinWait.way`). */
+  way: JoinWait["way"];
+  /** Given what is still done there once a wait was left (`leaveWait`), for a quit to wait for. */
+  leaves: (left: Promise<void>) => void;
+  revokeWaitMs: number;
 }): Promise<Paired> {
   const { open, deviceName, joinWaitMs, url, code, name, expired, here, quit } = options;
   return new Promise((resolve) => {
@@ -755,46 +835,54 @@ export function pairByCode(options: {
     /** The engine took the code, and said it waits for a yes. */
     let waited = false;
     let paired: PairedDevice | null = null;
+    let socket: EngineSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refusedOrDropped = (error: ConnectionError | null = null): Paired => ({
       refused: !sent
         ? { kind: "unreachable", name }
-        : !waited && expired()
-          ? { kind: "expired" }
-          : { kind: "used" },
+        : waited || client.state.connection.join !== undefined
+          ? { kind: "not-let-in", ended: client.state.connection.join?.ended ?? "expired" }
+          : expired()
+            ? { kind: "expired" }
+            : { kind: "used" },
       error,
     });
     const limit = (ms = joinWaitMs) => {
       clearTimeout(timer);
       timer = setTimeout(() => end(refusedOrDropped()), ms);
     };
+    const cancelled = () => end({ refused: { kind: "cancelled" }, error: null });
     const quitting = () => {
-      if (waited) end(refusedOrDropped());
+      if (waited) cancelled();
     };
     const client: EngineClient = createEngineClient({
       open: (address) => {
         // Dialled again once paired, it says hello with the new session.
         const { gatewayId } = client.state.connection;
-        const socket =
+        const opened =
           paired === null
             ? open(address)
             : open(address, gatewayId === null ? {} : { engineId: gatewayId });
-        const send = socket.send.bind(socket);
+        socket = opened;
+        const send = opened.send.bind(opened);
         // An engine that refused the first hello as malformed never looked at the code.
         if (paired === null) sent = false;
         // The hello carries the code: once it went, the code may be used up.
-        socket.send = (data) => {
+        opened.send = (data) => {
           if (!sent) {
             sent = true;
             limit();
           }
           send(data);
         };
-        return socket;
+        return opened;
       },
       reconnect: false,
       showsFiles: true,
+      showsMailFiles: true,
+      showsT3Code: true,
       readsProgress: true,
+      showsServiceWaits: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -807,7 +895,10 @@ export function pairByCode(options: {
       clearTimeout(timer);
       quit.removeEventListener("abort", quitting);
       stop();
-      if (!("client" in outcome)) client.stop();
+      if (waited) options.waits(null);
+      if (waitsForYes(client))
+        options.leaves(leaveWait(client, socket, () => paired, options.revokeWaitMs));
+      else if (!("client" in outcome)) client.stop();
       resolve(outcome);
     };
     const stop = client.store.subscribe(() => {
@@ -816,6 +907,11 @@ export function pairByCode(options: {
         waited = true;
         limit(YES_WAIT_MS);
         if (quit.aborted) return quitting();
+        const { way } = options;
+        options.waits({
+          join: { ...client.state.connection.join!, ...(way && { way }) },
+          cancel: cancelled,
+        });
       }
       if (status === "connected" && paired && client.state.connection.gatewayId)
         end({ device: paired, engineId: client.state.connection.gatewayId, client });
@@ -897,6 +993,8 @@ export async function withOtherComputer(
   let closed = false;
   /** Aborted as the app quits: a setup code's wait for a yes ends. */
   const quit = new AbortController();
+  /** Once every wait that was left is over there (`leaveWait`): only a quit waits for it. */
+  let endings: Promise<unknown> = Promise.resolve();
   /**
    * The list as the store holds it, and its one write chain: each change is made to that list in
    * its turn, never to one read before it, and the list is the new one only once its write landed.
@@ -1110,6 +1208,8 @@ export async function withOtherComputer(
     inner: BridgeSession;
     policy: BridgePolicy;
     recovery: StartRecovery;
+    /** The window is put away: the session it is given next is told too (#4760). */
+    away: boolean;
   }>();
   const sessionOf = (policy: BridgePolicy, recovery: StartRecovery) => {
     const remote = focused;
@@ -1127,6 +1227,7 @@ export async function withOtherComputer(
       const open = again ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
+      if (held.away) held.inner.away?.(true);
       for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     refresh();
@@ -1179,7 +1280,10 @@ export async function withOtherComputer(
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      showsMailFiles: true,
+      showsT3Code: true,
       readsProgress: true,
+      showsServiceWaits: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -1293,19 +1397,26 @@ export async function withOtherComputer(
 
   const revoke = (client: EngineClient, ...deviceIds: string[]) =>
     revokeDevice(client, deviceIds, revokeWaitMs);
+  const isPast = ({ code }: EngineLink) => now() - (seen.get(code) ?? now()) > ENGINE_CODE_MS;
   /** `pairByCode` with a link's code, one this host has seen (`see`). */
-  const pair = (url: string, code: string, name: string) =>
-    pairByCode({
-      open,
+  const pair = (link: EngineLink, name: string, waits: Waits) => {
+    const { url, code } = link;
+    return pairByCode({
+      open: (address, kept) => open(address, kept, link.key),
       deviceName,
       joinWaitMs,
       url,
       code,
       name,
-      expired: () => now() - (seen.get(code) ?? now()) > ENGINE_CODE_MS,
+      expired: () => isPast(link),
       here: (engineId) => runsHere(engineId, url),
       quit: quit.signal,
+      waits,
+      way: wayOf(link),
+      leaves: (left) => (endings = Promise.all([endings, left])),
+      revokeWaitMs,
     });
+  };
 
   /**
    * The kept list, each computer on its own connection. One that comes once the app has started
@@ -1355,6 +1466,8 @@ export async function withOtherComputer(
     open: (homeId: string) => boolean | Promise<boolean>,
     inUse: (homeId: string) => boolean,
     homeId?: string,
+    waits: Waits = setup.waits,
+    listed: string | null = null,
   ): Promise<OtherComputerAnswer> => {
     const link = parseEngineLink(text);
     if (link === null) return { kind: "invalid" };
@@ -1365,10 +1478,17 @@ export async function withOtherComputer(
     const asked = homeId === undefined ? null : (remotes.get(homeId) ?? null);
     if (homeId !== undefined && asked === null) return { kind: "gone" };
     see(link.code);
-    const outcome = await pair(link.url, link.code, computerOf(link.host));
+    // The app runs on this Mac's background engine: its session there is no computer of the list.
+    if (local.joined && background?.enter && isOnItself(link))
+      return background.enter(link, waits, () => isPast(link));
+    const outcome = await pair(link, computerOf(link.host), waits);
     if ("refused" in outcome) return outcome.refused;
     seen.delete(link.code);
     const { device, engineId, client: made } = outcome;
+    if (engineId === listed) {
+      await revoke(made, device.id);
+      return { kind: "failed", name: computerOf(link.host) };
+    }
     // A second code for the same engine at the same address replaces only that pairing, where it
     // is in the list: an engine id alone doesn't say it is the same computer. It does for one whose
     // session ended, which may have moved, and so does the address for one that never said its
@@ -1464,6 +1584,11 @@ export async function withOtherComputer(
 
   let setupBy: string | null = null;
   let setupRemoval = false;
+  let setupWait: Parameters<Waits>[0] = null;
+  /** Once the change that runs is over. */
+  let setupOver: Promise<unknown> = Promise.resolve();
+  /** The window that pressed for the change that runs is gone. */
+  let setupLeft = false;
   const setup: Setup = {
     get by() {
       return setupBy;
@@ -1471,10 +1596,31 @@ export async function withOtherComputer(
     get removal() {
       return setupBy !== null && setupRemoval;
     },
+    get join() {
+      return setupWait?.join ?? null;
+    },
+    waits(wait) {
+      setupWait = wait;
+      if (wait !== null && setupLeft) return wait.cancel();
+      refresh();
+    },
+    async cancel() {
+      if (setupWait === null) return false;
+      setupWait.cancel();
+      await setupOver;
+      return true;
+    },
+    leave() {
+      // One that no window pressed for is another's.
+      if (!setupBy) return;
+      setupLeft = true;
+      setupWait?.cancel();
+    },
     run(by, operation, removal = false) {
       if (setupBy !== null || closed) return null;
       setupBy = by ?? "";
       setupRemoval = removal;
+      setupLeft = false;
       let freed = false;
       const free = () => {
         if (freed) return;
@@ -1483,11 +1629,13 @@ export async function withOtherComputer(
         setupRemoval = false;
       };
       refresh();
-      return operation(free).finally(() => {
+      const over = operation(free).finally(() => {
         const held = !freed;
         free();
         if (held) refresh();
       });
+      setupOver = over.catch(() => {});
+      return over;
     },
   };
   /** The computer whose removal waits for its write: a quit leaves its client to that removal. */
@@ -1521,12 +1669,16 @@ export async function withOtherComputer(
     info: local.info,
     policy: local.policy,
     session(policy, recovery = createStartRecovery()) {
-      const held = { inner: sessionOf(policy, recovery), policy, recovery };
+      const held = { inner: sessionOf(policy, recovery), policy, recovery, away: false };
       sessions.add(held);
       return {
         apply: (command) => held.inner.apply(command),
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,
+        away(on) {
+          held.away = on;
+          held.inner.away?.(on);
+        },
         dispose() {
           sessions.delete(held);
           held.inner.dispose();
@@ -1541,7 +1693,7 @@ export async function withOtherComputer(
     detach: () => local.detach(),
     async stop() {
       stop();
-      await written();
+      await runtime.written();
       await local.stop();
     },
 
@@ -1550,9 +1702,13 @@ export async function withOtherComputer(
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
       see(link.code);
-      return { kind: "read", host: link.host, here: link.loopback };
+      return isOnItself(link)
+        ? { kind: "read", host: link.host, here: false, there: true }
+        : { kind: "read", host: link.host, here: link.loopback };
     },
-    async connect(text, by, homeId) {
+    madeHere: (link) => showsKey(open(link.url, {}, link.key)),
+    isPast,
+    async connect(text, by, homeId, waits) {
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
       // One setup at a time across the app: a press while one runs changes nothing.
@@ -1563,6 +1719,7 @@ export async function withOtherComputer(
             (id) => runtime.useBotHome(id),
             (id) => store.get().botHomeId === id,
             homeId,
+            waits,
           ),
         ) ?? codeBusy(computerOf(link.host), homeId)
       );
@@ -1651,7 +1808,10 @@ export async function withOtherComputer(
       refresh();
       return RENAMED;
     },
-    written,
+    async written() {
+      await written();
+      await endings;
+    },
     atLaunch,
     setup,
     addCode: add,
@@ -1668,23 +1828,41 @@ export async function withOtherComputer(
         if (!ended(remote)) pairings.set(remote.id, remote.kept.device.id);
       return pairings;
     },
-    devicesOn: () =>
-      focused && ended(focused)
-        ? null
-        : { client: current(), self: focused?.kept.device.id ?? local.joined?.device() ?? null },
+    devicesOn() {
+      if (focused === null) {
+        const self = local.joined?.device() ?? null;
+        return {
+          client: localClient,
+          self,
+          ...(self !== null && { thisMac: { homeId: localId } }),
+        };
+      }
+      if (ended(focused)) return null;
+      const { client, id, kept } = focused;
+      // Its id alone is what an engine says. At this Mac's own address the app's sockets open only at
+      // the engine its control socket names (`dialSameComputer`).
+      const here = isHere(kept) && isLoopback(kept.host);
+      return { client, self: kept.device.id, ...(here && { thisMac: { homeId: id } }) };
+    },
     async phoneCode() {
-      const remote = focused?.client;
+      // The app open on this Mac's background engine has no computer in use beside it.
+      const own = focused === null && local.joined ? localClient : null;
+      const remote = focused?.client ?? own;
       if (remote?.state.connection.status !== "connected") return { kind: "failed" };
+      // This app reaches that engine at an address no phone can use: it asks for one that a phone can.
+      const here = own !== null || (focused !== null && isHere(focused.kept));
+      const phone = here && remote.state.connection.phoneCodes === true;
       try {
-        const made = (await remote.call("device.code.create", {})) as {
+        const made = (await remote.call("device.code.create", phone ? { phone } : {})) as {
           code: string;
           host: string;
           expiresAt: number;
+          pin?: string;
           key?: string;
         };
         return {
           kind: "made",
-          link: engineLink(made.host, made.code, undefined, made.key),
+          link: engineLink(made.host, made.code, made.pin, made.key),
           expiresAtMs: made.expiresAt,
         };
       } catch (error) {

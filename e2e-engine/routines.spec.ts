@@ -58,6 +58,13 @@ const botRow = (page: Page, name: string) =>
 const routineMessages = (page: Page, text: string) =>
   page.getByTestId("transcript").getByLabel(new RegExp(`^Routine: ${text}\\b`));
 const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
+/** Opens a routine's newest run from the sidebar: its row, then the run under it. */
+async function openRun(page: Page, bot: string, routine: string): Promise<void> {
+  const row = tasksOf(page, bot).getByTestId("routine-runs").filter({ hasText: routine });
+  await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await tasksOf(page, bot).locator("li[data-run]").getByTestId("task").first().click();
+}
 
 async function openRoutines(page: Page): Promise<void> {
   await page.goto(url());
@@ -357,7 +364,7 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
     .getByRole("button", { name: `Back to ${name}, all runs` })
     .click();
   await botRow(page, "Vetch").click();
-  await tasksOf(page, "Vetch").getByTestId("task").filter({ hasText: name }).click();
+  await openRun(page, "Vetch", name);
   await page.getByRole("button", { name: "Stop Vetch" }).click();
   await expect(botRow(page, "Vetch")).not.toHaveAttribute("data-state", "working");
   // The routine's history keeps the one run, and says how its turn ended.
@@ -381,7 +388,7 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
   await expect(view(page).getByTestId("run-row").first()).toContainText("Stopped");
 });
 
-test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in recency order", async ({
+test("F-193: a routine's runs stand in one row after the bot's tasks, and take no task's place", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Woad");
@@ -392,11 +399,18 @@ test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in
   // Its main conversation is one of the rows, as Main.
   const tasks = tasksOf(page, "Woad").locator('[data-testid="task"], [data-testid="main-task"]');
   await expect(tasks).toHaveCount(4);
-  await expect(tasks.filter({ hasText: made.name })).toHaveCount(0);
-  await runNow(made.id);
-  await expect(tasks.first()).toHaveAccessibleName("Main");
-  await expect(tasks.nth(1)).toContainText(made.name);
-  await expect(tasks).toHaveCount(4);
+  const before = await tasks.allTextContents();
+  const row = tasksOf(page, "Woad").getByTestId("routine-runs");
+  await expect(row).toHaveCount(0);
+  for (const runs of ["1 run", "2 runs"]) {
+    await runNow(made.id);
+    await expect(row).toHaveAccessibleName(new RegExp(`^Woad recent, routine, ${runs}(,|$)`));
+    await expect
+      .poll(async () => (await runsOf(made.id)).runs.every((run) => run.turn === "done"))
+      .toBe(true);
+  }
+  await expect(row).toHaveCount(1);
+  expect(await tasks.allTextContents()).toEqual(before);
 });
 
 test("F-190 F-193: a run opens its conversation as the run sent it, from the routine's page and from the rail", async ({
@@ -422,7 +436,7 @@ test("F-190 F-193: a run opens its conversation as the run sent it, from the rou
   await expect(view(page).getByTestId("run-view")).toContainText("Done");
   // The rail: the run's own task under Zinnia opens the same conversation.
   await botRow(page, "Zinnia").click();
-  await tasksOf(page, "Zinnia").getByTestId("task").filter({ hasText: name }).click();
+  await openRun(page, "Zinnia", name);
   await expect(routineMessages(page, "Say hello")).toHaveCount(1);
   await expect(
     page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
@@ -457,7 +471,7 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   await runNow(made.id);
   await page.goto(url());
   await botRow(page, "Sorrel").click();
-  await tasksOf(page, "Sorrel").getByTestId("task").filter({ hasText: name }).click();
+  await openRun(page, "Sorrel", name);
   const composer = page.getByTestId("composer-input");
   await composer.fill("Ask a question");
   await composer.press("Enter");

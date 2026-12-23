@@ -16,4 +16,4 @@
   - status: No newer Beta build was offered. Clawtrate 0.1.0 is still running. This build can't install updates itself.
   - group "Your computers":
     - heading "Your computers" [level=4]
-    - text: This Mac Engine 0.1.0
+    - button "This Mac": This Mac Engine 0.1.0

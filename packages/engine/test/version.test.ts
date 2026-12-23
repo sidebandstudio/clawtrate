@@ -118,6 +118,21 @@ describe("the build", () => {
     }
   });
 
+  it("#4187: refuses a service for Slack and Discord that is not an https origin, and a Discord key that is not one", async () => {
+    const built = (origin?: string, discordKey?: string) =>
+      buildEngine("/nowhere", "1.0.0", undefined, undefined, undefined, undefined, {
+        origin,
+        discordKey,
+      });
+    for (const origin of ["http://chat.example", "https://chat.example/here", "nope"])
+      await expect(built(origin)).rejects.toThrow("CLAWTRATE_ENGINE_CHAT_URL ");
+    for (const key of ["abc", "A".repeat(64), "0".repeat(63)])
+      await expect(built("https://chat.example", key)).rejects.toThrow(
+        "CLAWTRATE_ENGINE_DISCORD_KEY ",
+      );
+    await expect(built(undefined, "0".repeat(64))).rejects.toThrow("CLAWTRATE_ENGINE_CHAT_URL");
+  });
+
   it("refuses a team identifier that is not ten capital letters and digits", async () => {
     for (const team of ["abcde12345", "ABCDE1234", "ABCDE12345X", 'ABCDE"1234']) {
       await expect(buildEngine("/nowhere", "1.0.0", team)).rejects.toThrow(

@@ -1,7 +1,7 @@
 - status
-- region "Your Claude plan · Max":
+- region "Claude Code":
   - button "Back to Providers"
-  - heading "Your Claude plan · Max" [level=3]
+  - heading "Claude Code" [level=3]
   - text: Used up until 7:20 PM
   - term: Plan
   - definition: Max

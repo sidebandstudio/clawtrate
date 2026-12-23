@@ -6,7 +6,15 @@
 import type { OutgoingMessage, Run } from "../packages/core/src/runs.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  openFixture,
+  openRunActions,
+  OTTO_DISK,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed${extra}`, "light");
@@ -584,9 +592,7 @@ test.describe("the status line", () => {
     await expect(line.getByTestId("status-phrase")).toHaveText("Reading backup-2026-11-15.log");
     await expect(line.locator(".presence")).toHaveAttribute("data-state", "working");
     await expect(line).toHaveAttribute("title", "Reading backup-2026-11-15.log");
-    await expect(line).toHaveAccessibleName(
-      "Otto, working: Reading backup-2026-11-15.log. Show the action.",
-    );
+    await expect(line).toHaveAccessibleName("Otto, working: Reading backup-2026-11-15.log.");
   });
 
   test("F-084: a light crosses the phrase while the bot works, and stops when it waits or stops", async ({
@@ -1316,8 +1322,8 @@ test.describe("Stop", () => {
       });
     });
     await expect(page.getByTestId("stop-note")).toContainText("Completed actions are not undone.");
-    const turn = page.getByTestId("transcript-turn").filter({ hasText: "wrote 41 GB" }).last();
-    const call = turn.getByTestId("tool-call");
+    await openRunActions(page);
+    const call = page.getByTestId("run-line").last().getByTestId("tool-call");
     await expect(call.locator(":scope > summary")).toHaveAccessibleName(
       /^Read backup-2026-11-15\.log/,
     );
@@ -1505,7 +1511,7 @@ test.describe("steering, queueing and holding", () => {
     const note = page.getByTestId("stop-note");
     await expect(note.locator("p")).toContainText("Completed actions are not undone.");
     await expect(note.getByTestId("stopped-with").getByRole("listitem")).toHaveText([
-      "Stopped with it: 1 helper run and Marlow's run for this message.",
+      "Also stopped: 1 helper run and Marlow.",
       "The message to Pip may or may not have been delivered.",
     ]);
     // A plain stop claims nothing more.
@@ -1814,7 +1820,7 @@ test.describe("keyboard", () => {
     await expect(page.getByRole("button", { name: "Dismiss this error" })).toBeFocused();
   });
 
-  test("F-075 F-089: focus moves to the field when a failed message's Delete or Resend, or the status line, goes", async ({
+  test("F-075 F-089 #4730: focus moves to the field when a failed message's Delete or Resend goes, and from the working line to the line its run ends with", async ({
     page,
   }) => {
     await open(page, "send-failed", "&gateway=on");
@@ -1831,12 +1837,12 @@ test.describe("keyboard", () => {
     );
     await expect(field(page)).toBeFocused();
 
-    // A status line that can hold focus: one with a card to show, with commands shown (7.11).
+    // The working line, which folds the run's actions with commands shown.
     await open(page, "run-working", "&commands=show");
     await page.getByTestId("status-line").focus();
     await setRun(page, { state: "completed", textComplete: true, endedAt: Date.now() });
     await expect(page.getByTestId("status-line")).toHaveCount(0);
-    await expect(field(page)).toBeFocused();
+    await expect(page.getByTestId("run-line").last().locator(":scope > summary")).toBeFocused();
   });
 
   test("F-282 F-072: with no run, Shift+F10 on Send opens its menu: Send and Start as new task", async ({

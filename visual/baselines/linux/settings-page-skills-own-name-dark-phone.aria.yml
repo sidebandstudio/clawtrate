@@ -44,5 +44,6 @@
           - cell "Staying"
     - paragraph: Say what you left out, and why.
     - paragraph: scripts/convert.py, a script it can run
+  - button "Delete skill"
   - status: Pip already has its own skill named trip-costs. A bot can have only one skill of that name.
 - status

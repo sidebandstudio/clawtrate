@@ -6,24 +6,30 @@
 // written, and a change to `bot.json` is counted in `pending` until it is written.
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   type AllowedAction,
+  ASKS_HELD,
   type BotRules,
   checkAllowed,
+  checkAskFirst,
   checkRules,
   isRulePattern,
   isServerForm,
+  notAsked,
   RULES_ENFORCED,
   ruleStatuses,
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
+import { forgetBotChat } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
+import { settingKey, settingWritten } from "../setting-written.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
   Command,
@@ -73,6 +79,9 @@ import {
   AGENT_NAMES,
   NOT_OFFERED_LINE,
   RUNS_A_DAY_MAX,
+  WEEK_TOKENS_MAX,
+  WEEK_TOKENS_MIN,
+  type WeekLimitAsked,
   type BotFailure,
   type BotPurged,
   type BotStatus,
@@ -83,14 +92,21 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
-import { ownPartOf } from "../subscriptions/record.ts";
-import { subscriptionNameOf } from "../wire/subscription-name.ts";
+import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, needsSubscription, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
+import {
+  countsTokens,
+  isWeekLimitAsked,
+  shownWeekLimit,
+  WEEK_LIMIT_NOT_HELD,
+  weekLimitKept,
+  type KeptWeekLimit,
+} from "../turns/week-limit.ts";
 import { forgetRunsBot } from "../turns/use.ts";
 import { forgetLibraryBot } from "../library/forget.ts";
 
@@ -111,14 +127,34 @@ export interface BotRow {
   fast: boolean;
   permissions: BotPermissions;
   canUseMac: boolean;
+  /** It may only look at this Mac (`bots/mac-level.ts`). */
+  macViewOnly: boolean;
+  /** The bot's own change to View only that its Undo can still put back. */
+  macLevelChange: string | null;
   /** Whether the person's profile goes into its turns. */
   usesProfile: boolean;
   /** The other bots it takes no new task from; null when everyone may message it. */
   closedTo: BotClosedTo | null;
   /** How many runs it may have in a day (`turns/run-limit.ts`); null for no limit. */
   runsADay: number | null;
+  /** Its weekly limit in tokens as kept (`turns/week-limit.ts`); null for none. */
+  weekLimit: KeptWeekLimit | null;
+  /**
+   * When its main chat was last told it reached its weekly limit and at what number, the same for
+   * a repeating routine skipped there, and when that a run of it wasn't counted: each is said once
+   * a week.
+   */
+  weekTold: {
+    at: number | null;
+    tokens: number | null;
+    skippedAt: number | null;
+    skippedTokens: number | null;
+    uncountedAt: number | null;
+  };
   /** What the engine stops it from doing; null when it has no rules. */
   rules: BotRules | null;
+  /** The tools it asks about before each use (`checkAskFirst`); none for most. */
+  askFirst: string[];
   /** What it does without asking, as a person answered "Always allow"; the rules still win. */
   allowed: AllowedAction[];
   /** When each of `allowed` was allowed, in its order; null where the record can't say. */
@@ -221,13 +257,31 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   modelSubscription: row.model_subscription == null ? null : String(row.model_subscription),
   effort: row.effort === null ? null : String(row.effort),
   fast: row.fast === 1,
-  canUseMac: row.can_use_mac === 1,
+  canUseMac: Number(row.can_use_mac) > 0,
+  macViewOnly: row.mac_view_only === 1,
+  macLevelChange: row.mac_level_change == null ? null : String(row.mac_level_change),
   usesProfile: row.uses_profile !== 0,
   permissions: String(row.permissions) as BotPermissions,
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
   runsADay: row.runs_a_day == null ? null : Number(row.runs_a_day),
+  weekLimit:
+    row.week_tokens == null
+      ? null
+      : {
+          tokens: Number(row.week_tokens),
+          pause: row.week_pause !== 0,
+          until: row.week_until == null ? null : Number(row.week_until),
+        },
+  weekTold: {
+    at: row.week_told_at == null ? null : Number(row.week_told_at),
+    tokens: row.week_told_tokens == null ? null : Number(row.week_told_tokens),
+    skippedAt: row.week_skipped_at == null ? null : Number(row.week_skipped_at),
+    skippedTokens: row.week_skipped_tokens == null ? null : Number(row.week_skipped_tokens),
+    uncountedAt: row.week_uncounted_at == null ? null : Number(row.week_uncounted_at),
+  },
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
+  askFirst: row.ask_first_json == null ? [] : (JSON.parse(String(row.ask_first_json)) as string[]),
   allowed:
     row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
   allowedAt:
@@ -257,9 +311,11 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 });
 
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
-const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
-  previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day, arrival_join`;
+const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac, mac_view_only, mac_level_change,
+  uses_profile, closed_to_json, rules_json, ask_first_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day, arrival_join,
+  week_tokens, week_pause, week_until, week_told_at, week_told_tokens, week_skipped_at, week_skipped_tokens,
+  week_uncounted_at`;
 
 /** A tool report, as `tools_json` keeps it. */
 export interface BotTools {
@@ -267,6 +323,8 @@ export interface BotTools {
   tools: string[];
   /** The tool servers its agent's program can't hold a rule for (`ToolsEvent.unheld`). */
   unheld?: string[];
+  /** Tools of the others it can't hold a rule for (`ToolsEvent.unheldTools`). */
+  unheldTools?: string[];
 }
 
 /**
@@ -279,7 +337,7 @@ export function toolsReported(
   state: { bot(id: string): BotRow | undefined },
   report: Payload,
 ): { botId: string; tools: BotTools } | undefined {
-  const { botId, agent, tools, unheld } = report;
+  const { botId, agent, tools, unheld, unheldTools } = report;
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
   const named = (names: readonly unknown[], fits = isRulePattern) =>
@@ -290,6 +348,7 @@ export function toolsReported(
     agent: bot.agent,
     tools: named(tools),
     ...(Array.isArray(unheld) ? { unheld: named(unheld, isServerForm) } : {}),
+    ...(Array.isArray(unheldTools) ? { unheldTools: named(unheldTools, isServerForm) } : {}),
   };
   if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
   return { botId: bot.id, tools: kept };
@@ -324,12 +383,19 @@ export const toShellBot = (row: BotRow): ShellBot => {
     usesProfile: row.usesProfile,
     ...withClosedTo(row.closedTo),
     runsADay: row.runsADay,
+    weekLimit: shownWeekLimit(row),
     ...(row.rules === null
       ? {}
       : {
           rules: row.rules,
-          ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? [], reported?.unheld),
+          ruleStatus: ruleStatuses(
+            row.rules,
+            RULES_ENFORCED[agent] ?? [],
+            reported?.unheld,
+            reported?.unheldTools,
+          ),
         }),
+    ...(row.askFirst.length > 0 && { askFirst: row.askFirst }),
     ...(row.allowed.length === 0
       ? {}
       : {
@@ -408,7 +474,9 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
     },
     runSettingLine(changeId) {
       return (
-        changeLine("run-setting-changed", changeId) ?? changeLine("run-limit-lowered", changeId)
+        changeLine("run-setting-changed", changeId) ??
+        changeLine("run-limit-lowered", changeId) ??
+        changeLine("week-limit-lowered", changeId)
       );
     },
     keptCommands(id) {
@@ -745,7 +813,10 @@ function withRunsOnLine(
     to: now,
     undone: false,
   };
-  const text = `${row.name} now runs on ${subscriptionNameOf(now.agent, now.subscription, "inside")}${now.model ? `, ${now.model}` : ""}.`;
+  // On another machine it runs on the sign-in there: the agent's own.
+  const found = away ? undefined : state.subscription(to.subscription);
+  const where = found === undefined ? AGENT_NAMES[to.agent] : subscriptionName(found);
+  const text = `${row.name} now runs on ${where}${now.model ? `, ${now.model}` : ""}.`;
   return [...events, line(state, taskId, text, newId, shown)];
 }
 
@@ -1083,7 +1154,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
               subscription: source.subscription,
               modelSubscription: source.modelSubscription,
               ...(source.rules === null ? {} : { rules: source.rules }),
+              ...(source.askFirst.length > 0 && { askFirst: source.askFirst }),
               ...(source.runsADay === null ? {} : { runsADay: source.runsADay }),
+              ...(source.weekLimit === null ? {} : { weekLimit: source.weekLimit }),
+              ...(source.macViewOnly && { macViewOnly: true }),
             },
           },
           mainTaskCreated(bot.id, newId()),
@@ -1163,6 +1237,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const rules = ruling ? checkRules(payload.rules) : null;
       if (rules !== null && "refused" in rules) return { refused: rules.refused };
       const ruled = { kind: "bot.ruled", payload: { botId: botIdOf(command), rules } };
+      // The same for the tools it asks about before each use.
+      const asking = "askFirst" in payload;
+      const askFirst = asking ? checkAskFirst(payload.askFirst) : [];
+      if ("refused" in askFirst) return { refused: askFirst.refused };
+      const asked = { kind: "bot.asks-first", payload: { botId: botIdOf(command), askFirst } };
       // Null turns the limit off. What is going or waiting is never cut by a new one.
       const limiting = "runsADay" in payload;
       if (limiting && payload.runsADay !== null && !isRunsADay(payload.runsADay)) {
@@ -1172,17 +1251,33 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         kind: "bot.limited",
         payload: { botId: botIdOf(command), runsADay: payload.runsADay },
       };
+      // Null removes it. What is going or already waiting is never cut by a new one.
+      const weekly = "weekLimit" in payload;
+      if (weekly && payload.weekLimit !== null && !isWeekLimitAsked(payload.weekLimit)) {
+        throw new BotError(
+          "invalid",
+          `a weekly limit is a whole number of tokens from ${WEEK_TOKENS_MIN} to ` +
+            `${WEEK_TOKENS_MAX}, with pause and once, or null`,
+        );
+      }
+      const weekAsked = weekly ? (payload.weekLimit as WeekLimitAsked | null) : null;
+      const weekLimited = {
+        kind: "bot.week-limited",
+        payload: { botId: botIdOf(command), weekLimit: weekLimitKept(weekAsked, command.at) },
+      };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
-      // Only Remove: an action is added to the list by "Always allow" alone (`request.answer`).
+      // Only Remove: an action gets on the list by a person's "Always allow" alone (`putOnAllowed`).
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
       if ("refused" in allowed) return { refused: allowed.refused };
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
       const recordOnly = [
         ...(ruling ? [ruled] : []),
+        ...(asking ? [asked] : []),
         ...(allowing ? [kept] : []),
         ...(limiting ? [limited] : []),
+        ...(weekly ? [weekLimited] : []),
       ];
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {
@@ -1192,6 +1287,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // move between subscriptions included.
       if (!isOffered(row.agent)) return { refused: NOT_OFFERED_LINE };
       const agent = (change.agent ?? row.agent) as BotAgent;
+      // Set only where its program says what a run used. One kept goes on with a change of agent.
+      if (weekAsked !== null && !countsTokens(agent))
+        return { refused: WEEK_LIMIT_NOT_HELD(agent) };
+      // One it already has goes on with a change of agent, whose bot then doesn't run.
+      const added = askFirst.filter((each) => !row.askFirst.includes(each));
+      const cannot = notAsked(added, ASKS_HELD[agent]);
+      if (cannot.length > 0)
+        return { refused: `${AGENT_NAMES[agent]} can't be held to ${cannot.join(", ")}.` };
       // A new agent without a subscription named runs on that agent's default.
       const named =
         "subscription" in payload
@@ -1259,6 +1362,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("permissions" in change && change.permissions !== row.permissions)
         events.push(...closedByChange(state, row.id));
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
+      // A bot's lines of its earlier changes of these lose their Undo.
+      const written = (setting: string) =>
+        settingWritten(state, settingKey(setting, row.id), command.id);
+      if (closing && !isDeepStrictEqual(closedTo, row.closedTo))
+        events.push(...written("messages-from"));
+      if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
+        events.push(...written("reads-about-you"));
       events.push(...recordOnly);
       const to = {
         agent,
@@ -1489,7 +1599,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (!isOffered(agent)) continue;
       const kept = closedTo.filter((each) => !adopted.has(each));
       const payload = { botId: id, closedTo: kept.length === 0 ? null : kept };
-      events.push({ kind: "bot.closed", payload });
+      const key = settingKey("messages-from", id);
+      events.push({ kind: "bot.closed", payload }, ...settingWritten(state, key, command.id));
     }
     return { events, effects };
   },
@@ -1671,14 +1782,39 @@ const keepChoice = (db: DatabaseSync, botId: string): void => {
   ).run(botId);
 };
 
+/** A bot's weekly limit as its row keeps it; null removes it. */
+const keepWeekLimit = (db: DatabaseSync, botId: string, limit: KeptWeekLimit | null): void => {
+  db.prepare("UPDATE bots SET week_tokens = ?, week_pause = ?, week_until = ? WHERE id = ?").run(
+    limit?.tokens ?? null,
+    limit === null || limit.pause ? 1 : 0,
+    limit?.until ?? null,
+    botId,
+  );
+};
+
+/** Writes the tools a bot asks about before each use. */
+const keepAskFirst = (db: DatabaseSync, botId: string, askFirst: readonly string[]): void => {
+  const json = askFirst.length === 0 ? null : JSON.stringify(askFirst);
+  db.prepare("UPDATE bots SET ask_first_json = ? WHERE id = ?").run(json, botId);
+};
+
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
-   * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules` or
-   * `runsADay`, a copy's or a made bot's: its source's or its maker's. With `usesProfile` false, a
-   * made bot's whose maker has the profile off.
+   * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
+   * `askFirst`, `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
+   * `usesProfile` false, a made bot's whose maker has the profile off.
    */
   "bot.reserved": (db, event) => {
-    const { subscription, modelSubscription, rules, usesProfile, runsADay } = event.payload;
+    const {
+      subscription,
+      modelSubscription,
+      rules,
+      askFirst,
+      usesProfile,
+      runsADay,
+      weekLimit,
+      macViewOnly,
+    } = event.payload;
     const bot = botOf(event);
     insertBot(
       db,
@@ -1690,9 +1826,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
     }
+    if (askFirst != null) keepAskFirst(db, bot.id, askFirst as string[]);
     if (typeof runsADay === "number") {
       db.prepare("UPDATE bots SET runs_a_day = ? WHERE id = ?").run(runsADay, bot.id);
     }
+    if (weekLimit != null) keepWeekLimit(db, bot.id, weekLimit as KeptWeekLimit);
+    if (macViewOnly === true)
+      db.prepare("UPDATE bots SET mac_view_only = 1 WHERE id = ?").run(bot.id);
     if (usesProfile === false) {
       db.prepare("UPDATE bots SET uses_profile = 0 WHERE id = ?").run(bot.id);
     }
@@ -1778,6 +1918,11 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
+  /** The same for one naming `askFirst`. */
+  "bot.asks-first"(db, event) {
+    const { botId, askFirst } = event.payload;
+    keepAskFirst(db, String(botId), askFirst as string[]);
+  },
   /**
    * A person's `bot.update` naming `runsADay`, or the bot's own that lowers it: with a new bot's, the
    * only writes of it. The lines of the bot's own changes before it are marked as `markReplaced`'s are.
@@ -1789,6 +1934,12 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       typeof runsADay === "number" ? runsADay : null,
       String(botId),
     );
+  },
+  /** As `bot.limited`, for `weekLimit`: null removes it. */
+  "bot.week-limited"(db, event) {
+    const { botId, weekLimit } = event.payload;
+    markLines(db, String(botId), "week-limit-lowered", event.commandId);
+    keepWeekLimit(db, String(botId), (weekLimit ?? null) as KeptWeekLimit | null);
   },
   /** "Always allow" adding an action, or a person's `bot.update` naming `allowed`. */
   "bot.allowed"(db, event) {
@@ -1816,10 +1967,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
+  // A removed bot asked to be put back, or deleted for good, again has no reason until this try has
+  // its own: who waits on it can tell the two apart.
   "bot.requested"(db, event) {
-    db.prepare("UPDATE bots SET pending = pending + 1 WHERE id = ?").run(
-      String(event.payload.botId),
-    );
+    db.prepare(
+      `UPDATE bots SET pending = pending + 1,
+         failure = CASE WHEN status = 'removed' THEN NULL ELSE failure END WHERE id = ?`,
+    ).run(String(event.payload.botId));
   },
   "bot.settled"(db, event) {
     const { payload } = event;
@@ -1873,8 +2027,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const is = payload.status;
     if ((is !== undefined && is !== was) || payload.unverified)
       db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
-    if (is === "removed" || payload.failure === "missing" || payload.unverified)
+    if (is === "removed" || payload.failure === "missing" || payload.unverified) {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
+      forgetBotChat(db, id);
+    }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
     // A copy's files the person gave its source: given to it in the commit it is ready in.
@@ -1914,6 +2070,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       "skill_changes",
       "setting_changes",
       "conversation_usage",
+      "t3_calls",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
@@ -1935,6 +2092,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     leaveBotTeams(db, id);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
+    db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
     // A bot made later under its id gets none of its shared skills' switches, copies or credit.

@@ -119,3 +119,55 @@
     padding-inline: 16px;
   }
 }
+
+/* The sheets that choose a speech service: wide enough for a row's line. */
+.b-dialog:has(> .speech-sheet) {
+  width: min(500px, calc(100vw - 32px));
+}
+
+.speech-sheet {
+  overflow-y: auto;
+}
+
+.speech-sheet .sp-group,
+.speech-sheet .sp-card + .sp-group {
+  margin-top: 19px;
+}
+
+.speech-sheet .sp-row {
+  gap: 12px;
+  min-height: 53px;
+  padding: 14px 18px;
+}
+
+.speech-sheet p.sp-group-foot {
+  margin: 10px 2px 0;
+  color: var(--text-faint);
+}
+
+.speech-sheet .b-actions {
+  margin-top: 23px;
+}
+
+.speech-sheet .b-field-error {
+  margin: 10px 0 0;
+  color: var(--danger);
+}
+
+.speech-sheet p.speech-billing {
+  display: flex;
+  gap: 10px;
+  margin: 14px 2px 0;
+}
+
+.speech-billing > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.speech-sheet .speech-disconnect {
+  margin-right: auto;
+  color: var(--danger);
+}

@@ -315,6 +315,15 @@ button.b-job-text {
   cursor: text;
 }
 
+.b-job-changed {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text-faint);
+}
+
 .b-job-text[data-empty] {
   color: var(--text-faint);
 }
@@ -2074,6 +2083,13 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* The name a device gives itself stands apart from the question's own words, whatever it says. */
+.join-question bdi {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
 .b-confirm .b-actions {
   justify-content: flex-end;
 }
@@ -2109,6 +2125,11 @@ button.b-open > .icon {
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+[data-testid="delete-teams"] > .b-delete-lead {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
 }
 
 .b-dialog[data-kind="delete"] .b-list,
@@ -3423,6 +3444,11 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+/* What the bot may do on its Mac, under that switch (MacLevel.tsx). */
+.b-mac-level {
+  margin-top: 8px;
+}
+
 /* A bot's daily run limit (RunLimit.tsx): its number beside the runs used, amber once none is left. */
 .b-run-limit .input {
   flex-shrink: 0;
@@ -3722,6 +3748,16 @@ pre.instructions-text {
 
 .b-skill-removed .button {
   margin-left: 4px;
+}
+
+/* What is said of a skill wraps, and whose it is stays whole beside it. */
+.b-skills .b-row > dt {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.b-skills .b-row > dd {
+  flex: none;
 }
 
 .b-skills > .b-actions {

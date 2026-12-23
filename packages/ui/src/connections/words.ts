@@ -8,6 +8,7 @@ import type {
   GoogleOffer,
   GoogleSendActivity,
 } from "@clawtrate/core";
+import { MAIL_NOT_CONFIRMED } from "../cards/mail-words.ts";
 
 export const ACCESS_WORDS = {
   section: "Connections",
@@ -21,7 +22,9 @@ export const ACCESS_WORDS = {
   permissions: "Permissions",
   manageAccess: "Manage access",
   noAccess: "No access",
-  listNote: "Access is separate for every bot and account. A new bot starts with everything off.",
+  notHereYet: (computer: string) =>
+    `Emails and Google accounts aren't available yet for bots on ${computer}.`,
+  listNote: "Access to an account is separate for every bot. A new bot starts with none.",
   bot: "Bot",
   allBots: "All bots",
   today: "Today",
@@ -39,6 +42,11 @@ export const ACCESS_WORDS = {
   draftsOffAction: "Turn off both",
   notHeld: "This account doesn't give this permission.",
   renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
+  renewRead: (bot: string) =>
+    `Turned off when ${bot}'s setup changed. Once it's on, ${bot} reads without asking each time.`,
+  renewReadAsks: (bot: string) =>
+    `Turned off when ${bot}'s setup changed. Once it's on, ${bot} asks each time, because several people use this engine.`,
+  readAsks: "Asks each time, because several people use this engine.",
   whyNote:
     "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
@@ -67,6 +75,8 @@ export const ACCESS_WORDS = {
   googleOffLine: "Bots can't use this account.",
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
+  notConnected: "An account that isn't connected",
+  notConnectedIn: "an account that isn't connected",
   noActivity: "No activity today",
   noActivityLine: "Allowed and refused actions will appear here.",
   loading: "Reading today's activity…",
@@ -75,8 +85,24 @@ export const ACCESS_WORDS = {
   tryAgain: "Try again",
   ownerOnly: "Only you can see this. It leaves out what was read or written.",
   removedBot: "A removed bot",
+  removedDevice: "A removed device",
+  you: "You",
+  /** What someone's press on Send was, after who pressed: the email is the bot's, the press isn't. */
+  sendPressed: (bot: string | null) => `Send ${bot ?? "a removed bot"}'s email`,
   unknown:
     "No answer came, so this may not have gone through. Check the access shown here before trying again.",
+} as const;
+
+/** T3 Code's row, and its line under Add an app where it isn't installed. */
+export const T3_WORDS = {
+  name: "T3 Code",
+  nameOn: (computer: string) => `T3 Code on ${computer}`,
+  line: "Lets every bot read your T3 Code threads, write in them and start new ones.",
+  on: "On",
+  off: "Off",
+  turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
+  install: (computer: string) =>
+    `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
 } as const;
 
 /**
@@ -111,10 +137,30 @@ export function sendWords(
 export const ABILITY_ORDER: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
 
 export const ABILITY_WORDS: Record<GoogleAbility, { name: string; line: string }> = {
-  read: { name: "Read Gmail", line: "Find and read messages." },
+  read: { name: "Read Gmail", line: "Reads messages without asking each time." },
   draft: { name: "Save drafts", line: "Write drafts in Gmail without sending them." },
-  "calendar-read": { name: "Read calendar", line: "See events and their times." },
+  "calendar-read": { name: "Read calendar", line: "Reads events without asking each time." },
 };
+
+/** The ability's line on the account: a read there says when it asks each time all the same. */
+export const abilityLine = (
+  { readsAsk }: Pick<GoogleAccount, "readsAsk">,
+  ability: GoogleAbility,
+): string =>
+  readsAsk && ability !== "draft" ? ACCESS_WORDS.readAsks : ABILITY_WORDS[ability].line;
+
+/**
+ * The line of an ability turned off as the bot's setup changed. One that reads says what turning it
+ * on means here too, as its own line does.
+ */
+export function renewLine(
+  { readsAsk }: Pick<GoogleAccount, "readsAsk">,
+  { name }: Pick<Bot, "name">,
+  ability: GoogleAbility,
+): string {
+  if (ability === "draft") return ACCESS_WORDS.renew(name);
+  return readsAsk ? ACCESS_WORDS.renewReadAsks(name) : ACCESS_WORDS.renewRead(name);
+}
 
 /** Names in a sentence: "Pip", "Pip and June", "Pip, June and Otto". */
 export function listed(names: readonly string[]): string {
@@ -234,6 +280,34 @@ export function outcomeWord(outcome: GoogleActivity["outcome"]): {
     case "pending":
       return { word: "Trying", tone: "off" };
   }
+}
+
+/**
+ * An attempt as its row says it: who and what, how it ended, and what to do about it if anything. A
+ * refused press on Send is the person's or the device's that pressed, and an email Gmail never
+ * confirmed says what its card says.
+ */
+export function attemptWords(attempt: GoogleActivity | GoogleSendActivity): {
+  title: string;
+  outcome: ReturnType<typeof outcomeWord> | { word: string; tone: "warn" };
+  advice?: string;
+} {
+  const { ability, botName } = attempt;
+  const outcome = outcomeWord(attempt.outcome);
+  if (ability === "send" && attempt.pressedBy) {
+    const { pressedBy } = attempt;
+    const who =
+      pressedBy === "owner" ? ACCESS_WORDS.you : (pressedBy.device ?? ACCESS_WORDS.removedDevice);
+    return { title: `${who} · ${ACCESS_WORDS.sendPressed(botName)}`, outcome };
+  }
+  const title = `${botName ?? ACCESS_WORDS.removedBot} · ${attemptName(ability)}`;
+  if (ability === "send" && attempt.unconfirmed)
+    return {
+      title,
+      outcome: { word: MAIL_NOT_CONFIRMED.title, tone: "warn" },
+      advice: MAIL_NOT_CONFIRMED.line,
+    };
+  return { title, outcome };
 }
 
 /** The start of the day `now` is in, on this device's clock. */

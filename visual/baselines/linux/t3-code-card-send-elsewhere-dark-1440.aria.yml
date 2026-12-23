@@ -1,0 +1,7 @@
+- region "Send a message to the T3 Code thread “Weekly check”? Needs your answer.":
+  - heading "Send a message to the T3 Code thread “Weekly check”?" [level=2]
+  - paragraph: It runs with the access that thread has in T3 Code.
+  - article "The message":
+    - paragraph: Skip machines that are asleep.
+  - paragraph: Only the owner can allow this. If that's you, use Clawtrate on studio, or mark this device as yours there.
+  - button "Don't allow"

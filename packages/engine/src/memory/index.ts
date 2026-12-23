@@ -59,10 +59,15 @@ export interface MemoryPlace {
    * change of something there is refused saying so, not as one that is gone.
    */
   readonly shutProfile?: string;
+  /** Runs each write of a memory file, `file` in `scope`: the bot's own, from its session's call. */
+  saving?(file: string, scope: MemoryScope, save: () => void): void;
 }
 
 /** Why a device that isn't the owner's can't change the person's profile. */
 export const profileShut = () => new BotError("invalid", "only the owner can change their profile");
+
+/** Why such a device isn't told what the profile holds, nor how much. */
+export const profileHidden = () => new BotError("invalid", "only the owner can see their profile");
 
 /** `place` with the profile it is shut from, or undefined when it is shut from none. */
 const shutFrom = ({ record, botsRoot, shutProfile }: MemoryPlace): MemoryPlace | undefined =>
@@ -206,7 +211,9 @@ function change(
   const before = look(place, botId, file);
   const next = edit(before.text);
   if (next === undefined || next === before.text) return;
-  write(place, botId, file, next, before.hash);
+  const save = () => write(place, botId, file, next, before.hash);
+  if (place.saving === undefined) save();
+  else place.saving(file.path, file.scope, save);
   place.record.memoryRows().seen(keyOf(botId, file), next, at, { source, at });
 }
 
@@ -1262,10 +1269,11 @@ function filesOf(place: MemoryPlace, botId: string): MemoryFile[] {
 export function listMemory(
   place: MemoryPlace,
   botId: string,
+  files = filesOf(place, botId),
 ): { items: MemoryEntry[]; unread: MemoryUnread[] } {
   const turning = place.record.turnRunningFor(botId);
   const unread: MemoryUnread[] = [];
-  const items = filesOf(place, botId).flatMap((file) => {
+  const items = files.flatMap((file) => {
     const key = keyOf(botId, file);
     let found;
     try {
@@ -1330,9 +1338,10 @@ export function changeItem(
   id: string,
   text: string | null,
   at: number,
+  files = filesOf(place, botId),
 ): void {
   const line = text === null ? null : itemText(text);
-  for (const file of filesOf(place, botId)) {
+  for (const file of files) {
     const key = keyOf(botId, file);
     let found = false;
     let entry: string | undefined;
@@ -1372,6 +1381,27 @@ export function changeItem(
   )
     throw profileShut();
   throw new BotError("not-found", "that memory changed since it was listed");
+}
+
+/** The profile is no bot's: what names a bot's files names none for it. */
+const NO_BOT = "";
+
+/** The person's profile alone, its items and ids as `listMemory` gives them with a bot's own. */
+export const listProfile = (place: MemoryPlace) => listMemory(place, NO_BOT, [PROFILE]);
+
+/** Adds the person's `text` to their profile, as `addItem` does for scope `personal`. */
+export function addProfileItem(place: MemoryPlace, text: string, at: number): void {
+  addItem(place, NO_BOT, "personal", text, undefined, at);
+}
+
+/** Changes or removes one item of the profile, as `changeItem` does; no bot's own item has its id. */
+export function changeProfileItem(
+  place: MemoryPlace,
+  id: string,
+  text: string | null,
+  at: number,
+): void {
+  changeItem(place, NO_BOT, id, text, at, [PROFILE]);
 }
 
 /**

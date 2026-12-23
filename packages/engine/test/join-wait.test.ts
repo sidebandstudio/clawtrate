@@ -1,20 +1,23 @@
 // A device that joins with a code from the control socket waits for a yes from a device already
 // connected, once the engine's start says so.
 import { readdirSync, readFileSync } from "node:fs";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
+  DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
   JOIN_WAIT_MS,
   MAX_WAITING_JOINS,
+  PAIR_CODE_TTL_MS,
   type EngineRecord,
   type WaitForYes,
 } from "../src/index.ts";
-import { HELLO_DEADLINE_MS } from "../src/server.ts";
+import { HELLO_DEADLINE_MS, WAIT_TOLD_MS } from "../src/server.ts";
 import { migrateTo, MIGRATIONS } from "../src/schema.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 let ids = 0;
 
@@ -30,9 +33,13 @@ async function ask(peer: Peer, kind: string, payload: Frame = {}, t: "call" | "r
 }
 
 /** An engine whose start says when a device waits, with its clock. */
-async function engine(waitForYes: WaitForYes, record: EngineRecord = testRecord()) {
+async function engine(
+  waitForYes: WaitForYes,
+  record: EngineRecord = testRecord(),
+  more: Partial<Parameters<typeof serve>[1]> = {},
+) {
   const clock = manualClock();
-  const server = await serve(record, { clock, waitForYes });
+  const server = await serve(record, { clock, waitForYes, ...more });
   /** A code from the control socket, as `clawtrate-engine pair` asks for one. */
   const doorCode = async () => {
     const answered = await server.owner.call(
@@ -270,6 +277,46 @@ describe("#4124: a device that waits", () => {
   });
 });
 
+describe("#4124: what connected devices are shown", () => {
+  it("#4124: that a device would wait is shown while none does, and never where none would", async () => {
+    const { other } = await withAnother();
+    expect(await joining(other.peer, 0)).toEqual({ letIn: true, requests: [] });
+    for (const waitForYes of ["never", "after-here"] as const) {
+      const set = await engine(waitForYes);
+      const { peer } = await device(set.port, (await set.doorCode()).code, false);
+      expect((await shell(peer)).joining).toBeUndefined();
+    }
+  });
+
+  it("#4124: that a device would wait is shown once a device runs on the engine's own computer", async () => {
+    const { port, doorCode } = await engine("after-here");
+    const { peer } = await device(port, (await doorCode()).code, false);
+    expect((await shell(peer)).joining).toBeUndefined();
+    await device(port, (await doorCode()).code, true);
+    let listed;
+    while (listed === undefined) listed = (await shell(peer)).joining;
+    expect(listed).toEqual({ letIn: true, requests: [] });
+  });
+
+  it("#4124: the last request answered is shown with its answer, and one that let go isn't", async () => {
+    const { port, doorCode, other } = await withAnother();
+    const waits = async () => {
+      const { peer } = await pair(port, (await doorCode()).code);
+      return { peer, id: (await joining(other.peer, 1))!.requests[0]!.id };
+    };
+    for (const yes of [false, true]) {
+      const { id } = await waits();
+      await answer(other.peer, id, yes);
+      expect(await joining(other.peer, 0)).toMatchObject({ answered: { id, yes } });
+      if (yes) {
+        const gone = await waits();
+        gone.peer.socket.close();
+        expect(await joining(other.peer, 0)).toMatchObject({ answered: { id, yes } });
+      }
+    }
+  });
+});
+
 describe("#4124: who answers", () => {
   it("#4124: a code made on a connected device, or by the owner's own app, never waits", async () => {
     const { port, other } = await withAnother();
@@ -293,6 +340,245 @@ describe("#4124: who answers", () => {
     const welcome = await peer.next();
     expect(welcome).toMatchObject({ t: "welcome", scopes: ["read", "operate", "manage"] });
     expect(await names(other.peer)).toEqual(["MacBook", "Studio"]);
+  });
+
+  it("#3617: with a team, only the owner's device is shown one that waits to join, and answers it", async () => {
+    const path = recordPath();
+    const { port, doorCode } = await engine("always", testRecord(path));
+    const { id, token, peer } = await device(port, (await doorCode()).code, false);
+    const db = new DatabaseSync(path);
+    addPerson(db);
+    db.close();
+    const waits = await pair(port, (await doorCode()).code, { name: "Studio", here: false });
+    const me = await owner(port);
+    me.send({ t: "follow", stream: "shell" });
+    const listed = await joining(me, 1);
+    // It waits, and a device that may not answer is shown none.
+    expect((await shell(await again(port, token))).joining).toBeUndefined();
+    const [request] = listed!.requests;
+    for (const yes of [true, false])
+      expect(await answer(peer, request!.id, yes)).toEqual({
+        refused: "Only the owner can do this.",
+      });
+    await markOwn(me, peer, id);
+    peer.send({ t: "follow", stream: "shell" });
+    expect((await joining(peer, 1))?.letIn).toBe(true);
+    expect(await answer(peer, request!.id, true)).toEqual({ value: null });
+    expect(await waits.peer.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4124: one answered while the engine still asks the system about its command is let in, and hears no more of the wait", async () => {
+    let known!: (administrator: boolean) => void;
+    const { port, doorCode } = await engine("always", testRecord(), {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: () => new Promise((resolve) => (known = resolve)),
+    });
+    const { peer } = await device(port, (await doorCode()).code, false);
+    const { code } = await doorCode();
+    const waits = await connect(port);
+    waits.send({
+      ...{ t: "hello", protocol: ENGINE_PROTOCOL, waits: true, here: false },
+      pair: { code, name: "Studio" },
+    });
+    const [request] = (await joining(peer, 1))!.requests;
+    expect(await answer(peer, request!.id, true)).toEqual({ value: null });
+    expect(await waits.next()).toMatchObject({ t: "welcome" });
+    known(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    waits.send({ t: "follow", stream: "shell" });
+    expect(await waits.next()).toMatchObject({ t: "shell" });
+  });
+
+  it("#4124: while the system doesn't say who may type the command, a wait that ends is told as a wait, and one that goes on is told within two seconds", async () => {
+    const { port, doorCode, clock } = await engine("always", testRecord(), {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: () => new Promise(() => {}),
+    });
+    const { peer } = await device(port, (await doorCode()).code, false);
+    const waits = async () => {
+      const { code } = await doorCode();
+      const each = await connect(port);
+      each.send({
+        ...{ t: "hello", protocol: ENGINE_PROTOCOL, waits: true, here: false },
+        pair: { code, name: "Studio" },
+      });
+      return { each, request: (await joining(peer, 1))!.requests[0]! };
+    };
+    const waiting = { t: "join.waiting", expiresAt: expect.any(Number) };
+    const first = await waits();
+    expect(await answer(peer, first.request.id, false)).toEqual({ value: null });
+    expect(await first.each.next()).toEqual(waiting);
+    expect(await first.each.next()).toEqual({ t: "join.ended", end: "declined" });
+    await joining(peer, 0);
+
+    const { each } = await waits();
+    clock.advance(WAIT_TOLD_MS);
+    expect(await each.next()).toEqual({ ...waiting, command: "sudo made-up pair" });
+  });
+
+  /** An engine whose account is what `administrator` says when it is looked at, and a device in it. */
+  async function known(
+    administrator: () => Promise<boolean | undefined>,
+    here: boolean,
+    record = testRecord(),
+  ) {
+    const set = await engine("always", record, {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: () => administrator(),
+    });
+    return { ...set, first: await device(set.port, (await set.doorCode()).code, here) };
+  }
+  const NOBODY = { t: "refused", reason: "credential", nobody: true };
+  const WAITING = { t: "join.waiting", expiresAt: expect.any(Number) };
+  const WITH_COMMAND = { ...WAITING, command: "sudo made-up pair" };
+
+  it("#4124: with nobody to say yes and no administrator's account, a device is told so in place of a wait, and once the account is one the same code waits with the command", async () => {
+    let administrator = false;
+    const { port, doorCode, clock, first } = await known(async () => administrator, true);
+    const { code } = await doorCode();
+    const told = await pair(port, code);
+    expect(told.frame).toEqual(NOBODY);
+    await closed(told.peer);
+    // The device there, which could say no, was asked nothing.
+    first.peer.send({ t: "follow", stream: "shell" });
+    expect((await shell(first.peer)).joining).toEqual({ letIn: false, requests: [] });
+    // A wrong code, and an app that can't show a wait, are refused as ever.
+    expect((await pair(port, "A".repeat(20))).frame).toEqual({
+      t: "refused",
+      reason: "credential",
+    });
+    expect((await pair(port, code, { older: true })).frame).toEqual({
+      t: "refused",
+      reason: "protocol",
+    });
+    administrator = true;
+    clock.advance(PAIR_CODE_TTL_MS - 1);
+    expect((await pair(port, code)).frame).toEqual(WITH_COMMAND);
+    expect((await joining(first.peer, 1))?.requests).toHaveLength(1);
+  });
+
+  it("#4124: with nobody to say yes, a device waits where the engine has no command to send", async () => {
+    const { port, doorCode } = await engine("always", testRecord(), {
+      markAdministrator: async () => false,
+    });
+    await device(port, (await doorCode()).code, true);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+  });
+
+  it("#4124: a code nobody could answer runs out as any does", async () => {
+    let administrator = false;
+    const { port, doorCode, clock } = await known(async () => administrator, true);
+    const { code } = await doorCode();
+    expect((await pair(port, code)).frame).toEqual(NOBODY);
+    administrator = true;
+    clock.advance(PAIR_CODE_TTL_MS);
+    expect((await pair(port, code)).frame).toEqual({ t: "refused", reason: "credential" });
+  });
+
+  it("#4124: with nobody to say yes, a device waits where the account is an administrator's, isn't known, or the system is slow about it", async () => {
+    let administrator: () => Promise<boolean | undefined> = async () => true;
+    const { port, doorCode, clock } = await known(() => administrator(), true);
+    const first = async () => (await pair(port, (await doorCode()).code)).frame;
+    expect(await first()).toEqual(WITH_COMMAND);
+    administrator = async () => undefined;
+    expect(await first()).toEqual(WITH_COMMAND);
+    administrator = async () => Promise.reject(new Error("no answer"));
+    expect(await first()).toEqual(WITH_COMMAND);
+    const asked = Promise.withResolvers<void>();
+    administrator = () => (asked.resolve(), new Promise(() => {}));
+    const slow = first();
+    await asked.promise;
+    clock.advance(WAIT_TOLD_MS);
+    expect(await slow).toEqual(WITH_COMMAND);
+  });
+
+  it("#4124: a device that may say yes counts while it is away, until its session has run out", async () => {
+    const { port, doorCode, clock, first } = await known(async () => false, false);
+    first.peer.socket.close();
+    await closed(first.peer);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+    clock.advance(DEVICE_SESSION_TTL_MS + 1);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(NOBODY);
+  });
+
+  it("#4124: a device that never said where it runs counts while it is away, as it may say yes once it has", async () => {
+    const { port, doorCode } = await engine("always", testRecord(), {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: async () => false,
+    });
+    const unsaid = await device(port, (await doorCode()).code);
+    unsaid.peer.socket.close();
+    await closed(unsaid.peer);
+    const waits = await pair(port, (await doorCode()).code, { name: "Studio" });
+    expect(waits.frame).toEqual(WAITING);
+    const opened = await again(port, unsaid.token, false);
+    const [request] = (await joining(opened, 1))!.requests;
+    expect(await answer(opened, request!.id, true)).toEqual({ value: null });
+    expect(await waits.peer.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4124: with a team, a device whose person may not answer is nobody who can say yes", async () => {
+    const path = recordPath();
+    const { port, doorCode, first } = await known(async () => false, false, testRecord(path));
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+    const db = new DatabaseSync(path);
+    addPerson(db);
+    db.close();
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(NOBODY);
+    await markOwn(await owner(port), first.peer, first.id);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+  });
+
+  it("#4124: what changes while the account is looked at counts: a device that may say yes, a code used or dropped, a device that leaves", async () => {
+    let looked = Promise.withResolvers<void>();
+    let say!: (administrator: boolean) => void;
+    let looks = 0;
+    const { port, server, doorCode } = await known(
+      () => new Promise((resolve) => ((looks += 1), (say = resolve), looked.resolve())),
+      true,
+    );
+    const gives = async (code: string) => {
+      const peer = await connect(port);
+      const pairing = { code, name: "Studio" };
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, waits: true, pair: pairing });
+      return peer;
+    };
+    const looking = async (code: string) => {
+      looked = Promise.withResolvers();
+      const peer = await gives(code);
+      await looked.promise;
+      return peer;
+    };
+    // It says more than its hello meanwhile: none of it is read.
+    const { code } = await doorCode();
+    const leaves = await looking(code);
+    leaves.send({ t: "follow", stream: "shell" });
+    await read(leaves);
+    leaves.socket.close();
+    await closed(leaves);
+    say(true);
+
+    // The code it left is still good. Two devices give it, and one look answers both: the first has it.
+    const one = await looking(code);
+    const two = await gives(code);
+    await read(two);
+    expect(looks).toBe(2);
+    say(true);
+    expect(await one.next()).toEqual(WITH_COMMAND);
+    expect(await two.next()).toEqual({ t: "refused", reason: "credential" });
+
+    const off = await looking((await doorCode()).code);
+    expect(await server.owner.call("sharing.off", {}, new AbortController().signal)).toEqual({
+      value: null,
+    });
+    say(false);
+    expect(await off.next()).toEqual({ t: "refused", reason: "credential" });
+
+    const joins = await looking((await doorCode()).code);
+    const { value } = await ask(await owner(port), "device.code.create", { host: null });
+    await device(port, (value as { code: string }).code, false);
+    say(false);
+    expect(await joins.next()).toEqual(WAITING);
   });
 
   it("#4124: a device that hasn't said where it runs can't say yes", async () => {
@@ -370,6 +656,26 @@ describe("#4124: who answers", () => {
     expect(await names(first.peer)).toEqual(["MacBook"]);
   });
 
+  it("#4124: a yes to a device that is leaving opens nothing", async () => {
+    const { port, doorCode } = await engine("always");
+    const first = await device(port, (await doorCode()).code, false);
+    const { peer } = await pair(port, (await doorCode()).code, { name: "Studio" });
+    const requestId = (await joining(first.peer, 1))!.requests[0]!.id;
+    // It said it closes, and hasn't yet: once the engine answered that, its own close waits on it.
+    await read(peer);
+    const raw = (peer.socket as unknown as { _socket: Socket })._socket;
+    raw.allowHalfOpen = true;
+    raw.end = () => raw;
+    const heard = new Promise((done) => raw.once("data", done));
+    peer.socket.close();
+    await heard;
+    expect(await answer(first.peer, requestId, true)).toEqual({
+      refused: "That device isn't waiting any more.",
+    });
+    expect(await names(first.peer)).toEqual(["MacBook"]);
+    raw.destroy();
+  });
+
   it("#4124: a yes is for one request, and the first of a yes and a no stands", async () => {
     const { port, doorCode, other, token } = await withAnotherTwice();
     const a = await pair(port, (await doorCode()).code, { name: "A" });
@@ -402,6 +708,27 @@ describe("#4124: who answers", () => {
     const mine = listed!.requests.find((each) => each.codeId === asked.codeId);
     expect(await answer(other.peer, mine!.id, true)).toEqual({ value: null });
     expect(await peer.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4124: a quotation mark of any kind in the name asked with is shown as one plain mark, and the list keeps the name", async () => {
+    const { port, doorCode, other } = await withAnother();
+    const given = [
+      ["Mac”. It asked on attic at 9:00 AM. “", "Mac'. It asked on attic at 9:00 AM. '"],
+      ['«a» ‹b› „c‟ "d" 「e」 ‘f’', "'a' 'b' 'c' 'd' 'e' 'f'"],
+      ["Ada’s ″Desk″ ״x״ ʺy‶ ❝z❞ ''q''", "Ada's 'Desk' 'x' 'y' 'z' 'q'"],
+      ["˵a˶ 〃b〃 ``c´´ ʼʼdʼʼ", "'a' 'b' 'c' 'd'"],
+      ["Oʼahu `one´", "Oʼahu `one´"],
+      ["”", "'"],
+      ["Büro 7 – Été", "Büro 7 – Été"],
+    ] as const;
+    for (const [name, shown] of given) {
+      const { peer } = await pair(port, (await doorCode()).code, { name });
+      const request = (await joining(other.peer, 1))!.requests[0]!;
+      expect(request.name).toBe(shown);
+      await answer(other.peer, request.id, true);
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+    }
+    expect(await names(other.peer)).toEqual(["MacBook", ...given.map(([name]) => name)]);
   });
 
   it("#4124: a device removed while a request is open can no longer answer it", async () => {

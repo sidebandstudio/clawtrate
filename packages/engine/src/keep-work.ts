@@ -15,6 +15,8 @@ import {
   MOVE_NOT_JOINED,
   MOVE_NOT_LINKED,
   MOVE_NOT_TAKEN,
+  MOVE_NO_ASK_FIRST,
+  MOVE_NO_WEEK_LIMIT,
   MOVE_OTHER_JOIN,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
@@ -68,6 +70,14 @@ export function moveWords(here = "the engine's computer", there = `the computer 
     [
       MOVE_TOO_OLD,
       `Clawtrate on ${there} is too old to take bots. Update it, then move them again.`,
+    ],
+    [
+      MOVE_NO_WEEK_LIMIT,
+      `Clawtrate on ${there} is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.`,
+    ],
+    [
+      MOVE_NO_ASK_FIRST,
+      `Clawtrate on ${there} is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.`,
     ],
     [
       MOVE_TOO_MANY,

@@ -104,6 +104,7 @@ export {
   type NameOutcome,
 } from "./tasks/naming.ts";
 export {
+  ACTIVITY_SCAN_ROWS,
   DEFAULT_PAGE,
   EXCERPT_CHARS,
   EXCERPT_MESSAGE_CHARS,

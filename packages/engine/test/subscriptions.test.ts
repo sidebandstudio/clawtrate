@@ -758,7 +758,7 @@ describe("a bot behind a subscription", () => {
     const failed = {
       status: "failed",
       failureMessage:
-        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
+        "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -800,7 +800,7 @@ describe("a bot behind a subscription", () => {
     await e.turn(onOld);
     const failed = (name: string) => ({
       status: "failed",
-      failureMessage: homeChangedLine(`Your ChatGPT plan\u00a0·\u00a0${name}`, true),
+      failureMessage: homeChangedLine(`Codex\u00a0·\u00a0${name}`, true),
     });
     expect(e.record.snapshot(onWork).turns.at(-1)).toMatchObject(failed("Work"));
     expect(e.record.snapshot(onOld).turns.at(-1)).toMatchObject(failed("Old"));
@@ -821,7 +821,7 @@ describe("a bot behind a subscription", () => {
     const last = () => e.record.snapshot(taskId).turns.at(-1);
     const failed = {
       status: "failed",
-      failureMessage: homeChangedLine("Your ChatGPT plan\u00a0·\u00a0Work", true),
+      failureMessage: homeChangedLine("Codex\u00a0·\u00a0Work", true),
     };
     const { dev, ino } = statSync(work.home, { bigint: true });
 
@@ -872,7 +872,7 @@ describe("a bot behind a subscription", () => {
       id,
     );
     await e.turn(taskId);
-    const shown = `Your ChatGPT plan\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
+    const shown = `Codex\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
       failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it in Settings.`,
@@ -1028,7 +1028,7 @@ describe("the subscription a failed turn ran on", () => {
     expect(failed).toMatchObject({
       status: "failed",
       failureKind: "home-changed",
-      failureMessage: homeChangedLine("Your ChatGPT plan\u00a0·\u00a0Work", true),
+      failureMessage: homeChangedLine("Codex\u00a0·\u00a0Work", true),
       subscriptionId: work.id,
     });
     expect(carried(e, taskId, failed.id)).toEqual([
@@ -1157,13 +1157,18 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      // Migration 35's, 45's and 55's columns, at their defaults, come with them.
+      // Migration 35's, 45's and 55's columns, and those from `CHAT_MIGRATION` on, at their
+      // defaults, come with them.
       before.map((row) => ({
         ...row,
         subscription_id: null,
         failure_choice: null,
         works_on: null,
         recovery_json: null,
+        read_service: 0,
+        used_account: 0,
+        read_unproven: 0,
+        files_before: null,
       })),
     );
     after
@@ -1791,7 +1796,7 @@ describe("migration 11", () => {
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
     // Migration 15's, 18's, 21's, 24's, 28's, 45's, 60's, 61's, 65's, 66's, 78's, 87's, 88's, 89's,
-    // 90's and 91's columns, at their defaults, come with the rest, and 25's count, 1 for a bot with a
+    // 90's, 91's and `ASK_FIRST_MIGRATION`'s columns, at their defaults, come with the rest, and 25's count, 1 for a bot with a
     // picture.
     const commands = {
       commands_json: null,
@@ -1805,8 +1810,11 @@ describe("migration 11", () => {
       works_on: null,
       subscription_chosen: 1,
       can_use_mac: 0,
+      mac_view_only: 0,
+      mac_level_change: null,
       uses_profile: 1,
       rules_json: null,
+      ask_first_json: null,
       tools_json: null,
       allowed_json: null,
       allowed_at_json: null,
@@ -1818,6 +1826,14 @@ describe("migration 11", () => {
       arrived: 0,
       runs_a_day: null,
       arrival_join: null,
+      week_tokens: null,
+      week_pause: 1,
+      week_until: null,
+      week_told_at: null,
+      week_told_tokens: null,
+      week_skipped_at: null,
+      week_skipped_tokens: null,
+      week_uncounted_at: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

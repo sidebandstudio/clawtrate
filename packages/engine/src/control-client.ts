@@ -48,8 +48,8 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
   if (Buffer.byteLength(path) >= limit) throw new ControlPathTooLongError();
 }
 
-/** What a code is asked for. */
-export type CodeFor = { host?: string | null; lan?: true };
+/** What a code is asked for; `link`: for a link of its own, so it is refused without the engine's key. */
+export type CodeFor = { host?: string | null; lan?: true; link?: true };
 
 export type ControlRequest =
   /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
@@ -62,7 +62,13 @@ export type ControlRequest =
   | ({ request: "administrator-code"; challenge: string } & CodeFor)
   /** A challenge for that, good once for `CHALLENGE_MS`. */
   | { request: "administrator-challenge" }
-  | { request: "status" }
+  /**
+   * `pair --mine`: the engine connects to the socket `pair`, run as root, opened for `challenge`,
+   * and talks there alone about which device the administrator says is theirs (`devices/mark.ts`).
+   */
+  | { request: "administrator-mark"; challenge: string }
+  /** With `waiting`, from an update as it waits for turns before its restart (`update.ts`). */
+  | { request: "status"; waiting?: true }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }
   | { request: "tunnel-off" }

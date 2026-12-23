@@ -30,6 +30,10 @@ import { LISTENER_PATH } from "../src/listener/protocol.ts";
 export interface NodeHost {
   port: number;
   listener: ListenerPort;
+  /** One engine's room, as another room reaches it. */
+  engine: Parts["engine"];
+  /** The ids of what the engines that are there are at work on. */
+  running(): string[];
   /** Every request still running, and all work begun by one that was answered. */
   settled(): Promise<void>;
   /** Runs what each room planned for a time that has come. */
@@ -46,6 +50,8 @@ export interface NodeHost {
   day: DayPort;
   /** Everything kept, as text, for a test to search. */
   everything(): string;
+  /** The same without the count of the day, which comes in at its own times and names nobody. */
+  inRooms(): string;
   /** Names of calls between rooms that don't get through, for a test to fill. */
   lost: Set<string>;
   close(): Promise<void>;
@@ -65,12 +71,19 @@ export async function startNodeHost(options: {
   db.exec(
     "CREATE TABLE IF NOT EXISTS kept (room TEXT, key TEXT, value TEXT NOT NULL, PRIMARY KEY (room, key))",
   );
+  // A real host wakes a room at its time also after a restart.
+  db.exec("CREATE TABLE IF NOT EXISTS wakes (room TEXT PRIMARY KEY, time INTEGER NOT NULL)");
+  const wake = db.prepare("INSERT OR REPLACE INTO wakes (room, time) VALUES (?, ?)");
+  const woken = db.prepare("DELETE FROM wakes WHERE room = ?");
+  const due = db.prepare("SELECT room FROM wakes WHERE time <= ? ORDER BY rowid");
   const get = db.prepare("SELECT value FROM kept WHERE room = ? AND key = ?");
   const put = db.prepare("INSERT OR REPLACE INTO kept (room, key, value) VALUES (?, ?, ?)");
   const drop = db.prepare("DELETE FROM kept WHERE room = ? AND key = ?");
   const list = db.prepare(
     "SELECT key, value FROM kept WHERE room = ? AND substr(key, 1, ?) = ? ORDER BY key",
   );
+  const keeping = (query: string) =>
+    (db.prepare(query).all() as object[]).map((row) => JSON.stringify(row)).join("\n");
   let closed = false;
   // A list costs each row it finds. A deleted row and an alarm count as written.
   const rows = { read: 0, written: 0 };
@@ -109,16 +122,18 @@ export async function startNodeHost(options: {
           cost.read += Math.max(1, found.length);
           return found.map(({ key, value }): [string, T] => [key, JSON.parse(value) as T]);
         }),
-      wakeAt: (time) => {
-        cost.written += 1;
-        wakes.set(room, time);
-      },
+      wakeAt: (time) =>
+        open(() => {
+          cost.written += 1;
+          wake.run(room, time);
+        }),
     };
   };
-  const wakes = new Map<string, number>();
   const working = new Set<Promise<unknown>>();
   const day = new DayRoom(DAY_REQUESTS, now, kept("day", { read: 0, written: 0 }));
-  const meter = new DayMeter(DAY_REQUESTS, now, day);
+  // Begins at nothing, so that a few requests never fill a part and write the day's count here too.
+  // Where it begins by chance is `everybody.test.ts`'s.
+  const meter = new DayMeter(DAY_REQUESTS, now, day, () => 0);
   const tell = () => {
     const report = closed ? null : meter.report();
     if (!report) return;
@@ -239,7 +254,7 @@ export async function startNodeHost(options: {
       own.sockets.add(one);
       made.on("error", () => {});
       made.on("close", () => {
-        if (own === listener && !closed) listener.room.closed(one);
+        if (!closed) own.room.closed(one);
         own.sockets.delete(one);
       });
       made.on("message", (data, binary) => {
@@ -261,14 +276,18 @@ export async function startNodeHost(options: {
 
   return {
     listener: parts.listener,
+    engine: parts.engine,
+    running: () =>
+      [...engines.values()].flatMap(({ sockets }) =>
+        [...sockets].flatMap(({ state }) => (state?.runs ?? []).map(({ eventId }) => eventId)),
+      ),
     port: (server.address() as AddressInfo).port,
     async settled() {
       while (working.size > 0) await Promise.allSettled(working);
     },
     async tick() {
-      for (const [room, time] of [...wakes]) {
-        if (time > now()) continue;
-        wakes.delete(room);
+      for (const { room } of due.all(now()) as { room: string }[]) {
+        woken.run(room);
         requests += 1;
         meter.count("rooms");
         const [kind, id] = room.split(" ") as [string, string];
@@ -282,10 +301,8 @@ export async function startNodeHost(options: {
     asked: () => asked,
     day,
     lost,
-    everything: () =>
-      (db.prepare("SELECT * FROM kept").all() as object[])
-        .map((row) => JSON.stringify(row))
-        .join("\n"),
+    everything: () => keeping("SELECT * FROM kept"),
+    inRooms: () => keeping("SELECT * FROM kept WHERE room <> 'day'"),
     async close() {
       if (closed) return;
       closed = true;

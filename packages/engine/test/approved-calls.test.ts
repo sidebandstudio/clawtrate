@@ -34,7 +34,9 @@ import { MAX_BOT_CHECKINS } from "../src/tools/record.ts";
 import { MAX_TASKS_PER_TURN, type ToolPrograms } from "../src/tools/tool.ts";
 import { MAX_TASKS_PER_MESSAGE } from "../src/turns/first-message.ts";
 import { NAME_CHARS } from "../src/tools/server.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { ASK_FIRST_MIGRATION } from "../src/schema.ts";
+import { recordAt, recordPath, testRecord } from "./helpers.ts";
+import { MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import { manualClock, serve, type Frame } from "./socket.ts";
 
 const NOT_YOUR_ROUTINE =
@@ -668,15 +670,13 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     const [subscription] = receipt.made!;
     const move = { bot: "Bo", subscription, model: "gpt-b" };
     const { card: up, said } = await e.asked("set_bot_model", move);
-    expect(up.prompt).toBe('Change what "Bo" runs on: gpt-b on your ChatGPT plan\u00a0·\u00a0Work');
+    expect(up.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex\u00a0·\u00a0Work');
     const renamed = { subscriptionId: subscription, name: "Office" };
     expect(e.commit("subscription.rename", renamed).receipt.status).toBe("accepted");
     e.answer(up.id, "allow_once");
     expect(await said).toEqual(refused(CHANGED));
     const own = await e.asked("set_bot_model", { ...move, subscription: "codex" });
-    expect(own.card.prompt).toBe(
-      'Change what "Bo" runs on: gpt-b on your ChatGPT plan\u00a0·\u00a0Default',
-    );
+    expect(own.card.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex');
     e.answer(own.card.id, "decline");
     expect(await own.said).toEqual(refused(DECLINED));
   });
@@ -923,5 +923,177 @@ describe("#4168: a card keeps the whole text its words cut", () => {
     const waiting = e.record.shell().tasks.find((task) => task.id === e.taskId);
     expect(waiting?.asking).toMatchObject({ requestId: "over" });
     expect(waiting?.asking).not.toHaveProperty("action");
+  });
+});
+
+describe("#4320: a tool a bot asks about before each use", () => {
+  const own = (...tools: string[]) => tools.map((tool) => `mcp__clawtrate__${tool}`);
+  /** Ada, who otherwise runs without asking, once she asks about `tools`; her own routine's id. */
+  const asksAbout = async (tools: string[], ...more: Parameters<typeof engine>) => {
+    const e = await engine(...more);
+    const set = (askFirst: string[] | null) =>
+      e.commit("bot.update", { botId: "ada", askFirst }).receipt;
+    expect(set(own(...tools)).status).toBe("accepted");
+    writeFileSync(join(e.root, "ada", "tides.txt"), "High at nine.");
+    const routine = { botId: "ada", name: "Tide", text: "Check it.", schedule: DAILY_8 };
+    return { ...e, set, routine: String(e.commit("checkin.create", routine).receipt.made[0]) };
+  };
+  type Asking = Awaited<ReturnType<typeof asksAbout>>;
+
+  it.each<[string, (e: Asking) => Frame, string, string?]>([
+    ["message_bot", () => MESSAGE, `Message Bo: ${MESSAGE.message}`],
+    ["start_task", () => TASK, "Start a new task of its own: Water the beds."],
+    ["make_bot", () => ({ name: "Pia", job: "Waters." }), 'Make a bot named "Pia": Waters.'],
+    ["send_file", () => ({ path: "tides.txt" }), 'Send you the file "tides.txt"'],
+    [
+      "schedule_check_in",
+      () => ({ text: "Look.", every_minutes: 60 }),
+      "Schedule a routine, every hour: Look.",
+    ],
+    ["pause_routine", (e) => ({ routine_id: e.routine }), 'Pause the routine "Tide"'],
+    ["remove_routine", (e) => ({ routine_id: e.routine }), 'Remove the routine "Tide"'],
+  ])("#4320: %s asks in full access too, and a no does nothing", async (tool, input, prompt) => {
+    const e = await asksAbout([tool], "full", [], { inMain: true });
+    const before = e.record.shell();
+    const { card: up, said } = await e.asked(tool, input(e));
+    expect(up).toMatchObject({ kind: "approval", prompt, ruleAsked: true });
+    expect(up.options.map((option) => option.label)).toEqual(["Allow", "Decline"]);
+    e.answer(up.id, "decline");
+    expect(await said).toEqual(refused(DECLINED));
+    const { bots, tasks } = e.record.shell();
+    expect([bots.length, tasks.length]).toEqual([before.bots.length, before.tasks.length]);
+    expect(e.record.snapshot(e.taskId).messages).toHaveLength(1);
+  });
+
+  it("#4320: a yes is for that one call, can't be for good, and the same call asks again; other tools don't", async () => {
+    const e = await asksAbout(["message_bot"], "full");
+    for (const count of [1, 2]) {
+      const { card: up, said } = await e.asked("message_bot", MESSAGE);
+      const always = { turnId: e.turnId, requestId: up.id };
+      const answer = { optionId: "allow_once", always: true };
+      expect(e.commit("request.answer", { ...always, answer }).receipt.status).toBe("refused");
+      e.answer(up.id, "allow_once");
+      expect(await said).toMatchObject({ error: false });
+      expect(e.started()).toHaveLength(count);
+    }
+    expect(await e.call("start_task", TASK)).toMatchObject({ error: false });
+    expect(e.cards()).toHaveLength(2);
+    e.record.close();
+    const kept = testRecord(e.path);
+    expect(kept.snapshot(e.taskId).requests).toMatchObject([
+      { status: "answered", ruleAsked: true },
+      { status: "answered", ruleAsked: true },
+    ]);
+  });
+
+  it("#4320: a file the task has no room for is refused with no card", async () => {
+    const e = await asksAbout(["send_file"], "full");
+    const { taskId } = e;
+    for (const name of ["a", "b"]) {
+      const most = { taskId, name, type: "text/plain", size: MAX_TASK_FILE_BYTES / 2, hash: name };
+      expect(e.commit("file.send", most).receipt.status).toBe("accepted");
+    }
+    const full = refused("This task has no room for more files.");
+    expect(await e.call("send_file", { path: "tides.txt" })).toEqual(full);
+    expect(e.cards()).toEqual([]);
+  });
+
+  it("#4320: a tool the bot can't use stays refused with no card, and so does one it can't use once the card is up", async () => {
+    const e = await asksAbout(["message_bot"], "full");
+    const deny = (tools: string[]) =>
+      e.commit("bot.update", { botId: "ada", rules: { deny: own(...tools) } });
+    const { card: up, said } = await e.asked("message_bot", MESSAGE);
+    deny(["message_bot"]);
+    e.answer(up.id, "allow_once");
+    const told = "Not allowed for this bot: using clawtrate's message_bot.";
+    expect(await said).toEqual(refused(told));
+    expect(await e.call("message_bot", MESSAGE)).toEqual(refused(told));
+    expect(e.cards()).toHaveLength(1);
+    expect(e.started()).toEqual([]);
+  });
+
+  it("#4320: set or taken off while a run goes, it holds from the next call, and Ask before changes goes on asking", async () => {
+    const e = await asksAbout([], "ask");
+    expect(await e.call("start_task", TASK)).toMatchObject({ error: false });
+    e.set(own("start_task", "send_file"));
+    const { card: up, said } = await e.asked("send_file", { path: "tides.txt" });
+    writeFileSync(join(e.root, "ada", "tides.txt"), "Low at nine.");
+    e.answer(up.id, "allow_once");
+    // The yes was for the file as it was.
+    expect((await said).text).toMatch(/^tides\.txt changed after the person was asked/);
+    e.set(null);
+    expect(await e.call("send_file", { path: "tides.txt" })).toMatchObject({ error: false });
+    const other = await e.asked("message_bot", MESSAGE);
+    expect(other.card).not.toHaveProperty("ruleAsked");
+    e.answer(other.card.id, "decline");
+    expect(await other.said).toEqual(refused(DECLINED));
+  });
+
+  it.each(ENDS)("#4320: with no answer nothing is done when %s", async (_what, end, told) => {
+    const e = await asksAbout(["message_bot"], "full");
+    const { said } = await e.asked("message_bot", MESSAGE);
+    expect(e.record.snapshot(e.taskId).task?.status).toBe("waiting");
+    end(e);
+    if (told === NOT_ANSWERED) await expect(said).rejects.toThrow();
+    else expect(await said).toEqual(refused(told));
+    expect(e.started()).toEqual([]);
+  });
+
+  it("#4320: the list is kept beside the rules, each written without the other, and a copy or a bot it makes has it", async () => {
+    const e = await asksAbout(["make_bot"], "full", [], { inMain: true });
+    const ada = (id = "ada") => e.record.shell().bots.find((bot) => bot.id === id)!;
+    const update = (change: Frame) => e.commit("bot.update", { botId: "ada", ...change }).receipt;
+    const rules = { deny: ["shell"] };
+    // As an app that knows nothing of the list sends the rules back whole.
+    for (const each of [rules, null, rules]) {
+      update({ rules: each });
+      expect(ada()).toMatchObject({ askFirst: own("make_bot") });
+      expect(ada().rules).toEqual(each ?? undefined);
+    }
+    update({ edit: { askFirst: { add: own("send_file"), remove: own("make_bot") } } });
+    expect(ada()).toMatchObject({ rules, askFirst: own("send_file") });
+    expect((await e.call("make_bot", { name: "Pia", job: "Waters." })).error).toBe(false);
+    expect(ada("pia")).toMatchObject({ rules, askFirst: own("send_file") });
+    e.commit("bot.duplicate", { botId: "pia", name: "Kit" });
+    expect(ada("kit")).toMatchObject({ rules, askFirst: own("send_file") });
+    update({ askFirst: [] });
+    expect(ada()).not.toHaveProperty("askFirst");
+    expect(ada().rules).toEqual(rules);
+  });
+
+  it("#4320: a record from before the list has none for any bot, and keeps their rules", async () => {
+    const e = await asksAbout([], "full");
+    const rules = { deny: ["shell"] };
+    e.commit("bot.update", { botId: "ada", rules });
+    const ada = (record: EngineRecord) => record.shell().bots.find(({ id }) => id === "ada")!;
+    e.record.close();
+    const db = new DatabaseSync(e.path);
+    recordAt(db, ASK_FIRST_MIGRATION - 1);
+    db.close();
+    const record = testRecord(e.path);
+    expect(ada(record).rules).toEqual(rules);
+    expect(ada(record)).not.toHaveProperty("askFirst");
+    const askFirst = own("send_file");
+    const update = {
+      id: "after",
+      kind: "bot.update",
+      payload: { botId: "ada", askFirst },
+      at: NOON,
+    };
+    record.commit(update);
+    expect(ada(record)).toMatchObject({ rules, askFirst });
+  });
+
+  it("#4320: a tool that can't be asked about on the bot's program is refused, in words", async () => {
+    const { set } = await asksAbout([]);
+    const not = (tool: string) => `"${tool}" is not a tool a bot can ask about before each use.`;
+    for (const tool of ["shell", "Write", "mcp__clawtrate", "mcp__Clawtrate__send_file"])
+      expect(set([tool]).error).toBe(not(tool));
+    for (const tool of own("computer", "send_gmail", "list_tasks"))
+      expect(set([tool]).error).toBe(not(tool));
+    expect(set(["mcp__mail__send"]).error).toBe(
+      "Codex can't be held to asking before using mail's send.",
+    );
+    expect(set(Array.from({ length: 65 }, (_, n) => `mcp__m${n}`)).error).toMatch(/at most 64/);
   });
 });

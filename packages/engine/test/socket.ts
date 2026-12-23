@@ -43,10 +43,16 @@ export async function peerOf(socket: WebSocket) {
   const texts: string[] = [];
   const queue: Frame[] = [];
   const waiting: ((frame: Frame) => void)[] = [];
+  // Frames taken here never come from `next`: `call`'s answers, and how a mark's request ended.
+  const calls = new Map<unknown, (frame: Frame) => void>();
+  let marking = false;
   socket.on("message", (data) => {
     const text = String(data);
     texts.push(text);
     const frame = JSON.parse(text) as Frame;
+    const called = frame.t === "answer" ? calls.get(frame.id) : undefined;
+    if (called !== undefined) return called(frame);
+    if (marking && frame.t === "device.mark.ended") return;
     const waiter = waiting.shift();
     if (waiter) waiter(frame);
     else queue.push(frame);
@@ -65,6 +71,14 @@ export async function peerOf(socket: WebSocket) {
     next: (): Promise<Frame> => {
       const frame = queue.shift();
       return frame ? Promise.resolve(frame) : new Promise((resolve) => waiting.push(resolve));
+    },
+    /** A call and its answer, with the frames for `next` left as they are. */
+    call: (kind: string, payload: Frame = {}): Promise<Frame> => {
+      const id = `aside-${calls.size}`;
+      const answer = new Promise<Frame>((resolve) => calls.set(id, resolve));
+      if (kind === "device.owner.ask") marking = true;
+      socket.send(JSON.stringify({ t: "call", id, kind, payload }));
+      return answer;
     },
   };
 }
@@ -95,6 +109,17 @@ export async function owner(port: number, kinds: readonly string[] | null = KNOW
   return peer;
 }
 
+/**
+ * The owner's app `me` marks the device `peer` is as theirs, or no longer, with the code it shows;
+ * what either is sent meanwhile is left for its `next`.
+ */
+export async function markOwn(me: Peer, peer: Peer, deviceId: string, ownerDevice = true) {
+  const asked = ownerDevice ? await peer.call("device.owner.ask") : undefined;
+  const code = asked && (asked.value as Frame).code;
+  const payload = { deviceId, ownerDevice, ...(code !== undefined && { code }) };
+  expect(await me.call("device.owner.set", payload)).toMatchObject({ ok: true });
+}
+
 /** Writes `request` on a plain TCP socket and returns all it is sent until the server closes it. */
 export function rawRequest(port: number, request: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -115,6 +140,23 @@ export function listenOn(port: number) {
     );
     server.listen(port, "127.0.0.1", () => resolve(server));
   });
+}
+
+// A hundred of its own for each test process: two that began one after the other share none.
+let nextPort = 20_000 + (process.pid % 100) * 100;
+/**
+ * A port nothing listens on, another each time, and below every system's range of ports handed out
+ * at random, as `DEFAULT_LAN_PORT` is. An engine lets its port go when it closes and takes it again
+ * at its next start: one from that range could go to any server a test starts in between (#4261).
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = nextPort++;
+    const server = await listenOn(port);
+    if (server === undefined) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
 }
 
 /**

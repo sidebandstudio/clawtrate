@@ -260,12 +260,40 @@ export type Step = {
      * task as the one it came from (the record's `fromTask`), its own "Message from" line.
      */
     replied?: true;
+    /**
+     * What was asked is still out: the task list has that task queued, at work or waiting on the
+     * person, and no reply or end of its run is recorded here. Absent when the list doesn't hold it.
+     * The list doesn't say what a task is at work for: one used again later counts until it is idle.
+     */
+    going?: true;
   };
   /**
    * On the engine, a `start_task` call that started a task of the bot's own: that task, which
    * draws the call as its "Started a task" card (`selectStartedTasks`).
    */
   startedTask?: string;
+  /**
+   * On the engine, a message this call sent to a T3 Code thread, or a thread it started there, as
+   * its record says, which draws the call as its "Messaged T3 Code" card (`selectMessageCards`).
+   * Never read from the tool's name or the call's words.
+   */
+  t3?: {
+    tool: "send" | "start";
+    /** What the thread was called at the send. */
+    title?: string;
+    /** T3 Code's own id of the project, or for a start what the bot named: an id or a full path. */
+    project: string;
+    /** The computer T3 Code is on, as the engine called it then. */
+    computer?: string;
+    /** What the bot sent, word for word. */
+    sent: string;
+    /** `unknown` until T3 Code answered, and for good when it never did. */
+    outcome: "unknown" | "sent" | "queued" | "answered" | "refused" | "failed";
+    /** Why nothing was sent, or why it isn't known. */
+    reason?: string;
+    /** What T3 Code last said of the thread since, once it got there (`T3Call.watch`). */
+    watch?: "working" | "waiting" | "finished" | "failed" | "stopped" | "expired";
+  };
   /**
    * On the engine, a call its own tool handler took, as its record says (`WorkItem.engineTool`):
    * that tool's name, such as `read_task`. Never read from the tool's name: another server's tool
@@ -940,7 +968,8 @@ export type OutgoingMessage = {
   /**
    * On the engine: drawn by this client while its command is on its way, under an id of its own
    * that the engine has never seen, until the engine's own message replaces it. Nothing can be
-   * done to it before then.
+   * done to it before then, but while it still waits in this client behind the messages before it
+   * (`queued`), where Cancel, Edit and Tell it now act on it.
    */
   onItsWay?: true;
   /**

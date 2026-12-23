@@ -6,7 +6,7 @@ import { expect, vi } from "vitest";
 import type { Session } from "../../src/listener/gateway.ts";
 import { startListener, type Listener } from "../../src/listener/listener.ts";
 import { engineKey, type StandInEngine } from "../stand-ins.ts";
-import { APP, createWorld, FACE } from "../world.ts";
+import { APP, createWorld, FACE, ORIGIN } from "../world.ts";
 import { AGAIN, createGatewayStandIn, LOGIN, ME } from "./gateway-stand-in.ts";
 
 export const BEA = "800000000000000001";
@@ -23,9 +23,12 @@ let count = 0;
 export const idAt = (ms: number) =>
   String((BigInt(ms - 1_420_070_400_000) << 22n) + BigInt((count += 1) % 4_096));
 
-export async function createServer() {
+export async function createServer({ origin = ORIGIN } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const world = await createWorld({ listenerKey: publicKey.export({ format: "jwk" }).x! });
+  const world = await createWorld({
+    listenerKey: publicKey.export({ format: "jwk" }).x!,
+    origin,
+  });
   const gateway = await createGatewayStandIn();
   const pauses: number[] = [];
   const listeners: Listener[] = [];
@@ -48,7 +51,7 @@ export async function createServer() {
       } = {},
     ) {
       const listener = startListener({
-        origin: "https://chat.example.com",
+        origin,
         login: given.login ?? LOGIN,
         sign: (text) =>
           sign(null, Buffer.from(text), given.key ?? privateKey).toString("base64url"),
@@ -123,16 +126,18 @@ export async function createServer() {
       ),
     /**
      * A press on a button that stands in a thread, and what the person sees at once. `message` is
-     * for one on a message that everyone there sees.
+     * for one on a message that everyone there sees, or the message itself.
      */
-    async press(custom_id: string, thread: string, user = BEA, message?: string) {
+    async press(custom_id: string, thread: string, user = BEA, message?: string | object) {
       const answer = await world.post(
         server.interaction(
           {
             type: 3,
             channel_id: thread,
             channel: { id: thread, parent_id: CHANNEL },
-            ...(message && { message: { id: message, flags: 4 } }),
+            ...(message && {
+              message: typeof message === "string" ? { id: message, flags: 4 } : message,
+            }),
             data: { component_type: 2, custom_id },
           },
           user,
@@ -173,6 +178,7 @@ export async function createServer() {
         sendId: world.sendId(),
         linkId: delivery.linkId,
         threadId: delivery.threadId,
+        eventId: delivery.eventId,
         at: world.now(),
         what,
         ...more,

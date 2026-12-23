@@ -2402,6 +2402,38 @@ describe("the restart and the bots' turns", () => {
     expect(s.printed()).not.toContain("still working");
   });
 
+  it("#4704: each ask of the wait says it is waiting, and an engine from before that is asked as before", async () => {
+    const s = stand();
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    let turns = 2;
+    const busy = working(s, () => turns-- > 0);
+    const marks: (true | undefined)[] = [];
+    const ask: UpdateOptions["ask"] = (home, waiting) => {
+      if (s.engine === "1.0.0") marks.push(waiting);
+      return busy(home);
+    };
+    expect(await s.update([], { ask })).toBeUndefined();
+    expect(marks).toEqual([true, true, true]);
+    expect(s.engine).toBe("2.0.0");
+
+    const t = stand();
+    await installService(t);
+    serve(t, systemPackage("2.0.0"));
+    let older = 2;
+    const plain = working(t, () => older-- > 0);
+    const asked: (true | undefined)[] = [];
+    const before: UpdateOptions["ask"] = async (home, waiting) => {
+      if (t.engine !== "1.0.0") return plain(home);
+      asked.push(waiting);
+      return waiting ? { ok: false, reason: "unknown request" } : plain(home);
+    };
+    expect(await t.update([], { ask: before })).toBeUndefined();
+    expect(asked).toEqual([true, undefined, true, undefined, true, undefined]);
+    expect(t.printed()).toContain("Bots are working, so the restart waits");
+    expect(t.engine).toBe("2.0.0");
+  });
+
   it("#2888: an update restarts after 10 minutes with turns still running, and at once with --now", async () => {
     const s = stand();
     await installService(s);

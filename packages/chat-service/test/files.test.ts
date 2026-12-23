@@ -1,7 +1,8 @@
 import { chatFilePath } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LINES } from "../src/words.ts";
 import { engineKey, type EngineKey } from "./stand-ins.ts";
-import { createWorld, TEAM, type World } from "./world.ts";
+import { ANA, createWorld, TEAM, type World } from "./world.ts";
 
 let world: World;
 let own: EngineKey;
@@ -14,7 +15,11 @@ afterEach(() => world.close());
 const withFile = async () => {
   const engine = await world.engine({}, own);
   const linkId = await world.link(engine);
-  const files = [{ id: "F0IN", name: "plan.pdf", mimetype: "application/pdf", size: 5 }];
+  const file = { id: "F0IN", name: "plan.pdf", mimetype: "application/pdf", size: 5 };
+  const files = [
+    { ...file, user: ANA },
+    { ...file, id: "F0THEIRS", name: "theirs.pdf", user: "U0OTHER" },
+  ];
   await world.post(world.event(world.direct("read this", { subtype: "file_share", files })));
   const delivery = await engine.seen("event");
   await world.host.settled();
@@ -39,8 +44,12 @@ describe("a file for the engine", () => {
   it("#4187: is read by the id a delivery named, for ten minutes, by that engine alone", async () => {
     const { linkId, delivery } = await withFile();
     expect(delivery).toMatchObject({
-      files: [{ id: "F0IN", name: "plan.pdf", type: "application/pdf", size: 5 }],
+      files: [
+        { id: "F0IN", name: "plan.pdf", type: "application/pdf", size: 5 },
+        { id: "F0THEIRS", name: "theirs.pdf", others: true },
+      ],
     });
+    expect(delivery).not.toHaveProperty("files.0.others");
     const path = chatFilePath(linkId, "F0IN");
     const read = await world.file(own, "GET", path);
     expect([read.status, await read.text()]).toEqual([200, "hello"]);
@@ -57,6 +66,70 @@ describe("a file for the engine", () => {
     world.pass(10 * 60_000 + 1);
     expect((await world.file(own, "GET", path)).status).toBe(404);
     expect(world.slack.carried).toHaveLength(1);
+  });
+
+  it("#4187: one of someone else's is never given, whether they wrote the message or it only links to it", async () => {
+    const { engine, linkId } = await withFile();
+    const theirs = { id: "F0ASKED", name: "a.pdf", mimetype: "application/pdf", size: 5 };
+    await world.post(
+      world.slackAction({
+        type: "message_action",
+        callback_id: "ask",
+        trigger_id: "trigger-1",
+        response_url: "https://hooks.slack.com/actions/T0/1/abc",
+        channel: { id: "C0ELSE" },
+        message: {
+          user: "U0OTHER",
+          text: "see this",
+          ts: world.stamp(),
+          files: [{ ...theirs, user: "U0OTHER" }],
+        },
+      }),
+    );
+    expect(await engine.seen("event", (one) => one.kind === "ask")).toMatchObject({
+      own: false,
+      files: [{ name: "a.pdf", others: true }],
+    });
+    for (const id of ["F0THEIRS", "F0ASKED"])
+      expect((await world.file(own, "GET", chatFilePath(linkId, id))).status).toBe(404);
+    expect(world.slack.carried).toEqual([]);
+    expect((await world.file(own, "GET", chatFilePath(linkId, "F0IN"))).status).toBe(200);
+  });
+
+  it("#4187: one that Slack gives no details of, or that is on a message they quote, is only named", async () => {
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    const file = { mimetype: "application/pdf", size: 5 };
+    const files = [
+      { id: "F0BARE", file_access: "check_file_info" },
+      { id: "F0MINE", name: "mine.pdf", user: ANA },
+      { id: "F0ODD", name: "odd.pdf", user: ANA, size: -1 },
+    ];
+    const attachments = [
+      { text: "no file here" },
+      {
+        author_id: "U0OTHER",
+        files: [{ ...file, id: "F0THEIRS", name: "theirs.pdf", user: "U0OTHER" }],
+      },
+      { author_id: ANA, files: [{ ...file, id: "F0OLD", name: "old.pdf", user: ANA }] },
+      { author_id: "U0BOT", files: [{ ...file, id: "F0BOT", name: "bot.pdf", user: "U0BOT" }] },
+    ];
+    const more = { subtype: "file_share", files, attachments };
+    await world.post(world.event(world.direct("read this", more)));
+    const only = { size: 0, unreadable: true };
+    const named = [
+      { id: "F0BARE", name: "", type: "", ...only },
+      { id: "F0MINE", name: "mine.pdf", type: "", ...only },
+      { id: "F0ODD", name: "odd.pdf", type: "", ...only },
+      { id: "F0THEIRS", name: "theirs.pdf", type: "application/pdf", others: true, ...only },
+      { id: "F0OLD", name: "old.pdf", type: "application/pdf", ...only },
+    ];
+    const delivery = await engine.seen("event");
+    expect(delivery.kind === "message" && delivery.files).toEqual(named);
+    await world.host.settled();
+    for (const { id } of named)
+      expect((await world.file(own, "GET", chatFilePath(linkId, id))).status, id).toBe(404);
+    expect(world.slack.of("files.info")).toEqual([]);
   });
 
   it("#4187: a redirect is not followed, and Slack's sign-in goes nowhere else", async () => {
@@ -165,7 +238,57 @@ describe("a file from the engine", () => {
     expect(await engine.call({ kind: "end", linkId })).toMatchObject({ ok: true });
     expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
     expect(world.slack.of("files.info")).toEqual([]);
-    expect(world.slack.of("chat.postMessage")).toEqual([]);
+    // The one post is the line about the unlink.
+    expect(world.slack.of("chat.postMessage").map(({ body }) => body.text)).toEqual([
+      LINES.unlinked(),
+    ]);
+  });
+
+  it("#4187: the name of a file is in no store, log, error or address, whichever way the file goes and fails", async () => {
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    const file = { id: "F0IN", name: "canary.pdf", mimetype: "application/pdf", size: 5 };
+    const more = { subtype: "file_share", files: [file] };
+    await world.post(world.event(world.direct("read this", more)));
+    const { threadId } = await engine.seen("event");
+    const answers: string[] = [];
+    const clean = () => {
+      for (const each of [world.host.everything(), world.lines.join(), answers.join()])
+        expect(each).not.toContain("canary");
+      expect(world.slack.carried.map(({ path }) => path).join()).not.toContain("canary");
+    };
+    const read = async () =>
+      answers.push(await (await world.file(own, "GET", chatFilePath(linkId, "F0IN"))).text());
+    const hand = async () => {
+      const path = chatFilePath(linkId);
+      const answer = await (
+        await world.file(own, "POST", path, given(5, "canary.pdf"), "hello")
+      ).text();
+      answers.push(answer);
+      clean();
+      return answer;
+    };
+    await read();
+    world.slack.served.set("GET", () => new Response("canary-error", { status: 500 }));
+    await read();
+    clean();
+    const { id } = JSON.parse(await hand()) as { id: string };
+    const error = { ok: false, error: "canary-error" };
+    for (const method of ["files.getUploadURLExternal", "files.completeUploadExternal"])
+      for (const turn of [{ answer: error }, { drop: true } as const]) {
+        world.slack.next(method, turn);
+        await hand();
+      }
+    world.slack.served.set("POST", () => new Response("canary-error", { status: 500 }));
+    await hand();
+    for (const turn of [{ answer: error }, { drop: true } as const, undefined]) {
+      if (turn) world.slack.next("chat.postMessage", turn);
+      const what = { as: "files", files: [id] };
+      const given = { kind: "send", sendId: world.sendId(), linkId, threadId, at: world.now() };
+      answers.push(JSON.stringify(await engine.call({ ...given, what })));
+      clean();
+    }
+    expect(world.slack.of("chat.postMessage")).toHaveLength(3);
   });
 
   it("#4187: cut short is handed over to nobody", async () => {

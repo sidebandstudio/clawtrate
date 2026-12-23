@@ -71,7 +71,7 @@ test("#4119: Settings signs in a named subscription from its page, on its own fo
     const row = settings.locator(`li:has([data-account="codex:${id}"])`);
     await expect(row).toContainText("Not signed in yet.");
     await row.locator('[data-bs="sign-in"]').click();
-    await expect(settings.locator("#b-section-title")).toHaveText(/^Your ChatGPT plan\s·\sWork$/);
+    await expect(settings.locator("#b-section-title")).toHaveText(/^Codex\s·\sWork$/);
     const card = settings.getByTestId("subscription-sign-in");
     await expect(card).toContainText("Sign in with the account for Work.");
     await card.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -121,12 +121,12 @@ test("#4119: a bot signs in a named subscription from its chat, and the row and 
     // The bot asks before changes: its card names the subscription, and nothing opens before the yes.
     const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
     await expect(card).toContainText(
-      "Open Codex's sign-in page for your ChatGPT plan · Work on the bot's computer",
+      "Open the sign-in page for Codex · Work on the bot's computer",
     );
     expect(engine.here).toEqual([]);
     await card.getByRole("button", { name: "Allow", exact: true }).click();
 
-    const waiting = page.getByText("Waiting for you to sign in to your ChatGPT plan · Work", {
+    const waiting = page.getByText("Waiting for you to sign in to Codex · Work", {
       exact: true,
     });
     await expect(waiting.first()).toBeVisible();
@@ -137,10 +137,10 @@ test("#4119: a bot signs in a named subscription from its chat, and the row and 
     await expect(
       transcript(page)
         .locator('.msg[data-role="assistant"]')
-        .getByText("Your ChatGPT plan · Work is signed in.", { exact: true }),
+        .getByText("Codex · Work is signed in.", { exact: true }),
     ).toBeVisible();
     await expect(page.getByTestId("engine-line").getByRole("status")).toHaveText(
-      "Your ChatGPT plan · Work is signed in. 2 models available.",
+      "Codex · Work is signed in. 2 models available.",
     );
   } finally {
     await engine.remove();

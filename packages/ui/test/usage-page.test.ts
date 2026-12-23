@@ -1,6 +1,11 @@
 // The Usage page's numbers, prices and chart geometry (#4655).
 import type { GatewayAccount, UsageHistory, UsageHistoryRow } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { roleRefusal } from "../../engine/src/devices/roles.ts";
+import { ENGINE_NOT_AVAILABLE } from "../src/NotAvailable.tsx";
+import { Status, unread, USAGE_REFUSED } from "../src/settings/UsagePage.tsx";
 import {
   bucketName,
   countedFromLine,
@@ -259,6 +264,7 @@ describe("#4655: the chart", () => {
   });
 
   it("#4655: figures read short, the table full, an unknown as a dash", () => {
+    expect(shortCount(1_000_000_000_000)).toBe("1T");
     expect(shortCount(25_200_000)).toBe("25.2M");
     expect(shortCount(17_230_000)).toBe("17.23M");
     expect(shortCount(840_000)).toBe("840K");
@@ -286,5 +292,24 @@ describe("#4655: the chart", () => {
     expect(untilReset(now + (2 * 60 + 19) * 60_000, now)).toBe("2h 19m");
     expect(untilReset(now + (5 * 24 + 7) * 3_600_000, now)).toBe("5d 7h");
     expect(untilReset(now + 30_000, now)).toBe("1m");
+  });
+});
+
+describe("#3617: a person who may not see what the bots used", () => {
+  it("#3617: the page says who can see it, in the engine's words, and offers no Try again", () => {
+    // The sentence the page knows is the one the engine answers a Member with.
+    expect(roleRefusal("member", "usage.buckets")).toBe(USAGE_REFUSED);
+    const shown = (error: Error) => {
+      const why = unread(error);
+      const read = { online: true, failed: why === "failed", refused: why === "refused" };
+      return renderToStaticMarkup(
+        createElement(Status, { read: { ...read, retry: () => {} }, machine: "Studio" }),
+      );
+    };
+    const LINE = `<p class="b-hint" role="status" data-testid="usage-status">${USAGE_REFUSED}</p>`;
+    const overIpc = `Error invoking remote method 'clawtrate:command': EngineRefusal: ${USAGE_REFUSED}`;
+    for (const message of [USAGE_REFUSED, overIpc]) expect(shown(new Error(message))).toBe(LINE);
+    expect(shown(new Error("No answer."))).toContain("Try again");
+    expect(unread(new Error(ENGINE_NOT_AVAILABLE))).toBeNull();
   });
 });

@@ -25,7 +25,13 @@ import {
   type SituationFacts,
   TOOLS_RULES,
 } from "../src/index.ts";
-import { CODEX_DECLINED_TEXT, LEARN_TEXT, SKILL_TEXT, TEAM_MAX_BYTES } from "../src/situation.ts";
+import {
+  CODEX_DECLINED_TEXT,
+  LEARN_TEXT,
+  MOVED_ON_TEXT,
+  SKILL_TEXT,
+  TEAM_MAX_BYTES,
+} from "../src/situation.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
@@ -110,6 +116,20 @@ describe("the text a bot's session starts with", () => {
     const held = buildSituation({ ...FACTS, writesSkills: false });
     expect(held).toContain(LEARN_TEXT);
     expect(held).not.toContain("skills/<name>");
+  });
+
+  it("#4730: tells a bot once to say in a sentence when longer work has moved on or waits, after its own words", () => {
+    expect(MOVED_ON_TEXT).toBe(
+      "On longer work, tell the person in one short sentence when something has moved on: a " +
+        "result, a problem or a change of plan. If you have to wait more than a few minutes, say " +
+        "what you're waiting for. Don't announce each action, unless they ask for more or less. " +
+        "Put everything they need in your last message, even what you already said.",
+    );
+    const text = buildSituation({ ...FACTS, saying: MOVED_ON_TEXT });
+    expect(count(text, MOVED_ON_TEXT)).toBe(1);
+    expect(lines(text)).toContain(MOVED_ON_TEXT);
+    expect(text.indexOf(MOVED_ON_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
+    expect(buildSituation(FACTS)).not.toContain("moved on");
   });
 
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {
@@ -276,7 +296,7 @@ describe("the text a bot's session starts with", () => {
   });
 
   it(`stays under ${SITUATION_MAX_BYTES} bytes, with the engine's rules, for the largest bot`, () => {
-    const full = buildSituation({
+    const largest: SituationFacts = {
       name: botName,
       folder: `/${"f".repeat(400)}`,
       computer: { host: "h".repeat(255), os: `${"o".repeat(60)} 99.99.99`, arch: "arm64" },
@@ -292,13 +312,25 @@ describe("the text a bot's session starts with", () => {
       imported: { taskId: "0f8e2a52-9c1d-4b7e-8a3f-5d6c7b8a9e01" },
       permissions: "ask",
       agent: "codex",
-    });
+      askFirst: Array.from({ length: 64 }, (_, n) => `mcp__${"m".repeat(177)}${n}`),
+    };
+    const full = buildSituation(largest);
+    expect(full).toMatch(/ and 63 more: if they say no/);
     expect(full).toContain("with read_task, task id");
     expect(full).toContain(ASKS_FIRST_TEXT);
     expect(full).toContain(CODEX_DECLINED_TEXT);
     // The tools text has its own size.
     const text = full.slice(0, -`\n${TOOLS_RULES}`.length);
     expect(Buffer.byteLength(text)).toBeLessThan(SITUATION_MAX_BYTES);
+    // A person's task is also told to say when longer work has moved on.
+    const person = buildSituation({
+      ...largest,
+      startedBy: { by: "person" },
+      saying: MOVED_ON_TEXT,
+    });
+    expect(person).toContain(MOVED_ON_TEXT);
+    const told = person.slice(0, -`\n${TOOLS_RULES}`.length);
+    expect(Buffer.byteLength(told)).toBeLessThan(SITUATION_MAX_BYTES);
   });
 });
 
@@ -355,6 +387,13 @@ describe("the note at each turn", () => {
       "Other bots you can ask. For a question in one's job, ask that bot with message_bot and wait for its answer:",
       "- Bo: Keeps the calendar.",
     ]);
+    // A conversation from before is told once what to say while it works; one that was, isn't.
+    const saying = MOVED_ON_TEXT;
+    const before = buildTurnNote({ now, timeZone: "UTC", current: told, told: undefined, saying });
+    expect(lines(before).at(-2)).toBe(MOVED_ON_TEXT);
+    expect(buildTurnNote({ now, timeZone: "UTC", current: told, told, saying })).not.toContain(
+      "moved on",
+    );
     const changed = buildTurnNote({
       now,
       timeZone: "UTC",
@@ -776,6 +815,31 @@ describe("a bot through the engine", () => {
       "- Helper 2: Helps.",
       ...shown(4, OTHERS_SHOWN + 1),
     ]);
+  });
+
+  it("#4730: tells a bot in a person's task to say when longer work has moved on, and not in a routine's run", async () => {
+    const e = await engineWith(2);
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Quarter close" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "Close the quarter.");
+    const checkIn = await e.command("checkin.create", {
+      botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 24 * 3_600_000, anchor: 0 },
+    });
+    await e.command("checkin.run", { checkInId: (checkIn.made as string[])[0] as string });
+    await e.until(
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.tasks as Frame[]).some((task) => task.title === "Morning" && task.status === "done"),
+    );
+    const [person, routine] = e.agent.opened.map((input) => input.instructions);
+    expect(count(person!, MOVED_ON_TEXT)).toBe(1);
+    expect(routine).toContain("started by the check-in");
+    expect(routine).not.toContain("moved on");
   });
 
   it("says a task a check-in started was started by it", async () => {

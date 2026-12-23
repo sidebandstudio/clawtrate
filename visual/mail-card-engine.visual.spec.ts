@@ -3,13 +3,23 @@
 // engine client's fold of a made-up record (packages/engine-client/src/fold/transcript.ts). Send is
 // offered to the owner's own app and to a device the engine says may send, and its press names the
 // email the card shows; any other device sees who can send it, with Don't send alone. Every address
-// is a stand-in at example.com.
+// is a stand-in at example.com. An email's files (#4176) are listed under it, each by its whole name
+// and size, and open beside the chat while the engine keeps its copy; their bytes are the fixture's
+// made-up samples (`MAIL_FILE_TEXTS`).
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, Transcript } from "../packages/core/src/index.ts";
 import type { AgentRequest, MailSend, Message, Turn } from "../packages/engine/src/wire/frames.ts";
 import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  picture,
+  pressRowSettled,
+  SIZES,
+} from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const AT = NOW.getTime();
@@ -169,6 +179,32 @@ const MANY: MailSend = {
   bcc: [],
 };
 
+/** The files that go with the email: a table, notes under a long name, and an archive with no preview. */
+const FILES: NonNullable<MailSend["files"]> = [
+  {
+    id: "mail-file-racks",
+    name: "Disk use by rack.csv",
+    type: "text/csv",
+    size: 1_240,
+    hash: "a1".repeat(32),
+  },
+  {
+    id: "mail-file-notes",
+    name: "Notes from Tuesday's cleanup of the racks, with what went to the archive and what comes next.txt",
+    type: "text/plain",
+    size: 860,
+    hash: "b2".repeat(32),
+  },
+  {
+    id: "mail-file-photos",
+    name: "Rack photos.zip",
+    type: "application/zip",
+    size: 3_276_800,
+    hash: "c3".repeat(32),
+  },
+];
+const WITH_FILES: MailSend = { ...MAIL, files: FILES };
+
 const OWNER = ["read", "operate", "manage", "owner"];
 const DEVICE = ["read", "operate", "manage"];
 const MAY_DECLINE = { answer: false, decline: true };
@@ -193,7 +229,7 @@ const STATES = [
     held: () => record("open", "waiting", null, MAIL, { you: MAY_DECLINE }),
     scopes: DEVICE,
     title: "Waiting for approval",
-    line: `Only the person who connected ${FROM} can send this email. If that's you, use Clawtrate on Studio.`,
+    line: `Only the person who connected ${FROM} can send this email. If that's you, use Clawtrate on Studio, or mark this device as yours there.`,
   },
   {
     name: "waiting-someones",
@@ -282,6 +318,90 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
       }
     }
+
+    for (const theme of ["dark", "light"] as const) {
+      for (const [name, held, opens] of [
+        ["waiting", () => record("open", "waiting", null, WITH_FILES), true],
+        ["sent", () => record("answered", "sent", { optionId: "send" }, WITH_FILES), true],
+        [
+          "declined",
+          () => record("answered", "declined", { optionId: "decline" }, WITH_FILES),
+          false,
+        ],
+      ] as const) {
+        test(`#4176: the email card's files ${name}, each by its whole name, in ${theme}`, async ({
+          page,
+        }) => {
+          const card = await show(page, held(), OWNER, theme);
+          // Part of the email, as a group of its own.
+          const files = card
+            .getByRole("article", { name: "The email" })
+            .getByRole("group", { name: "Files" });
+          for (const { name: whole } of FILES) await expect(files).toContainText(whole);
+          const opening = card.getByRole("button", { name: /Open in the Work pane/ });
+          if (opens) await expect(opening).toHaveCount(FILES.length);
+          else {
+            // Gone with the card: each is its name and size, with nothing to open or save.
+            await expect(card.locator(".message-files li")).toHaveCount(FILES.length);
+            await expect(opening).toHaveCount(0);
+            await expect(card.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+          }
+          // The long name's ending is drawn, inside its row and on screen: never cut.
+          const long = card.getByText(FILES[1]!.name, { exact: true });
+          await long.scrollIntoViewIfNeeded();
+          const ending = await long.evaluate((element) => {
+            const text = element.firstChild as Text;
+            const range = document.createRange();
+            range.setStart(text, text.length - 4);
+            range.setEnd(text, text.length);
+            const last = range.getBoundingClientRect();
+            const holder = element.closest(".bot-file, li")!;
+            const row = holder.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              last.left + last.width / 2,
+              last.top + last.height / 2,
+            );
+            return {
+              inside:
+                last.left >= row.left &&
+                last.right <= row.right &&
+                last.top >= row.top &&
+                last.bottom <= row.bottom,
+              onScreen: last.right <= window.innerWidth && last.width > 0,
+              // Nothing covers it.
+              drawn: hit !== null && holder.contains(hit),
+            };
+          });
+          expect(ending).toEqual({ inside: true, onScreen: true, drawn: true });
+          await picture(card, `mail-card-files-${name}-${theme}-${size.name}.png`);
+        });
+      }
+
+      test(`#4176: an email's file opens beside the chat, on a phone over it, and Show in chat goes back to the card, in ${theme}`, async ({
+        page,
+      }) => {
+        const card = await show(page, record("open", "waiting", null, WITH_FILES), OWNER, theme);
+        const row = card.getByTestId("bot-file").filter({ hasText: FILES[0]!.name });
+        await pressRowSettled(row.locator(".bot-file-open"));
+        const reader = page.getByTestId("artifact-reader");
+        await expect(reader).toHaveAttribute("data-state", "content");
+        await expect(reader.getByRole("heading", { name: FILES[0]!.name })).toBeVisible();
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await picture(page, `mail-card-file-open-${theme}-${size.name}.png`);
+        await reader.getByRole("button", { name: "Show in chat" }).click();
+        await expect(row.locator(".bot-file-open")).toBeFocused();
+      });
+    }
+
+    test("#4176: a file with no preview opens to its facts with Save", async ({ page }) => {
+      const card = await show(page, record("open", "waiting", null, WITH_FILES), OWNER, "dark");
+      const row = card.getByTestId("bot-file").filter({ hasText: FILES[2]!.name });
+      await pressRowSettled(row.locator(".bot-file-open"));
+      const reader = page.getByTestId("artifact-reader");
+      await expect(reader.getByRole("heading", { name: FILES[2]!.name })).toBeVisible();
+      await expect(reader.getByRole("button", { name: /^Save/ }).first()).toBeVisible();
+      await picture(page, `mail-card-file-no-preview-dark-${size.name}.png`);
+    });
 
     test("#4177: a long list of recipients goes under its label, left-aligned, and a short one stays beside its label", async ({
       page,

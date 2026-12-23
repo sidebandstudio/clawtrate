@@ -31,7 +31,10 @@
 //   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
 //   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
 //   &services=linked, &services=confirm …           Slack and Discord in Connections (service-links.ts)
+//   &waits=reply, &waits=late …                     what waits from them in the open chat (service-waits.ts)
+//   &t3code=on, &t3code=missing …                  T3 Code in Connections (t3code.ts)
 //   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
+//   &teams=one, &teams=lead-gone …                  Settings' Bot teams on the engine (bot-teams.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
 import {
@@ -68,8 +71,11 @@ import { withThemeDesigner } from "./theme-designer.ts";
 import { callScene } from "./call-scene.ts";
 import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
+import { botTeamsScene, isBotTeamsScene } from "./bot-teams.ts";
 import { connectionsScene, isConnectionsScene } from "./connections.ts";
 import { isServicesScene, servicesSay, servicesScene, servicesStep } from "./service-links.ts";
+import { isWaitsScene, waitsScene, waitsStep } from "./service-waits.ts";
+import { isT3CodeScene, t3CodeScene } from "./t3code.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
@@ -94,7 +100,7 @@ function seedPreferences() {
   }
   // A card scene opens its own task unless the address names one.
   const card = isCardScene(params.get("scene"))
-    ? params.get("scene")!.startsWith("received")
+    ? params.get("scene")!.startsWith("received") || params.get("scene") === "t3-heard"
       ? CARD_TASKS.marlow
       : CARD_TASKS.otto
     : null;
@@ -330,6 +336,14 @@ if (isConnectionsScene(connectionsName))
 servicesSay(params.get("servicesay"));
 const servicesName = params.get("services");
 if (isServicesScene(servicesName)) bridge.setState((state) => servicesScene(servicesName, state));
+// What waits from them for the person in the open task (`waits=`).
+const waitsName = params.get("waits");
+if (isWaitsScene(waitsName)) bridge.setState((state) => waitsScene(waitsName, state, Date.now()));
+const t3CodeName = params.get("t3code");
+if (isT3CodeScene(t3CodeName)) bridge.setState((state) => t3CodeScene(t3CodeName, state));
+// The engine's bot teams in Settings (`teams=`).
+const teamsName = params.get("teams");
+if (isBotTeamsScene(teamsName)) bridge.setState((state) => botTeamsScene(teamsName, state));
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them; `none` offers none.
 if (params.has("calls"))
   bridge.setState((state) =>
@@ -344,6 +358,9 @@ Object.assign(window, {
   // The next step of the engine that links Slack and Discord (service-links.ts).
   clawtrateServices: (step: Parameters<typeof servicesStep>[0]) =>
     bridge.setState((state) => servicesStep(step, state)),
+  // What happens to it without a press here (service-waits.ts).
+  clawtrateWaits: (step: Parameters<typeof waitsStep>[0]) =>
+    bridge.setState((state) => waitsStep(step, state)),
   // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
   clawtrateBudgetEdits: (answer: BudgetAnswer) =>
     bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),

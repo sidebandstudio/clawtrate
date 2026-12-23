@@ -20,15 +20,18 @@ export const SettingsSlotsContext = createContext<SettingsSlots | null>(null);
 export const PROVIDERS_NAME = "Providers";
 export const USAGE_NAME = "Usage";
 export const COMPUTER_USE_TITLE = "Computer use";
+export const TEAMS_NAME = "Bot teams";
 export const SKILLS_TITLE = "Skills";
 
 export type SettingsSection =
   | "accounts"
   /** On the engine, to its owner once a Google account is connected: what each bot may do there. */
   | "access"
+  /** On an engine that keeps bot teams: the teams, and who does what in each. */
+  | "teams"
   /** On the engine: what each bot does without asking. */
   | "allowed"
-  /** On an engine that lets its bots use its Mac: which bots may. */
+  /** On this Mac's own engine, or one that lets its bots use its Mac: which bots may. */
   | "computer-use"
   | "general"
   | "appearance"
@@ -59,7 +62,7 @@ export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
 /** Settings' list: four headed groups, each with its sections in order. */
 export const SETTINGS_GROUPS: ReadonlyArray<[string, readonly SettingsSection[]]> = [
   ["Preferences", ["general", "appearance", "notifications", "voice"]],
-  ["Bots", ["accounts", "usage", "skills"]],
+  ["Bots", ["accounts", "usage", "teams", "skills"]],
   ["Access", ["access", "computer-use", "allowed"]],
   ["System", ["gateway", "updates", "advanced"]],
 ];
@@ -68,6 +71,7 @@ export const SETTINGS_GROUPS: ReadonlyArray<[string, readonly SettingsSection[]]
 export type SettingsShown = {
   access: boolean;
   computerUse: boolean;
+  teams: boolean;
   skills: boolean;
   notifications: boolean;
   voice: boolean;
@@ -75,6 +79,8 @@ export type SettingsShown = {
   replies?: boolean;
   /** Voice has its Language row: there is another language to pick. */
   languages?: boolean;
+  /** Voice offers speech services with the person's own key. */
+  services?: boolean;
 };
 
 /**
@@ -100,9 +106,11 @@ const entryOf = (id: SettingsSection): [SettingsSection, string, string] =>
       ? ["access", ACCESS_WORDS.section, ""]
       : id === "computer-use"
         ? ["computer-use", COMPUTER_USE_TITLE, ""]
-        : id === "skills"
-          ? ["skills", SKILLS_TITLE, ""]
-          : SETTINGS_SECTIONS.find(([each]) => each === id)!;
+        : id === "teams"
+          ? ["teams", TEAMS_NAME, ""]
+          : id === "skills"
+            ? ["skills", SKILLS_TITLE, ""]
+            : SETTINGS_SECTIONS.find(([each]) => each === id)!;
 
 /**
  * Settings' groups as listed here: a page with nothing in it here isn't listed, nor is a group
@@ -118,13 +126,15 @@ export function settingsGroupsOn(
       ? engine && shown.access
       : id === "computer-use"
         ? engine && shown.computerUse
-        : id === "skills"
-          ? engine && shown.skills
-          : id === "allowed"
-            ? engine
-            : id === "notifications" || id === "voice"
-              ? shown[id]
-              : true;
+        : id === "teams"
+          ? engine && shown.teams
+          : id === "skills"
+            ? engine && shown.skills
+            : id === "allowed"
+              ? engine
+              : id === "notifications" || id === "voice"
+                ? shown[id]
+                : true;
   return SETTINGS_GROUPS.flatMap<[string, Array<[SettingsSection, string, string]>]>(
     ([group, ids]) => {
       const entries = ids.filter(listed).map(entryOf);

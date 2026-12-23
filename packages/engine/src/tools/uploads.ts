@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
+import type { From } from "../turns/speaker.ts";
 import type { Payload } from "../types.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -21,7 +22,12 @@ import {
   MAX_TASK_FILE_BYTES,
   TOO_MUCH_WAITING,
 } from "../wire/frames.ts";
-import { MAX_UNSENT_FILE_BYTES, nameRefusal, PUT_FILE_KEEP_MINUTES } from "./put.ts";
+import {
+  KEPT_FILE_DAYS,
+  MAX_UNSENT_FILE_BYTES,
+  nameRefusal,
+  PUT_FILE_KEEP_MINUTES,
+} from "./put.ts";
 import { typeOf } from "./send-file.ts";
 /** One connection has at most this many uploads open at once. */
 export const MAX_CONNECTION_UPLOADS = 4;
@@ -36,6 +42,7 @@ const OWNER_PLACES = 1;
 /** How often files put and never sent are looked for. */
 const EXPIRE_EVERY_MS = 60_000;
 const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 const MB = 1024 * 1024;
 /** What a type is told from: a file's first bytes. */
 const HEAD_BYTES = 16;
@@ -54,7 +61,7 @@ export interface UploadsOptions {
 }
 
 export interface Uploads {
-  /** `file.put.begin`, `file.put.piece`, `file.put.end` and `file.drop`. */
+  /** `file.put.begin`, `file.put.piece`, `file.put.end`, `file.keep` and `file.drop`. */
   readonly callers: Record<string, DirectCall>;
   /** Removes every unfinished upload and stops looking for files to expire. */
   close(): void;
@@ -107,12 +114,13 @@ export function createUploads(options: UploadsOptions): Uploads {
     remove(upload);
     return { refused: reason };
   };
-  const commit = (kind: string, payload: Payload) =>
+  const commit = (kind: string, payload: Payload, from?: From) =>
     record.commit({
       id: `${REPORT_ID_PREFIX}${kind}:${randomUUID()}`,
       kind,
       payload,
       at: clock.now(),
+      ...(from && { from }),
     });
 
   const begin = (payload: Payload, owner: AbortSignal, caller?: Caller): Answered => {
@@ -225,7 +233,7 @@ export function createUploads(options: UploadsOptions): Uploads {
   const unsent = (fileId: string): boolean =>
     record.view((state) => state.storedFile(fileId)?.messageId === null);
 
-  const end = (payload: Payload, owner: AbortSignal): Answered => {
+  const end = (payload: Payload, owner: AbortSignal, caller?: Caller): Answered => {
     const again = ended.get(String(payload.uploadId));
     if (again !== undefined) {
       if (unsent(again.fileId)) return { value: again.answer };
@@ -243,7 +251,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     const hash = upload.hash.digest("hex");
     files.holdFile(upload.path, hash);
     try {
-      const result = commit("file.put", { taskId, name, type, size, hash });
+      const result = commit("file.put", { taskId, name, type, size, hash }, caller?.from);
       if (result.receipt.status === "refused")
         return { refused: result.receipt.error ?? "Refused." };
       const fileId = result.receipt.made[0] as string;
@@ -264,14 +272,21 @@ export function createUploads(options: UploadsOptions): Uploads {
     return { value: { dropped: payload.fileId } };
   };
 
+  const keep = ({ taskId, fileIds }: Payload, _owner: AbortSignal, caller?: Caller): Answered => {
+    const result = commit("file.keep", { taskId, fileIds }, caller?.from);
+    if (result.receipt.status === "refused") return { refused: result.receipt.error ?? "Refused." };
+    return { value: { kept: fileIds } };
+  };
+
   /** Files put and not sent in their time are removed; nothing is written when there are none. */
   let stopExpiring = () => {};
   const expire = (): void => {
     if (closed) return;
     const before = clock.now() - PUT_FILE_KEEP_MINUTES * MINUTE_MS;
+    const keptBefore = clock.now() - KEPT_FILE_DAYS * DAY_MS;
     try {
-      if (record.view((state) => state.unsentFiles(before).length > 0)) {
-        commit("files.expire", { before });
+      if (record.view((state) => state.unsentFiles(before, keptBefore).length > 0)) {
+        commit("files.expire", { before, keptBefore });
       }
     } catch {
       // The record is closed: the engine is ending, and the next start looks again.
@@ -302,6 +317,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       "file.put.begin": call(begin),
       "file.put.piece": call(piece),
       "file.put.end": call(end),
+      "file.keep": call(keep),
       "file.drop": call(drop),
     },
     close() {

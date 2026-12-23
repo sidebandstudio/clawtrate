@@ -39,7 +39,7 @@ import {
   type PushKey,
 } from "../src/devices/brief.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
-import { BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
+import { addDevice, addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -97,7 +97,7 @@ async function pairDevice(port: number, me: Peer, name = "Phone") {
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
   const welcome = await peer.next();
   expect(welcome).toMatchObject({ t: "welcome", pushKinds: true, routineRestore: true });
-  return { peer, id: (welcome as { device: { id: string } }).device.id };
+  return { peer, ...(welcome as { device: { id: string; token: string } }).device };
 }
 
 /** Closes the device's socket and waits until the engine no longer counts it connected. */
@@ -783,6 +783,13 @@ const ANSWERABLE: ScriptStep[] = [
   } as ScriptStep,
   ...say("Went on"),
 ];
+/** A request to use this Mac. */
+const CONSENT: ScriptStep[] = [
+  {
+    ...ANSWERABLE[0]!,
+    action: { kind: "access", computer: "consent" },
+  } as unknown as ScriptStep,
+];
 /** The same approval for a connector tool, which can go out as the person. */
 const CONNECTOR: ScriptStep[] = [
   {
@@ -1100,6 +1107,117 @@ describe("notifications to a closed device", () => {
       brief: expect.any(String),
     });
     expect(words.open(by.answers!.brief!)).toBe("Wants to run a command");
+  });
+
+  it("#3617: on a team, an approval goes only to those who may allow it, and a question to everyone who may answer it", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const first = await engineWith([], { pushUrl: sender.url, home });
+    const { botId } = await botAndTask(first.me);
+    const devices: Record<string, string> = {};
+    for (const address of ["marked", "nobody", "manager", "member", "removed"]) {
+      const device = await closedDevice(first.engine.port, first.me, address, {
+        key: phoneKey().key,
+      });
+      devices[address] = device.id;
+    }
+    // The Member's other device, which they write from.
+    const other = await pairDevice(first.engine.port, first.me);
+    await first.engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE devices SET owner_device = 1 WHERE id = ?").run(devices.marked!);
+    for (const role of ["manager", "member", "removed"]) {
+      addPerson(db, role, role === "removed" ? "manager" : role);
+      db.prepare("UPDATE devices SET person_id = ? WHERE id = ?").run(role, devices[role]!);
+    }
+    db.prepare("UPDATE devices SET person_id = 'member' WHERE id = ?").run(other.id);
+    db.exec("UPDATE people SET removed_at = 5 WHERE id = 'removed'");
+    db.close();
+
+    const second = await engineWith([[ANSWERABLE], [CONSENT], [QUESTION], [QUESTION]], {
+      pushUrl: sender.url,
+      home,
+    });
+    let sent = 0;
+    const member = await connect(second.engine.port);
+    member.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: other.token });
+    await until(member, (frame) => frame.t === "welcome");
+    /** Who is told of the next request, in `by`'s turn, once as many were as should be. */
+    const told = async (count: number, by = second.me) => {
+      const taskId = await newTask(second.me, botId);
+      await command(by, "message.send", { taskId, text: "Hi" });
+      await eventOf(second.me, taskId, "request.changed");
+      await sender.received((sent += count));
+      await settle();
+      return parsed(sender)
+        .filter((body) => body.taskId === taskId)
+        .map((body) => body.address)
+        .sort();
+    };
+    expect(await told(3)).toEqual(["manager", "marked", "nobody"]);
+    // The use of this Mac isn't a Manager's to allow.
+    expect(await told(2)).toEqual(["marked", "nobody"]);
+    // Nor is a question a Member's to answer, but for one in a turn their own message started.
+    expect(await told(3)).toEqual(["manager", "marked", "nobody"]);
+    expect(await told(4, member)).toEqual(["manager", "marked", "member", "nobody"]);
+  });
+
+  it("#3617: on a team, a card of real work from Slack or Discord goes only to the person who sent it", async () => {
+    const sender = await standInSender();
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    for (const [person, role] of [
+      ["noor", "owner"],
+      ["kit", "manager"],
+      ["sam", "member"],
+    ] as const) {
+      addPerson(db, person, role);
+      addDevice(record, db, person, ["read", "operate", "manage"]);
+    }
+    addDevice(record, db, null, ["read", "operate", "manage"], true);
+    addDevice(record, db, null, ["read", "operate", "manage"]);
+    db.exec(`UPDATE devices SET push_address =
+      CASE WHEN owner_device = 1 THEN 'marked' ELSE ifnull(person_id, 'nobody') END`);
+    await serve(record, { clock: manualClock(), push: { url: sender.url } });
+    const commit = (kind: string, payload: Frame) => {
+      const from = { allowed: "owner", owner: true } as const;
+      const { receipt } = record.commit({ id: `c-${++ids}`, kind, payload, at: 1, from });
+      expect(receipt.status, `${kind}: ${receipt.error}`).toBe("accepted");
+      return receipt.made[0]!;
+    };
+    const taskId = commit("task.create", { botId: "bot-1", title: "Plan" });
+    const messageId = commit("message.send", { taskId, text: "Hi" });
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    commit("turn.begin", { turnId });
+    /** Who is told of a new card in the turn, once as many were as should be. */
+    const told = async (requestId: string, count: number) => {
+      const before = sender.bodies.length;
+      const { id: _, type: __, ...card } = ANSWERABLE[0] as unknown as Frame;
+      commit("turn.request", { turnId, requestId, ...card, status: "open" });
+      await sender.received(before + count);
+      await settle();
+      return parsed(sender)
+        .slice(before)
+        .map((body) => body.address)
+        .sort();
+    };
+    expect(await told("typed", 4)).toEqual(["kit", "marked", "nobody", "noor"]);
+    // The same turn, once its message is one the owner sent from their private chat there.
+    db.prepare(
+      `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,
+         person_id, bot_id, audience, name, linked_at, work)
+       SELECT 'link', 'slack', 'app', 'studio', 'D1', 'U1', person_id, 'bot-1', 'private', 'Theo',
+         1, 1 FROM messages WHERE id = ?`,
+    ).run(messageId);
+    db.prepare(
+      `INSERT INTO chat_events (link_id, workspace_id, event_id, received_at, provider_at,
+         message_id, state)
+       VALUES ('link', 'studio', 'one', 1, 1, ?, 'running')`,
+    ).run(messageId);
+    db.prepare("UPDATE messages SET via = 'slack', work = 1 WHERE id = ?").run(messageId);
+    expect(await told("sent-there", 1)).toEqual(["marked"]);
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {

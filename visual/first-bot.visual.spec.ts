@@ -36,7 +36,7 @@ async function setup(page: Page, query = "") {
   await page.getByRole("button", { name: "Get started" }).click();
   const dialog = page.getByTestId("new-bot");
   await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
-  await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await dialog.getByRole("radio", { name: /^Codex/ }).click();
   return dialog;
 }
 

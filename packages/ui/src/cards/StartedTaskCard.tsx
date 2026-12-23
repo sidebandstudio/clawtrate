@@ -1,8 +1,8 @@
 // The "Started a task" card (F-587), in the Messaged cards' frame: a task a bot started from this
 // conversation, with the bot doing the work, the task's title, the first line of the bot's brief
 // and the task's state, and Open to go to it. The title and the brief are the bot's words, drawn
-// as text. The task it opens and its state come only from the engine's card
-// (`selectStartedTasks`): the gateway's own result and this connection's task list.
+// as text, the brief without its Markdown's marks. The task it opens and its state come only from
+// the engine's card (`selectStartedTasks`): the gateway's own result and this connection's task list.
 
 import { refusedModelLine, type StartedTaskCard } from "@clawtrate/core";
 import { useContext, useEffect, useRef } from "react";
@@ -10,7 +10,7 @@ import { scrollToMessage } from "../reading-line.ts";
 import { Avatar } from "../Avatar.tsx";
 import { ModelAllowedLine } from "../bots/ModelAllowedLine.tsx";
 import { CardThoughtContext, useCardEnv } from "./context.tsx";
-import { botFor, callRaw, NOT_LISTED_LINE, STARTED_STATES } from "./model.ts";
+import { botFor, callRaw, firstLineOf, NOT_LISTED_LINE, STARTED_STATES } from "./model.ts";
 import { CardFoot, Glyph, useAnnounce, useRawDisclosure } from "./parts.tsx";
 import { cardDomId } from "./placement.ts";
 import type { StepRawState } from "./useCards.ts";
@@ -131,7 +131,7 @@ export function StartedTaskCardView({ card, read }: { card: StartedTaskCard; rea
         {thought && <div className="action-thought">{thought}</div>}
         {card.brief && (
           <p className="started-brief" data-testid="started-task-brief">
-            {card.brief}
+            {firstLineOf(card.brief)}
           </p>
         )}
         {note && <p className="exchange-note">{note}</p>}

@@ -16,7 +16,9 @@ import { Creature } from "./Avatar.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
-import { CREW, useFocusOnShow, useHeldPress } from "./OtherComputer.tsx";
+import { CREW, useEnterLink, useFocusOnShow, useHeldPress } from "./OtherComputer.tsx";
+import { waitingJoin } from "./join-words.ts";
+import { JoinButtons, JoinWaiting } from "./JoinWait.tsx";
 import { OpenSettings } from "./settings-close.ts";
 import {
   BACKGROUND_WORDS as W,
@@ -104,7 +106,8 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
   }, [held, keep]);
   const drawn = keep ? held.row : row;
   const saying = said !== null && drawn !== null && sameWords(drawn, said.row) ? said : null;
-  let shown = drawn;
+  // A wait for a yes, a press's too, is shown at once, in place of what was pressed.
+  let shown = waitingJoin(engine?.join) ? row : drawn;
   if (shown !== null && saying?.sharing && shown.main?.send === "connect")
     shown = {
       ...shown,
@@ -246,22 +249,36 @@ function Card({
   const [announcer, announce] = useAnnouncer();
   const { main: mainRef, title } = useFocusOnShow(cover, announce);
   const { shown, words, press, pressed } = usePresses(engine, row);
+  const bridge = useBridge();
+  const enterLink = useEnterLink();
+  const waitTitle = useRef<HTMLParagraphElement>(null);
+  const join = waitingJoin(engine?.join);
   const drawn = shown ?? row;
   const held = useHeldPress({
     said: `${drawn.title}${drawn.line ?? ""}`,
     rests: true,
-    place: () => (cover ? title.current : null),
+    place: () => waitTitle.current ?? title.current,
   });
   const { grey, main } = Buttons({ row: drawn, pressed, press, mainRef, size });
+  if (join)
+    return (
+      <div className="facts settings-card" data-testid="background-engine" onClickCapture={held}>
+        <JoinWaiting join={join} computer="this Mac" title={waitTitle} />
+        <div key="wait" className="settings-card-row other-actions">
+          <JoinButtons
+            join={join}
+            size={size}
+            onCancel={() => void bridge.invoke({ type: "backgroundEngineCancel" })}
+            onEnter={(link) => enterLink("backgroundEngineCancel", link)}
+          />
+        </div>
+      </div>
+    );
   return (
     <div className="facts settings-card" data-testid="background-engine" onClickCapture={held}>
       <div className="settings-card-row">
         <span className="settings-card-text" role={cover ? "status" : undefined}>
-          <span
-            className="settings-card-title other-wrap"
-            ref={title}
-            tabIndex={cover ? -1 : undefined}
-          >
+          <span className="settings-card-title other-wrap" ref={title} tabIndex={-1}>
             {drawn.title}
           </span>
           {drawn.line && <small>{drawn.line}</small>}
