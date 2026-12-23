@@ -167,10 +167,22 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
   setOwnModel,
 ];
 
+const asRules = (tools: Iterable<Tool>): readonly string[] =>
+  [...tools].map(({ name }) => `mcp__${TOOL_SERVER_NAME}__${name}`);
 /** This server's tools such a session hasn't got, as a bot's rules name them. */
-export const NOT_ELSEWHERE: readonly string[] = TOOLS.filter(
-  ({ name }) => !TOOLS_ELSEWHERE.some((tool) => tool.name === name),
-).map(({ name }) => `mcp__${TOOL_SERVER_NAME}__${name}`);
+export const NOT_ELSEWHERE: readonly string[] = asRules(
+  [...TOOLS, ...T3_CODE_TOOLS].filter(
+    ({ name }) => !TOOLS_ELSEWHERE.some((tool) => tool.name === name),
+  ),
+);
+/** T3 Code's send and start, named the same way. */
+export const T3_CHANGES: readonly string[] = asRules(T3_CODE_CHANGES);
+/**
+ * Whether a session at home is given those two, where T3 Code is reached: `known` when its calls are
+ * known by their items, and `deny` the bot's rules.
+ */
+export const givesT3Changes = (deny: readonly string[], known: boolean): boolean =>
+  known && denyingRule(deny, "Bash") === undefined;
 
 /**
  * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words
@@ -640,7 +652,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           ];
   const t3CodeTools = (botId: string, known: boolean): readonly Tool[] => {
     const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
-    const changes = known && denyingRule(deny, "Bash") === undefined;
+    const changes = givesT3Changes(deny, known);
     return T3_CODE_TOOLS.filter((tool) => changes || !T3_CODE_CHANGES.has(tool));
   };
 
@@ -793,7 +805,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           const call = {
             ...context,
             ...(turnId === undefined ? {} : { turnId }),
-            ...(tool.ownCard && answeredUnderRules(grant, tool.name, context)),
+            ...(tool.ownCard && {
+              ...answeredUnderRules(grant, tool.name, context),
+              ruleAsked: () => ruleAsks(grant, tool.name),
+            }),
             ...((claim === undefined
               ? grant.receipts !== undefined
               : claim.itemId.length <= NAME_CHARS) && { itemKnown: true as const }),
@@ -820,8 +835,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           }
           let approved: ToolContext["approved"];
           let unasked = false;
-          // It only adds a question: every refusal came before it, and comes again after a yes.
-          const ruleAsked = ruleAsks(grant, tool.name);
+          // It only adds a question: every refusal came before it, and comes again after a yes. A
+          // tool with a card of its own asks on that one (`ToolContext.ruleAsked`).
+          const ruleAsked = tool.ownCard !== true && ruleAsks(grant, tool.name);
           if (grant.asks || ruleAsked) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =

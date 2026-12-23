@@ -100,6 +100,8 @@ export const heldByEngine = (pattern: string): boolean =>
 export const ASK_FIRST_TOOLS: readonly string[] = [
   "message_bot",
   "start_task",
+  "send_to_t3_thread",
+  "start_t3_thread",
   "make_bot",
   "send_file",
   "schedule_check_in",

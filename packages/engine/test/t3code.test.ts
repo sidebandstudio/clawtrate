@@ -185,6 +185,8 @@ async function engineWith(
   };
   /** All the agent's program was given, a turn each. */
   const given: string[] = [];
+  /** The text each session was opened with. */
+  const instructions: string[] = [];
   const home = join(tempDir("t3code-"), "h");
   const t3 = standIn(join(home, "..", "person"), options.t3);
   const capabilities = { canSteer: true };
@@ -203,6 +205,7 @@ async function engineWith(
     async openSession(input) {
       const turns: ScriptStep[][] = [];
       session = input.toolServer;
+      instructions.push(input.instructions);
       const { url, bearerToken } = input.toolServer!;
       const opens =
         options.proof === undefined ? input : { ...input, toolServer: { url, bearerToken } };
@@ -280,7 +283,20 @@ async function engineWith(
     ).toMatchObject({ ok: true });
   };
   return {
-    ...{ engine, home, peer, botId, taskId, say, pairDevice, markDevice, t3, clock, given },
+    ...{
+      engine,
+      home,
+      peer,
+      botId,
+      taskId,
+      say,
+      pairDevice,
+      markDevice,
+      t3,
+      clock,
+      given,
+      instructions,
+    },
     looks: () => looks,
     /** Minutes go by, and all the engine asks T3 Code in each is answered. An end takes two. */
     async minute(times = 1) {
@@ -1042,6 +1058,189 @@ const t3Items = (shown: Frame) => (shown.items as Frame[]).filter((each) => each
 const HI = { thread: "thread-a", message: "Hi." };
 const isKept = ({ t, events }: Frame) =>
   t === "task.events" && (events as Frame[]).some(({ kind }) => kind === "t3.call.changed");
+
+describe("#4320: T3 Code's send and start among the tools a bot asks about before each use", () => {
+  const BOTH = ["mcp__clawtrate__send_to_t3_thread", "mcp__clawtrate__start_t3_thread"];
+  const GO = "Go";
+  const SEND = tool("send", "send_to_t3_thread", HI);
+  const START = tool("start", "start_t3_thread", { project: PROJECT, message: "Fix it." });
+  type Engine = Awaited<ReturnType<typeof engineWith>>;
+  const update = async (e: Engine, change: Frame) =>
+    expect(
+      await send(e.peer, "command", "bot.update", { botId: e.botId, ...change }),
+    ).toMatchObject({ ok: true });
+  const asking = async (script: ScriptStep[], options: Parameters<typeof engineWith>[1] = {}) => {
+    const e = await engineWith({ [GO]: script }, options);
+    await update(e, { askFirst: BOTH });
+    return e;
+  };
+  const changes = (e: Engine) =>
+    e.t3
+      .runs()
+      .map(({ command }) => command)
+      .filter((command) => command === "send" || command === "start");
+
+  it.each(["full", "ask"])(
+    "#4320: each send and start has one card with all it sends and where, with permissions %s, and only a yes to it goes",
+    async (permissions) => {
+      const again = tool("again", "send_to_t3_thread", HI);
+      const e = await asking([SEND, again, START], { permissions });
+      await e.say(GO);
+      const sends = {
+        prompt: T3_WORDS.sendCard("Fix the header"),
+        text: HI.message,
+        t3Code: "send",
+      };
+      const starts = { prompt: T3_WORDS.startCard(PROJECT), text: "Fix it.", t3Code: "start" };
+      const cards = [
+        { ...sends, answer: "allow_once", after: ["send"] },
+        { ...sends, answer: "decline", after: ["send"] },
+        { ...starts, answer: "allow_once", after: ["send", "start"] },
+      ];
+      for (const [index, { answer, after, ...shown }] of cards.entries()) {
+        const all = await snapshotWhen(
+          e.peer,
+          e.taskId,
+          (each) => (each.requests as Frame[]).length > index && openCard(each) !== undefined,
+        );
+        const card = openCard(all)!;
+        expect(card).toMatchObject({ ...shown, byOwner: true, ruleAsked: true });
+        expect(await e.answer(card, answer)).toMatchObject({ ok: true });
+        await vi.waitFor(() => expect(changes(e)).toEqual(after));
+      }
+      const done = await e.ended(1);
+      expect(done.requests).toHaveLength(3);
+      expect(replies(done)).toEqual([
+        T3_WORDS.sent("thread-a"),
+        T3_WORDS.declined,
+        T3_WORDS.started("thread-3"),
+      ]);
+    },
+  );
+
+  it("#4320: a yes to the owner's switch is no yes to the send, also when the tool was put on the list meanwhile", async () => {
+    const e = await engineWith({ [GO]: [START, SEND] }, { switchOn: false });
+    await update(e, { askFirst: [BOTH[1]!] });
+    await e.say(GO);
+    let card = await e.card();
+    // The switch's own card, which a call of a tool on the list opened.
+    expect(card).not.toHaveProperty("ruleAsked");
+    await update(e, { askFirst: BOTH });
+    for (const t3Code of ["start", "send"]) {
+      const { id } = card;
+      expect(await e.answer(card, t3Code === "start" ? "allow_once" : "decline")).toMatchObject({
+        ok: true,
+      });
+      const next = (each: Frame) => openCard(each) !== undefined && openCard(each)!.id !== id;
+      card = openCard(await snapshotWhen(e.peer, e.taskId, next))!;
+      expect(card).toMatchObject({ t3Code, ruleAsked: true });
+    }
+    expect(await e.answer(card, "decline")).toMatchObject({ ok: true });
+    const done = await e.ended(1);
+    expect(done.requests).toHaveLength(3);
+    expect(changes(e)).toEqual([]);
+  });
+
+  it.each(["full", "ask"])(
+    "#4320: a send to a thread where T3 Code waits for the person has no card, with permissions %s, and one that waits by the yes isn't sent",
+    async (permissions) => {
+      const font = tool("font", "send_to_t3_thread", { thread: "thread-b", message: "Serif." });
+      const e = await asking([font, SEND], { permissions });
+      await e.say(GO);
+      const card = await e.card();
+      expect(card).toMatchObject({ prompt: T3_WORDS.sendCard("Fix the header") });
+      e.thread("thread-a", { waiting: true });
+      expect(await e.answer(card, "allow_once")).toMatchObject({ ok: true });
+      const done = await e.ended(1);
+      expect(done.requests).toHaveLength(1);
+      expect(replies(done)).toEqual([
+        T3_WORDS.waiting("Pick a font"),
+        T3_WORDS.waiting("Fix the header"),
+      ]);
+      expect(changes(e)).toEqual([]);
+    },
+  );
+
+  it("#4320: one the bot can't use is refused with no card, and so is one it can't use once the card is up", async () => {
+    const e = await asking([SEND, START]);
+    await update(e, { rules: { deny: [BOTH[1]!] } });
+    await e.say(GO);
+    const card = await e.card();
+    await update(e, { rules: { deny: BOTH } });
+    expect(await e.answer(card, "allow_once")).toMatchObject({ ok: true });
+    const done = await e.ended(1);
+    expect(done.requests).toHaveLength(1);
+    expect(replies(done)).toEqual([
+      "Not allowed for this bot: using clawtrate's send_to_t3_thread.",
+      "Not allowed for this bot: using clawtrate's start_t3_thread.",
+    ]);
+    expect(changes(e)).toEqual([]);
+  });
+
+  it.each([
+    ["send_to_t3_thread", BOTH[0]!, HI, T3_WORDS.ruledOut],
+    ["start_t3_thread", BOTH[1]!, { project: PROJECT, message: "Fix it." }, T3_WORDS.ruledOut],
+    ["send_to_t3_thread", "shell", HI, T3_WORDS.noCommands],
+  ])(
+    "#4320: %s has no card once a rule against %s came while the owner's switch was asked about",
+    async (name, rule, input, told) => {
+      const hold: ScriptStep = { type: "ask", id: "hold", kind: "question", prompt: "Ready?" };
+      const e = await asking([hold], { switchOn: false });
+      await e.say(GO);
+      const { turnId } = await e.card();
+      const call = await e.program();
+      // The list's call opens the switch's card, and the other waits on the same one.
+      const list = call("list_t3_threads", { project: PROJECT });
+      await vi.waitFor(() => expect(e.looks()).toBe(1));
+      const said = call(name, input, { turnId: String(turnId), itemId: "its-call" });
+      await vi.waitFor(() => expect(e.looks()).toBe(2));
+      const isSwitch = (each: Frame) => each.status === "open" && each.byOwner === true;
+      const shown = await snapshotWhen(e.peer, e.taskId, (each) =>
+        (each.requests as Frame[]).some(isSwitch),
+      );
+      await update(e, { rules: { deny: [rule] } });
+      const card = (shown.requests as Frame[]).find(isSwitch)!;
+      expect(await e.answer(card, "allow_once")).toMatchObject({ ok: true });
+      expect(await list).toContain(T3_WORDS.fromT3);
+      expect(await said).toBe(told);
+      // The question and the switch.
+      expect((await e.now()).requests).toHaveLength(2);
+      expect(changes(e)).toEqual([]);
+    },
+  );
+
+  it.each<[string, Parameters<typeof engineWith>[1], Frame, boolean]>([
+    ["that has them", {}, {}, true],
+    ["that may not run commands", {}, { rules: { deny: ["shell"] } }, false],
+    ["whose agent's calls can't be told apart", { proof: "none" }, {}, false],
+  ])(
+    "#4320: a bot %s is told of the two at the start only when it has them",
+    async (_which, options, change, told) => {
+      const e = await asking([], options);
+      await update(e, { ...change, askFirst: ["mcp__clawtrate__message_bot", ...BOTH] });
+      await e.say(GO);
+      await e.ended(1);
+      const names = told ? "message_bot, send_to_t3_thread and start_t3_thread" : "message_bot";
+      expect(e.instructions).toHaveLength(1);
+      expect(e.instructions[0]).toContain(`The person is asked before each use of ${names}: if`);
+    },
+  );
+
+  it("#4320: the welcome lists the two that change something and not the two that only read, which can't be on the list", async () => {
+    const e = await engineWith({});
+    const peer = await connect(e.engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    const { tools } = (await peer.next()).askFirst as { tools: string[] };
+    expect(tools.filter((name) => name.includes("_t3_"))).toEqual([
+      "send_to_t3_thread",
+      "start_t3_thread",
+    ]);
+    const askFirst = ["mcp__clawtrate__read_t3_thread"];
+    expect(await send(e.peer, "command", "bot.update", { botId: e.botId, askFirst })).toMatchObject(
+      { ok: false },
+    );
+  });
+});
 
 describe("#48: nothing sent to T3 Code is left out of the chat", () => {
   it("#48: an agent whose calls can't be told apart is offered neither tool, and one that calls them all the same is refused in one sentence", async () => {
