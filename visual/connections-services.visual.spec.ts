@@ -1,10 +1,12 @@
 // Slack and Discord in Settings › Connections (#4187), in the fixture's made-up workspace and server
 // (apps/desktop/src/fixture/service-links.ts): their rows on the list; a service's page with its
-// links, Change bot, Unlink and "…"; both in Add an app; what lets a bot use there what it can use in Clawtrate; why a
-// link ended, with what repairs it; linking from Slack, step by step, and how it can end; the
-// command Discord asks for, and the place it confirms. Wide and at phone width, dark and light.
+// links, Change bot, Unlink and "…"; both in Add an app; what lets a bot use its tools and accounts
+// from there; why a link ended, with what repairs it; linking from Slack, step by step, and how it
+// can end; the command Discord asks for, and the place it confirms. Wide and at phone width, dark
+// and light.
 
 import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   escapeSettings,
@@ -63,6 +65,61 @@ const engineStep = (page: Page, step: EngineStep) =>
 const PERMISSION =
   "Slack will ask to let Clawtrate view your direct messages with it. Clawtrate gets each new one as you send it, and never looks back at older ones.";
 const REFUSED = "The engine refused that. Nothing changed.";
+/** Everything turning on the bot's tools and accounts means, beyond the line on its row. */
+const USE_MEANS = [
+  "The first use of a connected account in a request asks too.",
+  "After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.",
+  "Settings, other bots, saved logins and the computer's screen are never used from there.",
+  "Whoever runs your Slack workspace may be able to read this chat.",
+];
+/** The same in the question, whose first sentence stands without the row. */
+const ASK_MEANS = [
+  "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
+  ...USE_MEANS.slice(1),
+];
+const READ_MEANS = [
+  "Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only #desk.",
+  "Once it has read the channel, accounts stay closed for the rest of that chat.",
+];
+
+type Fixture = {
+  clawtrateFixture: {
+    sent: BridgeCommand[];
+    setState: (change: (state: ClawtrateState) => ClawtrateState) => void;
+  };
+};
+
+/** Otto's link in Slack ends, Otto is removed, or the engine is away with everything it said. */
+const goes = (page: Page, what: "link" | "bot" | "connection") =>
+  page.evaluate((gone) => {
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+      const { serviceLinks, ...rest } = state;
+      if (gone === "connection" || !serviceLinks) return rest;
+      if (gone === "bot") return { ...state, bots: state.bots.filter(({ id }) => id !== "otto") };
+      const links = serviceLinks.links.map((each) =>
+        each.id === "link-slack" ? { ...each, trouble: "app-removed" as const } : each,
+      );
+      return { ...state, serviceLinks: { ...serviceLinks, links } };
+    });
+  }, what);
+
+/** Every row on the links' card starts its words in one place. */
+const aligned = async (page: Page) => {
+  const starts = await page
+    .getByTestId("service-links")
+    .locator(".sp-words")
+    .evaluateAll((rows) => rows.map((each) => Math.round(each.getBoundingClientRect().x)));
+  expect(starts.length).toBeGreaterThan(1);
+  expect(new Set(starts).size).toBe(1);
+};
+
+/** What the switches asked the engine for, oldest first. */
+const switched = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.sent
+      .filter(({ type }) => type === "setServiceLinkUse" || type === "setServiceLinkRead")
+      .map(({ stamp: _stamp, ...command }: BridgeCommand & { stamp?: unknown }) => command),
+  );
 
 /** A service's row on the list. */
 const row = (page: Page, id: string) =>
@@ -184,28 +241,71 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("discord"));
       });
 
-      test("#4187: a bot may use in Slack what it can use in Clawtrate only once the switch is turned on", async ({
+      test("#4187: a bot uses its tools and accounts from Slack only once the person has said yes to what that means", async ({
         page,
       }) => {
         await connections(page, "linked", theme);
         await service(page, "slack:T0HARBOUR", "Slack");
-        const use = page.getByRole("switch", { name: "Let Otto use what it can use in Clawtrate" });
+        const use = page.getByRole("switch", { name: "Let Otto use its tools and accounts" });
         await expect(use).toHaveAttribute("aria-checked", "false");
         await expect(use).toHaveAccessibleDescription(
-          /It asks on your own device before a change, a command, a web address or an email\..+The first use of a connected account in a request asks too\..+After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat\..+are never used from there\..+Whoever runs your Slack workspace may be able to read this chat\./,
+          "It asks on your own device before a change, a command, a web address or an email.",
         );
+        await expect(page.getByTestId("service-links").getByRole("listitem")).toHaveCount(0);
+
         await use.click();
+        const ask = page.getByTestId("link-turn-on");
+        await expect(ask.getByRole("heading")).toHaveText(
+          "Let Otto use its tools and accounts from Slack?",
+        );
+        await expect(ask.getByRole("listitem")).toHaveText(ASK_MEANS);
+        await picture(page, name("use-ask"));
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(use).toBeFocused();
+        await expect(use).toHaveAttribute("aria-checked", "false");
+        await use.click();
+        await page.keyboard.press("Escape");
+        await expect(ask).toHaveCount(0);
+        expect(await switched(page)).toEqual([]);
+
+        await use.click();
+        await ask.getByRole("button", { name: "Turn on" }).click();
+        await expect(ask).toHaveCount(0);
         await expect(use).toHaveAttribute("aria-checked", "true");
+        await expect(use).toBeFocused();
+        const sent = { type: "setServiceLinkUse", linkId: "link-slack" };
+        expect(await switched(page)).toEqual([{ ...sent, on: true, reviewed: 1 }]);
         await picture(page, name("use"));
+
+        // What the question said stays behind the "i".
+        const about = page.getByRole("button", {
+          name: "About Let Otto use its tools and accounts",
+        });
+        await about.click();
+        const note = page.getByRole("note");
+        await expect(note.getByRole("listitem")).toHaveText(USE_MEANS);
+        await page.keyboard.press("Escape");
+        await expect(note).toHaveCount(0);
+
+        await use.click();
+        await expect(use).toHaveAttribute("aria-checked", "false");
+        await expect(ask).toHaveCount(0);
+        await expect(use).toBeFocused();
+        expect(await switched(page)).toEqual([
+          { ...sent, on: true, reviewed: 1 },
+          { ...sent, on: false, reviewed: 2 },
+        ]);
 
         await connections(page, "nouse", theme);
         await service(page, "slack:T0HARBOUR", "Slack");
         const codex = page.getByRole("switch", {
-          name: "Let Marlow use what it can use in Clawtrate",
+          name: "Let Marlow use its tools and accounts",
         });
         await expect(codex).toBeDisabled();
         await expect(codex).toHaveAttribute("aria-checked", "false");
         await expect(codex).toHaveAccessibleDescription("Not possible with Codex yet.");
+        await aligned(page);
         await picture(page, name("nouse"));
       });
 
@@ -244,10 +344,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         );
         await expect(page.getByTestId("service-can-do")).not.toContainText("Who sees the answers");
         // What the bot can use in Clawtrate is for the person's own conversation alone.
-        await expect(page.getByRole("switch", { name: /use what it can use/ })).toHaveCount(1);
+        await expect(page.getByRole("switch", { name: /use its tools and accounts/ })).toHaveCount(
+          1,
+        );
         await expect(
           page.getByText("To link a channel, mention Clawtrate there, then choose the bot here."),
         ).toBeVisible();
+        await aligned(page);
         await picture(page, name("channel"));
       });
 
@@ -323,12 +426,33 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(read).toHaveCount(1);
         await expect(read).toHaveAttribute("aria-checked", "false");
         await expect(read).toHaveAccessibleDescription(
-          /^The last messages in #desk, only when you ask something that needs them\..+Slack will ask to let Clawtrate view every public channel it was added to, with its messages\. Your bot reads only #desk\..+accounts stay closed for the rest of that chat\.$/,
+          "The last messages in #desk, only when you ask something that needs them.",
         );
         await read.click();
+        const ask = page.getByTestId("link-turn-on");
+        await expect(ask.getByRole("heading")).toHaveText(/^Let Quartermaster.+ read #desk\?$/);
+        await expect(ask.getByRole("listitem")).toHaveText(READ_MEANS);
+        await picture(page, name("read-ask"));
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(read).toBeFocused();
+        await expect(read).toHaveAttribute("aria-checked", "false");
+        expect(await switched(page)).toEqual([]);
+        await read.click();
+        await ask.getByRole("button", { name: "Turn on" }).click();
+        await expect(ask).toHaveCount(0);
         await expect(read).toHaveAttribute("aria-checked", "true");
+        await expect(read).toBeFocused();
+        await page.getByRole("button", { name: "About Read channel" }).click();
+        await expect(page.getByRole("note").getByRole("listitem")).toHaveText(READ_MEANS);
         await read.click();
         await expect(read).toHaveAttribute("aria-checked", "false");
+        await expect(ask).toHaveCount(0);
+        const sent = { type: "setServiceLinkRead", linkId: "link-desk" };
+        expect(await switched(page)).toEqual([
+          { ...sent, on: true, reviewed: 1 },
+          { ...sent, on: false, reviewed: 2 },
+        ]);
 
         await connections(page, "asking", theme);
         await service(page, "slack:T0HARBOUR", "Slack");
@@ -340,6 +464,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "aria-checked",
           "false",
         );
+        await expect(page.getByRole("switch", { name: "Read channel" })).toBeFocused();
+      });
+
+      test("#4187: the question before a switch goes on goes with the link, the bot or the connection", async ({
+        page,
+      }) => {
+        for (const gone of ["link", "bot", "connection"] as const) {
+          await connections(page, "linked", theme);
+          await service(page, "slack:T0HARBOUR", "Slack");
+          await page.getByRole("switch", { name: "Let Otto use its tools and accounts" }).click();
+          const ask = page.getByTestId("link-turn-on");
+          await expect(ask).toBeVisible();
+          await goes(page, gone);
+          await expect(ask).toHaveCount(0);
+          expect(await switched(page)).toEqual([]);
+          // Its switch went too, so the keyboard is on the page's title.
+          if (gone === "link") await expect(title(page)).toBeFocused();
+        }
       });
 
       test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({

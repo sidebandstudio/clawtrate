@@ -3,6 +3,7 @@ import type { ServiceLink, ServiceLinksState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { groupNeeds, serviceGroups } from "../src/connections/ServiceLinks.tsx";
 import {
+  askUseMeans,
   endedNote,
   movedWords,
   noBotsLine,
@@ -144,6 +145,30 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(groupNeeds(state({}), [link({}), link({ trouble: "place-gone" })])).toBe("place-gone");
     expect(groupNeeds(state({}), [link({ by: "Rae", trouble: "app-removed" })])).toBeNull();
     expect(groupNeeds(state({}), [link({ trouble: "cleanup" })])).toBeNull();
+  });
+
+  it("#4187: the question before a switch goes on holds what it means, and Slack's own line only for Slack", () => {
+    const { askUse, useLine, useMeans, askRead, readMeans } = SERVICE_WORDS;
+    expect(useLine).toBe(
+      "It asks on your own device before a change, a command, a web address or an email.",
+    );
+    expect(askUse("Otto", "discord")).toBe("Let Otto use its tools and accounts from Discord?");
+    expect(useMeans.discord).toEqual([
+      "The first use of a connected account in a request asks too.",
+      "After a command, a web page, a forwarded message or someone else's file, accounts stay closed for the rest of that chat.",
+      "Settings, other bots, saved logins and the computer's screen are never used from there.",
+    ]);
+    expect(useMeans.slack).toEqual([
+      ...useMeans.discord,
+      "Whoever runs your Slack workspace may be able to read this chat.",
+    ]);
+    expect(askUseMeans("slack")).toEqual([
+      "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
+      ...useMeans.slack.slice(1),
+    ]);
+    expect(askUseMeans("discord")).toEqual(askUseMeans("slack").slice(0, 3));
+    expect(askRead("Otto", "#desk")).toBe("Let Otto read #desk?");
+    expect(readMeans("#desk")).toHaveLength(2);
   });
 
   it("#4187: says how large a file each service takes", () => {
