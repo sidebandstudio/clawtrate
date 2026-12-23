@@ -17,7 +17,13 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { errorLine, linkOf, saysNothingSent, t3Args } from "../src/t3code/answers.ts";
+import {
+  errorLine,
+  linkOf,
+  saysNothingSent,
+  t3Args,
+  T3_READ_MESSAGES,
+} from "../src/t3code/answers.ts";
 import { findT3, type T3Found } from "../src/t3code/find.ts";
 import { runT3, T3_OUTPUT_BYTES, t3Env } from "../src/t3code/run.ts";
 import { watchOver } from "../src/t3code/heard.ts";
@@ -1754,6 +1760,32 @@ describe("#49: a bot hears what became of a T3 Code thread it wrote to", () => {
     e.thread("thread-a", { ...done, latestRunId: "run-2" });
     await e.minute(2);
     expect(news(await e.ended(2))).toEqual([DONE]);
+  });
+
+  it("#4944: a message that waited is told also when a later run that work in the background woke has written more than a read holds", async () => {
+    const e = await engineWith({ [WRITE]: [write] });
+    e.thread("thread-a", { status: "running" });
+    await e.say(WRITE);
+    expect(t3Items(await e.ended(1))).toMatchObject([
+      { t3Call: { outcome: "queued", runId: "run-1" } },
+    ]);
+    const woke = Array.from({ length: T3_READ_MESSAGES + 1 }, (_, at) => ({
+      role: "assistant",
+      runId: "run-2",
+      text: `Checked part ${at + 1}.`,
+    }));
+    const messages = [
+      ...done.messages,
+      { role: "system", runId: "run-2", text: "Background work ended." },
+      ...woke,
+    ];
+    e.thread("thread-a", { status: "completed", latestRunId: "run-2", messages });
+    await e.minute(2);
+    const shown = await e.ended(2);
+    expect(news(shown)).toEqual([
+      `The T3 Code thread “Fix the header” is done.\n\nIts last message:\n\n${woke.at(-1)!.text}`,
+    ]);
+    expect(watches(shown)).toEqual(["finished"]);
   });
 
   it("#49: a restart in between goes on asking, and what was told before it isn't told again", async () => {
