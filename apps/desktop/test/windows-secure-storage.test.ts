@@ -1,16 +1,21 @@
 // Electron's safeStorage on Windows across a restart, natively: a value one windowless Electron
 // process seals through the public async calls the app's box makes (`safeStorageBox`) opens in the
 // next process on the same profile, after a normal quit. With that box, the app's own stores keep
-// two computers paired by code, a machine and each computer's saved view through restarts; a
-// removal keeps the others; records copied to a fresh profile stay locked and unchanged; a first
-// process stopped just after saving leaves both lists to reopen or stay sealed; and a removal while
-// another program holds the computers' file isn't said to be kept, leaves the old file, and lands
-// when tried again once that program lets go. Every value is
-// random and made for this run, no file holds a token or a view's words in plain text, and every
-// folder the processes are given (profile, home, temporary and crash folders) is inside one this
-// run makes and removes. Nothing connects to anything. It runs only on Windows where the binary is
-// installed (`node -e "require('electron')"` in apps/desktop), and
-// CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS=1 requires it.
+// two computers paired by code, a machine and each computer's saved view through restarts, and a
+// removal keeps the others. The lists' files copied alone into a fresh profile, which makes a key
+// of its own, stay locked and unchanged there; copied with the profile's `Local State`, where that
+// key is kept, the same Windows account opens them. A process stopped just after saving, on a
+// profile whose key a normal quit kept, leaves what it saved to reopen. On a fresh profile the
+// first process's key may not be on disk yet: the check reads whether `Local State` holds it, and
+// requires the lists to reopen if it does, or to stay sealed, kept aside unchanged when computers
+// are paired again, if it doesn't. A removal while another program holds the computers' file isn't
+// said to be kept, leaves the old file, and lands when tried again once that program lets go.
+// Every value is random and made for this run, no file holds a token or a view's words in plain
+// text, the key's value is never read out, and every folder the processes are given (profile,
+// home, temporary and crash folders) is inside one this run makes and removes. Nothing connects to
+// anything. It runs only on Windows where the binary is installed
+// (`node -e "require('electron')"` in apps/desktop), and CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS=1
+// requires it.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -149,9 +154,10 @@ async function stores(job) {
   const loaded = await Promise.all([computers.load(), machines.load()]);
   if (job.step === "write" || job.step === "interrupt") {
     const plan = JSON.parse(process.env.CLAWTRATE_TEST_PLAN);
+    // A plan without machines leaves their list as it is, unwritten, as pairing a computer does.
     const saved = await Promise.all([
       computers.save(listed(plan.computers)),
-      machines.save(listed(plan.machines)),
+      plan.machines === null || machines.save(listed(plan.machines)),
     ]);
     if (!saved.every(Boolean)) return end({ failed: "not saved" });
     for (const view of plan.views)
@@ -276,8 +282,16 @@ type Profile = { paths: { userData: string; crashDumps: string }; env: NodeJS.Pr
 
 /** A computer's saved view as the plan keeps it: its bot's name and its task's title. */
 type View = { device: string; bot: string; task: string };
-/** What a writer keeps: both lists in order, the views to keep, and the computers whose views go. */
-type Plan = { computers: KeptComputer[]; machines: KeptMachine[]; views: View[]; forget: string[] };
+/**
+ * What a writer keeps: both lists in order, the views to keep, and the computers whose views go.
+ * Null machines leaves their list unwritten.
+ */
+type Plan = {
+  computers: KeptComputer[];
+  machines: KeptMachine[] | null;
+  views: View[];
+  forget: string[];
+};
 
 const token = () => randomBytes(32).toString("hex");
 const device = () => ({ id: randomUUID(), token: token() });
@@ -310,6 +324,30 @@ function recordDigests({ paths }: Profile) {
     expect(bytes.length).toBeGreaterThan(0);
     return sha256(bytes);
   });
+}
+
+/**
+ * Whether the profile's `Local State` holds the key safeStorage seals with on Windows: Electron
+ * 45.7.0 keeps it DPAPI-sealed under `os_crypt.encrypted_key` there, in its session data folder,
+ * which is `userData` here. Only whether it is there; its value is never read out.
+ */
+function keyKept({ paths }: Profile): boolean {
+  const file = join(paths.userData, "Local State");
+  if (!existsSync(file)) return false;
+  const state = JSON.parse(readFileSync(file, "utf8")) as {
+    os_crypt?: { encrypted_key?: unknown };
+  };
+  const key = state.os_crypt?.encrypted_key;
+  return typeof key === "string" && key !== "";
+}
+
+/** The copies the stores moved aside in the profile, each name with a hash of its bytes. */
+function copiesAside({ paths }: Profile): Record<string, string> {
+  const copies: Record<string, string> = {};
+  for (const name of readdirSync(paths.userData).sort())
+    if (RECORDS.some((record) => name.startsWith(`${record}.unopened-`)))
+      copies[name] = sha256(readFileSync(join(paths.userData, name)));
+  return copies;
 }
 
 describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart", () => {
@@ -482,7 +520,7 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
   ) {
     if (plan) {
       const words = [
-        ...[...plan.computers, ...plan.machines].map((each) => each.device.token),
+        ...[...plan.computers, ...(plan.machines ?? [])].map((each) => each.device.token),
         ...plan.views.flatMap((view) => [view.bot, view.task]),
       ];
       for (const word of words) {
@@ -559,11 +597,12 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
   );
 
   it(
-    "#654: a fresh profile can't open the copied lists and leaves both records as they were",
-    { timeout: 240_000 },
+    "#654: the lists' files copied alone into a fresh profile stay locked and unchanged there; copied with its Local State, the same account opens them",
+    { timeout: 300_000 },
     async () => {
       const donor = newProfile("stores-donor");
       const fresh = newProfile("stores-copy");
+      const withKey = newProfile("stores-copy-with-key");
       const [a, b] = [computer(false), computer(true)];
       const machine: KeptMachine = { name: "studio", device: device(), current: false };
       const plan: Plan = {
@@ -578,7 +617,9 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
         views: {},
       };
       expect(await storesStep(donor, "write", [], plan)).toEqual(opened);
+      expect(keyKept(donor)).toBe(true);
       const saved = recordDigests(donor);
+      // The files alone: the fresh profile makes a key of its own, which can't open them.
       for (const name of RECORDS)
         copyFileSync(join(donor.paths.userData, name), join(fresh.paths.userData, name));
       expect(await storesStep(fresh, "read", [])).toEqual({
@@ -587,16 +628,71 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
         views: {},
       });
       expect(recordDigests(fresh)).toEqual(saved);
+      // With the donor's Local State, which holds its key sealed for this Windows account, the same
+      // account opens the lists: nothing ties them to the profile's folder.
+      for (const name of [...RECORDS, "Local State"])
+        copyFileSync(join(donor.paths.userData, name), join(withKey.paths.userData, name));
+      expect(await storesStep(withKey, "read", [])).toEqual(opened);
+      expect(recordDigests(withKey)).toEqual(saved);
       expect(await storesStep(donor, "read", [])).toEqual(opened);
       expect(recordDigests(donor)).toEqual(saved);
     },
   );
 
   it(
-    "#654: after a first process stopped just after saving, both lists reopen, or stay sealed until computers are paired again",
+    "#654: on a profile whose key a normal quit kept, a process stopped just after saving A and C without B leaves A, C and the machine to reopen",
     { timeout: 300_000 },
     async () => {
-      const profile = newProfile("stores-interrupted");
+      const profile = newProfile("stores-stopped");
+      const [a, b, c] = [computer(true), computer(false), computer(false)];
+      const machine: KeptMachine = { name: "studio", device: device(), current: false };
+      const devices = [a, b, c].map(({ kept }) => kept.device.id);
+      const first: Plan = {
+        computers: [a.kept, b.kept],
+        machines: [machine],
+        views: [a.view, b.view],
+        forget: [],
+      };
+      expect(await storesStep(profile, "write", devices, first)).toEqual({
+        computers: entries(first.computers),
+        machines: entries([machine]),
+        views: {
+          [a.view.device]: sidebar(a.view),
+          [b.view.device]: sidebar(b.view),
+          [c.view.device]: null,
+        },
+      });
+      // The case's premise: a normal quit wrote the profile's key.
+      expect(keyKept(profile)).toBe(true);
+
+      // A and C saved, B and its view gone, and the process stopped at once.
+      const second: Plan = {
+        computers: [a.kept, c.kept],
+        machines: [machine],
+        views: [a.view, c.view],
+        forget: [b.view.device],
+      };
+      await storesStep(profile, "interrupt", [], second);
+      const saved = recordDigests(profile);
+      expect(await storesStep(profile, "read", devices)).toEqual({
+        computers: entries(second.computers),
+        machines: entries([machine]),
+        views: {
+          [a.view.device]: sidebar(a.view),
+          [b.view.device]: null,
+          [c.view.device]: sidebar(c.view),
+        },
+      });
+      expect(recordDigests(profile)).toEqual(saved);
+      expect(copiesAside(profile)).toEqual({});
+    },
+  );
+
+  it(
+    "#654: a fresh profile stopped just after its first save reopens its lists if its key reached Local State, else keeps them sealed and aside, unchanged, when computers are paired again",
+    { timeout: 360_000 },
+    async () => {
+      const profile = newProfile("stores-fresh-stopped");
       const [a, b] = [computer(true), computer(false)];
       const machine: KeptMachine = { name: "studio", device: device(), current: false };
       const plan: Plan = {
@@ -605,27 +701,43 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
         views: [],
         forget: [],
       };
+      expect(keyKept(profile)).toBe(false);
       await storesStep(profile, "interrupt", [], plan);
       const saved = recordDigests(profile);
+      // Looked at before another process runs: whether the stopped one's key reached the disk.
+      const kept = keyKept(profile);
       const reopened = await storesStep(profile, "read", []);
       expect(recordDigests(profile)).toEqual(saved);
-      if (reopened.computers === "locked" && reopened.machines === "locked") {
-        const [c, d] = [computer(true), computer(false)];
-        const again: Plan = { computers: [c.kept, d.kept], machines: [], views: [], forget: [] };
-        const expected = { computers: entries(again.computers), machines: "absent", views: {} };
-        expect(await storesStep(profile, "write", [], again)).toEqual(expected);
-        expect(await storesStep(profile, "read", [])).toEqual(expected);
-        console.info(
-          "#654 abrupt exit: both lists stayed sealed, and pairing again survived a restart",
-        );
-      } else {
+      // That reader quit normally, so the profile has a key on disk from now on.
+      expect(keyKept(profile)).toBe(true);
+      if (kept) {
         expect(reopened).toEqual({
           computers: entries(plan.computers),
           machines: entries([machine]),
           views: {},
         });
-        console.info("#654 abrupt exit: both lists reopened");
+        console.info(
+          "#654 fresh profile stopped after saving: its key was kept, and both lists reopened",
+        );
+        return;
       }
+      // Sealed under a key that is gone: both locked, and reading them changed nothing.
+      expect(reopened).toEqual({ computers: "locked", machines: "locked", views: {} });
+      // Two computers paired again. The computers' old file moves aside byte for byte; the
+      // machines' list, which pairing a computer doesn't write, stays as it was.
+      const [c, d] = [computer(true), computer(false)];
+      const again: Plan = { computers: [c.kept, d.kept], machines: null, views: [], forget: [] };
+      const expected = { computers: entries(again.computers), machines: "locked", views: {} };
+      const aside = { "other-computer.unopened-1": saved[0] };
+      expect(await storesStep(profile, "write", [], again)).toEqual(expected);
+      expect(copiesAside(profile)).toEqual(aside);
+      expect(recordDigests(profile)[1]).toBe(saved[1]);
+      expect(await storesStep(profile, "read", [])).toEqual(expected);
+      expect(copiesAside(profile)).toEqual(aside);
+      expect(recordDigests(profile)[1]).toBe(saved[1]);
+      console.info(
+        "#654 fresh profile stopped after saving: its key was lost; both lists stayed sealed, and the computers' was kept aside",
+      );
     },
   );
 
