@@ -893,7 +893,7 @@ export function Composer({
     const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
     // A message never links its own thread.
     if (!task || task.key === taskKey) return null;
-    // And the client would link it: listed there too, its title carrying no credential it holds.
+    // And the client would link it: listed there too.
     const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
     if (linkable.length === 0) return null;
     setTaskKeys((current) => (current.includes(task.key) ? current : [...current, task.key]));

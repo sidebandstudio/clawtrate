@@ -1661,7 +1661,7 @@ export const Rail = memo(function Rail({
       : taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
   /**
    * A task's link with its title, as the client builds it: on the gateway its row was read from,
-   * and nothing copied for a title that carries a credential the client holds.
+   * without the credential the client uses there. Nothing is copied when it gives none.
    */
   const copyLink = (task: Task) => {
     const gateway = listedOn().gatewayId;
