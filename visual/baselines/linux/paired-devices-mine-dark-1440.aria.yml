@@ -16,6 +16,7 @@
       - button "Usage"
     - group "Access":
       - heading "Access" [level=3]
+      - button "Connections"
       - button "Allowed without asking"
     - group "System":
       - heading "System" [level=3]
@@ -43,5 +44,5 @@
     - button "Rename iPad": Rename
     - button "Remove iPad": Remove
   - button "Details"
-  - status: Phone is yours
+  - status: Phone is marked as yours
 - status

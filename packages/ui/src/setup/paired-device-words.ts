@@ -4,6 +4,7 @@
 // refused, or nothing was sent.
 import type { DeviceRefusal } from "@clawtrate/core";
 import { MAX_DEVICE_NAME_CHARS } from "@clawtrate/core";
+import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 
 /** What a press on a device's row does: `mark` says it is the owner's own, `unmark` that it isn't. */
 export type DeviceAction = "remove" | "rename" | "mark" | "unmark";
@@ -13,13 +14,13 @@ const FAILED: Record<DeviceAction, (name: string) => string> = {
   remove: (name) => `Clawtrate couldn't remove ${name}. Nothing changed.`,
   rename: (name) => `Clawtrate couldn't rename ${name}. Nothing changed.`,
   mark: (name) => `Clawtrate couldn't mark ${name} as yours. Nothing changed.`,
-  unmark: (name) => `${name} is still yours. Clawtrate couldn't change it.`,
+  unmark: (name) => `${name} is still marked as yours. Clawtrate couldn't change it.`,
 };
 const UNSURE: Record<DeviceAction, (name: string) => string> = {
   remove: (name) => `Clawtrate couldn't confirm whether ${name} was removed`,
   rename: (name) => `Clawtrate couldn't confirm whether ${name} was renamed`,
   mark: (name) => `Clawtrate couldn't confirm whether ${name} is marked as yours`,
-  unmark: (name) => `Clawtrate couldn't confirm whether ${name} is still yours`,
+  unmark: (name) => `Clawtrate couldn't confirm whether ${name} is still marked as yours`,
 };
 
 export const PAIRED_WORDS = {
@@ -51,11 +52,22 @@ export const PAIRED_WORDS = {
   yours: "Yours",
   /** `which` tells it from another device of its name. */
   markTitle: (which: string, name: string) => `Is ${which}${which === name ? "" : ","} yours?`,
-  markLine: "Anyone using it can send emails your bots write, from accounts you connected.",
+  /** The question's words, one after the other. */
+  markLine:
+    "Say yes only if nobody else uses it. It can do what only you can, such as approve emails your bots write and connect your other computers.",
   /** With a team, what else the mark gives. */
-  markTeam: "It can also have your bots read those accounts, and manage your team and bots as you.",
-  /** Last, for an iPhone, until its app can. */
-  markIPhone: "The iPhone app can't send emails yet.",
+  markTeam:
+    "It can also have your bots read the accounts you connected, and manage your team and bots as you.",
+  /** Last, while a bot may send. */
+  markEmails: MARK_WORDS.sendingOff,
+  /** The field for the code that device shows, and where it shows it. */
+  markCode: (which: string) => `Code from ${which}`,
+  markCodeHint: (name: string, computer: string) =>
+    `On ${name}, go to Settings › Computers, choose ${computer} and press Mark as yours. If the button isn't there, update Clawtrate on ${name}.`,
+  markCodeForm: "Type the 8 letters and numbers it shows.",
+  markCodeWrong: MARK_WORDS.wrongCode,
+  /** An unmarked iPhone's row, until its app can show a code. */
+  iPhoneNoCode: "This iPhone can't be marked as yours yet. It needs a newer version of the app.",
   markYes: "Yes, it's mine",
   removeTitle: (name: string) => `Remove ${name}?`,
   removeLine: (which: string, machine: string) =>
@@ -63,8 +75,8 @@ export const PAIRED_WORDS = {
   // The announcer, on a confirmed result only.
   removed: (name: string) => `Removed ${name}`,
   renamed: (name: string) => `Renamed to ${name}`,
-  marked: (name: string) => `${name} is yours`,
-  unmarked: (name: string) => `${name} isn't yours any more`,
+  marked: (name: string) => `${name} is marked as yours`,
+  unmarked: (name: string) => `${name} isn't marked as yours any more`,
   // What became of a press, when it wasn't done.
   stale: "Nothing was sent. Check the list before trying again.",
   refused: (refusal: DeviceRefusal, name: string, action: DeviceAction, machine: string) =>
@@ -72,9 +84,11 @@ export const PAIRED_WORDS = {
       ? `${name} isn't paired with ${machine} any more.`
       : refusal === "name"
         ? `That name can't be used. Use one line of up to ${MAX_DEVICE_NAME_CHARS} characters.`
-        : refusal === "not-allowed" && (action === "remove" || action === "rename")
-          ? `This device doesn't have permission to rename or remove paired devices on ${machine}. Nothing changed.`
-          : FAILED[action](name),
+        : refusal === "code"
+          ? PAIRED_WORDS.markCodeWrong
+          : refusal === "not-allowed" && (action === "remove" || action === "rename")
+            ? `This device doesn't have permission to rename or remove paired devices on ${machine}. Nothing changed.`
+            : FAILED[action](name),
   unknown: (name: string, action: DeviceAction) => `${UNSURE[action](name)}.`,
   unknownUnread: (name: string, action: DeviceAction) =>
     `${UNSURE[action](name)}, and couldn't read the list again.`,

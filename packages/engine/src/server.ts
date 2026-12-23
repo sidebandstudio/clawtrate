@@ -517,6 +517,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     terminalNow: markTerminal,
     sends: () => record.view((state) => state.sendGrants().length > 0),
     ...(options.markProgram !== undefined && { program: options.markProgram }),
+    ownerApp: () =>
+      [...connections].some(
+        (each) =>
+          each.scopes !== undefined &&
+          !each.refused &&
+          isLocalOwner(each, each.scopes, each.deviceId),
+      ),
   };
   const devices = createDevices({
     rows: record.deviceRows(),
@@ -542,7 +549,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const { deviceId, refused } = connection;
           if (refused || deviceId === undefined || deviceId === id) continue;
           if (!devices.ownerApproval(deviceId)()) continue;
-          send(connection, { t: "device.marked", deviceId: id, name });
+          send(connection, { t: "device.marked", deviceId: id, name, app: marks.ownerApp() });
         }
       }
       // Its open emails say anew whether it may send them.
@@ -1546,7 +1553,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!devices.ownerApproval(id)()) return;
     for (const deviceId of record.devicesMarkedSince(seenAt)) {
       if (deviceId === id || !devices.ownerApproval(deviceId)()) continue;
-      send(connection, { t: "device.marked", deviceId, name: devices.name(deviceId) ?? "" });
+      const name = devices.name(deviceId) ?? "";
+      send(connection, { t: "device.marked", deviceId, name, app: marks.ownerApp() });
     }
   };
 
