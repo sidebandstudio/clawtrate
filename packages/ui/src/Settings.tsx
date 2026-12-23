@@ -760,7 +760,16 @@ export function Settings({
     toNav,
     shown: section === "accounts",
     initialShown: initialAccount,
+    asked: fromUsage,
+    onAskedBack: () => {
+      const { account } = fromUsage!;
+      setSection("usage");
+      // The row that opened it: on the page, or on a bot's own.
+      const row = CSS.escape(account);
+      find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
+    },
     onClose,
+    onUsage: () => setSection("usage"),
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({

@@ -509,11 +509,14 @@ test("#3783: Usage shows a limit, then plainly, with no number, when it is stale
   const limits = page.getByTestId("limits");
   const chatgpt = limits.locator('[data-account="codex:codex"]');
   const claude = limits.locator('[data-account="claude:claude"]');
-  // Fresh: the figure. When it was read is said here only once that is a while ago.
+  // Fresh: the figure. When it was read is on its own page, and here once it is a while ago.
   await expect(chatgpt).toHaveAttribute("data-testid", "limit");
   // #4655: what is left of it.
   await expect(chatgpt).toContainText(`${100 - USED_PERCENT}%`);
   await expect(chatgpt).not.toContainText("Read ");
+  await chatgpt.getByRole("button", { name: "Open Codex" }).click();
+  await expect(page.getByTestId("limits-read")).toContainText(/\d+:\d\d\s[AP]M/);
+  await page.getByRole("button", { name: "Back to Usage" }).click();
   // Missing: never reported, and said so.
   await expect(claude).toHaveAttribute("data-state", "missing");
   await expect(claude).toContainText("hasn't shared this plan's limits yet.");
