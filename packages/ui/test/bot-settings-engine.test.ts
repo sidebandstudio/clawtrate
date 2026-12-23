@@ -287,7 +287,7 @@ describe("Model and permissions", () => {
   it("F-042: the Model heading names the picker once and the picker keeps its accessible name", () => {
     const html = draw(true, "ready", bound());
     expect(html).toContain('aria-label="Model: Codex picks"');
-    expect(html).toContain('<h3 class="b-tabgroup">Model</h3>');
+    expect(html).toMatch(/<h3 class="b-tabgroup"[^>]*>Model<\/h3>/);
     expect(html).not.toContain("<small>Model</small>");
   });
 

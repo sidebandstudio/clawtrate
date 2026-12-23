@@ -26,12 +26,46 @@ const ALLOWED: Record<string, string> = {
   // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
   "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/computer-requests.ts:carryOn>running":
+    "at most one entry for each kind of change (TURN_OF), out again once it has ended",
   "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
     "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.find.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.find.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.add.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.add.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
+    "static, the calls an add makes, in order",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
     "static, the answers to what waits from Slack and Discord",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.removal.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.removal.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
+    "static, the fields a request may have",
+  "packages/core/src/ssh-machines.ts:AFTER_SERVICE":
+    "static, the steps of a removal once the service there is off",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",
@@ -211,7 +245,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
-    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes, and all at stop",
+    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":

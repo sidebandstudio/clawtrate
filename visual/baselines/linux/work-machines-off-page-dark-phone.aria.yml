@@ -1,0 +1,8 @@
+- status
+- region "MacBook Pro":
+  - button "Back to Computers"
+  - heading "MacBook Pro" [level=3]
+  - text: Connected
+  - button "Remove MacBook Pro from This Mac…"
+  - status
+- status

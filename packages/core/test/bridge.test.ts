@@ -364,6 +364,17 @@ describe("parseBridgeCommand for a bot's lists", () => {
         expect(() => parseBridgeCommand({ ...change, seen })).toThrow("invalid");
     }
   });
+
+  it("#4320: takes what goes on and off a bot's Ask first list, alone or with its rules, and refuses a wrong one", () => {
+    const list = { type: "setBotAskFirst", botId: "otto", add: ["mcp__mail"], remove: [], stamp };
+    expect(parseBridgeCommand({ ...list, more: 1 })).toStrictEqual(list);
+    const both = { type: "setBotRules", botId: "otto", rules, unask: ["mcp__mail"], stamp };
+    expect(parseBridgeCommand(both)).toStrictEqual(both);
+    for (const wrong of ["mcp__mail", [1], Array(65).fill("mcp__mail"), null]) {
+      expect(() => parseBridgeCommand({ ...list, remove: wrong })).toThrow("invalid");
+      expect(() => parseBridgeCommand({ ...both, unask: wrong })).toThrow("invalid");
+    }
+  });
 });
 
 describe("parseBridgeCommand for a bot's daily run limit", () => {

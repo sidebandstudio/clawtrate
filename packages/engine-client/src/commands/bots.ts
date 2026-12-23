@@ -2,6 +2,7 @@
 // its folder (`bot.files`, `bot.file`, `bot.file.write`).
 import {
   cleanJob,
+  CHANGE_NOT_SAVED,
   CHANGED_WHILE_CHOOSING,
   JOB_CHANGED,
   isJobDocument,
@@ -276,19 +277,33 @@ export const BOT_COMMANDS = {
   },
   async setBotRules(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, rules, seen } = command;
+    const { botId, rules, seen, unask = [] } = command;
     // From what the person saw: another device's change may have come since.
     const was = seen === undefined ? client.bot(botId)?.rules : seen;
     const { writeOnly } = rules ?? {};
     const deny = listEdit(was?.deny ?? [], rules?.deny ?? []);
     const filesChanged = JSON.stringify(writeOnly) !== JSON.stringify(was?.writeOnly);
-    if (seen !== undefined && unchanged(deny) && !filesChanged) return;
+    if (seen !== undefined && unchanged(deny) && !filesChanged && unask.length === 0) return;
     if (client.state.connection.botEdits !== true)
       return void (await client.command("bot.update", { botId, rules }));
     const edit: BotEdit = {
       rules: { ...deny, ...(filesChanged && { writeOnly: writeOnly ?? null }) },
+      ...(unask.length > 0 && { askFirst: { remove: unask } }),
     };
     await client.command("bot.update", { botId, edit });
+  },
+  async setBotAskFirst(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, add, remove } = command;
+    // An engine that keeps the list takes it as an edit, so what another device changed stays.
+    const edit: BotEdit = { askFirst: { add, remove } };
+    await client.command("bot.update", { botId, edit }).catch((error: unknown) => {
+      if (!(error instanceof EngineRefusal)) throw error;
+      // The engine names a tool as an agent calls it; the page never does.
+      const names = [...add, ...remove].map((each) => each.split("__").at(-1)!);
+      const named = names.some((each) => error.reason.includes(each));
+      throw named ? new Error(CHANGE_NOT_SAVED) : error;
+    });
   },
   async removeAllowedAction(command, { client }) {
     heldTo(client, command.stamp);

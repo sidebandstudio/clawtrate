@@ -213,6 +213,17 @@ describe("#3873: Undo on a bot's change to one of the person's settings", () => 
     );
     expect(button()).toBeUndefined();
   });
+
+  it("#3873: a refusal that may pass keeps Undo, as for a computer's name while its app isn't open", async () => {
+    await draw();
+    await press();
+    await act(async () =>
+      sent[0]!.refuse("Open Clawtrate on Studio to change this.", "undo-unfinished"),
+    );
+    expect(said()).toBe(`${SAID} Undo didn't go through: Open Clawtrate on Studio to change this.`);
+    await press();
+    expect(sent).toHaveLength(2);
+  });
 });
 
 it("#4491: Undo of a skill stays on its line after a failure that may pass, and goes after a refusal", async () => {

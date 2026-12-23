@@ -80,6 +80,7 @@ import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
+import { choseElsewhere } from "./chat-link-ready.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -442,6 +443,12 @@ export function Shell({
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
   const overlay = layout !== null && layout !== "docked";
+  // Whether Work will be a drawer beside a sidebar `rail` wide, once Settings and the whole window
+  // are gone. Both change the main pane's width, so this comes from the sidebar's width, else from
+  // the last measurement. In one pane it always is.
+  const drawerBeside = (rail: number | null) =>
+    onePane || (shellWidth === null || rail === null ? overlay : shellWidth - rail < DOCK_FROM);
+  const drawerAfter = drawerBeside(railWidth);
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
@@ -1540,6 +1547,7 @@ export function Shell({
     [notifyHost],
   );
   const [, setNoticesChosen] = useState(0);
+  const chatAsked = useRef(false);
   const heldLink = useHeldChatLink();
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
@@ -1548,12 +1556,18 @@ export function Shell({
       if (!opening) return;
       // Chosen while a link to what waits is still held: this is where the person goes.
       if (heldLink.link?.status === "waiting") heldLink.done(heldLink.link.id);
-      // As a drawer Work closes, so the conversation and its card can take focus.
-      if (drawerOpen) {
+      // A chat link still waiting is offered instead of opening, as after a press in the window.
+      choseElsewhere();
+      // As a drawer Work closes, so the conversation and its card can take focus. A file in the
+      // whole window goes back beside the conversation for the same reason.
+      const closing = panelOpen && drawerAfter;
+      if (closing) {
         keepFocus.current = true;
         setPanel(false);
-      }
+      } else setWorkWide(false);
       if (settingsShown) onCloseSettings?.();
+      // With no card to go to, the keyboard that was in Work goes to the chat.
+      else if (closing && !opening.card) chatAsked.current = true;
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
@@ -1567,10 +1581,18 @@ export function Shell({
   // waits, unless the person would lose something by it. The sidebar opens the rest (`openWaiting`).
   const showWaiting = (only: NeedsYouRow | null): boolean => {
     if (inert || shellDialogOpen || leavingLoses(document)) return false;
-    if (drawerOpen) {
+    // Of several, a folded sidebar unfolds for the list, and the main pane narrows with it.
+    const unfolds = !only && railWidth === RAIL_PICTURES;
+    const railNext = unfolds
+      ? railWidthShown(
+          railFoldToggled(railWidth, railKept, railBefore).kept ?? railDefault(shellWidth),
+          shellWidth,
+        )
+      : railWidth;
+    if (panelOpen && drawerBeside(railNext)) {
       keepFocus.current = true;
       setPanel(false);
-    } else if (wideShown) setWorkWide(false);
+    } else setWorkWide(false);
     if (settingsShown) onCloseSettings?.();
     if (only) {
       arriveAtCard(only.taskKey, only.asking.requestId);
@@ -1588,7 +1610,8 @@ export function Shell({
   useEffect(() => {
     closeSettingsNow.current = onCloseSettings;
   });
-  const leaveSettings = () => {
+  /** A frame later, unless something has focus: the chat. */
+  const focusChat = () =>
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
       // The first of these on screen: in one pane the chat can be there but hidden.
@@ -1602,8 +1625,16 @@ export function Shell({
         .find(canFocus)
         ?.focus();
     });
+  const leaveSettings = () => {
+    focusChat();
     closeSettingsNow.current?.();
   };
+  // Asked by a chosen notification, once Work has closed.
+  useEffect(() => {
+    if (!chatAsked.current) return;
+    chatAsked.current = false;
+    focusChat();
+  });
 
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.
   const routinesOpener = useRef<HTMLElement | null>(null);

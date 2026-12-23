@@ -2,7 +2,7 @@
 // folder with no `node_modules`, with a PATH that holds no agent program and a home of its own.
 // One build serves every test here.
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -30,8 +30,8 @@ interface Ran {
 }
 
 /** The built file with `args`, in its own folder, with `home` as HOME and nothing on PATH. */
-function engine(args: readonly string[], home = root) {
-  const child = spawn(process.execPath, [file, ...args], {
+function engine(args: readonly string[], home = root, program = file) {
+  const child = spawn(process.execPath, [program, ...args], {
     cwd: folder,
     env: { PATH: bin, HOME: home, TMPDIR: process.env.TMPDIR ?? root },
     stdio: ["ignore", "pipe", "pipe"],
@@ -142,6 +142,26 @@ describe("the built engine", () => {
         stderr: "",
       });
     }
+  });
+
+  it("#4124: names the launcher's whole path in its lines, once the launcher leads to it", async () => {
+    const person = tempDir("built-", "/tmp");
+    const packaged = join(person, "program");
+    const version = join(packaged, VERSION);
+    for (const each of ["bin", "lib"]) mkdirSync(join(version, each), { recursive: true });
+    copyFileSync(file, join(version, "lib", ENGINE_FILE));
+    writeFileSync(join(version, "lib", "node"), "");
+    writeFileSync(join(version, "bin", "clawtrate-engine"), "");
+    symlinkSync(VERSION, join(packaged, "current"));
+    const said = async () =>
+      (await engine(["status"], person, join(version, "lib", ENGINE_FILE)).ended).stderr;
+    expect(await said()).toContain("start one with: clawtrate-engine serve");
+    mkdirSync(join(person, ".local", "bin"), { recursive: true });
+    symlinkSync(
+      join(packaged, "current", "bin", "clawtrate-engine"),
+      join(person, ".local", "bin", "clawtrate-engine"),
+    );
+    expect(await said()).toContain("start one with: ~/.local/bin/clawtrate-engine serve");
   });
 
   it("serves in its own home, answers status, pair and sharing off over its socket, and ends on its signal", async () => {

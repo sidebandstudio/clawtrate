@@ -1,0 +1,6 @@
+- region "Add mini-2 to your computers. Needs approval.":
+  - heading "Add mini-2 to your computers" [level=2]
+  - paragraph: Clawtrate connects to it over SSH, and installs itself there if it isn't yet.
+  - paragraph: "Address: box.example"
+  - button "Allow"
+  - button "Don't allow"

@@ -206,6 +206,23 @@ export const sentTo = (event: StoredEvent, view: View): boolean =>
   (view.progress || event.kind !== "message.progress" || event.payload.progress !== true) &&
   ((view.mail && view.mailFiles) || !cardFile(event));
 
+/**
+ * A request, or its `request.changed` payload, with its `address` as the last line of its words for
+ * `owners`, the owner's own devices; any other connection is sent none of it.
+ */
+function withAddress<T extends { prompt?: unknown; address?: unknown }>(
+  request: T,
+  owners: boolean,
+): T {
+  if (request.address === undefined) return request;
+  const { address, ...rest } = request;
+  if (!owners) return rest as unknown as T;
+  return {
+    ...rest,
+    prompt: `${String(request.prompt)}\nAddress: ${String(address)}`,
+  } as unknown as T;
+}
+
 /** A request, or its `request.changed` payload, as a connection with `view` is sent it. */
 function viewRequest<
   T extends { prompt?: unknown; options?: unknown; action?: unknown; files?: unknown },
@@ -218,8 +235,8 @@ function viewRequest<
   return view.files ? shown : withoutFiles(shown);
 }
 
-/** An event as a connection with `view` is sent it. */
-export function viewEvent(given: StoredEvent, view: View): StoredEvent {
+/** An event as a connection with `view` is sent it. `owners`: it is one of the owner's own devices. */
+export function viewEvent(given: StoredEvent, view: View, owners = false): StoredEvent {
   // Who said it or named it and whose words a brief's list holds (`turns/speaker.ts`), the first
   // message it came from (`turns/first-message.ts`), which instructions a conversation has
   // (`turns/made-on.ts`) and which messages a bot is given of an open chat (`turns/chat-note.ts`)
@@ -248,21 +265,26 @@ export function viewEvent(given: StoredEvent, view: View): StoredEvent {
   const retried = view.retries ? kept : olderEvent(kept);
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
   const asked =
-    recovered.kind === "request.changed" ? viewRequest(recovered.payload, view) : recovered.payload;
+    recovered.kind === "request.changed"
+      ? viewRequest(withAddress(recovered.payload, owners), view)
+      : recovered.payload;
   const mailed = asked === recovered.payload ? recovered : { ...recovered, payload: asked };
   return view.quotes || mailed.kind !== "message.sent"
     ? mailed
     : { ...mailed, payload: withoutQuotes(mailed.payload) };
 }
 
-/** A snapshot or a page of history as a connection with `view` is sent it. */
+/** A snapshot or a page of history as a connection with `view` is sent it; `owners` as `viewEvent`. */
 export function viewHeld<
   T extends { turns: Turn[]; messages: Message[]; requests?: AgentRequest[] },
->(held: T, view: View): T {
+>(held: T, view: View, owners = false): T {
   const asked =
     held.requests === undefined
       ? held
-      : { ...held, requests: held.requests.map((request) => viewRequest(request, view)) };
+      : {
+          ...held,
+          requests: held.requests.map((each) => viewRequest(withAddress(each, owners), view)),
+        };
   const retried = view.retries ? asked : olderTurns(asked);
   const marked = view.progress
     ? retried

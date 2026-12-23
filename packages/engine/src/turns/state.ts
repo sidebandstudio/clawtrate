@@ -290,6 +290,7 @@ function keptDetails(
   | "textCut"
   | "ownerOnly"
   | "accountsClosed"
+  | "address"
   | "ruleAsked"
   | "unanswered"
   | "byOwner"
@@ -299,14 +300,15 @@ function keptDetails(
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
-  const { text, textCut, ownerOnly, accountsClosed, ruleAsked, unanswered, ...more } = kept;
-  const { byOwner, t3Code, stopAsking, files, ...action } = more;
+  const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, ...more } = kept;
+  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
     ...(accountsClosed === true ? { accountsClosed: true as const } : {}),
+    ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
@@ -320,13 +322,15 @@ function keptDetails(
 function detailsJson(payload: Record<string, unknown>): string | null {
   const { action, text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files } =
     payload;
+  const { address } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
     ...(byOwner === true ? { byOwner } : {}),
-    // The engine's own marks: never from an action, which an agent's program words.
+    // The engine's own: never from an action, which an agent's program words.
+    address,
     ruleAsked: ruleAsked === true ? true : undefined,
     unanswered: undefined,
     accountsClosed: undefined,

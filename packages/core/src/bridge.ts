@@ -1340,13 +1340,23 @@ export type BridgeCommand =
    * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
    * change), as a whole; null clears them. `seen` is what the screen showed when they were changed:
    * the change is worked out from it, so a rule another device changed since stays. Without it, from
-   * the host's newest.
+   * the host's newest. `unask` goes off the tools it asks about first, in the same change: a tool
+   * that is turned off isn't asked about.
    */
   | {
       type: "setBotRules";
       botId: string;
       rules: BotRulesChange | null;
       seen?: BotRulesChange | null;
+      unask?: string[];
+      stamp: GatewayStamp;
+    }
+  /** On the engine: adds to and takes off the tools the bot asks about before each use. */
+  | {
+      type: "setBotAskFirst";
+      botId: string;
+      add: string[];
+      remove: string[];
       stamp: GatewayStamp;
     }
   /** Takes one action off the bot's list: it asks again next time. */
@@ -2325,6 +2335,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotMacLevel: void;
   setBotUsesProfile: void;
   setBotRules: void;
+  setBotAskFirst: void;
   removeAllowedAction: void;
   setBotFastMode: void;
   setBotPermissions: void;
@@ -3380,15 +3391,22 @@ export type SkillFiles = {
 
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
 
-/** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
+/**
+ * Tools or paths a rule names: as many as the engine keeps (`RULES_MAX`), each as long as it takes
+ * (`RULE_MAX_CHARS`).
+ */
+function ruleNames(list: unknown): string[] {
+  if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
+  return list.map((each) => shortText(each, 512, "rule"));
+}
+
 function botRules(value: unknown): BotRulesChange {
   const { deny, writeOnly, ...rest } = record(value, "rules");
-  const names = (list: unknown) => {
-    if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
-    return list.map((each) => shortText(each, 512, "rule"));
-  };
   if (Object.keys(rest).length > 0) throw new Error("invalid rules");
-  return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
+  return {
+    deny: ruleNames(deny),
+    ...(writeOnly === undefined ? {} : { writeOnly: ruleNames(writeOnly) }),
+  };
 }
 
 /** One allowed action, as long as the engine keeps one (`ALLOWED_MAX_CHARS`). */
@@ -4700,6 +4718,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.seen !== undefined && {
           seen: command.seen === null ? null : botRules(command.seen),
         }),
+        ...(command.unask !== undefined && { unask: ruleNames(command.unask) }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotAskFirst":
+      return {
+        type: "setBotAskFirst",
+        botId: botId(command.botId),
+        add: ruleNames(command.add),
+        remove: ruleNames(command.remove),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPermissions":

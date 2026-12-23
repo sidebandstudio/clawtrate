@@ -50,6 +50,7 @@ import {
   runTunnelOn,
   SERVE_FILE,
 } from "../src/serve.ts";
+import { launcherFile } from "../src/control-client.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN, pinOf } from "../src/lan/key.ts";
 import { KEY_GONE } from "../src/key-words.ts";
 import { LAN_NO_ADDRESS } from "../src/lan/lan.ts";
@@ -198,6 +199,7 @@ async function serveIn(
   env: Record<string, string> = {},
   workHome?: string,
   google?: (home: string) => GoogleOptions | undefined,
+  programRoot?: string,
 ) {
   const out = output();
   const stop = new AbortController();
@@ -216,6 +218,7 @@ async function serveIn(
     ...(lan === undefined ? {} : { lan }),
     ...(workHome === undefined ? {} : { workHome }),
     ...(google && { google }),
+    ...(programRoot === undefined ? {} : { programRoot }),
   });
   onTestFinished(async () => {
     stop.abort();
@@ -1372,6 +1375,65 @@ describe("the local network through the control socket", () => {
     });
   });
 
+  it("#4124: with the launcher in its place, each line that names a command gives its whole path", async () => {
+    const { personHome, home } = homes();
+    const program = "~/.local/bin/clawtrate-engine";
+    const root = join(personHome, "program");
+    mkdirSync(join(root, "1.0.0", "bin"), { recursive: true });
+    writeFileSync(join(root, "1.0.0", "bin", "clawtrate-engine"), "");
+    symlinkSync("1.0.0", join(root, "current"));
+    mkdirSync(join(personHome, ".local", "bin"), { recursive: true });
+    symlinkSync(join(root, "current", "bin", "clawtrate-engine"), launcherFile(personHome));
+    const run = async (way: typeof runLanOn, ...more: string[]) => {
+      const out = output();
+      const argv = ["--home", home, ...more];
+      const told = await way({
+        argv,
+        personHome,
+        program,
+        platform: "darwin",
+        stdout: out.stream,
+      }).catch((error: Error) => error.message);
+      return typeof told === "string" ? told : out.text;
+    };
+    expect(await run(runLanOn)).toBe(
+      `No engine is running in ${home}; start one with: ${program} serve --home ${home}`,
+    );
+    const key = join(home, LAN_FOLDER, LAN_KEY_FILE);
+    const serve = () =>
+      onFreePort((port) =>
+        serveIn(
+          personHome,
+          ["--home", home, "--port", String(port)],
+          undefined,
+          lanStand().lan,
+          {},
+          undefined,
+          undefined,
+          root,
+        ),
+      );
+    const first = await serve();
+    expect(first.out.text).toContain(`run: ${program} pair --home ${home}\n`);
+    expect(await run(runPair)).toContain(`with: ${program} pair --home ${home} --host <name>;`);
+    expect(await run(runPair)).toMatch(
+      new RegExp(`with: ${program} pair --home \\S+ --tailscale$`),
+    );
+    expect(await run(runPair, "--mine")).toContain(`: sudo ${program} pair --mine`);
+    expect(await run(runLanOn)).toContain(`run: ${program} pair --home ${home}\n`);
+    await first.stop();
+    rmSync(key);
+    await serve();
+    for (const [way, typed, ...more] of [
+      [runPair, "pair", "--lan"],
+      [runPair, "pair", "--host", HOST],
+      [runLanOn, "lan on"],
+    ] as const)
+      expect(await run(way, ...more)).toContain(
+        `with \`${program} ${typed} --home ${home} --new-key\`.`,
+      );
+  });
+
   it("#4551: with the engine's key gone, lan on says how to make a new one, and only then makes it", async () => {
     const { personHome, home } = homes();
     const key = join(home, LAN_FOLDER, LAN_KEY_FILE);
@@ -1570,6 +1632,7 @@ describe("how long a request waits", () => {
       tunnel: () => undefined,
       tunnelHost: () => host,
       lan: () => undefined,
+      codeWaits: () => false,
       noKey: () => undefined,
       markFromTerminal: () => {},
     };

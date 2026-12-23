@@ -25,6 +25,7 @@ export function broughtIn(db: DatabaseSync, taskId: string, how: Outside): void 
  * a new one does until it is named here. What an account gives back closes nothing (`chat/work.ts`).
  */
 export const ENGINE_INSIDE = [
+  "add_computer",
   "add_subscription",
   "ask_again",
   "ask_question",
@@ -46,8 +47,10 @@ export const ENGINE_INSIDE = [
   "read_gmail",
   "refresh_models",
   "remember",
+  "remove_computer",
   "remove_routine",
   "rename_bot",
+  "rename_computer",
   "rename_subscription",
   "render_page",
   "replace_memory",

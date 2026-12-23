@@ -5,6 +5,7 @@
 import {
   approvalHeadline,
   fileName,
+  ownersLines,
   toolUse,
   webAsk,
   type TaskAsking,
@@ -107,7 +108,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
   // The engine's own question to its owner: the question, then what a yes allows.
-  const [question, ...allows] = asking.byOwner ? asking.prompt.split("\n") : [];
+  const [question, ...allows] = ownersLines(asking, asking.prompt);
   const prompt = asking.stopAsking
     ? stopAskingTitle(botName)
     : asking.action?.macControl
@@ -119,10 +120,10 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
     ? serviceChange(row.service, botName)
     : asking.kind !== "approval"
       ? `Your answer lets ${botName} go on.`
-      : allows.length > 0
-        ? oneLine(allows.join(" "))
-        : asking.ownerOnly && on !== undefined
-          ? `${botName} waits until you allow it on ${on}.`
+      : asking.ownerOnly && on !== undefined
+        ? `${botName} waits until you allow it on ${on}.`
+        : allows.length > 0
+          ? oneLine(allows.join(" "))
           : allowing(asking, botName, on);
   const from = `${botName} · ${row.taskTitle}`;
   return {

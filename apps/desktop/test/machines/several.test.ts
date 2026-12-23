@@ -3085,6 +3085,24 @@ describe("#4178: a name of the person's own for a computer", () => {
     });
   });
 
+  it("#3873: a rename that is only for the name before it leaves one given since, of either kind", async () => {
+    const { runtime, boxId, studioId } = await two();
+    for (const [id, own] of [
+      [boxId, "box"],
+      [studioId, "studio"],
+    ] as const) {
+      await rename(runtime, id, "Den");
+      expect(await runtime.rename(id, null, "Attic")).toEqual({ state: "changed" });
+      expect(namesOf(runtime, id).name).toBe("Den");
+      const replaced = vi.fn<(called: string | null) => void>();
+      expect(await runtime.rename(id, null, "Den", replaced)).toEqual({ state: "renamed" });
+      expect(replaced.mock.calls).toEqual([["Den"]]);
+      expect(namesOf(runtime, id).name).toBe(own);
+      // Asked again, it is done already.
+      expect(await runtime.rename(id, null, "Den")).toEqual({ state: "renamed" });
+    }
+  });
+
   it("#4178: it stays through a relaunch, and a cleared one stays cleared", async () => {
     const { runtime, transport, files, boxId, studioId } = await two();
     await rename(runtime, boxId, "Attic");

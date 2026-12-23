@@ -25,7 +25,7 @@ import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
-import { allowedRemoved, rulesOffered, rulesSeen } from "./rule-words.ts";
+import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
@@ -127,6 +127,12 @@ export function BotSettings({
   const bridge = useBridge();
   const state = useClawtrateState();
   const { engineAgents, workMachines = [] } = state;
+  // The computers it could work on; where the engine runs no bots on one, only that it is set to
+  // work on, for the way back.
+  const places = state.botsElsewhere
+    ? workMachines
+    : workMachines.filter((each) => each.id === bot.worksOn);
+  const modelGroup = useRef<HTMLHeadingElement>(null);
   const [view, setView] = useState<View>("main");
   // The instructions' page was opened by "View personality": its sheet starts on the preview.
   const [previewAsked, setPreviewAsked] = useState(false);
@@ -649,8 +655,11 @@ export function BotSettings({
   }
 
   const provider = binding.provider;
+  const offer = askOffer(bot, provider, connection.askFirst);
   // Only the engine keeps a bot's rules.
-  const rulesShown = connection.engine === true && rulesOffered(bot, provider);
+  const rulesShown =
+    connection.engine === true &&
+    (rulesOffered(bot, provider) || bot.askFirst !== undefined || (offer?.tools.length ?? 0) > 0);
   if (view === "rules") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
@@ -660,16 +669,37 @@ export function BotSettings({
           agent={provider}
           admin={admin}
           changed={{ rules: changes.by("rules"), allowed: changes.by("allowed") }}
-          save={async (rules, said) => {
+          save={async (rules, said, unask) => {
             await bridge.invoke({
               type: "setBotRules",
               botId: bot.id,
               rules,
               seen: rulesSeen(bot.rules),
+              ...(unask && unask.length > 0 && { unask }),
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
             announce(said);
           }}
+          {...(offer && {
+            ask: {
+              offer,
+              t3Code: state.t3Code === true,
+              save: async (change, said) => {
+                await bridge.invoke({
+                  type: "setBotAskFirst",
+                  botId: bot.id,
+                  ...change,
+                  stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+                });
+                announce(said);
+              },
+              look: async () => {
+                if (provider === null) return;
+                const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
+                await bridge.invoke({ type: "refreshModels", provider, stamp });
+              },
+            },
+          })}
           remove={async (action) => {
             await bridge.invoke({
               type: "removeAllowedAction",
@@ -807,6 +837,7 @@ export function BotSettings({
             {rulesShown && (
               <RulesRow
                 bot={bot}
+                held={offer?.held}
                 changed={changes.by(["rules", "allowed"])}
                 onOpen={() => go("rules")}
               />
@@ -839,21 +870,24 @@ export function BotSettings({
             )}
           </section>
         )}
-        {workMachines.length > 0 && (
+        {places.length > 0 && (
           <WhereItWorks
             bot={bot}
-            machines={workMachines}
+            machines={places}
             accounts={accounts}
             connection={connection}
             announce={announce}
             homeRunsOn={runsOnRow}
+            next={modelGroup}
           />
         )}
         <section className="b-section" aria-label={MODEL}>
-          <h3 className="b-tabgroup">{MODEL}</h3>
+          <h3 ref={modelGroup} className="b-tabgroup" tabIndex={-1}>
+            {MODEL}
+          </h3>
           {/* What it runs on and what is left there; pressing it moves the bot. A request for the
               model menu (`settlement`) waits for this group to be drawn. */}
-          {workMachines.length === 0 && (
+          {places.length === 0 && (
             <dl className="facts" data-bs="account">
               {runsOnRow}
             </dl>

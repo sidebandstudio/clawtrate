@@ -977,6 +977,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   ownerOnly: FLAG,
   accountsClosed: FLAG,
   byOwner: FLAG,
+  ruleAsked: FLAG,
   declineLabel: NAME,
   t3Code: ENUM,
   stopAsking: ENUM,
@@ -1627,6 +1628,7 @@ const connection = object<ConnectionState>()({
   unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
+  askFirst: json(2_048),
   queueSends: FLAG,
   handTo: FLAG,
   library: FLAG,
@@ -1755,6 +1757,9 @@ const bot = flagged<Bot>()({
   commandsRev: NUMBER,
   instructionsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
+  // At most 64 names, as its rules.
+  askFirst: json(MAX_BOT_RULES_CHARS),
+  canAsk: json(2_048),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   // A time or null for each of the 64 actions the engine keeps at most (`ALLOWED_MAX`).
   allowedAt: json(1_024),
@@ -2726,6 +2731,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       bringing: FLAG,
     }),
   ),
+  botsElsewhere: FLAG,
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,
     accounts: list(

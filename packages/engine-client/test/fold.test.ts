@@ -1239,6 +1239,18 @@ describe("the shell and the connection", () => {
     expect(folded({})).not.toHaveProperty("keptAlways");
   });
 
+  it("#4320: carries what a bot asks about first and what else it can be asked about, and nothing from an engine that doesn't say", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const says = {
+      askFirst: ["mcp__mail__send"],
+      canAsk: { without: ["send_file"], connected: "needs-update" as const },
+    };
+    expect(folded(says)).toMatchObject(says);
+    for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
+  });
+
   it("keeps every part the shell did not change", () => {
     const first = foldShell(initialState, shell("Garden"), read);
     expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([

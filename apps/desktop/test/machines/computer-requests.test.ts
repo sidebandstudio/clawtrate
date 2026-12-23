@@ -11,6 +11,7 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   AGAIN_EVERY_MS,
   againLimit,
+  CARRIED,
   carriedAction,
   carryComputers,
   carryOn,
@@ -26,7 +27,16 @@ import {
 } from "../../src/host/machines.ts";
 import { sealedComputerStore, withOtherComputer } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
-import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-box.ts";
+import {
+  agents,
+  answering,
+  boxTransport,
+  engineBox,
+  PKG,
+  seedBox,
+  until,
+  type Say,
+} from "./engine-box.ts";
 
 const fakeBox = (): SecretBox => ({
   available: async () => true,
@@ -74,14 +84,22 @@ const home = (
 });
 
 /** The app's list, as a stand-in. */
-const standHere = (homes: BotHome[], again?: ComputersHere["connectAgain"]): ComputersHere => ({
+const standHere = (
+  homes: BotHome[],
+  again?: ComputersHere["connectAgain"],
+  add: ComputersHere["add"] = async () => ({ refused: "not-allowed" }),
+): ComputersHere => ({
   shown: () => homes,
   found: async () => [
     { name: "pi", names: ["pi", "pi.example"] },
     { name: "mini-2", names: ["mini-2"] },
   ],
+  address: async ({ name }) => `${name}.example`,
   wayBack: () => "retry",
   connectAgain: again ?? (async ({ name }) => ({ outcome: "connected", name })),
+  rename: async () => ({ refused: "not-allowed" }),
+  add,
+  remove: async () => ({ refused: "not-allowed" }),
 });
 
 describe("#3873: the requests the Mac app carries out", () => {
@@ -92,7 +110,42 @@ describe("#3873: the requests the Mac app carries out", () => {
       action: "connect-again",
       computer: "home-1",
     });
+    expect(carriedAction({ requestId: id, action: "add", found: "mini-2" })).toEqual({
+      action: "add",
+      found: "mini-2",
+    });
+    const address = "box.example";
+    expect(carriedAction({ requestId: id, action: "add", found: "mini-2", address })).toEqual({
+      ...{ action: "add", found: "mini-2", address },
+    });
+    expect(carriedAction({ requestId: id, action: "find", found: "mini-2" })).toEqual({
+      action: "find",
+      found: "mini-2",
+    });
+    const computer = "home-1";
+    expect(carriedAction({ requestId: id, action: "removal", computer })).toEqual({
+      ...{ action: "removal", computer },
+    });
+    expect(carriedAction({ requestId: id, action: "remove", computer, kind: "code" })).toEqual({
+      ...{ action: "remove", computer, kind: "code" },
+    });
     for (const refused of [
+      { requestId: id, action: "removal" },
+      { requestId: id, action: "removal", computer, kind: "ssh" },
+      { requestId: id, action: "remove", computer, kind: "here" },
+      { requestId: id, action: "remove", computer, kind: "ssh", name: "mini-2" },
+      { requestId: id, action: "find" },
+      { requestId: id, action: "find", found: "mini-2", address },
+      { requestId: id, action: "add", address },
+      { requestId: id, action: "add", found: "mini-2", address: "" },
+      { requestId: id, action: "add", found: "mini-2", address: 7 },
+      { requestId: id, action: "add", found: "mini-2", address: "x".repeat(301) },
+      { requestId: id, action: "add" },
+      { requestId: id, action: "add", found: "" },
+      { requestId: id, action: "add", found: 7 },
+      { requestId: id, action: "add", found: "x".repeat(287) },
+      { requestId: id, action: "add", found: "mini-2", host: "mini-2.example" },
+      { requestId: id, action: "add", computer: "home-1" },
       { requestId: id, action: "remove", computer: "home-1" },
       { requestId: id, action: "constructor" },
       { requestId: id, action: "list", computer: "home-1" },
@@ -100,6 +153,13 @@ describe("#3873: the requests the Mac app carries out", () => {
       { requestId: id, action: "connect-again", computer: "home-1", host: "mini-2.example" },
       { requestId: id, action: "connect-again", computer: "ssh -o ProxyCommand=x box" },
       { requestId: id, action: "connect-again", computer: 7 },
+      { requestId: id, action: "rename", computer: "home-1" },
+      { requestId: id, action: "rename", computer: "home-1", name: "" },
+      { requestId: id, action: "rename", computer: "home-1", name: "two\nlines" },
+      { requestId: id, action: "rename", computer: "home-1", name: "x".repeat(61) },
+      { requestId: id, action: "rename", computer: "home-1", name: "Office", was: 7 },
+      { requestId: id, action: "rename", computer: "home-1", name: "Office", host: "x" },
+      { requestId: id, action: "rename", name: "Office" },
       { requestId: "../x", action: "list" },
       { action: "list" },
       "list",
@@ -117,7 +177,7 @@ describe("#3873: the requests the Mac app carries out", () => {
       home("home-1", "mini-2", "ssh"),
     ];
     carryOn(stand.client, "this-mac", standHere(homes, again));
-    expect(await stand.ask({ requestId: "r1", action: "remove", computer: "home-1" })).toEqual({
+    expect(await stand.ask({ requestId: "r1", action: "forget", computer: "home-1" })).toEqual({
       refused: "not-allowed",
     });
     // Its name, an address, or either entry of This Mac: none is in the list it names computers from.
@@ -157,7 +217,128 @@ describe("#3873: the requests the Mac app carries out", () => {
     expect(await ask({ requestId: "r1", action: "list" })).toMatchObject({ found: ["mini-2"] });
   });
 
-  it("#3873: one request at a time for each engine, and each one carried out at most once", async () => {
+  it("#3873: an add names only a computer this Mac finds now, by the name its list gave, and only this Mac's engine asks", async () => {
+    const add = vi.fn(async (name: string): Promise<Answer> => {
+      return { added: { name, connected: true, bots: 2 } };
+    });
+    const here = {
+      ...standHere([home("home-1", "Pi.Example", "ssh", true)], undefined, add),
+    };
+    const found = vi.spyOn(here, "found");
+    const [own, away] = [standClient(), standClient()];
+    carryOn(own.client, "this-mac", here);
+    carryOn(away.client, "elsewhere", here);
+    expect(await away.ask({ requestId: "r1", action: "add", found: "mini-2" })).toEqual({
+      refused: "elsewhere",
+    });
+    expect(found).not.toHaveBeenCalled();
+    // Another of its names, an address or anything else picks nothing.
+    for (const [n, name] of ["MINI-2", "mini-2.example", "sam@mini-2", "nothing"].entries())
+      expect(await own.ask({ requestId: `r2-${n}`, action: "add", found: name })).toEqual({
+        refused: "not-found",
+      });
+    // One added under another of its names, or whose name is one of the list's own.
+    for (const [n, name] of ["pi", "pi.example"].entries())
+      expect(await own.ask({ requestId: `r3-${n}`, action: "add", found: name })).toEqual({
+        outcome: "already",
+        name: "Pi.Example",
+      });
+    expect(add).not.toHaveBeenCalled();
+    const once = { requestId: "r4", action: "add", found: "mini-2" };
+    expect(await own.ask(once)).toEqual({ added: { name: "mini-2", connected: true, bots: 2 } });
+    // The same request again starts nothing.
+    void own.ask(once);
+    expect(await own.ask({ requestId: "r5", action: "list" })).toHaveProperty("listed");
+    expect(add.mock.calls).toEqual([["mini-2"]]);
+  });
+
+  it("#3873: a find says where a computer is before the person is asked, adds nothing, and an add for another address is refused", async () => {
+    const add = vi.fn(async (name: string): Promise<Answer> => {
+      return { added: { name, connected: true } };
+    });
+    const here = standHere([home("home-1", "Pi.Example", "ssh", true)], undefined, add);
+    const [own, away] = [standClient(), standClient()];
+    carryOn(own.client, "this-mac", here);
+    carryOn(away.client, "elsewhere", here);
+    const found = "mini-2";
+    expect(await away.ask({ requestId: "r1", action: "find", found })).toEqual({
+      refused: "elsewhere",
+    });
+    expect(await own.ask({ requestId: "r1", action: "find", found })).toEqual({
+      found: { name: "mini-2", address: "mini-2.example" },
+    });
+    expect(await own.ask({ requestId: "r2", action: "find", found: "nothing" })).toEqual({
+      refused: "not-found",
+    });
+    expect(await own.ask({ requestId: "r3", action: "find", found: "pi" })).toEqual({
+      outcome: "already",
+      name: "Pi.Example",
+    });
+    const other = { action: "add", found, address: "elsewhere.example" };
+    expect(await own.ask({ requestId: "r4", ...other })).toEqual({ refused: "changed" });
+    vi.spyOn(here, "address").mockResolvedValueOnce(null);
+    expect(await own.ask({ requestId: "r5", action: "find", found })).toEqual({
+      ...{ outcome: "not-added", name: "mini-2", step: "reach" },
+    });
+    expect(add).not.toHaveBeenCalled();
+    const same = { action: "add", found, address: "mini-2.example" };
+    expect(await own.ask({ requestId: "r6", ...same })).toHaveProperty("added");
+    expect(add.mock.calls).toEqual([["mini-2"]]);
+  });
+
+  it("#3873: a name the person gave another computer never makes the real one of that name added", async () => {
+    const add = vi.fn(async (name: string): Promise<Answer> => {
+      return { added: { name, connected: true } };
+    });
+    const nicknamed = { ...home("home-1", "mini-2", "ssh", true), ownName: "attic" };
+    const { client, ask } = standClient();
+    carryOn(client, "this-mac", standHere([{ ...nicknamed, called: "mini-2" }], undefined, add));
+    expect(await ask({ requestId: "r1", action: "list" })).toMatchObject({
+      found: ["pi", "mini-2"],
+    });
+    expect(await ask({ requestId: "r2", action: "add", found: "mini-2" })).toHaveProperty("added");
+    // Under a name the person gave it, a computer is still known by its own.
+    const own = standClient();
+    const office = { ...home("home-1", "Office", "ssh", true), ownName: "mini-2" };
+    carryOn(own.client, "this-mac", standHere([{ ...office, called: "Office" }], undefined, add));
+    expect(await own.ask({ requestId: "r1", action: "add", found: "mini-2" })).toEqual({
+      outcome: "already",
+      name: "Office",
+    });
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+
+  it("#3873: while an add runs a list is answered and a computer renamed; another add or a connect waits its turn", async () => {
+    const held = Promise.withResolvers<Answer>();
+    const homes = [home("home-1", "Attic", "ssh")];
+    const here = standHere(homes, undefined, () => held.promise);
+    const renamed = {
+      renamed: { from: { name: "Attic", called: null }, to: { name: "Office", called: "Office" } },
+    };
+    here.rename = async () => renamed;
+    const { client, ask } = standClient();
+    carryOn(client, "this-mac", here);
+    const adding = ask({ requestId: "r1", action: "add", found: "mini-2" });
+    // Answered at any time, and what comes after it still waits for the add.
+    expect(await ask({ requestId: "r2", action: "list" })).toMatchObject({
+      listed: [{ id: "home-1", name: "Attic" }],
+    });
+    const rename = { action: "rename", computer: "home-1", name: "Office" };
+    expect(await ask({ requestId: "r3", ...rename })).toEqual(renamed);
+    for (const [n, change] of [
+      { action: "add", found: "pi" },
+      { action: "find", found: "pi" },
+      { action: "connect-again", computer: "home-1" },
+      { action: "removal", computer: "home-1" },
+      { action: "remove", computer: "home-1", kind: "ssh" },
+    ].entries())
+      expect(await ask({ requestId: `r4-${n}`, ...change })).toEqual({ refused: "busy" });
+    held.resolve({ added: { name: "mini-2", connected: true } });
+    expect(await adding).toHaveProperty("added");
+    expect(await ask({ requestId: "r5", action: "find", found: "pi" })).toHaveProperty("found");
+  });
+
+  it("#3873: one change at a time for each engine, and each request carried out at most once", async () => {
     const stand = standClient();
     let finish!: () => void;
     const held = new Promise<void>((resolve) => (finish = resolve));
@@ -472,8 +653,8 @@ describe("#3873: a computer brought back as its page does it, when a bot asks", 
   });
 });
 
-/** The app with a box added over a made-up SSH transport, each with its own engine. */
-async function withBox() {
+/** The app and a box it finds over a made-up SSH transport, each with its own engine. */
+async function besideBox(say: Say = {}, boxed?: Parameters<typeof engineBox>[0]) {
   // This Mac's engine, as the app runs it.
   const local = await startHostRuntime({
     kind: "desktop",
@@ -482,9 +663,9 @@ async function withBox() {
     engine: { home: join(tempDir("mac-"), "home"), agents: agents(), env: {} },
   });
   onTestFinished(() => local.stop());
-  const box = await engineBox();
+  const box = await engineBox(boxed);
   await seedBox(box.owner, "Ada");
-  const fake = boxTransport(box);
+  const fake = boxTransport(box, say);
   const computers = await withOtherComputer({
     local,
     store: sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
@@ -502,6 +683,12 @@ async function withBox() {
     retryFirstMs: 50,
   });
   onTestFinished(() => runtime.close());
+  return { runtime, fake, box };
+}
+
+/** The same, with the box added. */
+async function withBox() {
+  const { runtime, fake } = await besideBox();
   runtime.add("box");
   await until(runtime.client.store, (state) => {
     const run = state.connection.machine?.run;
@@ -579,6 +766,390 @@ describe("#3873: a bot's try leaves a computer no worse than it was", () => {
   });
 });
 
+describe("#3873: a bot's rename of a computer, as the app makes it", () => {
+  /** The app with a box, and what it answers a rename of it asked by an engine elsewhere. */
+  async function renaming() {
+    const { runtime, boxHome } = await withBox();
+    const stand = standClient();
+    carryOn(stand.client, "elsewhere", computersHere(runtime));
+    let n = 0;
+    const rename = (fields: object) =>
+      stand.ask({ requestId: `r${++n}`, action: "rename", computer: boxHome().id, ...fields });
+    return { runtime, boxHome, rename };
+  }
+  const own = { name: "box", called: null };
+  const office = { name: "Office", called: "Office" };
+
+  it("#3873: the computer has the new name in Computers, and Undo gives it its own name back", async () => {
+    const { boxHome, rename } = await renaming();
+    expect(await rename({ name: "Office" })).toEqual({ renamed: { from: own, to: office } });
+    expect(boxHome()).toMatchObject({ name: "Office", ownName: "box" });
+    expect(await rename({ name: null, was: "Office" })).toEqual({
+      renamed: { from: office, to: own },
+    });
+    expect(boxHome().name).toBe("box");
+    expect(boxHome().called).toBeUndefined();
+    // The same Undo again, as after its answer was lost: it is done already.
+    expect(await rename({ name: null, was: "Office" })).toEqual({
+      renamed: { from: own, to: own },
+    });
+  });
+
+  it("#3873: Undo leaves a name the person gave it since, and an id that isn't listed names nothing", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    await rename({ name: "Office" });
+    expect(await runtime.rename(boxHome().id, "Den")).toEqual({ state: "renamed" });
+    expect(await rename({ name: null, was: "Office" })).toEqual({ refused: "changed" });
+    expect(boxHome().name).toBe("Den");
+    expect(await rename({ computer: "home-9", name: "Lab" })).toEqual({ refused: "not-found" });
+    expect(boxHome().name).toBe("Den");
+  });
+
+  it("#3873: an Undo and the person's own rename in the same moment: the person's name stands", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    await rename({ name: "Office" });
+    // The app still shows Office as the Undo comes: only the write itself can tell.
+    const person = runtime.rename(boxHome().id, "Den");
+    const undoing = rename({ name: null, was: "Office" });
+    expect(boxHome().name).toBe("Office");
+    expect(await person).toEqual({ state: "renamed" });
+    expect(await undoing).toEqual({ refused: "changed" });
+    expect(boxHome().name).toBe("Den");
+  });
+
+  it("#3873: a bot's rename right after the person's own says the person's name as the one before", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    // The app still shows the computer's own name as the bot's rename comes.
+    const person = runtime.rename(boxHome().id, "Den");
+    const bots = rename({ name: "Office" });
+    expect(boxHome().name).toBe("box");
+    expect(await person).toEqual({ state: "renamed" });
+    expect(await bots).toEqual({
+      renamed: { from: { name: "Den", called: "Den" }, to: office },
+    });
+    expect(await rename({ name: "Den", was: "Office" })).toMatchObject({
+      renamed: { to: { called: "Den" } },
+    });
+  });
+
+  it("#3873: a name that couldn't be written is said so, and the old one stands", async () => {
+    const { runtime, boxHome, rename } = await renaming();
+    vi.spyOn(runtime, "rename").mockResolvedValue({ state: "save-failed" });
+    expect(await rename({ name: "Office" })).toEqual({ outcome: "not-saved", name: "box" });
+    expect(boxHome().name).toBe("box");
+  });
+});
+
+describe("#3873: a bot's add of a computer, as the app makes it", () => {
+  /** The app beside a box, and what it answers this Mac's own engine that asks it to add one. */
+  async function asking(say?: Say, boxed?: Parameters<typeof engineBox>[0]) {
+    const made = await besideBox(say, boxed);
+    const stand = standClient();
+    carryOn(stand.client, "this-mac", computersHere(made.runtime));
+    let n = 0;
+    const add = (found = "box") =>
+      stand.ask({ requestId: `r${++n}`, action: "add", found }) as Promise<Answer>;
+    const homes = () => made.runtime.client.state.botHomes ?? [];
+    const run = () => made.runtime.client.state.connection.machine?.run;
+    return { ...made, stand, add, homes, run };
+  }
+  const count = (calls: string[], call: string) => calls.filter((each) => each === call).length;
+
+  it("#3873: it is put there, connected and read back, and the app stays on the computer it was on", async () => {
+    const { runtime, fake, add, homes, run } = await asking();
+    // Alone, this Mac isn't in a list of computers: the app says only which one it is on.
+    const before = await until(runtime.client.store, (state) => state.botHomeId);
+    expect(await add()).toEqual({ added: { name: "box", connected: true, bots: 1 } });
+    expect(run()).toMatchObject({ name: "box", status: "done" });
+    expect(run()).not.toHaveProperty("opened");
+    expect(homes().find((each) => each.kind === "ssh")).toMatchObject({
+      ...{ name: "box", connected: true, current: false },
+    });
+    expect(homes().find((each) => each.current)).toMatchObject({ id: before, kind: "here" });
+    expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
+    // Asked again, it is there already: nothing is done there.
+    const calls = fake.calls.length;
+    expect(await add()).toEqual({ outcome: "already", name: "box" });
+    expect(fake.calls).toHaveLength(calls);
+    expect(count(fake.calls, "install")).toBe(1);
+  });
+
+  it("#3873: while the person adds one, a bot's add starts nothing", async () => {
+    const forward = Promise.withResolvers<void>();
+    const { runtime, fake, add, run } = await asking({ hold: forward.promise });
+    runtime.add("box");
+    await until(runtime.client.store, () => run()?.step === "connect");
+    expect(await add()).toEqual({ refused: "busy" });
+    forward.resolve();
+    await until(runtime.client.store, () => run()?.status === "done");
+    expect(count(fake.calls, "install")).toBe(1);
+  });
+
+  it.each([
+    ["a password or another key", "Permission denied (publickey).\n"],
+    ["a key that changed", "Host key verification failed.\n"],
+  ])(
+    "#3873: where only the person can give %s, it stops at once and adds nothing",
+    async (_, down) => {
+      const { fake, add, homes, run } = await asking({ down });
+      expect(await add()).toEqual({ outcome: "needs-person", name: "box" });
+      expect(run()?.status).toBe("stopped");
+      expect(homes().some((each) => each.kind === "ssh")).toBe(false);
+      expect(fake.calls).toEqual(["true"]);
+    },
+  );
+
+  it("#3873: a new key is accepted for no bot", async () => {
+    const down = "Host key verification failed.\n";
+    const { fake, add } = await asking({ known: false, down });
+    expect(await add()).toEqual({ outcome: "needs-person", name: "box" });
+    expect(fake.calls).not.toContain("look");
+  });
+
+  it("#3873: Tailscale's check in the browser ends it, unanswered", async () => {
+    const link = "https://login.tailscale.com/a/made-up-box";
+    const answered = new Promise<"approved" | "expired">(() => {});
+    const { runtime, fake, add, run } = await asking({ check: { at: "true", link, answered } });
+    expect(await add()).toEqual({ outcome: "needs-person", name: "box" });
+    // It is over by then: nothing more is done there, and the person's own add starts at once.
+    expect(run()?.status).toBe("stopped");
+    expect(runtime.checkLink()).toBeNull();
+    expect(fake.calls).toEqual(["true"]);
+    delete fake.say.check;
+    expect(runtime.add("box")).toEqual({ state: "started" });
+    await until(runtime.client.store, () => run()?.status === "done");
+  });
+
+  it("#3873: a computer that waits for a yes there ends it too, with nothing added", async () => {
+    const { box, fake, add, homes, run } = await asking(
+      { pair: "door" },
+      {
+        waitForYes: "always",
+        administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+        control: { platform: process.platform },
+      },
+    );
+    // The first device joins with no yes: only once one can give it does the next one wait.
+    await answering(box.owner, box.engine.port);
+    // Clawtrate stays installed there, and it is said so.
+    expect(await add()).toEqual({ outcome: "needs-person", name: "box", installed: true });
+    expect(run()).toMatchObject({
+      status: "stopped",
+      results: { connect: { state: "join-cancelled" } },
+    });
+    expect(homes().some((each) => each.kind === "ssh")).toBe(false);
+    // Nothing waits there any more, and no device was let in.
+    await until(box.owner.store, (state) => state.joining?.requests.length === 0);
+    await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
+    expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+  });
+
+  it("#3873: where a computer is comes from the person's SSH settings, with nothing dialled", async () => {
+    const say: Say = {};
+    const { runtime, fake } = await asking(say);
+    const { address } = computersHere(runtime);
+    const box = { name: "box", names: ["box"] };
+    Object.assign(fake.transport, { localUser: "sam" });
+    expect(await address(box)).toBe("box.example");
+    // Another person there than this Mac's is said too.
+    say.user = "kit";
+    expect(await address(box)).toBe(["kit", "box.example"].join("@"));
+    expect(await address({ name: "-box", names: ["-box"] })).toBeNull();
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("#3873: an add that couldn't begin because of the app itself says so, and isn't called busy", async () => {
+    const { runtime, set } = standRuntime(home("home-1", "mini-2", "ssh"));
+    const wasNot = { outcome: "not-added", name: "pi", step: "app" };
+    for (const addStaying of [
+      async () => null,
+      async () => {
+        throw new Error("made-up failure");
+      },
+    ]) {
+      Object.assign(runtime, { addStaying });
+      expect(await computersHere(runtime, 5_000).add("pi")).toEqual(wasNot);
+    }
+    // Another computer's run that began first is what it waits for.
+    const run: MachineRun = { name: "attic", step: "connected", status: "running", results: {} };
+    set((now) => ({
+      ...now,
+      connection: { ...now.connection, machine: { ...now.connection.machine!, run } },
+    }));
+    Object.assign(runtime, { addStaying: async () => null });
+    expect(await computersHere(runtime, 5_000).add("pi")).toEqual({ refused: "busy" });
+  });
+
+  it("#3873: one that stops for another reason says the step, and the next one goes on from there", async () => {
+    const say: Say = { install: "no-download" };
+    const { add } = await asking(say);
+    expect(await add()).toEqual({ outcome: "not-added", name: "box", step: "install" });
+    delete say.install;
+    say.service = { installed: true, running: false };
+    expect(await add()).toEqual({ outcome: "not-added", name: "box", step: "keep-running" });
+    delete say.service;
+    expect(await add()).toMatchObject({ added: { name: "box", connected: true } });
+  });
+
+  it("#3873: one that never ends is stopped at the longest an add may take", async () => {
+    const { runtime } = standRuntime(home("home-1", "mini-2", "ssh"));
+    let stopped = false;
+    const addStaying: MachinesRuntime["addStaying"] = (name, stop) =>
+      new Promise((resolve) =>
+        stop.addEventListener("abort", () => {
+          stopped = true;
+          resolve({ name, step: "installing", status: "stopped", results: {} });
+        }),
+      );
+    Object.assign(runtime, { addStaying });
+    expect(await computersHere(runtime, 5_000, 30).add("pi")).toEqual({
+      ...{ outcome: "not-added", name: "pi", step: "time" },
+    });
+    expect(stopped).toBe(true);
+  });
+
+  it("#3873: another computer's own check says nothing of the add", async () => {
+    const { runtime, set } = standRuntime(home("home-1", "mini-2", "ssh"));
+    const ended = Promise.withResolvers<MachineRun | null>();
+    let stops = 0;
+    const addStaying: MachinesRuntime["addStaying"] = (_, stop) => {
+      stop.addEventListener("abort", () => (stops += 1));
+      return ended.promise;
+    };
+    Object.assign(runtime, { addStaying });
+    const adding = computersHere(runtime, 5_000).add("pi");
+    const run: MachineRun = { name: "pi", step: "connected", status: "running", results: {} };
+    const check = { state: "waiting" as const, name: "mini-2", key: 1, id: "home-1" };
+    set((now) => ({
+      ...now,
+      connection: {
+        ...now.connection,
+        machine: { ...now.connection.machine!, run, check },
+      },
+    }));
+    expect(stops).toBe(0);
+    ended.resolve({ ...run, status: "stopped", results: { reach: { state: "unreachable" } } });
+    expect(await adding).toEqual({ outcome: "not-added", name: "pi", step: "reach" });
+  });
+});
+
+describe("#3873: a bot's removal of a computer, as the app makes it", () => {
+  const SSH = home("home-1", "Office", "ssh", true);
+  const CODE = home("home-2", "Studio", "code", true);
+
+  it("#3873: what Remove would do is said from the app's own list, changes nothing, and only this Mac's engine asks", async () => {
+    const shown = { ...SSH, called: "Office", ownName: "mini-2.local", ownShown: "mini-2" };
+    const here = standHere([
+      home("here", "This Mac", "here"),
+      { ...home("background", "This Mac", "code", true), thisMac: true as const },
+      { ...shown, current: true },
+      CODE,
+    ]);
+    const remove = vi.spyOn(here, "remove");
+    const [own, away] = [standClient(), standClient()];
+    carryOn(own.client, "this-mac", here);
+    carryOn(away.client, "elsewhere", here);
+    const removal = { action: "removal", computer: "home-1" };
+    expect(await own.ask({ requestId: "r1", ...removal })).toEqual({
+      removal: { name: "Office", kind: "ssh", ownName: "mini-2", shown: true },
+    });
+    expect(await own.ask({ requestId: "r2", ...removal, computer: "home-2" })).toEqual({
+      removal: { name: "Studio", kind: "code" },
+    });
+    // Neither entry of this Mac, nor a name.
+    for (const [n, computer] of ["here", "background", "Office"].entries())
+      for (const change of [{ action: "removal" }, { action: "remove", kind: "code" }])
+        expect(
+          await own.ask({ requestId: `r3-${n}-${change.action}`, ...change, computer }),
+        ).toEqual({ refused: "not-found" });
+    // One of the other kind does something else than the person allowed.
+    const other = { action: "remove", computer: "home-1", kind: "code" };
+    expect(await own.ask({ requestId: "r4", ...other })).toEqual({ refused: "changed" });
+    for (const [n, change] of [removal, { ...other, kind: "ssh" }].entries())
+      expect(await away.ask({ requestId: `r5-${n}`, ...change })).toEqual({
+        refused: "elsewhere",
+      });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("#3873: a removal says when another computer is called the same, here or by itself", async () => {
+    const office = { ...SSH, called: "Office", ownName: "mini-2" };
+    for (const [other, alike] of [
+      [home("home-3", "office", "code"), true],
+      // As the app lists two of one name.
+      [
+        { ...home("home-3", "Office · AB12", "ssh"), ownName: "office.local", ownShown: "Office" },
+        true,
+      ],
+      [{ ...home("home-3", "Attic", "ssh"), called: "Attic", ownName: "Office" }, true],
+      [{ ...home("home-3", "Attic", "ssh"), called: "Attic", ownName: "mini-2" }, false],
+      [home("home-3", "Office 2", "ssh"), false],
+    ] as const) {
+      const { client, ask } = standClient();
+      const listed = other.name.includes("·") ? { ...office, name: "Office · 9F3C" } : office;
+      carryOn(client, "this-mac", standHere([listed, other]));
+      expect(await ask({ requestId: "r1", action: "removal", computer: "home-1" })).toEqual({
+        removal: {
+          ...{ name: "Office", kind: "ssh", ownName: "mini-2" },
+          ...(alike && { alike: true }),
+        },
+      });
+    }
+  });
+
+  it("#3873: one over SSH is removed as Remove does it, one with a code is only forgotten, and what stopped it is said", async () => {
+    const results: [string | { state: string; at?: string }, Answer][] = [
+      ["removed", { removed: { name: "Office", kind: "ssh" } }],
+      ["busy", { refused: "busy" }],
+      ["not-found", { refused: "not-found" }],
+      ["save-failed", { outcome: "not-removed", name: "Office", stop: "list" }],
+    ];
+    for (const [at, stop] of [
+      ["reach", "reach"],
+      ["no-answer", "unknown"],
+      ["program", "half"],
+      ["service", "there"],
+    ] as const)
+      results.push([
+        { state: "remove-failed", at },
+        { outcome: "not-removed", name: "Office", stop },
+      ]);
+    for (const [result, said] of results) {
+      const answer = typeof result === "string" ? { state: result } : result;
+      const [remove, forget] = [vi.fn(async () => answer), vi.fn(async () => answer)];
+      const here = computersHere({ remove, forget } as unknown as MachinesRuntime);
+      expect(await here.remove(SSH)).toEqual(said);
+      expect(remove.mock.calls).toEqual([["home-1"]]);
+      expect(forget).not.toHaveBeenCalled();
+    }
+    const forget = vi.fn(async () => ({ state: "removed" }));
+    const here = computersHere({ forget } as unknown as MachinesRuntime);
+    expect(await here.remove(CODE)).toEqual({ removed: { name: "Studio", kind: "code" } });
+    expect(forget.mock.calls).toEqual([["home-2"]]);
+    // One that fails in the app itself may have been done.
+    forget.mockRejectedValueOnce(new Error("closed"));
+    expect(await here.remove(CODE)).toEqual({
+      ...{ outcome: "not-removed", name: "Studio", stop: "unknown" },
+    });
+  });
+
+  it("#3873: with a real engine there, Clawtrate is taken off it, and it leaves the list", async () => {
+    const { runtime, fake, boxHome } = await withBox();
+    const stand = standClient();
+    carryOn(stand.client, "this-mac", computersHere(runtime));
+    const { id } = boxHome();
+    const asked = { computer: id, kind: "ssh" };
+    expect(await stand.ask({ requestId: "r1", action: "remove", ...asked })).toEqual({
+      removed: { name: "box", kind: "ssh" },
+    });
+    expect(fake.calls).toContain("remove");
+    expect((runtime.client.state.botHomes ?? []).some((each) => each.kind === "ssh")).toBe(false);
+    expect(await stand.ask({ requestId: "r2", action: "remove", ...asked })).toEqual({
+      refused: "not-found",
+    });
+  });
+});
+
 describe("#3873: which engine asks is known from the client it came on", () => {
   it("#3873: this Mac's engine and a machine's engine over SSH are each carried for, as what they are", async () => {
     const { runtime } = await withBox();
@@ -591,6 +1162,8 @@ describe("#3873: which engine asks is known from the client it came on", () => {
     const onBox = vi.spyOn(boxClient, "carryComputers");
     const stop = carryComputers(runtime);
     onTestFinished(stop);
+    // Each engine is told what this app carries, so it asks nothing else.
+    for (const spy of [onLocal, onBox]) expect(spy.mock.calls[0]![1]).toEqual(Object.keys(CARRIED));
     const ask = (spy: typeof onLocal) =>
       new Promise<unknown>((resolve) =>
         spy.mock.calls[0]![0]({ requestId: "r1", action: "list" } as never, resolve),

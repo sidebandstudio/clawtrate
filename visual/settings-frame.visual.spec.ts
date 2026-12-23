@@ -107,3 +107,80 @@ test.describe("settings frame, from the keyboard", () => {
     await expect(settings.getByTestId("settings-your-phone")).toBeFocused();
   });
 });
+
+// The smallest window the app allows, where the list is longer than the space it has.
+test.describe("settings frame, in the smallest window", () => {
+  test.use(contextFor({ name: "smallest", width: 900, height: 560 }, "dark"));
+
+  const listOf = (page: Page) => page.getByRole("navigation", { name: "Settings" });
+  const entry = (page: Page, name: string) =>
+    listOf(page).getByRole("button", { name, exact: true });
+  const top = (page: Page) => listOf(page).evaluate((list) => list.scrollTop);
+  const toTop = (page: Page) => listOf(page).evaluate((list) => list.scrollTo({ top: 0 }));
+  /** All of it but the half pixel a list that scrolls by whole ones can leave out. */
+  const WHOLE = { ratio: 0.98 };
+  /** How far the entry is from the heading that stays over the list, and from the list's end. */
+  const clear = (page: Page, name: string) =>
+    entry(page, name).evaluate((button) => {
+      const list = button.closest(".b-nav")!;
+      const at = button.getBoundingClientRect();
+      const heading = list.querySelector(".b-nav-head")!.getBoundingClientRect();
+      return Math.min(at.top - heading.bottom, list.getBoundingClientRect().bottom - at.bottom);
+    });
+  /** The page is open, and its entry in the list shows whole, with nothing over it. */
+  async function shows(page: Page, name: string) {
+    await expect(settingsPage(page).locator("#b-section-title")).toHaveText(name);
+    await expect(entry(page, name)).toHaveAttribute("aria-current", "page");
+    await expect(entry(page, name)).toBeInViewport(WHOLE);
+    await expect.poll(() => clear(page, name), name).toBeGreaterThanOrEqual(-0.5);
+  }
+
+  test("#4967: the entry of the page that opens shows whole, from the list, from search and from a link", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await toTop(page);
+    // It takes a scroll to see the last pages at all.
+    await expect(entry(page, "Updates")).not.toBeInViewport(WHOLE);
+    // Pressed without Playwright's own scrolling to it first.
+    for (const name of ["Computer use", "Updates", "Advanced", "General"]) {
+      await entry(page, name).evaluate((button: HTMLElement) => button.click());
+      await shows(page, name);
+    }
+    await page.getByRole("button", { name: "Search settings" }).click();
+    await page.keyboard.type("your phone");
+    await page.getByRole("option", { name: /^Setting Computers/ }).click();
+    await shows(page, "Computers");
+
+    await openFixture(page, `${ENGINE}&updates=failcheck`, "dark");
+    await page.getByRole("button", { name: "Open Updates" }).click();
+    await shows(page, "Updates");
+  });
+
+  test("#4967: a list the person scrolled stays where it is until another page opens, and only moves as far as it has to", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark");
+    await entry(page, "Advanced").click();
+    await shows(page, "Advanced");
+    await toTop(page);
+    // What changes on the page, or anywhere else, moves nothing.
+    await settings.getByRole("switch").first().click();
+    await page.evaluate(() => {
+      const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => ({ ...bot, canUseMac: true })),
+      }));
+    });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+    expect(await top(page)).toBe(0);
+    // One in view already moves nothing either.
+    await entry(page, "Appearance").click();
+    await shows(page, "Appearance");
+    expect(await top(page)).toBe(0);
+    await entry(page, "Updates").evaluate((button: HTMLElement) => button.click());
+    await shows(page, "Updates");
+    expect(await top(page)).toBeGreaterThan(0);
+  });
+});

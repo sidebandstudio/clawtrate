@@ -146,6 +146,11 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
   // puts a card of its own to the person, and only their press gives it.
   "set_mac_level",
+  // Has the person's Mac app add a computer it finds. The engine puts up its own card for it, with the
+  // computer's address, which the call doesn't have, wherever one is needed.
+  "add_computer",
+  // Has it remove one, always after the engine's own card.
+  "remove_computer",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
   // Stop one of the bot's own routines, with a line in the task the person can undo. Turning one
@@ -353,6 +358,14 @@ export function engineToolPrompt(
     case "connect_computer_again":
       // The engine says which (`tools/asking.ts`): its input is an id, which says nothing to a person.
       return "Connect one of your computers again";
+    case "rename_computer":
+      // As connect_computer_again: the engine says which.
+      return "Rename one of your computers";
+    case "add_computer":
+      return `Add ${quoted(input.computer) ?? "a computer"} to your computers`;
+    case "remove_computer":
+      // As connect_computer_again: the engine says which.
+      return "Remove one of your computers";
     case "list_t3_threads":
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
     case "read_t3_thread":
@@ -479,6 +492,7 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
     case "change_routine_schedule":
     case "sign_in_agent":
     case "connect_computer_again":
+    case "rename_computer":
       return undefined;
   }
   return Object.values(input).find((value) => firstWords(value));
@@ -516,6 +530,7 @@ export function cardText(
 const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set([
   "sign_in_agent",
   "connect_computer_again",
+  "rename_computer",
   "send_to_t3_thread",
   "start_t3_thread",
 ]);

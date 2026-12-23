@@ -29,8 +29,12 @@
     "writeMemory": "replace_memory"
   },
   "hostTools": {
+    "machineAdd": "add_computer",
     "machineConnectAgain": "connect_computer_again",
-    "machinesFound": "list_computers"
+    "machineRemove": "remove_computer",
+    "machinesFound": "list_computers",
+    "otherComputerForget": "remove_computer",
+    "otherComputerRename": "rename_computer"
   },
   "notYet": [
     "addBotSkill",
@@ -46,18 +50,14 @@
     "importStop",
     "importUndo",
     "installAgent",
-    "machineAdd",
     "machineForget",
     "machinePhoneRemove",
-    "machineRemove",
     "machineVerify",
     "moveAllow",
     "moveBot",
     "moveBots",
     "otherComputerConnect",
-    "otherComputerForget",
     "otherComputerPhoneCode",
-    "otherComputerRename",
     "pairedDeviceRemove",
     "pairedDeviceRename",
     "pairedDevices",
@@ -70,6 +70,7 @@
     "restoreBotSkill",
     "saveBotSkill",
     "sendSetupMessage",
+    "setBotAskFirst",
     "setBotComputer",
     "setBotRules",
     "sharingOff",

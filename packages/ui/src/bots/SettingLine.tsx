@@ -320,7 +320,8 @@ export function SettingLine({
  * A bot's change to one of the person's settings (#3873): one line and one Undo for every such
  * setting, in the engine's own words, `text`. Undo, while this connection may change settings, puts
  * back what was there; once the record says so, the engine's words say it, on every device. A newer
- * change of the setting takes Undo away. A refusal is said after the line, and Undo goes.
+ * change of the setting takes Undo away. A refusal is said after the line, and Undo goes, unless
+ * pressing it again may work, as with a computer's name while its app isn't open.
  */
 export function SettingChangeLine({
   change,
@@ -343,7 +344,11 @@ export function SettingChangeLine({
     bridge.invoke({ type: "undoSetting", changeId, stamp: gatewayStamp(connection) }).then(
       () => setPressed(null),
       (error: unknown) =>
-        setPressed({ changeId, refused: error instanceof Error ? error.message : String(error) }),
+        setPressed({
+          changeId,
+          refused: error instanceof Error ? error.message : String(error),
+          again: refusedUndoUnfinished(error),
+        }),
     );
   };
   return (

@@ -105,7 +105,6 @@ async function codeSheet(page: Page) {
     .first()
     .click();
   await settings.getByRole("button", { name: /^Add computer/ }).click();
-  await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
   await page
     .getByTestId("add-machine")
     .getByRole("button", { name: /^Have a setup code/ })

@@ -751,6 +751,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(setUp === undefined ? {} : { setUp }),
     });
     const names = computerNames(record.deviceRows(), options.computer?.host);
+    // The process that waited for them has ended: no app tells this one how those end.
+    if (record.view((state) => state.computersGoingOn().length > 0))
+      record.commit({
+        id: `computer-adds-left:${randomUUID()}`,
+        kind: "computer.adds.left",
+        payload: { mac: names.own() },
+        at: clock.now(),
+      });
     const t3Code: T3CodeReach | undefined =
       options.t3Code ??
       (setUp === undefined

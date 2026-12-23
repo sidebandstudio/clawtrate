@@ -64,6 +64,7 @@ import { Refusal, type RefusalReason } from "./refusal.ts";
 import {
   CURRENT_LINK,
   packagedService,
+  PROGRAM_NAME,
   rootRefused,
   stableProgram,
   type PackagedService,
@@ -152,6 +153,8 @@ export interface UpdateOptions {
   platform: NodeJS.Platform;
   arch: string;
   euid: number;
+  /** This program as its lines tell the person to type it (`typedProgram`); else its name alone. */
+  program?: string;
   /** The running engine: its Node program, its entry file and its version. */
   node: string;
   entry: string;
@@ -1079,9 +1082,6 @@ export function readableDate(ms: number): string {
   return `${WEEKDAYS[at.getDay()]} ${at.getDate()} ${MONTHS[at.getMonth()]} ${at.getFullYear()} at ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
-/** The line that says how to start the service again, when neither version came up. */
-const START_AGAIN = "To start it: clawtrate-engine service install";
-
 /** How `switchTo` switches. */
 interface Switch {
   /** `update --back`, whose `to` is the version kept from before. */
@@ -1246,7 +1246,7 @@ async function switchLive(
     );
   }
   throw new Refusal(
-    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. ${START_AGAIN}`,
+    `${first}, and neither did ${from} when the engine went back to it: the engine is not running. To start it: ${options.program ?? PROGRAM_NAME} service install`,
     "not-running",
   );
 }
@@ -1354,7 +1354,7 @@ async function goBackFrom(
     return { running: true };
   }
   throw new Refusal(
-    `The new version did not come up, and neither did ${from} when the engine went back to it, so the engine is on ${to} again, the version that reads the record; it is not running yet. Both versions are kept. To see why: clawtrate-engine status`,
+    `The new version did not come up, and neither did ${from} when the engine went back to it, so the engine is on ${to} again, the version that reads the record; it is not running yet. Both versions are kept. To see why: ${options.program ?? PROGRAM_NAME} status`,
     "not-running",
   );
 }
@@ -1430,7 +1430,7 @@ async function finishSwitch(
     }
     // Not resolved: the switch and both versions stay, and this run does nothing more.
     throw new Refusal(
-      `An update to ${pending.to} that did not finish could not be undone yet: ${pending.from} did not come up. Both versions are kept. To see why: clawtrate-engine status`,
+      `An update to ${pending.to} that did not finish could not be undone yet: ${pending.from} did not come up. Both versions are kept. To see why: ${options.program ?? PROGRAM_NAME} status`,
       "not-running",
     );
   }
@@ -1478,7 +1478,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
       (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
     ) {
       throw new Refusal(
-        "An earlier update of this engine is not finished; nothing is changed. To see why: clawtrate-engine status",
+        `An earlier update of this engine is not finished; nothing is changed. To see why: ${options.program ?? PROGRAM_NAME} status`,
         "not-running",
       );
     }
@@ -1668,7 +1668,7 @@ async function turnsEnded(
       missed = 0;
       if (!told) {
         say(
-          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run clawtrate-engine update --now.`,
+          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run ${options.program ?? PROGRAM_NAME} update --now.`,
         );
         told = true;
       }

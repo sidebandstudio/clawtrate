@@ -15,7 +15,8 @@ import {
   type Theme,
   THEMES,
 } from "./fixture.ts";
-import { OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
+import { approvalCard } from "../packages/engine-client/src/fold/cards.ts";
+import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 
@@ -56,22 +57,56 @@ const TOOLS = [
   "mcp__mail__send",
 ];
 
+/** The engine's own tools a bot can be asked about (`ASK_FIRST_TOOLS`). */
+const OWN_TOOLS = [
+  "message_bot",
+  "start_task",
+  "send_to_t3_thread",
+  "start_t3_thread",
+  "make_bot",
+  "send_file",
+  "schedule_check_in",
+  "pause_routine",
+  "resume_routine",
+  "change_routine_schedule",
+  "change_routine_message",
+  "remove_routine",
+];
+/** What the engine's welcome says each program can be asked about (`ASKS_HELD`). */
+const ASKED_ON = { claude: ["own", "connected"], codex: ["own"], opencode: ["own"] };
+const ROUTINES = OWN_TOOLS.slice(6).map((tool) => `mcp__clawtrate__${tool}`);
+const HELD: NonNullable<Bot["rules"]> = {
+  deny: ["mcp__course__submit_assignment", "mcp__clawtrate__make_bot"],
+  status: {
+    deny: { mcp__course__submit_assignment: "bypassable", mcp__clawtrate__make_bot: "enforced" },
+  },
+};
+
 /**
  * Otto on the engine, running on `agent`, with `rules` and `tools` as its shell gives them. The
  * fixture answers its folder's top level, and keeps each `setBotRules` it is sent, in
- * `window.rulesSent`, as the bot's rules from then on.
+ * `window.rulesSent`, as the bot's rules from then on, and each `setBotAskFirst` the same way. With
+ * `askFirst`, what it asks about first, its engine says what else it can be asked about.
  */
 async function withRules(
   page: Page,
   theme: Theme,
-  agent: "claude" | "codex",
+  agent: "claude" | "codex" | "opencode" | "kiro",
   rules: Bot["rules"],
   tools: string[] | undefined,
+  askFirst?: string[],
+  more: Pick<Bot, "canAsk" | "worksOn"> = {},
 ) {
   await openFixture(page, PANE, theme);
   await page.evaluate(
-    ({ agent, rules, tools }) => {
-      type Command = { type: string; rules?: { deny: string[]; writeOnly?: string[] } | null };
+    ({ agent, rules, tools, askFirst, more, asked }) => {
+      type Command = {
+        type: string;
+        rules?: { deny: string[]; writeOnly?: string[] } | null;
+        unask?: string[];
+        add?: string[];
+        remove?: string[];
+      };
       const fixture = (
         window as unknown as {
           clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
@@ -93,7 +128,18 @@ async function withRules(
       const id = `${agent}:${agent}`;
       fixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          ...(askFirst && { askFirst: asked }),
+        },
+        ...(askFirst && {
+          t3Code: true,
+          bots: state.bots.map((each) =>
+            each.id === "otto" ? { ...each, askFirst, ...more } : each,
+          ),
+        }),
         accounts: {
           ...state.accounts,
           status: "ready",
@@ -145,10 +191,12 @@ async function withRules(
         },
       }));
       set(rules ?? undefined);
-      const shown = window as unknown as { rulesSent: Command[] };
+      const shown = window as unknown as { rulesSent: Command[]; looks: number };
       shown.rulesSent = [];
+      shown.looks = 0;
       const invoke = fixture.invoke.bind(fixture);
       fixture.invoke = async (command) => {
+        if (command.type === "refreshModels") shown.looks += 1;
         if (command.type === "listWorkspace") {
           const entry = (name: string, kind: "file" | "directory") => ({
             path: name,
@@ -171,8 +219,20 @@ async function withRules(
             checkedAt: 0,
           };
         }
-        if (command.type !== "setBotRules") return invoke(command);
+        const { add = [], remove = command.unask ?? [] } = command;
+        if (command.type !== "setBotRules" && command.type !== "setBotAskFirst")
+          return invoke(command);
         shown.rulesSent.push(command);
+        if (askFirst)
+          fixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((each) => {
+              if (each.id !== "otto") return each;
+              const left = (each.askFirst ?? []).filter((one) => !remove.includes(one));
+              return { ...each, askFirst: [...left, ...add] };
+            }),
+          }));
+        if (command.type === "setBotAskFirst") return;
         const next = command.rules;
         set(
           next === null || next === undefined
@@ -187,11 +247,26 @@ async function withRules(
         );
       };
     },
-    { agent, rules: rules ?? null, tools },
+    {
+      agent,
+      rules: rules ?? null,
+      tools,
+      askFirst,
+      more: { canAsk: { connected: agent === "claude" }, ...more },
+      asked: { tools: OWN_TOOLS, on: ASKED_ON },
+    },
   );
   const tab = page.getByTestId("bot-settings");
   await expect(tab).toBeVisible();
   return tab;
+}
+
+/** Chooses `title` in the menu of what a rule can be about, and gives the menu of which kind. */
+async function pickRule(page: Page, title: string) {
+  await page.getByTestId("bot-rule-pick").click();
+  await page.getByRole("menuitemradio", { name: title, exact: true }).click();
+  await expect(page.getByTestId("bot-rule-pick")).toHaveText(title);
+  return page.getByTestId("bot-rule-kind");
 }
 
 async function openRules(page: Page) {
@@ -334,13 +409,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(
         tab.getByText("Otto's tool servers show here after its next run."),
       ).toBeVisible();
-      await expect(tab.getByRole("combobox", { name: "Rule to add" }).locator("option")).toHaveText(
+      await tab.getByRole("button", { name: "Rule to add: Choose…" }).click();
+      const choices = page.getByRole("menu", { name: "Rule to add" }).getByRole("menuitemradio");
+      await expect(choices).toHaveCount(2);
+      for (const [n, [title, line]] of (
         [
-          "Choose…",
-          "Can't run programs on this computer — Blocks commands and scripts.",
-          "Can't browse the web — Blocks web searches, opening pages and its other tools that go online.",
-        ],
-      );
+          ["Can't run programs on this computer", "Blocks commands and scripts."],
+          [
+            "Can't browse the web",
+            "Blocks web searches, opening pages and its other tools that go online.",
+          ],
+        ] as const
+      ).entries()) {
+        await expect(choices.nth(n)).toHaveAccessibleName(title);
+        await expect(choices.nth(n)).toHaveAccessibleDescription(line);
+      }
+      await page.keyboard.press("Escape");
       await picture(page, `bot-rules-none-dark-${size.name}.png`);
     });
   });
@@ -354,6 +438,66 @@ test.describe("Changing a bot's rules", () => {
     ),
   );
 
+  for (const [who, more, looks] of [
+    ["whose program here needs an update has it looked at once", { connected: "needs-update" }, 1],
+    ["whose program can be asked has nothing looked at", { connected: true }, 0],
+    ["on another computer has nothing looked at here", { connected: "needs-update", far: true }, 0],
+  ] as const)
+    test(`#4320: opening the Rules page of a bot ${who}`, async ({ page }) => {
+      const { connected } = more;
+      await withRules(page, "dark", "claude", undefined, TOOLS, ["mcp__clawtrate__message_bot"], {
+        canAsk: { connected },
+        ...("far" in more && { worksOn: "far" }),
+      });
+      const looked = () => page.evaluate(() => (window as unknown as { looks: number }).looks);
+      expect(await looked()).toBe(0);
+      const tab = await openRules(page);
+      await expect.poll(looked).toBe(looks);
+      // Another change on the page isn't another opening.
+      await pickRule(page, "Use mail to send");
+      await tab.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(tab.getByTestId("bot-rules")).toBeVisible();
+      expect(await looked()).toBe(looks);
+    });
+
+  for (const [agent, program] of [
+    ["opencode", "OpenCode"],
+    ["kiro", "Kiro"],
+  ] as const)
+    test(`#4320: a bot on ${program} is shown only what its program can be held to, and files already set can be taken off`, async ({
+      page,
+    }) => {
+      const list = ["mcp__clawtrate__message_bot"];
+      const none = OWN_TOOLS.filter((tool) => agent === "kiro" || tool.includes("_t3_"));
+      const canAsk = { without: none, connected: false } as const;
+      const more = { canAsk: { ...canAsk, without: [...none] } };
+      await withRules(page, "dark", agent, undefined, undefined, list, more);
+      const tab = await openRules(page);
+      const stops = tab.getByText(`${program} can't ask before this. Otto won't run until you`);
+      await expect(stops).toHaveCount(agent === "kiro" ? 1 : 0);
+      const pick = tab.getByTestId("bot-rule-pick");
+      if (agent === "kiro") await expect(pick).toBeDisabled();
+      else await expect(pick).toBeEnabled();
+      const files = tab.getByRole("heading", { name: "Only these files" });
+      await expect(files).toHaveCount(0);
+      await expect(tab.getByRole("button", { name: "Use Only these files" })).toHaveCount(0);
+      await expect(tab.getByText("tool servers show here")).toHaveCount(0);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const rules = { deny: [], writeOnly: ["habits.md"] };
+        const status = { deny: {}, writeOnly: "not-enforced" };
+        clawtrateFixture.setState((state: ClawtrateState) => ({
+          ...state,
+          bots: state.bots.map((each) =>
+            each.id === "otto" ? { ...each, rules: { ...rules, status } } : each,
+          ),
+        }));
+      });
+      await expect(files).toBeVisible();
+      await tab.getByRole("button", { name: "Allow any file" }).click();
+      await expect(files).toHaveCount(0);
+    });
+
   test("#3548: adding, removing and choosing files sends the bot's rules whole", async ({
     page,
   }) => {
@@ -361,8 +505,7 @@ test.describe("Changing a bot's rules", () => {
     const tab = await openRules(page);
     const sent = () =>
       page.evaluate(() => (window as unknown as { rulesSent: { rules: unknown }[] }).rulesSent);
-    const pick = tab.getByRole("combobox", { name: "Rule to add" });
-    await pick.selectOption({ label: "Can't use mail to send — Blocks mail's send tool." });
+    await pickRule(page, "Can't use mail to send");
     await tab.getByRole("button", { name: "Add", exact: true }).click();
     await expect
       .poll(sent)
@@ -420,4 +563,220 @@ async function blockedLine(page: Page, theme: Theme, line: EngineLine) {
     },
     { task: TASK, line },
   );
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Tools a bot asks about first, at ${size.name}`, () => {
+    // Tall enough to show the whole page at once.
+    test.use(contextFor({ ...size, height: 1240 }, "dark"));
+
+    test("#4320: on Claude Code a connected tool can be turned off or asked about first", async ({
+      page,
+    }) => {
+      const settings = await withRules(page, "dark", "claude", HELD, TOOLS, [
+        "mcp__mail__send",
+        "mcp__clawtrate__message_bot",
+        ...ROUTINES,
+      ]);
+      await expect(settings.getByTestId("bot-rules-summary")).toHaveText(
+        "2 rules, bypassable · 3 ask first",
+      );
+      const tab = await openRules(page);
+      const title = "li > .b-row-main > span:first-child";
+      await expect(tab.getByTestId("bot-rules").locator(title)).toHaveText([
+        "Can't use course to submit assignment",
+        "Can't make a bot",
+      ]);
+      await expect(tab.getByTestId("bot-ask-first-tools").locator(title)).toHaveText([
+        "Use mail to send",
+        "Message another bot",
+        "Change routines",
+      ]);
+      // The "i" is beside the heading, not in its name, and only where programs can run.
+      await expect(tab.getByRole("heading", { name: "Ask first", exact: true })).toBeVisible();
+      await expect(tab.getByRole("button", { name: "About Ask first" })).toBeVisible();
+      const kind = await pickRule(page, "Use mail to read inbox");
+      await expect(kind).toHaveText("Can't use");
+      await kind.click();
+      await expect(page.getByRole("menu").getByRole("menuitemradio")).toHaveCount(2);
+      await picture(page, `bot-ask-first-claude-dark-${size.name}.png`);
+      await page.getByRole("menuitemradio", { name: "Ask first" }).click();
+      await expect(kind).toHaveText("Ask first");
+    });
+
+    test("#4320: on Codex a connected tool can only be turned off, and the page says so", async ({
+      page,
+    }) => {
+      const rules = { ...HELD, deny: ["mcp__clawtrate__make_bot"] };
+      await withRules(page, "dark", "codex", rules, TOOLS, [
+        "mcp__course__read_page",
+        "mcp__clawtrate__message_bot",
+        "mcp__clawtrate__start_t3_thread",
+        ...ROUTINES,
+      ]);
+      const tab = await openRules(page);
+      await expect(
+        tab
+          .getByTestId("bot-ask-first-tools")
+          .getByText("Codex can't ask before this. Otto won't run until you remove it."),
+      ).toHaveCount(1);
+      await tab.getByTestId("bot-rule-pick").click();
+      const names = await page
+        .getByRole("menuitemradio")
+        .evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")));
+      expect(names).toEqual([
+        "Run programs on this computer",
+        "Browse the web",
+        "Start a task",
+        "Send you a file",
+        "Send to a T3 Code thread",
+        "Use course",
+        "Use mail",
+        "Use course to submit assignment",
+        "Use mail to read inbox",
+        "Use mail to send",
+      ]);
+      await page.keyboard.press("Escape");
+      const kind = await pickRule(page, "Use mail to send");
+      await expect(
+        tab.getByText(
+          "Codex can't ask before each use of a connected tool. You can turn the tool off instead.",
+        ),
+      ).toBeVisible();
+      await picture(page, `bot-ask-first-codex-dark-${size.name}.png`);
+      await kind.click();
+      await expect(page.getByRole("menuitemradio")).toHaveCount(1);
+    });
+
+    test("#4320: what a rule can be about is one menu, each long name whole over its own line, and works from the keyboard", async ({
+      page,
+    }) => {
+      const long = "mcp__garden_planner__find_the_best_watering_time_for_every_bed_this_week";
+      await withRules(page, "dark", "claude", HELD, [...TOOLS, long], ["mcp__mail__send"]);
+      const tab = await openRules(page);
+      const pick = tab.getByTestId("bot-rule-pick");
+      await pick.focus();
+      await page.keyboard.press("ArrowDown");
+      const menu = page.getByRole("menu", { name: "Rule to add" });
+      await expect(menu).toBeVisible();
+      await picture(page, `bot-ask-first-pick-dark-${size.name}.png`);
+      const row = menu.getByRole("menuitemradio", { name: /^Use garden_planner to find/ });
+      await row.scrollIntoViewIfNeeded();
+      const [wide, inside] = [await row.boundingBox(), await menu.boundingBox()];
+      expect(wide!.x + wide!.width).toBeLessThanOrEqual(inside!.x + inside!.width);
+      expect(await row.evaluate((each) => each.scrollWidth - each.clientWidth)).toBe(0);
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await expect(menu).toBeHidden();
+      await expect(pick).toBeFocused();
+      await expect(tab.getByTestId("bot-rule-kind")).toBeVisible();
+    });
+
+    test("#4320: a tool goes on one list at a time, and what is sent takes it off the other", async ({
+      page,
+    }) => {
+      const list = ["mcp__mail__send", "mcp__clawtrate__message_bot"];
+      const shell = { deny: ["shell"], status: { deny: { shell: "enforced" } } };
+      await withRules(page, "dark", "claude", shell, TOOLS, list);
+      const tab = await openRules(page);
+      const sent = () =>
+        page.evaluate(() => (window as unknown as { rulesSent: unknown[] }).rulesSent.at(-1));
+      // Nothing it can do another way.
+      await expect(tab.getByRole("button", { name: "About Ask first" })).toHaveCount(0);
+      const kind = await pickRule(page, "Change routines");
+      await kind.click();
+      await page.getByRole("menuitemradio", { name: "Ask first" }).click();
+      await tab.getByRole("button", { name: "Add", exact: true }).click();
+      await expect.poll(sent).toMatchObject({ type: "setBotAskFirst", add: ROUTINES, remove: [] });
+      await tab.getByRole("button", { name: "Remove Ask first: Change routines" }).click();
+      await expect.poll(sent).toMatchObject({ type: "setBotAskFirst", add: [], remove: ROUTINES });
+      await pickRule(page, "Use mail");
+      await tab.getByRole("button", { name: "Add", exact: true }).click();
+      await expect.poll(sent).toMatchObject({
+        type: "setBotRules",
+        rules: { deny: ["shell", "mcp__mail"] },
+        unask: ["mcp__mail__send"],
+      });
+      const title = "li > .b-row-main > span:first-child";
+      await expect(tab.getByTestId("bot-ask-first-tools").locator(title)).toHaveText([
+        "Message another bot",
+      ]);
+    });
+
+    test("#4320: before a bot moves to Codex, the page says which tool it can't ask before", async ({
+      page,
+    }) => {
+      const list = ["mcp__mail__send", "mcp__clawtrate__message_bot"];
+      const tab = await withRules(page, "dark", "claude", undefined, TOOLS, list);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => {
+          const [account] = state.accounts.accounts;
+          const [model] = state.accounts.models;
+          const codex = { ...account!, id: "codex:codex", provider: "codex" };
+          return {
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: [account!, codex],
+              models: [model!, { ...model!, provider: "codex" }],
+            },
+          };
+        });
+      });
+      await tab.locator('[data-bs="subscription"]').click();
+      const sheet = page.getByRole("dialog", { name: "Otto runs on" });
+      await expect(
+        sheet
+          .getByRole("radiogroup", { name: /^Codex/ })
+          .getByText(
+            "Codex can't ask before mail's send. Otto won't run until you change that in Rules.",
+          ),
+      ).toBeVisible();
+      await picture(page, `bot-ask-first-move-dark-${size.name}.png`);
+    });
+
+    test("#4320: a card asked for by the list says so", async ({ page }) => {
+      await openFixture(page, OPEN, "dark");
+      await onEngine(page);
+      const card = approvalCard(
+        {
+          id: "send-1",
+          taskId: TASK,
+          turnId: "turn-1",
+          kind: "approval",
+          prompt: "Hello Wren, the notes are ready.",
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Decline" },
+          ],
+          status: "open",
+          answer: null,
+          createdAt: NOW.getTime() - 50_000,
+          itemId: "send-1",
+          action: { kind: "tool", tool: "mcp__mail__send" },
+          ruleAsked: true,
+        },
+        "otto",
+      );
+      await page.evaluate(
+        ({ task, card }) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            connection: { ...state.connection, canApprove: true },
+            transcripts: {
+              ...state.transcripts,
+              [task]: { ...state.transcripts[task]!, approvals: [card] },
+            },
+          }));
+        },
+        { task: TASK, card },
+      );
+      const shown = page.getByTestId("transcript").getByTestId("approval-card");
+      await expect(shown.getByText("Otto asks before each use of this.")).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Always allow" })).toHaveCount(0);
+      await picture(shown, `ask-first-card-dark-${size.name}.png`);
+    });
+  });
 }

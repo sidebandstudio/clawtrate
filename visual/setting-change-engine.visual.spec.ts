@@ -1,7 +1,7 @@
 // A bot's change to one of the person's settings, in its task on the engine (#3873), against
 // approved records, dark and light, at 1440 and at phone width: where new Codex bots start, with
 // Undo; once undone; with a newer change, which takes Undo away; and the card that asks first in a
-// run no person began. Each transcript is the engine client's fold of a made-up record
+// run no person began. And the plain line of an add of a computer that goes on after a Stop. Each transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
@@ -14,6 +14,7 @@ import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 const AT = NOW.getTime();
 const SAID = "New Codex bots now use Codex\u00a0·\u00a0Work.";
 const BACK = "New Codex bots use Codex again.";
+const GOES_ON = "mini-2 is still being added. How it ends will show here.";
 const ASKS = "Use Codex\u00a0·\u00a0Work for new Codex bots? They use Codex\u00a0·\u00a0Home now.";
 
 const message = (id: string, ordinal: number, more: Partial<Message>): Message => ({
@@ -161,6 +162,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             await expect(button).toHaveAccessibleName(`Undo: ${SAID}`);
           }
           await picture(line, `setting-change-${name}-${theme}-${size.name}.png`);
+        });
+
+      if (theme === "dark")
+        test("#3873: an add that goes on after a Stop says so on a line", async ({ page }) => {
+          const held = record({}, { text: "Add my mini-2." });
+          const said = message("goes-on", 2, { role: "system", text: GOES_ON });
+          const messages = [...held.messages, said];
+          const line = (await show(page, { ...held, messages }, theme)).getByText(GOES_ON, {
+            exact: true,
+          });
+          await expect(line).toBeVisible();
+          await expect(line.getByRole("button")).toHaveCount(0);
+          await picture(line, `computer-add-goes-on-dark-${size.name}.png`);
         });
 
       test("#3873: a routine's run asks first, with Allow and Deny and never for good", async ({
