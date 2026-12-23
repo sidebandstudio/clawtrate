@@ -516,7 +516,7 @@ describe("shared skills", () => {
   });
 
   it("#4321: the library's calls need what changing a bot's own skill needs, and its reads what reading one needs", async () => {
-    for (const kind of ["share", "edit", "rename", "switch", "delete", "restore"]) {
+    for (const kind of ["share", "edit", "rename", "switch", "delete", "restore", "undo"]) {
       expect(callScope(`library.${kind}`)).toBe(callScope("bot.skill.add"));
     }
     for (const kind of ["skills", "skill", "history", "own"]) {

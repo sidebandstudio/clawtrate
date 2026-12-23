@@ -15,7 +15,7 @@
 // home removed meanwhile ends there.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, PLAIN_NAME } from "./bots/files.ts";
 import {
@@ -31,6 +31,7 @@ import { WORKING, type BotRow } from "./bots/record.ts";
 import { addReferenceFile, readReferenceFile, referenceFiles } from "./bots/references.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
+import { staysAside } from "./library/rows.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Decider, Payload, Projector } from "./types.ts";
 import { compareVersions, VERSION_PATTERN } from "./version.ts";
@@ -71,6 +72,12 @@ export const MOVE_CHANGED =
 /** A folder renames only within its disk. */
 export const OTHER_DISK =
   "That bot's folder is on another disk than this computer's bots for that engine, so it can't move.";
+/** Its own skill waits in its archive, where nothing would put it back once the bot has moved. */
+export const skillAside = (name: string): string =>
+  `That bot's own skill named ${name} is set aside for a shared one. Turn the shared one off for that bot and send it a message, then move it.`;
+/** The same, once nothing keeps it aside: it is back with the bot's next run, or its name is taken. */
+export const skillWaits = (name: string): string =>
+  `That bot's own skill named ${name} is still in its archive. If the bot has a newer skill named ${name}, rename or remove that one. Then send the bot a message, and move it.`;
 export const UNREADABLE = "Some of that bot couldn't be read, so it can't move.";
 export const fileTooLarge = (name: string): string =>
   `That bot's file ${name} is larger than 1 MB, so it can't move.`;
@@ -385,6 +392,13 @@ export function ownBots(options: {
     if (row.subscription !== row.agent) return OTHER_SIGN_IN;
     if (record.view((state) => state.botTurnRunning(botId))) return WORKING;
     const here = !dropped && !away;
+    const shared = record.libraryRows();
+    for (const [skillId, own] of here ? Object.entries(shared.owns(botId)) : []) {
+      const aside = own.entries.find((entry) => entry.copy === undefined);
+      if (aside === undefined) continue;
+      const stays = staysAside(own, aside, shared.copy(skillId, botId));
+      return (stays ? skillAside : skillWaits)(basename(aside.at));
+    }
     const bot = settingsOf(row, botsRoot, here);
     if (typeof bot === "string") return bot;
     const tasks = dropped ? [] : tasksOf(record, botId, now());
