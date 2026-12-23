@@ -2725,6 +2725,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       bringing: FLAG,
     }),
   ),
+  botsElsewhere: FLAG,
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,
     accounts: list(

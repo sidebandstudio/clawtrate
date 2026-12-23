@@ -69,7 +69,7 @@ async function mount(
   connection = mine,
 ) {
   asked = [];
-  const state = { ...initialState, connection };
+  const state = { ...initialState, connection, botsElsewhere: true as const };
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
     getState: () => state,

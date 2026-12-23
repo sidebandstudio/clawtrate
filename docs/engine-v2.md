@@ -981,6 +981,15 @@ A machine bots work on is another computer that joins this engine, its home, so 
 
 Remote turns are off by default. A machine can still join and leave, but the home takes no work link. New turns for that machine and any still waiting at startup fail with "Running a bot on another computer isn't turned on yet." Only tests set `remoteTurns` when starting the engine. Neither the app nor `serve` enables it.
 
+The shell says `botsElsewhere: true` to a `manage` connection while remote turns are on. The Mac app offers another computer for the bots only then: the code in Add a computer, Move bots, Let a computer bring its bots, and Works on in a bot's settings. An engine that leaves it out runs none there, and so does every engine from before it. On such an engine:
+
+- Add a computer opens setup over SSH, or with a setup code, at once.
+- A computer that joined stays listed with its own state and can be removed. The app says no bots work there _yet_ only where one could.
+- A bot set to work on another computer keeps Works on, with that computer and the engine's own, so it can be brought back.
+- A move that runs or stopped part way still shows, with Move again once it stopped.
+
+Commands and calls answer as before: `machine.code.create` still makes a code, and the refusals above say why nothing runs.
+
 On the home:
 
 - `machine.code.create` `{ host? }` (call, `manage`) makes a work code by the rules `device.code.create` follows, and answers as it does, with the engine's `engineId` too: the joining machine checks it in its welcome. A code whose tunnel host is found after `sharing.off` is not made. The control socket never makes one: any program of the engine's user can open it, a bot's agent included.

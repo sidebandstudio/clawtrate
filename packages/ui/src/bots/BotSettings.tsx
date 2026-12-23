@@ -127,6 +127,12 @@ export function BotSettings({
   const bridge = useBridge();
   const state = useClawtrateState();
   const { engineAgents, workMachines = [] } = state;
+  // The computers it could work on; where the engine runs no bots on one, only that it is set to
+  // work on, for the way back.
+  const places = state.botsElsewhere
+    ? workMachines
+    : workMachines.filter((each) => each.id === bot.worksOn);
+  const modelGroup = useRef<HTMLHeadingElement>(null);
   const [view, setView] = useState<View>("main");
   // The instructions' page was opened by "View personality": its sheet starts on the preview.
   const [previewAsked, setPreviewAsked] = useState(false);
@@ -839,21 +845,24 @@ export function BotSettings({
             )}
           </section>
         )}
-        {workMachines.length > 0 && (
+        {places.length > 0 && (
           <WhereItWorks
             bot={bot}
-            machines={workMachines}
+            machines={places}
             accounts={accounts}
             connection={connection}
             announce={announce}
             homeRunsOn={runsOnRow}
+            next={modelGroup}
           />
         )}
         <section className="b-section" aria-label={MODEL}>
-          <h3 className="b-tabgroup">{MODEL}</h3>
+          <h3 ref={modelGroup} className="b-tabgroup" tabIndex={-1}>
+            {MODEL}
+          </h3>
           {/* What it runs on and what is left there; pressing it moves the bot. A request for the
               model menu (`settlement`) waits for this group to be drawn. */}
-          {workMachines.length === 0 && (
+          {places.length === 0 && (
             <dl className="facts" data-bs="account">
               {runsOnRow}
             </dl>

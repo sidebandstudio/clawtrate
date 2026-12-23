@@ -54,6 +54,7 @@ function drawn(element: React.ReactElement, engineWork?: EngineWork, canManage =
     getState: () => ({
       ...initialState,
       connection: { ...connection, canManage },
+      botsElsewhere: true as const,
       ...(engineWork && { engineWork }),
     }),
     subscribe: () => () => {},
