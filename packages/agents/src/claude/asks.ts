@@ -680,10 +680,14 @@ function isOwnSkill(folder: string, name: unknown): boolean {
   );
 }
 
+/** Where Claude Code finds agents: its folder of them, or by way of a git repository's settings. */
+const AGENT_PLACES = [join(".claude", "agents"), ".git"];
+
 /**
  * Whether a call starts one of Claude Code's own helpers and asks for nothing more. Not while the
- * bot's folder or one above has a folder of agents, as a file there can describe one of the same
- * name anew: each is only looked for, never opened, and one that can't be looked for counts.
+ * bot's folder or one above has a folder of agents or is a git repository, as a file found that way
+ * can describe one of the same name anew: each is only looked for, never opened, and one that can't
+ * be looked for counts.
  */
 function startsOwnHelper(folder: string | undefined, tool: string, given: unknown): boolean {
   if (folder === undefined || !HELPER_TOOLS.has(tool)) return false;
@@ -691,8 +695,10 @@ function startsOwnHelper(folder: string | undefined, tool: string, given: unknow
   if (!Object.keys(given).every((field) => PLAIN_HELPER.has(field))) return false;
   if ("subagent_type" in given && !OWN_HELPERS.has(given.subagent_type)) return false;
   try {
-    return [folder, ...foldersAbove(folder)].every(
-      (at) => lstatSync(join(at, ".claude", "agents"), { throwIfNoEntry: false }) === undefined,
+    return [folder, ...foldersAbove(folder)].every((at) =>
+      AGENT_PLACES.every(
+        (place) => lstatSync(join(at, place), { throwIfNoEntry: false }) === undefined,
+      ),
     );
   } catch {
     return false;

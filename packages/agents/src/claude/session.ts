@@ -211,8 +211,8 @@ export class ClaudeSession implements AgentSession {
   /** The tasks this program said it runs and has not said ended, by Claude Code's own id. */
   readonly #tasks = new Map<string, ProgramTask>();
   /**
-   * In a session kept to the bot's folder, the helpers whose turn has ended, or that started with
-   * none: nothing they ask or do is taken, on a later turn either.
+   * In a session kept to the bot's folder, the helpers that have ended, whose turn has, or that
+   * started with none: nothing they ask or do is taken, on a later turn either.
    */
   readonly #pastHelpers = new Set<string>();
 
@@ -1028,6 +1028,8 @@ export class ClaudeSession implements AgentSession {
   }
 
   #taskEnded(id: string) {
+    if (this.#input.ownFolderOnly === true && this.#tasks.get(id)?.command === false)
+      this.#pastHelpers.add(id);
     this.#tasks.delete(id);
     const turn = this.#turn;
     if (turn?.ending.delete(id)) this.#settle(turn);

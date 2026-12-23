@@ -690,6 +690,21 @@ describe("a helper in a session kept to the bot's folder", () => {
     expect(await asked.answer).toMatchObject({ behavior: "deny" });
     expect(heard.ended("t1")).toMatchObject([{ outcome: "stopped" }]);
     await refused(p, heard);
+    await begin(p, session, "t2");
+    await refused(p, heard);
+  });
+
+  it("#4187: nothing a helper tries once it is said to have ended is taken, on its own turn either", async () => {
+    const p = program();
+    const { session, heard } = await kept(p);
+    await begin(p, session, "t1");
+    await two(p);
+    p.query().say(notified("nested"));
+    p.query().say(notified("helper"));
+    await flush();
+    await refused(p, heard);
+    expect((await call(p, "WebFetch", page)).decision).toBe("ask");
+    await session.close();
   });
 
   it("#4187: a helper left in the background ends with its turn, and nothing it tries is taken then or on the next", async () => {

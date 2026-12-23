@@ -1002,10 +1002,12 @@ describe("the hook before each tool is used, when asking", () => {
           ).toEqual(ASKED);
   });
 
-  it("#4187: a helper asks before it starts while the bot's folder or one above has a folder of agents, or that can't be told", async () => {
+  it("#4187: a helper asks before it starts while the bot's folder or one above has a folder of agents or is a git repository, or that can't be told", async () => {
     const places: [string, (root: string, at: string) => void][] = [
       ["its own", (_, at) => mkdirSync(join(at, ".claude", "agents"), { recursive: true })],
       ["one above", (root) => mkdirSync(join(root, ".claude", "agents"), { recursive: true })],
+      ["a git repository", (_, at) => mkdirSync(join(at, ".git"))],
+      ["a git worktree above", (root) => writeFileSync(join(root, ".git"), "gitdir: elsewhere")],
       [
         "a link that leads nowhere",
         (root) => {
