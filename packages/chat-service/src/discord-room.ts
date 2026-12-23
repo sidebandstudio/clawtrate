@@ -32,7 +32,7 @@ import {
   type Hold,
   type Link,
 } from "./installation-room.ts";
-import { KEEP_MS, MINUTE } from "./room.ts";
+import { DAY, KEEP_MS, MINUTE } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId } from "./slack.ts";
 import { LINES } from "./words.ts";
@@ -55,6 +55,7 @@ export class DiscordRoom extends InstallationRoom {
   protected readonly service = "discord";
   protected override readonly keeps = {
     "seen:": KEEP_MS,
+    "day:": DAY,
     "first:": TOKEN_MS,
     "file:": FILE_MS,
   };
@@ -111,14 +112,16 @@ export class DiscordRoom extends InstallationRoom {
     if (action.type === 2 && data.name === "clawtrate") {
       const hold = this.holding(user);
       if (!hold || workspace === "@me") return say(LINES.notLinked());
-      if (!this.first(id)) return null;
+      const came = this.taken(user, id);
+      if (came !== "new") return came === "over" ? say(LINES.today()) : null;
       const chosen = await this.choose(hold, channel, workspace, now);
       return say(chosen ? LINES.chosen() : LINES.chosenElsewhere());
     }
     const link = this.at(channel, user) ?? this.at(user, user);
     // Nothing is written for someone who has no link.
     if (!link) return say(LINES.notLinked());
-    if (!this.first(id)) return null;
+    const came = this.taken(user, id);
+    if (came !== "new") return came === "over" ? say(LINES.today()) : null;
     const what = this.#what(action, data);
     if (!what) return null;
     const bot = link.face.name;
@@ -221,6 +224,7 @@ export class DiscordRoom extends InstallationRoom {
       away: LINES.unreachable,
       silent: LINES.unreachable,
       duplicate: LINES.settled,
+      spent: LINES.today,
     }[result];
     await this.#toThem(link, token, "line", line(link.face.name));
   }
@@ -285,9 +289,12 @@ export class DiscordRoom extends InstallationRoom {
         if (what.text.length > CHAT_PART_MAX.discord) return { outcome: "failed", why: "too-long" };
         if (link.audience === "private")
           return outcome(await this.#toThem(link, token, "post", what.text));
-        return (
-          (await this.#clear(token, stands)) ??
-          outcome(await this.once(link, () => this.#answer("follow", token, quiet(what.text))))
+        const kept = await this.#clear(token, stands);
+        if (kept) return kept;
+        // Taking "thinking" away may have waited for Discord, and the link may have ended since.
+        if (this.over(link)) return { outcome: "failed", why: "not-linked" };
+        return outcome(
+          await this.once(link, () => this.#answer("follow", token, quiet(what.text))),
         );
       }
       case "card": {
@@ -370,7 +377,8 @@ export class DiscordRoom extends InstallationRoom {
     const token = commandToken(send.reply);
     const stands = token && this.#first(token);
     if (!link || !stands || size > CHAT_FILE_MAX_BYTES.discord) return null;
-    if (link.audience === "shared" && (await this.#clear(token, stands))) return null;
+    if (link.audience === "shared" && ((await this.#clear(token, stands)) || this.over(link)))
+      return null;
     // Discord puts it where "thinking" stood, so the next post goes below it.
     this.#stands(token, { ...stands, shows: "post" });
     const { applicationId } = this.parts.settings.discord!;

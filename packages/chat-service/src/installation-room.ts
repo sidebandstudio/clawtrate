@@ -12,11 +12,16 @@ import type {
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
-import { ENDED, KEEP_MS, minuteLimit, sweep } from "./room.ts";
+import { DAY, ENDED, KEEP_MS, minuteLimit, sweep } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
 
 export const EVENTS_A_MINUTE = 30;
+/**
+ * What one person may send in a day. The host gives all of them together 100,000 written rows, and
+ * one message with ten files costs about sixty: nobody can use up more than a fifth.
+ */
+export const EVENTS_A_DAY = 300;
 /** The longest a service may ask to wait before the one second try. */
 const MAX_WAIT_MS = 10_000;
 
@@ -43,6 +48,11 @@ export interface Hold {
   /** Where the person first mentioned the app while linking. */
   shared?: { placeId: string; workspaceId: string; at: number };
 }
+interface Day {
+  at: number;
+  count: number;
+  told?: true;
+}
 
 const linkKey = (placeId: string, senderId: string) => `link:${placeId}:${senderId}`;
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -55,6 +65,8 @@ export abstract class InstallationRoom implements InstallationPort {
   protected readonly events: (key?: string) => boolean;
   /** The calls of one thread go one after the other; another thread's don't wait for them. */
   readonly #lanes = new Map<string, Promise<unknown>>();
+  /** Where each link was last found: a workspace may have many, and each call looks for one. */
+  readonly #names = new Map<string, string>();
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     this.id = id;
@@ -154,10 +166,16 @@ export abstract class InstallationRoom implements InstallationPort {
   }
 
   protected find(engineId: string, linkId: string): Link | undefined {
-    return this.host.kept
-      .list<Link>("link:")
-      .map(([, link]) => link)
-      .find((link) => link.linkId === linkId && link.engineId === engineId);
+    const { kept } = this.host;
+    const own = (link?: Link) => link?.linkId === linkId && link.engineId === engineId;
+    const id = `${engineId} ${linkId}`;
+    const known = this.#names.get(id);
+    const link = known === undefined ? undefined : kept.get<Link>(known);
+    if (own(link)) return link;
+    const found = kept.list<Link>("link:").find(([, one]) => own(one));
+    if (found) this.#names.set(id, found[0]);
+    else this.#names.delete(id);
+    return found?.[1];
   }
   /** The person's link in this place. Their private conversation goes by their own id. */
   protected at(placeId: string, senderId: string): Link | undefined {
@@ -241,6 +259,32 @@ export abstract class InstallationRoom implements InstallationPort {
     this.plan(this.parts.now() + KEEP_MS);
     return true;
   }
+  /**
+   * Counts one thing this person sent. In the store, since a room that rests forgets. What came
+   * before isn't counted again, and nothing is written once their day is used up.
+   */
+  protected taken(user: string, id: string): "new" | "before" | "over" {
+    const { kept } = this.host;
+    if (kept.get(`seen:${id}`) !== undefined) return "before";
+    const day = this.#day(user);
+    if (day.count >= EVENTS_A_DAY) return "over";
+    kept.put(`day:${user}`, { ...day, count: day.count + 1 } satisfies Day);
+    this.plan(day.at + DAY);
+    this.first(id);
+    return "new";
+  }
+  #day(user: string): Day {
+    const now = this.parts.now();
+    const day = this.host.kept.get<Day>(`day:${user}`);
+    return day && now - day.at < DAY ? day : { at: now, count: 0 };
+  }
+  /** True once a day: the person hasn't heard yet that theirs is used up. */
+  protected tellUsedUp(user: string): boolean {
+    const day = this.#day(user);
+    if (day.told) return false;
+    this.host.kept.put(`day:${user}`, { ...day, told: true } satisfies Day);
+    return true;
+  }
   protected hand(engineId: string, delivery: ChatDelivery): Promise<Delivered> {
     return this.parts
       .engine(engineId)
@@ -291,7 +335,7 @@ export abstract class InstallationRoom implements InstallationPort {
   // --- What goes in time -------------------------------------------------------------------------
 
   /** How long each kind of kept id stays. */
-  protected readonly keeps: Record<string, number> = { "seen:": KEEP_MS };
+  protected readonly keeps: Record<string, number> = { "seen:": KEEP_MS, "day:": DAY };
 
   protected plan(time: number): void {
     const { kept } = this.host;

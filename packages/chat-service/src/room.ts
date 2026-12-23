@@ -47,8 +47,11 @@ export interface RoomHost {
   background(work: Promise<unknown>): void;
 }
 
-/** What came of a delivery: the engine's own word, or why it has none. */
-export type Delivered = ChatGot["result"] | "away" | "silent" | "not-linked";
+/**
+ * What came of a delivery: the engine's own word, or why it has none. `spent`: the engine may ask
+ * for nothing more today, so no answer could come.
+ */
+export type Delivered = ChatGot["result"] | "away" | "silent" | "not-linked" | "spent";
 
 export type ChatRemoved = Extract<ChatDelivery, { kind: "removed" }>;
 
@@ -143,6 +146,7 @@ export interface InstallationPort {
 }
 
 export const MINUTE = 60_000;
+export const DAY = 24 * 60 * MINUTE;
 /** How the id of a link's last event begins, whichever room makes it. */
 export const ENDED = "ended-";
 /** How long an id and its outcome are kept: a day at most, with time for `wake` to come late. */

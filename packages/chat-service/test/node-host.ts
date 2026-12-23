@@ -28,6 +28,8 @@ export interface NodeHost {
   tick(): Promise<void>;
   /** How many bytes of request bodies the service has taken so far. */
   taken(): number;
+  /** Rows read and written so far, counted as Cloudflare counts those of a room's store. */
+  rows(): { read: number; written: number };
   /** Everything kept, as text, for a test to search. */
   everything(): string;
   close(): Promise<void>;
@@ -43,7 +45,7 @@ export async function startNodeHost(options: {
 }): Promise<NodeHost> {
   const { settings, now, log } = options;
   const db = new DatabaseSync(options.database);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON");
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON");
   db.exec(
     "CREATE TABLE IF NOT EXISTS kept (room TEXT, key TEXT, value TEXT NOT NULL, PRIMARY KEY (room, key))",
   );
@@ -54,6 +56,8 @@ export async function startNodeHost(options: {
     "SELECT key, value FROM kept WHERE room = ? AND substr(key, 1, ?) = ? ORDER BY key",
   );
   let closed = false;
+  // A list costs each row it finds. A deleted row and an alarm count as written.
+  const rows = { read: 0, written: 0 };
   const kept = (room: string): Kept => {
     // A host that has stopped changes nothing any more.
     const open = <T>(work: () => T): T => {
@@ -63,18 +67,30 @@ export async function startNodeHost(options: {
     return {
       get: <T>(key: string) =>
         open(() => {
+          rows.read += 1;
           const row = get.get(room, key) as { value: string } | undefined;
           return row && (JSON.parse(row.value) as T);
         }),
-      put: (key, value) => open(() => void put.run(room, key, JSON.stringify(value))),
-      delete: (key) => open(() => void drop.run(room, key)),
+      put: (key, value) =>
+        open(() => {
+          rows.written += 1;
+          put.run(room, key, JSON.stringify(value));
+        }),
+      delete: (key) =>
+        open(() => {
+          rows.written += 1;
+          drop.run(room, key);
+        }),
       list: <T>(prefix: string) =>
-        open(() =>
-          (list.all(room, prefix.length, prefix) as { key: string; value: string }[]).map(
-            ({ key, value }): [string, T] => [key, JSON.parse(value) as T],
-          ),
-        ),
-      wakeAt: (time) => void wakes.set(room, time),
+        open(() => {
+          const found = list.all(room, prefix.length, prefix) as { key: string; value: string }[];
+          rows.read += Math.max(1, found.length);
+          return found.map(({ key, value }): [string, T] => [key, JSON.parse(value) as T]);
+        }),
+      wakeAt: (time) => {
+        rows.written += 1;
+        wakes.set(room, time);
+      },
     };
   };
   const wakes = new Map<string, number>();
@@ -182,6 +198,7 @@ export async function startNodeHost(options: {
       }
     },
     taken: () => taken,
+    rows: () => ({ ...rows }),
     everything: () =>
       (db.prepare("SELECT * FROM kept").all() as object[])
         .map((row) => JSON.stringify(row))

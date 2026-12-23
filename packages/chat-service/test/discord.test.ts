@@ -1,6 +1,6 @@
 import { chatFilePath, type ChatDelivery, type ChatStarted } from "@clawtrate/core";
 import { generateKeyPairSync } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LINES } from "../src/words.ts";
 import { engineKey, type EngineKey, type StandInEngine } from "./stand-ins.ts";
 import { APP, createWorld, FACE, ORIGIN, type World } from "./world.ts";
@@ -217,6 +217,39 @@ describe("Discord", () => {
     expect((post.body.flags as number) & 64).toBe(0);
     await send(engine, pressed, { as: "card-gone", card: "card-1" });
     expect(answers().at(-1)!.call).toBe(REMOVE);
+  });
+
+  it("#4187: nothing is posted for everyone once the person unlinked while 'thinking' was taken away", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    const release = world.discord.hold(REMOVE);
+    const sent = send(engine, delivery, { as: "post", text: "the answer" });
+    await vi.waitFor(() => expect(answers()).toMatchObject([{ call: REMOVE }]), { timeout: 5_000 });
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    release();
+    expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
+    expect(answers()).toHaveLength(1);
+  });
+
+  it("#4187: nor is a file, when they unlinked while 'thinking' was taken away for it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("send it"));
+    const { threadId } = await engine.seen("event");
+    const release = world.discord.hold(REMOVE);
+    const given = {
+      name: "plan.pdf",
+      size: "5",
+      send: JSON.stringify({ sendId: "send-1", at: world.now(), threadId, reply: TOKEN }),
+    };
+    const sent = world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+    await vi.waitFor(() => expect(answers()).toMatchObject([{ call: REMOVE }]), { timeout: 5_000 });
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    release();
+    expect((await sent).status).toBe(400);
+    expect(world.discord.files).toEqual([]);
   });
 
   it("#4187: 'Ask' on a message says whose words they are, and its file is read by id", async () => {

@@ -10,6 +10,7 @@ export const LINES = {
   busy: (bot: string) => `${bot} has too much to do right now, so this won't run. Try again soon.`,
   refused: (bot: string) => `${bot} can't take this. Look in Clawtrate to see why.`,
   settled: () => "This was already settled.",
+  today: () => "You've reached today's limit. Try again tomorrow.",
   notLinked: () => "No bot of yours is linked here. You can link one in Clawtrate, in Settings.",
   chosen: () => "Go back to Clawtrate to finish linking this channel.",
   chosenElsewhere: () => "You're already linking another channel. Finish or cancel that first.",
