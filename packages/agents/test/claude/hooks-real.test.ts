@@ -102,7 +102,7 @@ class StandInApi {
     const first = JSON.stringify(asked.messages?.[0] ?? "");
     const who = first.includes("SECOND:") ? "second" : first.includes("HELPER:") ? "helper" : "bot";
     // Anything else the program asks, such as a title, comes with no tools and gets the text.
-    if (offered.includes("Bash")) {
+    if (offered.includes("Bash") || offered.includes("REPL")) {
       const blocks = (asked.messages ?? []).flatMap(({ content }) =>
         typeof content === "string" ? [] : content,
       );
@@ -120,7 +120,7 @@ class StandInApi {
       } else this.helpers[who] = { offered, results };
       const next = this.#calls.filter(({ by = "bot" }) => by === who)[made];
       if (next !== undefined) call = { ...next, id: `${CALL_ID}_${who}_${made + 1}` };
-      if (next?.tool.startsWith(FAR) && !offered.includes(next.tool)) {
+      if (next?.tool.startsWith(FAR) && !offered.includes(next.tool) && offered.includes("Bash")) {
         // Its server is still starting: a command that does nothing, and the program asks again.
         await new Promise((resolve) => setTimeout(resolve, 250));
         const nothing = { command: "true", description: "Wait" };
@@ -888,6 +888,65 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       await answers(started, again, optionId);
       expect(await again.heard.ended(TURN)).toMatchObject({ outcome: "finished" });
+      expect(ran(started)).toBe(runs);
+    },
+  );
+
+  it.for([
+    { answer: "Decline", optionId: "decline", runs: 0 },
+    { answer: "Allow", optionId: "allow_once", runs: 1 },
+  ])(
+    "#4320: called by an agent of a workflow, it asks, where the version offers one ($answer)",
+    { timeout },
+    async ({ optionId, runs }, { skip }) => {
+      const script = `export const meta = { name: "look", description: "Looks" };
+return await agent("HELPER: use the look tool.");`;
+      // The bot's turn goes on until the call has been answered.
+      const wait = { command: "until [ -e go ]; do sleep 0.2; done", description: "Wait" };
+      const calls = [
+        { tool: "Workflow", input: { script } },
+        { tool: "Bash", input: wait },
+        look("helper"),
+      ];
+      const started = await start(false, () => calls, far([LOOK]));
+      const { api, session, root } = started;
+      await vi.waitFor(() => expect(api.requests).toBeGreaterThan(1), 60_000);
+      const go = () => writeFileSync(join(root, "folder", "go"), "");
+      if (!api.offered.includes("Workflow")) {
+        go();
+        await started.end();
+        skip("This version offers no Workflow here.");
+      }
+      const card = await started.card();
+      expect(card).toMatchObject({ kind: "approval", ruleAsked: true, action: { tool: LOOK } });
+      expect(ran(started)).toBe(0);
+      await session.respond({ requestId: card!.id, answer: { optionId } });
+      await vi.waitFor(() => expect(api.helpers.helper?.results).toHaveLength(1), 60_000);
+      expect(ran(started)).toBe(runs);
+      go();
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+    },
+  );
+
+  it.for([
+    { answer: "Decline", optionId: "decline", runs: 0 },
+    { answer: "Allow", optionId: "allow_once", runs: 1 },
+  ])(
+    "#4320: called from code the bot writes, it asks, where the version offers that ($answer)",
+    { timeout },
+    async ({ optionId, runs }, { skip }) => {
+      const calls = [{ tool: "REPL", input: { code: `await ${LOOK}({})` } }];
+      const env = { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" };
+      const started = await start(false, () => calls, far([LOOK], env));
+      const card = await started.card();
+      if (!started.api.offered.includes("REPL")) {
+        await started.end();
+        skip("This version offers no code here.");
+      }
+      expect(card).toMatchObject({ kind: "approval", ruleAsked: true, action: { tool: LOOK } });
+      expect(ran(started)).toBe(0);
+      await started.session.respond({ requestId: card!.id, answer: { optionId } });
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
       expect(ran(started)).toBe(runs);
     },
   );
