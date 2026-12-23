@@ -1,6 +1,6 @@
 import { chatFilePath, type ChatDelivery, type ChatStarted } from "@clawtrate/core";
 import { generateKeyPairSync } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LINES } from "../src/words.ts";
 import { engineKey, type EngineKey, type StandInEngine } from "./stand-ins.ts";
 import { APP, createWorld, FACE, ORIGIN, type World } from "./world.ts";
@@ -125,6 +125,28 @@ describe("Discord", () => {
     expect(world.host.everything()).not.toMatch(/bearer|Bea"/);
   });
 
+  it("#4187: the place of the first link command stays, and the engine hears once of a later one", async () => {
+    const engine = await world.engine();
+    const { request } = await signIn(engine);
+    const other = "600000000000000002";
+    const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+    const at = async (channel: string, user = BEA) =>
+      (await said(command(data, { channel_id: channel }, user))).value.data.content;
+    expect(await at("600000000000000001")).toBe(LINES.chosen());
+    expect(await at("600000000000000001")).toBe(LINES.chosen());
+    expect(await at(other, "800000000000000002")).toBe(LINES.notLinked());
+    expect(await at(other)).toBe(LINES.chosenElsewhere());
+    expect(await at(other)).toBe(LINES.chosenElsewhere());
+    // Refused, and its answer comes after every frame before it.
+    const given = { kind: "link", linkId: "link-1", request, face: FACE };
+    expect(await engine.call({ ...given, placeId: other })).toMatchObject({ ok: false });
+    const [first, ...more] = engine.frames.filter((frame) => frame.t === "place");
+    expect(first).toMatchObject({ request, place: { placeId: "600000000000000001" } });
+    expect(first).not.toHaveProperty("later");
+    expect(more).toEqual([{ ...first, later: true }]);
+    expect(JSON.stringify(engine.frames)).not.toContain(other);
+  });
+
   it("#4187: a request it didn't sign, or signed long ago, is refused", async () => {
     const engine = await world.engine({}, own);
     await link(engine);
@@ -195,6 +217,39 @@ describe("Discord", () => {
     expect((post.body.flags as number) & 64).toBe(0);
     await send(engine, pressed, { as: "card-gone", card: "card-1" });
     expect(answers().at(-1)!.call).toBe(REMOVE);
+  });
+
+  it("#4187: nothing is posted for everyone once the person unlinked while 'thinking' was taken away", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    const release = world.discord.hold(REMOVE);
+    const sent = send(engine, delivery, { as: "post", text: "the answer" });
+    await vi.waitFor(() => expect(answers()).toMatchObject([{ call: REMOVE }]), { timeout: 5_000 });
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    release();
+    expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
+    expect(answers()).toHaveLength(1);
+  });
+
+  it("#4187: nor is a file, when they unlinked while 'thinking' was taken away for it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("send it"));
+    const { threadId } = await engine.seen("event");
+    const release = world.discord.hold(REMOVE);
+    const given = {
+      name: "plan.pdf",
+      size: "5",
+      send: JSON.stringify({ sendId: "send-1", at: world.now(), threadId, reply: TOKEN }),
+    };
+    const sent = world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+    await vi.waitFor(() => expect(answers()).toMatchObject([{ call: REMOVE }]), { timeout: 5_000 });
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    release();
+    expect((await sent).status).toBe(400);
+    expect(world.discord.files).toEqual([]);
   });
 
   it("#4187: 'Ask' on a message says whose words they are, and its file is read by id", async () => {
@@ -315,6 +370,52 @@ describe("Discord", () => {
     const stranger = await said(ask("let me in", "800000000000000002"));
     expect(stranger.value.data.flags & 4).toBe(4);
     expect(stranger.value.data).not.toHaveProperty("embeds");
+  });
+
+  it("#4187: a post for everyone doesn't end up where only the asking person sees it", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "post", text: "for all" });
+    await send(engine, delivery, { as: "post", text: "and this" });
+    expect(answers().map(({ call }) => call)).toEqual([REMOVE, FOLLOW, FOLLOW]);
+    expect((answers()[1]!.body.flags as number) & 64).toBe(0);
+    // Where "thinking" can't be taken away, nothing is said to be posted.
+    await world.post(ask("And then?"));
+    const next = await engine.seen("event", ({ eventId }) => eventId !== delivery.eventId);
+    world.discord.next.push(new Response(null, { status: 500 }));
+    expect(await send(engine, next, { as: "post", text: "lost" })).toMatchObject({
+      value: { outcome: "failed" },
+    });
+    expect(answers().at(-1)!.call).toBe(REMOVE);
+  });
+
+  it("#4187: a file is read for ten minutes also after the service restarted, and its address is kept sealed", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    const url = "https://cdn.discordapp.com/attachments/1/2/canary.png?ex=1";
+    const file = { id: "400000000000000001", filename: "canary.png", size: 9, url };
+    const options = [
+      { type: 3, name: "question", value: "what is it?" },
+      { type: 11, name: "file", value: file.id },
+    ];
+    const resolved = { attachments: { [file.id]: file } };
+    await world.post(command({ type: 1, name: "ask", options, resolved }));
+    await engine.seen("event");
+    await world.host.settled();
+    await world.restart();
+    expect(world.host.everything()).not.toMatch(/canary|cdn\.discordapp/);
+    const path = chatFilePath("link-1", file.id);
+    expect(await (await world.file(own, "GET", path)).text()).toBe("a picture");
+    world.pass(10 * 60_000 + 1);
+    expect((await world.file(own, "GET", path)).status).toBe(404);
+  });
+
+  it("#4187: nothing is written for someone who has no link", async () => {
+    await world.post(ask("let me in"));
+    await world.host.settled();
+    expect(world.host.everything()).toBe("");
   });
 
   it("#4187: after fifteen minutes a command can't be answered any more", async () => {

@@ -22,6 +22,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
+import { titleWords } from "../cards/question-draft.ts";
 import { GetHelpButton } from "../help-context.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -259,7 +260,7 @@ export function ComputerTab(props: ComputerTabProps) {
         {glyph("waiting")}
         <div>
           <strong>{words.waitingBanner(name, released)}</strong>
-          <p>{question.questions[0]?.question ?? question.questions[0]?.header}</p>
+          <p>{question.questions[0] && titleWords(question, question.questions[0])}</p>
           <div className="computer-banner-actions">
             {canAsk && (
               <button

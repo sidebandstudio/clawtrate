@@ -193,6 +193,7 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
     codeId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     host: "box.tailnet.example",
     expiresAt: expect.any(String),
+    key: expect.stringMatching(/^[\w-]{43}$/),
   });
 
   const pair = await run(["pair", "--home", home, "--host", "box.tailnet.example"], home);

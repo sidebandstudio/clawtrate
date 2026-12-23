@@ -428,7 +428,7 @@ describe("joining this Mac's background engine", () => {
     expect((await devices())[0]).not.toHaveProperty("ownerDevice");
   });
 
-  it("#4325: the joined app tells the engine it lists the files a bot asks to send", async () => {
+  it("#4325 #4730: the joined app tells the engine it lists the files a bot asks to send and reads the mark on its notes", async () => {
     const at = mac();
     await background(at.home);
     const said: unknown[] = [];
@@ -438,14 +438,14 @@ describe("joining this Mac's background engine", () => {
         const send = socket.send.bind(socket);
         socket.send = (data) => {
           const { kind, payload } = JSON.parse(String(data));
-          if (kind === "connection.understands") said.push(payload.files);
+          if (kind === "connection.understands") said.push([payload.files, payload.progress]);
           send(data);
         };
         return socket;
       },
     });
     await connected(client!);
-    expect(said.at(-1)).toBe(true);
+    expect(said.at(-1)).toEqual([true, true]);
   });
 
   it("#4124: ten starts leave one device", async () => {

@@ -34,6 +34,7 @@ import { SERVICE_LABEL } from "./control-client.ts";
 import { prepareHome } from "./home.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
+import { shellWord } from "./shell-word.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
 export { SERVICE_LABEL };
@@ -887,10 +888,6 @@ function carriedEnv(
 /** The line `install` prints for the variables it left out of the unit. */
 export const notCarriedLine = (names: readonly string[]): string =>
   `Not carried into the service, as not an absolute folder: ${names.join(", ")}.`;
-
-/** `value` as one word a shell reads back as it is. */
-const shellWord = (value: string): string =>
-  /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 
 interface InstallHome {
   home: string;

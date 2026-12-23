@@ -1,0 +1,46 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Skills"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "New skill":
+  - button "Back to Skills": Skills
+  - heading "New skill" [level=3]
+  - text: Name
+  - textbox "Name":
+    - /placeholder: tide-table
+    - text: tide-table
+  - text: When to use it
+  - textbox "When to use it":
+    - /placeholder: What it does and when to use it
+    - text: Reads a tide table
+  - text: Instructions
+  - textbox "Instructions": Ask which harbor.
+  - paragraph: Next you pick its bots.
+  - button "Add skill"
+  - status
+- status

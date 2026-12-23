@@ -37,8 +37,10 @@ import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
+import { useSpokenReplies } from "../call-offered.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
+import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
@@ -49,7 +51,7 @@ import {
   type SettingsShown,
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
-import { shownAccounts } from "../connections/Connections.tsx";
+import { connectionsListed } from "../connections/Connections.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
@@ -234,19 +236,33 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["quiet hours", "notifications", "quiet-hours-switch"],
   ["dictate", "voice", "dictate-switch"],
   ["dictation", "voice", "dictate-switch"],
+  ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", "settings-your-phone"],
   ["your iPhone", "gateway", "settings-your-phone"],
 ];
 
-/** The row a section opens at for the words searched, when they are a row's old words. */
+/** Voice's rows of spoken replies, found by their own words where the page has them. */
+const REPLIES_AT: typeof FOUND_AT = [
+  ["spoken replies", "voice", "voice-choice"],
+  ["sample", "voice", "voice-sample"],
+  ["speed", "voice", "voice-speed"],
+];
+
+/** Voice's Language row, found where the page has it. */
+const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];
+
+/** The row a section opens at for the words searched, when they are a row's words. */
 export function settingRow(engine: boolean, section: SettingsSection, query: string) {
   if (!engine && section === "gateway") return null;
-  return FOUND_AT.find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  return [...FOUND_AT, ...REPLIES_AT, ...LANGUAGE_AT].find(
+    ([word, at, row]) => at === section && row && findIn(word, query),
+  )?.[2];
 }
 
 const NONE_SHOWN: SettingsShown = {
   access: false,
   computerUse: false,
+  skills: false,
   notifications: false,
   voice: false,
 };
@@ -261,9 +277,9 @@ export function settingEntries(
   shown: SettingsShown = NONE_SHOWN,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   const before = (section: SettingsSection) =>
-    FOUND_AT.filter(([, at]) => at === section && (engine || at !== "gateway")).map(
-      ([word]) => word,
-    );
+    [...FOUND_AT, ...(shown.replies ? REPLIES_AT : []), ...(shown.languages ? LANGUAGE_AT : [])]
+      .filter(([, at]) => at === section && (engine || at !== "gateway"))
+      .map(([word]) => word);
   if (!engine)
     return sectionsOn(false, shown).map(([section, name, line]) =>
       section === "general"
@@ -331,6 +347,8 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const replies = useSpokenReplies(state.connection);
+  const languages = offersLanguage(useLanguages(bridge.speech?.languages));
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -1167,10 +1185,13 @@ export function SearchPalette({
 
     const engineHere = state.connection.engine === true;
     const settingRows: Row[] = settingEntries(engineHere, {
-      access: engineHere && shownAccounts(state.connections?.accounts) !== null,
+      access: connectionsListed(engineHere, state.connection.google, state.connections?.accounts),
       computerUse,
+      skills: state.connection.library === true,
       notifications: bridge.notifications !== undefined,
-      voice: bridge.speech?.choice !== undefined,
+      voice: bridge.speech?.choice !== undefined || replies,
+      replies,
+      languages,
     })
       .filter(
         ([, name, line, also = []]) =>
@@ -1468,10 +1489,14 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.connection.google,
+    state.connection.library,
     state.connections?.accounts,
     computerUse,
     bridge.notifications,
     bridge.speech?.choice,
+    replies,
+    languages,
     where,
     routinesAsked,
     tasks,

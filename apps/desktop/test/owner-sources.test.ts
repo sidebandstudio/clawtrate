@@ -393,6 +393,8 @@ const ALLOWED: Record<string, string> = {
   // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
   "packages/core/src/call-speech.ts:scriptedVoice>spoken":
     "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:scriptedVoice>given":
+    "a check's record; the voice and speed each of those replies was asked for in, dropped with it",
   "packages/core/src/call-speech.ts:listen>mine.timers":
     "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };

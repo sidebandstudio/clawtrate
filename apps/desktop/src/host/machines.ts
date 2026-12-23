@@ -138,8 +138,8 @@ const STARTS_NEXT = new Set(["not-running", "no-session", "port-in-use", "keep-r
 const CONNECT_FAILED: ConnectResult = { state: "connect-failed", at: "pair" };
 
 /** A phone's link to the engine at `phone`, its host written as the engine's tunnel writes it. */
-const phoneLink = ({ host, port }: PhoneAddress, code: string) =>
-  engineLink(port === 443 ? host : `${host}:${port}`, code);
+const phoneLink = ({ host, port }: PhoneAddress, code: string, key?: string) =>
+  engineLink(port === 443 ? host : `${host}:${port}`, code, undefined, key);
 
 /**
  * What is kept of each machine: its names, this device's session on its engine, and its id. Nothing
@@ -1239,6 +1239,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      readsProgress: true,
     });
 
   /**
@@ -1418,6 +1419,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
+        readsProgress: true,
       });
       const outcome = await joined(pairing, url, engineId, signal);
       if (outcome === "in" && paired !== null) {
@@ -1897,12 +1899,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (codeId !== undefined) keepLatest(machine.phoneCodes, codeId);
       return {
         kind: "made",
-        link: phoneLink(made.phone, made.code),
+        link: phoneLink(made.phone, made.code, made.key),
         expiresAtMs: Date.parse(made.expiresAt),
         host: made.phone.host,
         ...(codeId === undefined ? {} : { codeId }),
       };
     }
+    if (made.state === "no-key") return { kind: "no-key", why: made.why };
     return made.state === "phone-code-failed"
       ? { kind: "refused", state: made.state, at: made.at }
       : { kind: "refused", state: made.state };

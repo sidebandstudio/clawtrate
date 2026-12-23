@@ -5,9 +5,17 @@
 //   &speech=refused         the system refuses the microphone on the first press
 //   &speech=speech-refused  the system refuses speech recognition
 //   &speech=failed          the microphone stops after the first words
+//   &speech=language        the language the person chose is gone from the device
 //   &speechstep=1           each step only when a check calls `clawtrateSpeech.step()`
 //   &speechchoice=off       Dictate is a choice, as on the Mac: a switch in Settings, off (or on)
 //   &speechchoice=stuck     the same, off, and turning it on can't be kept
+//   &languages=several      the device recognizes five languages, English (US) its own
+//   &languages=one          only its own
+//   &languages=gone         the same five, and the person's choice, Dutch, isn't one of them
+//   &languages=alone        Dutch is chosen, and only the device's own is left
+//   &languages=late         the five, each time only once a check calls `clawtrateSpeech.list()`; one
+//                           asked before `clawtrateSpeech.unheard()` is never answered
+//   &languages=unread       they can't be read; the choice is German
 // After Done the recognizer settles 300 ms later on the words it was still hearing (the next piece);
 //   &speechfinal=never      it never settles
 //   &speechfinal=late       it settles after Done has stopped waiting
@@ -18,6 +26,7 @@ import {
   scriptedSpeech,
   settledAfter,
   type ScriptedSpeech,
+  type SpeechLanguages,
   type SpeechStep,
 } from "@clawtrate/core";
 
@@ -34,6 +43,23 @@ const SCRIPTS: Record<string, () => SpeechStep[]> = {
   refused: () => refusedScript("microphone"),
   "speech-refused": () => refusedScript("speech"),
   failed: () => failedScript(DICTATED.slice(0, 2), "The microphone was disconnected."),
+  language: () => [{ after: 120, event: { kind: "failed", ...LANGUAGE_GONE } }],
+};
+
+/** What a listening reports when the chosen language is gone from the device. */
+export const LANGUAGE_GONE = {
+  message: "This Mac can’t recognize Dutch (Netherlands). Choose another language.",
+  language: true,
+} as const;
+
+const HERE = ["de-DE", "en-GB", "en-US", "es-ES", "fr-FR"];
+const LANGUAGES: Record<string, SpeechLanguages> = {
+  several: { chosen: null, own: "en-US", here: HERE },
+  one: { chosen: null, own: "en-US", here: ["en-US"] },
+  gone: { chosen: "nl-NL", own: "en-US", here: HERE },
+  alone: { chosen: "nl-NL", own: "en-US", here: ["en-US"] },
+  late: { chosen: null, own: "en-US", here: HERE },
+  unread: { chosen: "de-DE", own: null, here: null },
 };
 
 /** How long after Done the scripted recognizer settles: in time, after Done's wait, or never. */
@@ -49,6 +75,27 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
     stepped: params.get("speechstep") === "1",
     ...(settleMs === null ? {} : { onFinish: settledAfter(DICTATED, settleMs) }),
   });
+  const languages = params.get("languages") ?? "";
+  if (Object.hasOwn(LANGUAGES, languages)) {
+    let kept = LANGUAGES[languages]!;
+    const waiting: (() => void)[] = [];
+    Object.assign(source, {
+      list: () => {
+        for (const answer of waiting.splice(0)) answer();
+      },
+      unheard: () => void waiting.splice(0),
+    });
+    source.languages = {
+      read: async () => {
+        if (languages === "late") await new Promise<void>((resolve) => waiting.push(resolve));
+        return kept;
+      },
+      async choose(chosen) {
+        kept = { ...kept, chosen };
+        return kept;
+      },
+    };
+  }
   const choice = params.get("speechchoice");
   if (choice === "on" || choice === "off" || choice === "stuck") {
     let on = choice === "on";

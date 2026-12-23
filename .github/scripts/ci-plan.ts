@@ -290,10 +290,14 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // Adding a device says the engine's own two sentences about its key.
+  "packages/engine/src/key-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
   "packages/engine/src/bots/skill-file.ts",
+  // A question's card and its words elsewhere read its Markdown with the engine's own code.
+  "packages/engine/src/question-words.ts",
   // The brief fixture works out a routine's next run as the engine does.
   "packages/engine/src/checkins/schedule.ts",
   // Routines says a schedule in the words a routine's approval card has.
@@ -417,6 +421,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/application-menu.ts",
   "apps/desktop/src/main/call-listen.ts",
   "apps/desktop/src/main/dictate.ts",
+  "apps/desktop/src/main/google-commands.ts",
   "apps/desktop/src/main/machine-commands.ts",
   "apps/desktop/src/main/notifications.ts",
   "apps/desktop/src/main/other-computer-commands.ts",

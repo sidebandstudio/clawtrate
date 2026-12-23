@@ -7,9 +7,9 @@
 // there as pictures: at 1440 wide and at phone width, dark and then light. A message taller than
 // the chat is landed on at the words searched for (#3972), its ring going when its chat is left; a message hit on a file
 // delivery lands on the delivery; a hit only in a sent quote rings the whole message; a hit in a
-// bot-started task's brief lands on the brief; and a hit in a progress note inside a folded run opens
-// the fold and lands on the note, whether the run has ended or goes on, and stays there when the run
-// is far taller than the chat and the last thing in it (#4046).
+// bot-started task's brief lands on the brief; and a hit in what a bot said on the way to its answer
+// lands on that message, whether the run has ended or goes on, and stays there when the run is far
+// taller than the chat and the last thing in it (#4046, #4730).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { HEDGE, SAID, startScriptEngine, WALK, type ScriptEngine } from "./script-engine.ts";
@@ -454,39 +454,33 @@ test("#4046: a hit in a bot-started task's brief lands on the brief, ringed", as
   await landsAtPhoneWidth(page, brief);
 });
 
-/** A run's reply landed on for a hit on one of its notes the chat doesn't draw, ringed (#4453). */
-async function landedOnReply(page: Page, text: string) {
-  const reply = unit(page, text);
+/** The bot's message that says `text`, landed on, and still there once the landing's scroll has been seen and answered. */
+async function staysLanded(page: Page, text: string) {
   await expect(palette(page)).toHaveCount(0);
-  await expect(reply).toHaveAttribute("data-found", "ring");
+  await expect(unit(page, text)).toHaveAttribute("data-found", "ring");
+  await page.evaluate(async () => {
+    for (let n = 0; n < 3; n++) await new Promise((done) => requestAnimationFrame(done));
+  });
   await expect(page.locator(".transcript [data-found-ring]")).toHaveCount(1);
-  expect(
-    await reply.evaluate(
-      (element) =>
-        element.matches("[data-found-ring]") || element.querySelector("[data-found-ring]") !== null,
-    ),
-  ).toBe(true);
-  await expect(reply).toBeInViewport();
+  await expect(unit(page, text).locator(".bubble")).toBeInViewport({ ratio: 1 });
 }
 
-test("#4453: with Show commands off, a hit in a finished run's progress note lands on its reply, and the way back returns", async ({
+test("#4730: a hit in what a bot said on the way to its answer lands on that message once the run has ended, and the way back returns", async ({
   page,
 }) => {
   await seedBot(own.url, "Fern");
   await openBot(page, "Fern");
   await composer(page).fill("Narrate only");
   await composer(page).press("Enter");
-  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
+  await expect(unit(page, SAID.narrationFirst)).toHaveCount(1);
   own.release();
   await expect(unit(page, SAID.narrationLast)).toHaveCount(1);
   await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
-  // The note isn't drawn: its run has no line with Show commands off (#3888).
-  await expect(transcript(page).getByText(SAID.narrationMiddle, { exact: true })).toHaveCount(0);
-  await expect(unit(page, SAID.narrationLast)).not.toBeInViewport();
+  await expect(unit(page, SAID.narrationMiddle)).not.toBeInViewport();
   await search(page, SAID.narrationMiddle);
   await expect(messageRows(page)).toHaveCount(1);
   await messageRows(page).click();
-  await landedOnReply(page, SAID.narrationLast);
+  await staysLanded(page, SAID.narrationMiddle);
   await picture(page, "search-note");
   const back = transcript(page).locator("..").getByTestId("way-back");
   await expect(back).toHaveText("Back to where you were");
@@ -495,7 +489,7 @@ test("#4453: with Show commands off, a hit in a finished run's progress note lan
   await expect(page.locator(".transcript [data-found]")).toHaveCount(0);
 });
 
-test("#4046 #4453: a hit in a progress note folded under a run still going opens its live row, then its reply once it ends", async ({
+test("#4730: a hit in what a bot said in a run still going lands on that message, and again once the run has ended", async ({
   page,
 }) => {
   await seedBot(own.url, "Sorrel");
@@ -503,36 +497,20 @@ test("#4046 #4453: a hit in a progress note folded under a run still going opens
   await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
   await composer(page).fill("Please check this task slowly");
   await composer(page).press("Enter");
-  const panel = page.getByTestId("status-panel");
-  const live = panel.locator(".run-note").filter({ hasText: SAID.readOwnFirst });
-  await expect(live).toHaveCount(1);
-  await expect(live).toBeHidden();
+  await expect(unit(page, SAID.readOwnFirst)).toHaveCount(1);
   await search(page, SAID.readOwnFirst);
   await expect(messageRows(page)).toHaveCount(1);
   await messageRows(page).click();
-  await landedWhole(page, live);
-  await expect(page.getByTestId("status-line")).toHaveAttribute("aria-expanded", "true");
-  // Once it ends, its notes go with its run line, which shows only with Show commands on (#3888):
-  // the same hit lands on its reply.
+  await staysLanded(page, SAID.readOwnFirst);
   own.release();
-  await expect(transcript(page).getByText(SAID.readOwn, { exact: true })).toHaveCount(1);
-  await expect(panel).toHaveCount(0);
+  await expect(unit(page, SAID.readOwn)).toHaveCount(1);
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await again(page);
   await messageRows(page).click();
-  await landedOnReply(page, SAID.readOwn);
+  await staysLanded(page, SAID.readOwnFirst);
 });
 
-/** Landed on, and still there once the landing's scroll has been seen and answered. */
-async function staysLanded(page: Page, item: Locator) {
-  await expect(palette(page)).toHaveCount(0);
-  await expect(item).toHaveAttribute("data-found", "ring");
-  await page.evaluate(async () => {
-    for (let n = 0; n < 3; n++) await new Promise((done) => requestAnimationFrame(done));
-  });
-  await landedWhole(page, item);
-}
-
-test("#4046 #4453: a hit in an early note of a long run lands on the note while it goes, then on its reply", async ({
+test("#4046 #4730: a hit in an early message of a long run lands on it while the run goes on, and when the chat is opened again after it", async ({
   page,
 }) => {
   await seedBot(own.url, "Yarrow");
@@ -540,11 +518,9 @@ test("#4046 #4453: a hit in an early note of a long run lands on the note while 
   await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
   await composer(page).fill("Please walk the garden");
   await composer(page).press("Enter");
-  const panel = page.getByTestId("status-panel");
-  await expect(panel.locator(".run-note")).toHaveCount(WALK.notes.length + 1);
-  const live = panel.locator(".run-note").filter({ hasText: WALK.first });
-  await expect(live).toBeHidden();
-  /** The rows below the note reach far past the view: the chat's end is not where it landed. */
+  await expect(unit(page, WALK.notes.at(-1)!)).toHaveCount(1);
+  await expect(unit(page, WALK.first)).toHaveCount(1);
+  /** The rows below the message reach far past the view: the chat's end is not where it landed. */
   const below = () =>
     transcript(page).evaluate(
       (view) => (view.scrollHeight - view.scrollTop - view.clientHeight) / view.clientHeight,
@@ -552,14 +528,13 @@ test("#4046 #4453: a hit in an early note of a long run lands on the note while 
   await search(page, WALK.first);
   await expect(messageRows(page)).toHaveCount(1);
   await messageRows(page).click();
-  await staysLanded(page, live);
+  await staysLanded(page, WALK.first);
   expect(await below()).toBeGreaterThan(0.25);
   own.release();
-  await expect(transcript(page).getByText(WALK.end, { exact: true })).toHaveCount(1);
-  // Ended, with Show commands off: the note isn't drawn, and the hit lands on the run's reply.
+  await expect(unit(page, WALK.end)).toHaveCount(1);
   await openBot(page, "Yarrow");
-  await expect(transcript(page).getByText(WALK.first, { exact: true })).toHaveCount(0);
+  await expect(unit(page, WALK.end)).toHaveCount(1);
   await search(page, WALK.first);
   await messageRows(page).click();
-  await landedOnReply(page, WALK.end);
+  await staysLanded(page, WALK.first);
 });

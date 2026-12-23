@@ -1,0 +1,30 @@
+- status
+- region "trip-costs":
+  - button "Back to Skills": Skills
+  - heading "trip-costs" [level=3]
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper
+    - switch "Juniper" [checked]
+    - text: Marlow Follows its own changes.
+    - switch "Marlow" [checked]
+    - text: Otto
+    - switch "Otto"
+    - text: Pip Has its own trip-costs.
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands"
+    - paragraph: A change here reaches Juniper.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - text: When to use it
+    - textbox "When to use it":
+      - /placeholder: What it does and when to use it
+      - text: Adds up what a trip cost, from its receipts
+    - text: Instructions
+    - textbox "Instructions": Read every receipt.
+    - paragraph: Juniper follows this from its next run. Marlow keeps its own.
+    - button "Cancel"
+    - button "Save"
+  - status
+- status

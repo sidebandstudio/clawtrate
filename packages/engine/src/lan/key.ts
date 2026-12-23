@@ -1,6 +1,7 @@
-// The engine's own key and certificate for the local network, kept in its home. Both are made with
-// Node's own crypto: the key (ECDSA P-256) once, the certificate from it whenever there is none that
-// fits. A device pins the key, never the certificate: one made again from the same key keeps the pin.
+// The engine's own key and certificate, kept in its home, by which a device knows the engine it was
+// paired with. Both are made with Node's own crypto: the key (ECDSA P-256) once, at the first start,
+// the certificate from it whenever there is none that fits. A device pins the key, never the
+// certificate: one made again from the same key keeps the pin.
 import {
   createHash,
   createPrivateKey,
@@ -27,6 +28,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { createSecureContext } from "node:tls";
+import { KEY_GONE, KEY_UNREADABLE } from "../key-words.ts";
+import { shellWord } from "../shell-word.ts";
 
 /** The folder in the engine's home that holds the key and the certificate, this user's alone. */
 export const LAN_FOLDER = "lan";
@@ -43,12 +46,7 @@ export const PIN_CHARS = 43;
 export const PIN_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 
 export const LAN_NOT_ON_WINDOWS = "The local network is not available on Windows yet.";
-export const LAN_KEY_UNREADABLE =
-  "The engine's key for the local network can't be read; it is left as it is.";
-export const LAN_NOT_SAVED = "The engine could not save its key for the local network.";
-/** Said at a start that finds no key: a new one is made only once a person turns it on again. */
-export const LAN_NO_KEY_LINE =
-  "The engine's key for the local network is gone. Turning the local network on again makes a new one, and each device paired there must then pair again.";
+export const LAN_NOT_SAVED = "The engine couldn't save its key, so no device can be added.";
 
 /** The key, the certificate and the pin a listener is made with. */
 export interface LanMaterial {
@@ -177,61 +175,43 @@ function certFits(key: KeyObject, keyText: string, cert: string): boolean {
   }
 }
 
-/** Said at a start whose key, certificate or their folder can't be made this user's alone. */
-export const LAN_NOT_PRIVATE_LINE =
-  "The engine's key for the local network is not this user's alone; it does not listen there.";
-
 /**
- * Puts what there is of them right: the folder at 0700, the key and the certificate at 0600. False
- * when one is a link or not a plain file or folder, belongs to another user, or can't be changed.
+ * Whether what is at `path`, if anything, is this user's alone, its mode put right: the folder at
+ * 0700, a file at 0600. Never a link, another user's, or one that can't be changed.
  */
-function keepPrivate(folder: string): boolean {
+function ownAlone(path: string, kind: "folder" | "file"): boolean {
+  const mode = kind === "folder" ? 0o700 : 0o600;
   const uid = process.getuid?.();
-  const entries: [string, number, boolean][] = [
-    [folder, 0o700, true],
-    [join(folder, LAN_KEY_FILE), 0o600, false],
-    [join(folder, LAN_CERT_FILE), 0o600, false],
-  ];
   try {
-    for (const [path, mode, isFolder] of entries) {
-      let found;
-      try {
-        found = lstatSync(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-        throw error;
-      }
-      if (found.isSymbolicLink() || (isFolder ? !found.isDirectory() : !found.isFile())) {
-        return false;
-      }
-      if (uid !== undefined && found.uid !== uid) return false;
-      if ((found.mode & 0o777) !== mode) chmodSync(path, mode);
-    }
+    const found = lstatSync(path);
+    if (!(kind === "folder" ? found.isDirectory() : found.isFile())) return false;
+    if (uid !== undefined && found.uid !== uid) return false;
+    if ((found.mode & 0o777) !== mode) chmodSync(path, mode);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 
 /**
  * What a listener is made with: the key and the certificate kept in `home`, a certificate that is
- * missing or not the key's made again from it. A missing key is made only with `makeKey`, when a
- * person turns the local network on: a new key is one no paired device knows. A key that is there
- * and can't be read, or can't be this user's alone, is left as it is and refused.
+ * missing or not the key's made again from it. A missing key is made only with `makeKey`: a new key
+ * is one no paired device knows. A key that is there and can't be read, or that can't be this user's
+ * alone, itself or by its folder, is left as it is and refused.
  */
 export function lanMaterial(home: string, makeKey: boolean): LanMaterial | { refused: string } {
   const folder = join(home, LAN_FOLDER);
   const keyPath = join(folder, LAN_KEY_FILE);
   const certPath = join(folder, LAN_CERT_FILE);
-  if (!keepPrivate(folder)) return { refused: LAN_NOT_PRIVATE_LINE };
+  if (!ownAlone(folder, "folder") || !ownAlone(keyPath, "file")) return { refused: KEY_UNREADABLE };
   let kept;
   try {
     kept = keptKey(keyPath);
   } catch {
-    return { refused: LAN_KEY_UNREADABLE };
+    return { refused: KEY_UNREADABLE };
   }
   if (kept === undefined) {
-    if (!makeKey) return { refused: LAN_NO_KEY_LINE };
+    if (!makeKey) return { refused: KEY_GONE };
     // None was there a moment ago, and only one engine at a time holds a home: this replaces none.
     const { privateKey: key } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     kept = { key, text: key.export({ type: "pkcs8", format: "pem" }) as string };
@@ -245,7 +225,7 @@ export function lanMaterial(home: string, makeKey: boolean): LanMaterial | { ref
   const { key, text } = kept;
   let cert: string | undefined;
   try {
-    cert = readPlain(certPath);
+    cert = ownAlone(certPath, "file") ? readPlain(certPath) : undefined;
     if (cert === undefined || !certFits(key, text, cert)) {
       cert = certificateOf(key);
       writeWhole(certPath, cert);
@@ -255,4 +235,79 @@ export function lanMaterial(home: string, makeKey: boolean): LanMaterial | { ref
     cert ??= certificateOf(key);
   }
   return { key: text, cert, pin: pinOf(key) };
+}
+
+/** What the record keeps of the engine's key: whether it ever had one, and that one's pin. */
+export interface KeyKept {
+  keyKept(): { had: boolean; pin: string | undefined };
+  keepKey(pin: string): void;
+}
+
+/** The engine's one key while it runs, for every way in that shows it and every device told it. */
+export interface EngineKey {
+  /** The key and its certificate, or the sentence that says why there is none. */
+  now(): LanMaterial | { refused: string };
+  /**
+   * `now`, with a new key where the one devices know is gone or can't be read: a person here asked
+   * for it. A file in its place, unreadable or with another key, is kept under another name, and so
+   * is a folder that isn't this user's alone, whole; `byHand` is the command that moves it where the
+   * engine can't.
+   */
+  renew(): LanMaterial | { refused: string } | { byHand: string };
+}
+
+/** Why `key` has none to show, as it is refused; undefined while it has one. */
+export function noKeyOf(key: EngineKey | undefined): { refused: string } | undefined {
+  const found = key?.now();
+  return found !== undefined && "refused" in found ? found : undefined;
+}
+
+/**
+ * The key kept in `home`, made at the first start. One that is gone, or is another than the record
+ * names, is the same to a paired device: it is said, and only `renew` makes another, as for one that
+ * can't be read. Once read, the key stays for as long as the engine runs.
+ */
+export function engineKey(home: string, record: KeyKept, move = renameSync): EngineKey {
+  let held: LanMaterial | undefined;
+  const hold = (found: LanMaterial): LanMaterial => {
+    record.keepKey(found.pin);
+    return (held = found);
+  };
+  const now = (): LanMaterial | { refused: string } => {
+    if (held !== undefined) return held;
+    const { had, pin } = record.keyKept();
+    const found = lanMaterial(home, !had);
+    if ("refused" in found) return found;
+    return pin === undefined || pin === found.pin ? hold(found) : { refused: KEY_GONE };
+  };
+  const folder = join(home, LAN_FOLDER);
+  const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  return {
+    now,
+    renew() {
+      const found = now();
+      if (!("refused" in found)) return found;
+      const { refused } = found;
+      if (refused !== KEY_GONE && refused !== KEY_UNREADABLE) return found;
+      const whole = !ownAlone(folder, "folder");
+      const from = whole ? folder : join(folder, LAN_KEY_FILE);
+      if (there(from)) {
+        const why = refused === KEY_UNREADABLE ? "unreadable" : "other";
+        const aside = (n: number) =>
+          whole ? `${folder}-${why}-${n}` : join(folder, `key-${why}-${n}.pem`);
+        let n = 1;
+        while (there(aside(n))) n += 1;
+        const to = aside(n);
+        try {
+          move(from, to);
+        } catch {
+          // Windows has no such command to give.
+          if (process.platform === "win32") return found;
+          return { byHand: `sudo mv ${shellWord(from)} ${shellWord(to)}` };
+        }
+      }
+      const made = lanMaterial(home, true);
+      return "refused" in made ? made : hold(made);
+    },
+  };
 }

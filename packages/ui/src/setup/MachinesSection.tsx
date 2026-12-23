@@ -10,6 +10,7 @@ import {
   type ConnectionState,
   type FoundMachine,
   type KeptMachineEntry,
+  type KeyMissing,
   type MachineCheck,
   type MachineResult,
   type OtherComputer,
@@ -64,6 +65,7 @@ import {
   WaitCard,
 } from "../OtherComputer.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
+import { KEY_WORDS } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
@@ -527,8 +529,10 @@ function NotYetRow() {
   );
 }
 
-/** A code the machine's engine didn't make: the package's `state`. */
-export type Refused = Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"];
+/** A code the machine's engine didn't make: the package's `state`, or that its key is missing. */
+export type Refused =
+  | Extract<OtherComputerPhoneCode, { kind: "refused" }>["state"]
+  | `key-${KeyMissing["why"]}`;
 
 /** What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install again. */
 export const refusalOf = (state: Refused | "failed", name: string) => {
@@ -542,6 +546,10 @@ export const refusalOf = (state: Refused | "failed", name: string) => {
         line: [MACHINE_WORDS.notRunningTitle(name), MACHINE_WORDS.notRunningLine],
         button: "retry",
       } as const;
+    case "key-gone":
+      return { line: [KEY_WORDS.there.gone(name)], button: "again" } as const;
+    case "key-unreadable":
+      return { line: [KEY_WORDS.there.unreadable(name)], button: "again" } as const;
     default:
       return { line: [W.phoneFailed], button: "again" } as const;
   }
@@ -666,7 +674,13 @@ function MachinePhone({
       // A code opens the sheet; what stopped it closes the sheet and says so on the row.
       setCode(answer.kind === "made" ? answer : null);
       setRefused(
-        answer.kind === "made" ? null : answer.kind === "refused" ? answer.state : "failed",
+        answer.kind === "made"
+          ? null
+          : answer.kind === "refused"
+            ? answer.state
+            : answer.kind === "no-key"
+              ? `key-${answer.why}`
+              : "failed",
       );
     };
     bridge

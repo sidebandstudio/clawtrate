@@ -42,11 +42,11 @@
     - text: Send email Not available yet. Off
     - button "Remove Pip's access"
   - group "Google club@example.com":
-    - text: Google club@example.com Read Gmail Connected without this permission.
+    - text: Google club@example.com Read Gmail This account doesn't give this permission.
     - switch "Read Gmail" [disabled]
     - text: Save drafts
     - button "About Save drafts"
-    - text: Connected without this permission.
+    - text: This account doesn't give this permission.
     - switch "Save drafts" [disabled]
     - text: Read calendar See events and their times.
     - switch "Read calendar" [checked]

@@ -22,6 +22,7 @@ import {
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
+import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 import { drawnWords } from "./words.ts";
 
@@ -178,11 +179,15 @@ function openRequests(db: DatabaseSync): {
             stopAsking?: string;
           });
     const action = askedAction(kept);
+    const approval = row.kind === "approval";
+    const prompt = String(row.prompt);
     asks.set(taskId, {
       requestId: String(row.id),
       turnId: String(row.turn_id),
-      kind: row.kind === "approval" ? "approval" : "question",
-      prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
+      kind: approval ? "approval" : "question",
+      // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
+      prompt: cutLine(approval ? prompt : questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+      ...(!approval && { inWords: true }),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
       ...(kept?.ownerOnly === true && { ownerOnly: true }),

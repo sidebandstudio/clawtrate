@@ -103,6 +103,25 @@ export interface ChatReady {
   /** Links that ended while the engine was away, in the last day, with the reason. */
   ended: { linkId: string; why: ChatEnded }[];
 }
+/**
+ * After the last link of a workspace went: Slack never confirmed the end of the app's sign-in there.
+ * The service has deleted it, and only removing the app at Slack ends it for certain. Sent again
+ * after each `ready`, for a day.
+ */
+export interface ChatUnrevoked {
+  t: "unrevoked";
+  service: ChatServiceName;
+  workspaceId: string;
+}
+/**
+ * After an `end` that was answered with `revoking`: Slack has confirmed the end of that sign-in now,
+ * or someone linked the workspace again and it is theirs. Sent again after each `ready`, for a day.
+ */
+export interface ChatRevoked {
+  t: "revoked";
+  service: ChatServiceName;
+  workspaceId: string;
+}
 /** `moved`: the same person linked that place from another engine. */
 export type ChatEnded = "app-removed" | "sign-in-ended" | "place-gone" | "moved";
 
@@ -134,12 +153,16 @@ export type ChatCall =
   /**
    * Unlinked, or a request given up. The answer comes once the link is gone everywhere here, and the
    * same for one that was gone already: ask again after a lost answer. The last link of an
-   * installation revokes its sign-in.
+   * installation revokes its sign-in. The answer is `ChatRevoking` while Slack hasn't confirmed that:
+   * the service keeps the sign-in and tries again, until `revoked` or `unrevoked` follows.
    */
   | { t: "call"; id: string; kind: "end"; linkId: string }
   | { t: "call"; id: string; kind: "cancel"; request: string }
   | ChatSend;
 
+export interface ChatRevoking {
+  revoking: true;
+}
 export interface ChatStarted {
   request: string;
   url: string;
@@ -156,7 +179,9 @@ export interface ChatFinished {
 }
 /**
  * The shared place of a link being made: where the person first mentioned the app, and when. It
- * stays the first one until `link` or `cancel`. Sent again after each `ready` until then.
+ * stays the first one until `link` or `cancel`. Sent again after each `ready` until then. Once the
+ * person mentioned the app in another place since, it is sent once more with `later`: still the
+ * first place, and nothing of the other. The engine then says that a later mention was ignored.
  */
 export interface ChatPlaceSeen {
   t: "place";
@@ -164,6 +189,7 @@ export interface ChatPlaceSeen {
   place: ChatServicePlace;
   name: string;
   at: number;
+  later?: true;
 }
 
 // --- What happens at Slack or Discord ---------------------------------------------------------
@@ -188,7 +214,9 @@ export type ChatDelivery = ChatServicePlace & {
   /**
    * What Discord signed, byte for byte, with every command and press. The engine checks it against
    * Discord's key for the app and reads the command from it alone. Discord signs no mention and no
-   * direct message, so those come without it and without `reply`.
+   * direct message, so those come without it and without `reply`: their `threadId` is the thread or
+   * the direct channel, where every send without `reply` goes. One forwarded to the app in a direct
+   * message is an "ask" with `own` false.
    */
   signed?: { body: string; signature: string; timestamp: string };
   /** What a Discord delivery without `signed` is. It is never a command or a press. */
@@ -203,8 +231,11 @@ export type ChatDelivery = ChatServicePlace & {
     /** The app was removed there, or its sign-in ended. The link is over at the service. */
     | { kind: "removed"; why: ChatEnded }
   );
-/** Post and Don't post stand on a card, "Start a new chat" on an offer. */
-export type ChatPress = "post" | "dont" | "new-chat";
+/**
+ * Post and Don't post stand on a card, "Start a new chat" on an offer. "See it" stands on the line
+ * a Discord thread shows for a card, and its press brings the `reply` to show that card with.
+ */
+export type ChatPress = "post" | "dont" | "new-chat" | "see";
 export interface ChatGot {
   t: "got";
   linkId: string;
@@ -213,8 +244,10 @@ export interface ChatGot {
   result: "running" | "waiting" | "refused" | "duplicate" | "full" | "gone";
 }
 /**
- * The answer to a `got` that came after `CHAT_GOT_MS`: the person was told this won't run. The
- * engine doesn't start it by itself.
+ * The answer to a `got` nobody waits for any more, because it took longer than `CHAT_GOT_MS` or the
+ * service started again meanwhile: the person was told this won't run. The engine doesn't start it
+ * by itself, and stops it if it did. Never sent for a `duplicate`, for `removed` or for a second
+ * `got` of something the service has as running. The engine sends one `got` for each delivery.
  */
 export interface ChatLate {
   t: "late";
@@ -262,7 +295,8 @@ export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "reply"
 
 /**
  * One post at most, for ever: the service consumes `sendId` before it calls the provider, and gives
- * a repeat the outcome it kept. It never tries a post again by itself.
+ * a repeat the outcome it kept. It never tries a post again by itself. `card-gone` is no post and
+ * names its card: its id isn't kept, and a repeat of it changes nothing.
  */
 export interface ChatSend {
   t: "call";
@@ -281,7 +315,9 @@ export interface ChatSend {
     | { as: "files"; files: string[] }
     /**
      * Shown to the linked person alone, with Post and Don't post. In the place itself when the
-     * thread has no reply yet, as nobody would find it there.
+     * thread has no reply yet, as nobody would find it there. A shared Discord place without
+     * `reply` gets one fixed line with "See it", and nothing of the text. After that press the same
+     * card comes again with its `reply`.
      */
     | { as: "card"; card: string; text: string; note?: string }
     /**
@@ -289,8 +325,12 @@ export interface ChatSend {
      * conversation it is an ordinary post that stays.
      */
     | { as: "offer"; card: string; text: string }
-    /** Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its button. */
-    | { as: "card-gone"; card: string; text?: string }
+    /**
+     * Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its
+     * button. `posted` is false after Don't post, or once the copy its person could see ran out.
+     * The service does nothing with `posted`, except for a line with "See it".
+     */
+    | { as: "card-gone"; card: string; text?: string; posted?: boolean }
     /** The working line and its Stop, or that it waits for the person in Clawtrate, or neither. */
     | { as: "status"; status: "working" | "waiting" | "done" };
 }
@@ -318,13 +358,14 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: true;
-      value: ChatStarted | ChatFinished | ChatSendOutcome | null;
+      value: ChatStarted | ChatFinished | ChatSendOutcome | ChatRevoking | null;
     }
   | {
       t: "answer";
       id: string;
       ok: false;
-      why: "expired" | "used" | "not-yours" | "full" | "refused";
+      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first. */
+      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin";
     };
 
 export type ChatFromService =
@@ -333,5 +374,7 @@ export type ChatFromService =
   | ChatPlaceSeen
   | ChatDelivery
   | ChatLate
+  | ChatRevoked
+  | ChatUnrevoked
   | ChatAnswer;
 export type ChatFromEngine = ChatSignIn | ChatGot | ChatCall;

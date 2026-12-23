@@ -32,6 +32,7 @@ import {
   ENGINE_SEND_LIMITS,
   engineLink,
   EngineRefusal,
+  keyMissing,
   engineUrl,
   handedForSave,
   isLoopback,
@@ -793,6 +794,7 @@ export function pairByCode(options: {
       },
       reconnect: false,
       showsFiles: true,
+      readsProgress: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1177,6 +1179,7 @@ export async function withOtherComputer(
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
+      readsProgress: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -1677,14 +1680,15 @@ export async function withOtherComputer(
           code: string;
           host: string;
           expiresAt: number;
+          key?: string;
         };
         return {
           kind: "made",
-          link: engineLink(made.host, made.code),
+          link: engineLink(made.host, made.code, undefined, made.key),
           expiresAtMs: made.expiresAt,
         };
-      } catch {
-        return { kind: "failed" };
+      } catch (error) {
+        return keyMissing(error) ?? { kind: "failed" };
       }
     },
   };

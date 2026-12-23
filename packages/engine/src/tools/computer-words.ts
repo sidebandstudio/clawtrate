@@ -21,10 +21,13 @@ export function computerWords(host?: string) {
     background:
       `The engine on ${it} runs in the background, where computer use isn't available. ` +
       "System Settings and restarting Clawtrate won't change that.",
-    // Which copy of Clawtrate is in the way. The bot passes it on to the person. Never a path.
+    // Which copy of Clawtrate is in the way, or that there is none. The bot passes it on to the person. Never a path.
     copies:
       `There is more than one copy of Clawtrate on ${it}. The other one may be in Downloads, or ` +
       "on a disk image that is still open. Keep only the one in Applications, then ask again.",
+    absent:
+      `Clawtrate isn't installed on ${it}. Put it in the Applications folder there and open it ` +
+      "once, then ask again.",
     outside:
       `Clawtrate has to be in the Applications folder before a bot can use ${it}. Move it ` +
       "there, open it, then ask again.",

@@ -349,7 +349,14 @@ describe("an engine from before attempts", () => {
     const runFor = (recovery: boolean) =>
       folded(
         taskId,
-        viewHeld(source, { retries: true, recovery, quotes: true, mail: true, files: true }),
+        viewHeld(source, {
+          retries: true,
+          recovery,
+          quotes: true,
+          mail: true,
+          files: true,
+          progress: true,
+        }),
       );
     // This app: it couldn't continue, with the action to review; never Try again.
     expect(runFor(true).runs[0]).toMatchObject({

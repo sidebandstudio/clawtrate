@@ -322,11 +322,11 @@ describe("a run's ending drawn on a server", () => {
     }
   });
 
-  it("#3888: a restart that stood at a progress note offers no Review work while thinking and commands are off, as the note isn't drawn", () => {
+  it("#4730: a restart that stood at a progress note offers Review work, as the note is always drawn", () => {
     const atNote = recovered({ outcome: "unknown", target: { kind: "reply", id: "u1/r1" } });
     const html = draw(atNote, true);
     expect(html).toContain("continue after the engine restarted.");
-    expect(html).not.toContain("Review work");
+    expect(html).toContain("Review work");
   });
 });
 

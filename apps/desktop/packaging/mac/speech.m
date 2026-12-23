@@ -5,17 +5,24 @@
 //   ClawtrateSpeech --probe   what this Mac offers now, as one line. It reads the current answers
 //                             and asks the system for nothing.
 //   ClawtrateSpeech --listen  asks for the microphone, then speech recognition (the system asks the
-//                             person the first time only), checks the recognizer for the person's
-//                             first language on the device, then listens. "stop" on standard input
+//                             person the first time only), checks the recognizer for the language
+//                             on the device, then listens. "stop" on standard input
 //                             ends the audio at once and sends the settled words; standard input
 //                             closing ends it at once with nothing more said, even while the system
 //                             is still asking.
+//   ClawtrateSpeech --languages  the languages this Mac recognizes on the device, as one line, and
+//                             which of them the person's first language is heard as, null for none.
+//                             It asks the system for nothing.
 //   ClawtrateSpeech --voice   whether this Mac has a local system voice. No audio starts.
+//   ClawtrateSpeech --voices  the names of the voices to choose from, as one line. No audio starts.
 //   ClawtrateSpeech --speak   one line with text, voice and pace on standard input. Reports
 //                             spoken positions, then done or failed. Closing the pipe stops it.
 //
 //   ClawtrateSpeech --call-probe    the same check as --probe on helpers with call listening
 //   ClawtrateSpeech --call-listen   listen across pauses until the app stops the call
+//
+// The two probes and the two listenings are for the person's first language, or for the one named
+// after them as --languages names it: ClawtrateSpeech --listen de-DE. It is that one or a failure.
 //
 // Lines while listening:
 //   {"ready":true}            the system said yes and the microphone is on
@@ -31,6 +38,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 #import <Speech/Speech.h>
+#import <ctype.h>
 #import <math.h>
 #import <os/lock.h>
 #import <stdio.h>
@@ -68,22 +76,45 @@ static NSString *speechAnswer(void) {
     }
 }
 
-/** The person's first language, which dictation listens for. */
-static NSLocale *language(void) {
-    return [NSLocale localeWithLocaleIdentifier:NSLocale.preferredLanguages.firstObject ?: @"en-US"];
+/** The language the app named, or nil for the person's first one. */
+static NSString *chosen;
+
+/** The language to listen for. */
+static NSString *language(void) {
+    return chosen ?: NSLocale.preferredLanguages.firstObject ?: @"en-US";
 }
 
-/** A recognizer for `locale` that works on this Mac without a network, or nil. */
-static SFSpeechRecognizer *onDevice(NSLocale *locale) {
-    SFSpeechRecognizer *recognizer = [[SFSpeechRecognizer alloc] initWithLocale:locale];
+static NSString *tagOf(NSLocale *locale) {
+    return [locale.localeIdentifier stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+}
+
+/**
+ * A recognizer for `tag` that works on this Mac without a network, or nil. For a region it doesn't
+ * have the system answers with another region's. That will do for the person's first language, never
+ * for one they chose or could choose: those are `exact`.
+ */
+static SFSpeechRecognizer *onDevice(NSString *tag, BOOL exact) {
+    SFSpeechRecognizer *recognizer =
+        [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:tag]];
+    if (exact && ![tagOf(recognizer.locale) isEqualToString:tag]) return nil;
     return recognizer.supportsOnDeviceRecognition ? recognizer : nil;
 }
 
+static int languages(void) {
+    NSMutableArray<NSString *> *here = [NSMutableArray new];
+    for (NSLocale *locale in SFSpeechRecognizer.supportedLocales)
+        if (onDevice(tagOf(locale), YES)) [here addObject:tagOf(locale)];
+    [here sortUsingSelector:@selector(compare:)];
+    SFSpeechRecognizer *own = onDevice(language(), NO);
+    NSString *heardAs = own ? tagOf(own.locale) : @"";
+    say(@{@"own": [here containsObject:heardAs] ? (id)heardAs : NSNull.null, @"languages": here});
+    return 0;
+}
+
 static int probe(void) {
-    NSLocale *locale = language();
     say(@{
-        @"locale": locale.localeIdentifier,
-        @"onDevice": onDevice(locale) ? @YES : @NO,
+        @"locale": language(),
+        @"onDevice": onDevice(language(), chosen != nil) ? @YES : @NO,
         @"input": [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio] ? @YES : @NO,
         @"microphone": microphoneAnswer(),
         @"speech": speechAnswer(),
@@ -178,12 +209,12 @@ static float levelOf(AVAudioPCMBuffer *buffer) {
 
 /** After both yeses: the recognizer checked on the device, then the microphone on. */
 static void start(void) {
-    NSLocale *locale = language();
-    recognizer = onDevice(locale);
+    recognizer = onDevice(language(), chosen != nil);
     if (!recognizer) {
         NSString *name = [[NSLocale localeWithLocaleIdentifier:@"en"]
-            localizedStringForLocaleIdentifier:locale.localeIdentifier] ?: locale.localeIdentifier;
-        [session fail:[NSString stringWithFormat:@"This Mac can’t recognize %@.", name]];
+            localizedStringForLocaleIdentifier:language()] ?: language();
+        [session fail:[NSString stringWithFormat:@"This Mac can’t recognize %@.%@", name,
+                                                 chosen ? @" Choose another language." : @""]];
         return;
     }
     if (!recognizer.isAvailable) {
@@ -268,15 +299,26 @@ static int listening(BOOL call) {
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        if (argc == 3 && isalpha((unsigned char)argv[2][0]) &&
+            (!strcmp(argv[1], "--probe") || !strcmp(argv[1], "--listen") ||
+             !strcmp(argv[1], "--call-probe") || !strcmp(argv[1], "--call-listen"))) {
+            chosen = [NSString stringWithUTF8String:argv[2]];
+            if (chosen) argc = 2;
+        }
         if (argc == 2 && (!strcmp(argv[1], "--probe") || !strcmp(argv[1], "--call-probe"))) return probe();
         if (argc == 2 && !strcmp(argv[1], "--listen")) return listening(NO);
         if (argc == 2 && !strcmp(argv[1], "--call-listen")) return listening(YES);
+        if (argc == 2 && !strcmp(argv[1], "--languages")) return languages();
         if (argc == 2 && !strcmp(argv[1], "--voice")) {
             say(@{@"available": @(hasLocalVoice())});
             return 0;
         }
+        if (argc == 2 && !strcmp(argv[1], "--voices")) {
+            say(@{@"voices": localVoices()});
+            return 0;
+        }
         if (argc == 2 && !strcmp(argv[1], "--speak")) return readReply(localVoice());
-        fputs("usage: ClawtrateSpeech --probe | --listen | --call-probe | --call-listen | --voice | --speak\n", stderr);
+        fputs("usage: ClawtrateSpeech --probe | --listen | --call-probe | --call-listen [language] | --languages | --voice | --voices | --speak\n", stderr);
         return 2;
     }
 }

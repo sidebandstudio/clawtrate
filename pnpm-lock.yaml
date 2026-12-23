@@ -266,6 +266,9 @@ importers:
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+      vite:
+        specifier: 8.4.2
+        version: 8.4.2(@types/node@26.6.12)(jiti@2.7.0)(terser@5.51.4)
       ws:
         specifier: 8.23.0
         version: 8.23.0

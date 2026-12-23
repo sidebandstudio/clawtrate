@@ -1,15 +1,15 @@
 // What a person typed on a page of a bot's Settings and hasn't saved (#4228): its Knowledge page, a
-// memory being written and a new skill. It is a draft like a message's, kept by the same code in the
+// memory being written, a new skill and a skill being changed in Settings › Skills. It is a draft like a message's, kept by the same code in the
 // same place (`writeDraft`), by engine and bot, and for as long: until it is saved, emptied or
 // cancelled, or the bot is deleted here. The page draws the draft from here, so one saved after its
 // page closed is gone when the page is back, and one refused is still there.
 
 import type { ConnectionState } from "@clawtrate/core";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { readDraft, writeDraft } from "../kept-drafts.ts";
+import { draftKeys, readDraft, writeDraft } from "../kept-drafts.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
-const PAGES = ["knowledge", "memory", "about-you", "skill"] as const;
+const PAGES = ["knowledge", "memory", "about-you", "skill", "shared-skill", "skill-edit"] as const;
 type Page = (typeof PAGES)[number];
 
 /** How one page's draft is kept. */
@@ -63,7 +63,8 @@ export function usePageDraft<T>(
   botId: string,
 ): [T, (next: (was: T) => T) => void] {
   const key = keyOf(draftScopeOf(connection), botId, kind.page);
-  const draft = useSyncExternalStore(watch, () => draftAt(key, kind));
+  const read = () => draftAt(key, kind);
+  const draft = useSyncExternalStore(watch, read, read);
   const change = useCallback(
     (next: (was: T) => T) => {
       const was = draftAt(key, kind);
@@ -80,6 +81,22 @@ export function usePageDraft<T>(
     [key, kind],
   );
   return [draft, change];
+}
+
+/** What was typed under one name goes on under another, unless something is typed there already. */
+export function movePageDraft<T>(
+  kind: DraftKind<T>,
+  connection: ConnectionState,
+  from: string,
+  to: string,
+): void {
+  const [here, there] = [from, to].map((each) =>
+    keyOf(draftScopeOf(connection), each, kind.page),
+  ) as [string, string];
+  const [was, other] = [draftAt(here, kind), draftAt(there, kind)];
+  if (!kind.typed(was) || kind.typed(other)) return;
+  keep(there, kind, other, was);
+  keep(here, kind, was, kind.blank);
 }
 
 /** Whether a page's give is out, and how many of its gives were answered, refused ones included. */
@@ -120,8 +137,12 @@ export function forgetPageDrafts(engineId: string | null, botId: string): void {
   const scope = draftScopeOf({ engine: true, gatewayId: engineId, gatewayUrl: null });
   for (const page of PAGES) {
     const key = keyOf(scope, botId, page);
-    kept.delete(key);
-    writeDraft(key, "");
+    // A skill's own page is kept by the bot and the skill's name.
+    for (const each of [key, ...draftKeys(`${key}/`), ...kept.keys()]) {
+      if (each !== key && !each.startsWith(`${key}/`)) continue;
+      kept.delete(each);
+      writeDraft(each, "");
+    }
   }
   for (const read of [...readers]) read();
 }
