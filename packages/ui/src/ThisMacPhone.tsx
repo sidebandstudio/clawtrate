@@ -6,6 +6,7 @@
 
 import type { ConnectionState, HostInfo, KeyMissing, PhoneWifiCode } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
+import { PAIRED_LINES } from "@clawtrate/engine/paired-words";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
@@ -50,9 +51,8 @@ export const WIFI_WORDS = {
   notReachable: "Not reachable on your Wi-Fi right now.",
   reachableLine: (here: string) => `Phones on the same Wi-Fi as ${here}.`,
   turnOff: "Turn off sharing…",
-  turnOffTitle: "Turn off sharing?",
-  turnOffLine: (here: string) =>
-    `Every phone and other app is removed, and ${here} can no longer be reached from them. Each needs a new setup code afterwards.`,
+  turnOffTitle: PAIRED_LINES.sharingOffTitle,
+  turnOffLine: PAIRED_LINES.sharingOffLine,
   turnOffChoice: "Turn off sharing",
   turnOffFailed: "Couldn't turn off sharing. It may still be on. Press Try again.",
   addressFold: "Have a secure address?",

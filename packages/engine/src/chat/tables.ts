@@ -40,6 +40,7 @@ export const ENGINE_INSIDE = [
   "install_agent",
   "list_bot_teams",
   "list_computers",
+  "list_devices",
   "list_routines",
   "list_subscriptions",
   "make_bot",
@@ -53,10 +54,12 @@ export const ENGINE_INSIDE = [
   "refresh_models",
   "remember",
   "remove_computer",
+  "remove_device",
   "remove_routine",
   "remove_subscription",
   "rename_bot",
   "rename_computer",
+  "rename_device",
   "rename_subscription",
   "render_page",
   "replace_memory",
@@ -79,6 +82,7 @@ export const ENGINE_INSIDE = [
   "set_run_time_limit",
   "set_week_limit",
   "sign_in_agent",
+  "turn_sharing_off",
   "update_clawtrate",
 ];
 /** Claude Code's own tools that show nothing from outside the bot's folder and its session. */

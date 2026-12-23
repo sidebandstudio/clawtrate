@@ -22,6 +22,7 @@
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
     "./mark-words": "./src/devices/mark-words.ts",
+    "./paired-words": "./src/devices/paired-words.ts",
     "./question-words": "./src/question-words.ts",
     "./memory-items": "./src/memory/items.ts",
     "./skill-file": "./src/bots/skill-file.ts",

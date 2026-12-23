@@ -83,6 +83,11 @@ export const SETTINGS_RULES = settingsRules(
     "check_for_update looks for a newer Clawtrate for the computer you run on, update_clawtrate " +
     "updates it there once no bot is at work, or at once after a card, and cancel_update calls off " +
     "one that still waits. " +
+    "list_devices lists the phones and computers paired with the computer you run on, and " +
+    "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
+    "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
+    "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
+    "under Connect a phone, and This is mine or Not mine under Paired devices. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
     "connect_computer_again connects one of them again, rename_computer gives one a name, and " +
     "add_computer adds one found on that Mac, and remove_computer removes one, after a card the " +

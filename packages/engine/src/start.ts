@@ -141,6 +141,8 @@ export interface StartEngineOptions {
   waitForYes?: WaitForYes;
   /** What the administrator types to let a device in with no yes (`servedCommand`). */
   administratorCommand?: string;
+  /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
+  sharingOffCommand?: string;
   /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
   markTerminal?: () => Promise<TerminalWay>;
   /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
@@ -789,6 +791,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       programs,
       computers,
+      devices: () => server?.pairedDevices,
       ...(IN_APP_UPDATE && { updates: asked }),
       botsRoot,
       home: folder,
@@ -1028,6 +1031,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
+      }),
+      ...(options.sharingOffCommand !== undefined && {
+        sharingOffCommand: options.sharingOffCommand,
       }),
       ...(options.markTerminal && { markTerminal: options.markTerminal }),
       ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),

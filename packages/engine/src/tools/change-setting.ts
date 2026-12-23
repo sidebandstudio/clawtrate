@@ -26,10 +26,10 @@ import { SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, goesOn, refuse, runningTurn, type ToolContext } from "./tool.ts";
 
 const ALLOW = "allow_once";
-/** Allow and Decline, never Always allow: a yes is for this one change. */
+/** Allow and Don't allow, never Always allow: a yes is for this one change. */
 const OPTIONS = [
   { id: ALLOW, label: "Allow" },
-  { id: DECLINE, label: "Decline" },
+  { id: DECLINE, label: "Don't allow" },
 ] as const;
 
 const NOT_SAVED = "That setting could not be saved. Nothing was changed.";
@@ -80,11 +80,15 @@ export function heldToRun(context: ToolContext): void {
   if (context.signal.aborted || !goesOn(context)) refuse(STOPPED);
 }
 
-/** Puts the card up and returns once the person allowed it; else refuses, with nothing done. */
+/**
+ * Puts the card up and returns once the person allowed it; else refuses, with nothing done. `who`:
+ * whose Allow it takes, when that isn't only with a team the owner's alone.
+ */
 export async function ask(
   context: ToolContext,
   key: string,
   words: Pick<SettingWords, "card" | "whole">,
+  who?: { ownerOnly: true } | { byOwner: true },
 ): Promise<void> {
   const { record } = context;
   const turnId = runningTurn(context);
@@ -97,7 +101,7 @@ export async function ask(
     options: [...OPTIONS],
     status: "open",
     // With a team, only the original owner allows it, as a subscription's.
-    ...(record.view((state) => state.team()) && { ownerOnly: true }),
+    ...(who ?? (record.view((state) => state.team()) && { ownerOnly: true })),
     // As every tool's card: tied to its call's item when the call is known by one.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
   };

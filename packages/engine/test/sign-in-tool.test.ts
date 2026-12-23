@@ -1687,7 +1687,7 @@ describe("#3873: a bot installs an agent's program", () => {
       prompt: "Install Codex on the bot's computer? Clawtrate can't uninstall it.",
       options: [
         { id: "allow_once", label: "Allow" },
-        { id: "decline", label: "Decline" },
+        { id: "decline", label: "Don't allow" },
       ],
     });
     expect(await answer("decline")).toMatchObject({ ok: true });

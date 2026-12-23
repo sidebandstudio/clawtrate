@@ -14,6 +14,7 @@ import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
 import { ENGINE_CARD } from "./chat/tables.ts";
 import { isComputerName, renameUndone } from "./computer-renames.ts";
+import { DEVICE_CALLS, deviceRenameUndone, isDeviceNameKey } from "./device-changes.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey } from "./setting-written.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import {
@@ -251,8 +252,11 @@ export function settingOf(
   return entry && { entry, setting, of: key.slice(at + 1) };
 }
 
-/** The cards of a change that is no setting of the table above, each by the command it stands for. */
-const OTHER_CARDS: Readonly<Record<string, string>> = { "bot-copied": "bot.duplicate" };
+/** The changes that are no setting of the table above, each by the command or call it stands for. */
+const OTHER_CARDS: Readonly<Record<string, string>> = {
+  "bot-copied": "bot.duplicate",
+  ...DEVICE_CALLS,
+};
 
 /**
  * The command, or for an agent's install the call, whose right a change of the setting `key` and
@@ -419,18 +423,25 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
    * Puts back what a bot's change `changeId` replaced, with the person's own command for it, and
    * marks its line undone in the same commit, with the sentence that says what is back. Refused for
    * a line that isn't there or is undone, once a newer write of the setting stands, and when the
-   * setting isn't what the change set. A computer's name is its app's: `putBack`, which only the
-   * server says, once that app has put the old one back. One put back by work is marked
-   * once that is done.
+   * setting isn't what the change set. A computer's name is its app's, and a paired device's the
+   * server's: `putBack`, which only the server says, once the old one is back. One put back by work
+   * is marked once that is done.
    */
   "setting.undo"(state, command, newId) {
     const { changeId, putBack } = command.payload;
     const found = typeof changeId === "string" ? state.settingChange(changeId) : undefined;
-    if (found !== undefined && isComputerName(found.change.setting)) {
+    const putElsewhere =
+      found &&
+      (isComputerName(found.change.setting)
+        ? renameUndone
+        : isDeviceNameKey(found.change.setting)
+          ? deviceRenameUndone
+          : undefined);
+    if (found !== undefined && putElsewhere !== undefined) {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
       if (change.undone || putBack !== true) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
-      const payload = { changeId, messageId, undoneText: renameUndone(change) };
+      const payload = { changeId, messageId, undoneText: putElsewhere(change) };
       return { events: [{ kind: "setting.undone", taskId, payload }], effects: [] };
     }
     const kept = found && settingOf(found.change.setting);
