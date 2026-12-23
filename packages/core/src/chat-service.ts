@@ -31,6 +31,8 @@ export const CHAT_FILES_MAX = 10;
 export const CHAT_SEND_MAX_AGE_MS = 12 * 60 * 60_000;
 
 export type ChatServiceName = "slack" | "discord";
+/** Every service this build knows. A newer engine may name others. */
+export const CHAT_SERVICES: readonly ChatServiceName[] = ["slack", "discord"];
 
 /**
  * How long a bot's words are at most as the service sends them. Slack counts `&`, `<` and `>` as
@@ -84,6 +86,47 @@ export const chatFileIsTheirs = (
   on: { kind: "message" } | { kind: "ask"; own: boolean },
   file: Pick<ChatServiceFile, "others">,
 ): boolean => !file.others && (on.kind === "message" || on.own);
+
+/** Slack's ids for a workspace and a channel, and Discord's for a server and a channel. */
+const SLACK_ID = /^[A-Z0-9]{2,32}$/;
+const DISCORD_ID = /^\d{15,20}$/;
+const SLACK_APP_ID = /^A[A-Z0-9]{1,31}$/;
+
+/**
+ * A linked channel at its service, made from its ids alone, for the person's browser or the
+ * service's own app. Null where the ids aren't the service's, and for the person's own conversation:
+ * a link knows that one by the person's id, which leads to no conversation (`chatDirectAddress`).
+ */
+export function chatPlaceAddress(at: {
+  service: ChatServiceName;
+  workspaceId: string;
+  placeId?: string;
+  direct: boolean;
+}): string | null {
+  const { direct, placeId = "", service, workspaceId } = at;
+  if (direct) return null;
+  const id = service === "slack" ? SLACK_ID : service === "discord" ? DISCORD_ID : null;
+  if (!id?.test(workspaceId) || !id.test(placeId)) return null;
+  return service === "slack"
+    ? `https://slack.com/app_redirect?team=${workspaceId}&channel=${placeId}`
+    : `https://discord.com/channels/${workspaceId}/${placeId}`;
+}
+
+/**
+ * The person's own conversation with the app in Slack, made from the app's id and the workspace's
+ * alone (https://docs.slack.dev/interactivity/deep-linking/). Null where either isn't Slack's, and in
+ * Discord: that one needs the conversation's own id, which nobody has before its first message.
+ */
+export function chatDirectAddress(at: {
+  service: ChatServiceName;
+  workspaceId: string;
+  appId?: string | undefined;
+}): string | null {
+  const { appId = "", service, workspaceId } = at;
+  return service === "slack" && SLACK_ID.test(workspaceId) && SLACK_APP_ID.test(appId)
+    ? `https://slack.com/app_redirect?app=${appId}&team=${workspaceId}`
+    : null;
+}
 
 /** How a bot looks on its replies: a name, and one of the pictures on Clawtrate's website. */
 export interface ChatFace {
@@ -224,6 +267,8 @@ export interface ChatStarted extends ChatBegun {
 export interface ChatFinished {
   workspace: string;
   person: string;
+  /** The app's own id at Slack, which leads to the person's conversation with it. */
+  appId?: string;
   /**
    * The private conversation first. A shared place comes later, as `place`, once the person mentions
    * the app there. A name is empty where the service gives none.

@@ -97,6 +97,8 @@ interface Attempt {
   later: boolean;
   workspace: string | null;
   person: string | null;
+  /** The app's own id at Slack, for the card once it is linked. In memory, as that card is. */
+  appId?: string;
   /** What ends it when nobody goes on with it. */
   stop: () => void;
 }
@@ -1076,6 +1078,7 @@ export class ChatServices {
     }
     attempt.workspace = named(done.workspace);
     attempt.person = named(done.person);
+    if (stable(done.appId)) attempt.appId = done.appId;
     // A place seen while this was answered stays the one the person chose.
     attempt.places.push(
       ...places.map(({ name, place }) => ({ place, name: text(name), at: null })),
@@ -1105,10 +1108,19 @@ export class ChatServices {
     }
   }
 
-  /** Shows the place to confirm: the one the person chose, or their private one, unless linked. */
+  /**
+   * Shows the place to confirm: the one the person chose, or their private one, unless linked. A link
+   * that lacks a permission is asked about again: a sign-in is what repairs it.
+   */
   #choose(personId: string, attempt: Attempt): void {
     const { person, places, request, service } = attempt;
-    const mine = this.chat.links().filter((link) => link.personId === personId);
+    const lacking = this.#db
+      .prepare("SELECT id FROM chat_service_links WHERE trouble = 'permission-missing'")
+      .all()
+      .map(({ id }) => id);
+    const mine = this.chat
+      .links()
+      .filter((link) => link.personId === personId && !lacking.includes(link.id));
     const chosen = places.find(
       ({ at, place }) => at !== null || !mine.some((link) => same(link, place)),
     );
@@ -1219,6 +1231,7 @@ export class ChatServices {
       step: "linked",
       service: place.service,
       linkId,
+      ...(shown.direct && attempt.appId !== undefined && { appId: attempt.appId }),
     });
     this.#settle();
     this.#options.changed();
@@ -1367,6 +1380,7 @@ export class ChatServices {
             botId: link?.botId ?? String(row.bot_id),
             by: mine ? null : this.#personName(String(row.person_id)),
             linkedAt: link?.linkedAt ?? Number(row.linked_at),
+            offers: [],
             use: place.audience === "private" ? "off" : null,
             read: null,
             trouble: (trouble as ServiceLink["trouble"]) ?? (link === undefined ? "cleanup" : null),

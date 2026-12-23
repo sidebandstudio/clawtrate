@@ -2646,6 +2646,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         botId: ID,
         by: NAME,
         linkedAt: NUMBER,
+        // Room for what a newer engine may offer.
+        offers: list(8, ENUM),
         use: ENUM,
         read: ENUM,
         trouble: ENUM,
@@ -2681,6 +2683,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         step: ENUM,
         service: ENUM,
         linkId: ID,
+        appId: ID,
       }),
       ended: object<Extract<ServiceLinking, { step: "ended" }>>()({
         step: ENUM,

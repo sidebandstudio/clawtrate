@@ -5,7 +5,13 @@
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
-import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
+import type {
+  AccountsState,
+  Bot,
+  ChatServiceName,
+  ConnectionState,
+  HostInfo,
+} from "@clawtrate/core";
 import {
   useContext,
   useEffect,
@@ -28,6 +34,7 @@ import { useUsageSection } from "./usage/UsageSection.tsx";
 import { notYetOf } from "./background-engine.ts";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
+import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
@@ -272,6 +279,8 @@ export function Settings({
   initialSection,
   initialAccount = null,
   initialMachine = null,
+  initialService = null,
+  onServiceShown,
   initialRow = null,
   atOpenClaw = false,
   updateReading,
@@ -290,6 +299,13 @@ export function Settings({
   initialAccount?: string | null;
   /** With `initialSection` "gateway": the machine whose page it opens on. */
   initialMachine?: Machine["kind"] | null;
+  /**
+   * With `initialSection` "access": the service whose page it opens on; without a service, the way
+   * back from one came too late, and the list says so.
+   */
+  initialService?: AskedService | null;
+  /** Told the service whose page in Connections is on screen, and null for none. */
+  onServiceShown?: (service: ChatServiceName | null) => void;
   /** With `initialSection`: the row it opens at, by its test id, with focus on its control. */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
@@ -644,6 +660,8 @@ export function Settings({
     back: toNav,
     announce,
     shown: sectionShown && section === "access",
+    asked: initialService,
+    onServiceShown,
     notYet: accessNotYet,
   });
   const skillsSection = useSkillsSection({

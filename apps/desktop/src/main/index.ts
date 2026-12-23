@@ -103,7 +103,7 @@ import {
 } from "./window-frame.ts";
 import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
-import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
+import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import { ServicePages } from "./service-pages.ts";
 import { loadNotices } from "./notices.ts";
@@ -327,7 +327,7 @@ let refreshMenuBar: (() => void) | undefined;
 const links = new LinkInbox(() => {
   if (window && !window.isDestroyed()) window.webContents.send("clawtrate:link");
 });
-/** The one link no window gets: the browser's way back from Slack or Discord. */
+/** The one link whose values no window gets: the browser's way back from Slack or Discord. */
 const servicePages = new ServicePages((url) => shell.openExternal(url));
 
 /**
@@ -2042,7 +2042,7 @@ function cameBack(): void {
 
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
-  if (!servicePages.receive(raw)) links.receive(raw);
+  receiveLink(raw, servicePages, links);
   if (!started) {
     openAsked = true;
     return;

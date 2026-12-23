@@ -62,6 +62,37 @@ it("#4187: linking ends with nothing linked when it is cancelled, refused or tak
   expect(service.links.size).toBe(0);
 });
 
+it("#4187: once direct messages in Slack are linked, the card has the app's id where the service gave it, and a channel's has none", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const direct = await engine.link();
+  const card = { step: "linked", service: "slack", linkId: direct };
+  await soon(() => expect(engine.links()?.linking).toEqual({ ...card, appId: "A0CLAWTRATE" }));
+  const channelId = await engine.link(CHANNEL.placeId);
+  await soon(() => expect(engine.links()?.linking).toEqual({ ...card, linkId: channelId }));
+
+  // A service that doesn't say it yet, and one that says something else.
+  for (const said of [undefined, "A0 & more"]) {
+    const other = await chatService();
+    other.appId = said;
+    const its = await chatEngine(other);
+    const linkId = await its.link();
+    await soon(() => expect(its.links()?.linking).toEqual({ ...card, linkId }));
+  }
+});
+
+it("#4187: the engine says of each link that only its bot can be changed there", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  await engine.link(CHANNEL.placeId, "cedar");
+  await soon(() => expect(engine.links()?.links).toHaveLength(2));
+  expect(engine.links()?.links).toMatchObject([
+    { direct: true, offers: [], read: null },
+    { direct: false, offers: [], read: null },
+  ]);
+});
+
 it("#4187: a second start takes the place of the first, whose code is then worth nothing", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -176,6 +207,36 @@ it("#4187: a link in the same place is replaced only when the person saw it ther
   expect([...service.links.keys()]).toEqual([second]);
   // The engine's word that it has that end comes to the service on a line of its own.
   await soon(() => expect(service.ended.size).toBe(0));
+});
+
+it("#4187: signing in again for a permission asks about the direct messages that lack it, and linking them repairs it", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const signIn = async () => {
+    const { request } = await start(engine);
+    await engine.call("finish", { request, code: "good" });
+    return request;
+  };
+  const first = await engine.link();
+  // With nothing to repair, the place still to choose is a channel.
+  await signIn();
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "command" }));
+
+  service.sending = () => ({ outcome: "failed", why: "permission-missing" });
+  service.deliver(first);
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([{ id: first, trouble: "permission-missing" }]),
+  );
+  const request = await signIn();
+  const { placeId } = DIRECT;
+  await soon(() =>
+    expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId, direct: true }),
+  );
+  await engine.call("confirm", { request, placeId, botId: "maple", replaces: first });
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([{ placeId, botId: "maple", trouble: null }]),
+  );
+  expect(engine.links()?.links[0]?.id).not.toBe(first);
 });
 
 it("#4187: only a conversation on Discord is in no workspace", () => {
