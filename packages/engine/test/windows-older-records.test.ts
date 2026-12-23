@@ -7,12 +7,15 @@
 // From schema 96, v0.2.192's last migration, the update fills `run_use` from the runs the record
 // kept (migration 98). The home is one this engine ran with scripted agents that said what each
 // run used, made again as the release at 96 keeps it (`recordAt`). Its first run ended before the
-// record began counting, as a run from before migration 83 did, and said nothing.
+// record began counting, as a run from before migration 83 did, and said nothing. Its turn limit
+// was set by the engine's own command. Three starts migrate it and end before they commit, the
+// fourth puts the copy back and holds it, and the app then opens it twice.
 //
 // From 74, 78 and 80, where Windows profiles failed to upgrade: the record main's own engine at 74
 // wrote (`fixtures/waited-handoff-74.json`, see `record-at.test.ts`), made again as a file beside
 // its bots' folders, and that record brought to 78 and to 80 by the real migrations, as those
 // releases opened it. Its runs ended before the record counted anything, so none is in `run_use`.
+// Its turn limit was set at 74, as that release's `settings.set` committed it.
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,8 +23,15 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { copyName, KEPT_MS, RECORD } from "../src/record-copy.ts";
-import { ATTEMPT_FILE, markOpened, OPENED_KEY } from "../src/record-switch.ts";
+import { copyName, KEPT_MS, latestAside, RECORD } from "../src/record-copy.ts";
+import {
+  ATTEMPT_FILE,
+  markOpened,
+  MAX_FAILED_STARTS,
+  OPENED_KEY,
+  openForStart,
+  readAttempt,
+} from "../src/record-switch.ts";
 import {
   MIGRATIONS,
   readMeta,
@@ -38,6 +48,8 @@ import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 const V0_2_192 = 96;
 /** The last migration of main's engine that wrote the fixture. */
 const FIXTURE_SCHEMA = 74;
+/** The turn limit each home's person set, in minutes: not the default. */
+const TURN_LIMIT = 45;
 
 function all(path: string, sql: string) {
   const db = new DatabaseSync(path);
@@ -48,7 +60,7 @@ function all(path: string, sql: string) {
   }
 }
 
-/** What the person had: bots, tasks, messages, runs and the record's events. */
+/** What the person had: bots, tasks, messages, runs, the engine's settings and the record's events. */
 const kept = (path: string) => ({
   bots: all(path, "SELECT id, name, agent, permissions, status FROM bots ORDER BY id"),
   tasks: all(path, "SELECT id, bot_id, title, status, last_sequence FROM tasks ORDER BY id"),
@@ -57,6 +69,7 @@ const kept = (path: string) => ({
     "SELECT id, task_id, role, text, status, handed_at FROM messages ORDER BY id",
   ),
   turns: all(path, "SELECT id, task_id, message_id, status, ended_at FROM turns ORDER BY id"),
+  settings: all(path, "SELECT id, turn_limit_minutes FROM settings"),
   events: all(path, "SELECT sequence, kind, payload_json FROM events ORDER BY sequence"),
 });
 
@@ -92,7 +105,8 @@ async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Fram
 
 /**
  * Starts the app's engine on `home` as an update does, with no control socket, and answers what
- * its owner is shown: each bot's name, the tasks, and what runs used in the 24 hours to `now`.
+ * its owner is shown: each bot's name, the tasks, the turn limit, and what runs used in the 24
+ * hours to `now`.
  */
 async function launch(home: string, now: number) {
   const engine = await startEngine({
@@ -116,6 +130,7 @@ async function launch(home: string, now: number) {
       return {
         bots: (shell.bots as Frame[]).map((bot) => bot.name).sort(),
         tasks: (shell.tasks as Frame[]).length,
+        turnLimit: (shell.settings as { turnLimitMinutes: number }).turnLimitMinutes,
         used: rows,
         countedFrom,
       };
@@ -203,6 +218,7 @@ async function ranHome() {
         await new Promise((resolve) => setImmediate(resolve));
       }
     };
+    await command("settings.set", { turnLimitMinutes: TURN_LIMIT });
     const adaTask = await command("task.create", { botId: bots[0]! });
     await send(adaTask, "Before", 1);
     // The record began counting when it was made, by the system's clock. Each run below ends later.
@@ -288,6 +304,34 @@ function fixtureFolders(home: string): void {
   }
 }
 
+/**
+ * Sets the turn limit in the fixture's record at `path` as its release's `settings.set` committed
+ * it: the command's receipt, its event and the settings row, in one transaction.
+ */
+function setTurnLimit(path: string, minutes: number): void {
+  const db = new DatabaseSync(path);
+  try {
+    transaction(db, () => {
+      db.prepare(
+        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status)
+         VALUES ('set-limit', 'settings.set', 0, 0, 'accepted')`,
+      ).run();
+      const event = db
+        .prepare(
+          `INSERT INTO events (event_id, command_id, task_id, kind, occurred_at, payload_json)
+           VALUES ('id-set-limit', 'set-limit', NULL, 'settings.changed', 0, ?) RETURNING sequence`,
+        )
+        .get(JSON.stringify({ turnLimitMinutes: minutes })) as { sequence: number };
+      db.prepare("UPDATE receipts SET result_sequence = ? WHERE command_id = 'set-limit'").run(
+        event.sequence,
+      );
+      db.prepare("INSERT INTO settings (id, turn_limit_minutes) VALUES (1, ?)").run(minutes);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 /** Brings the fixture's record to `schema` by the real migrations, as that release opened it. */
 function broughtTo(path: string, schema: number): void {
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true });
@@ -306,7 +350,7 @@ function broughtTo(path: string, schema: number): void {
 }
 
 describe("#312: the app's engine started on the record an older release left", () => {
-  it(`from v0.2.192's schema ${V0_2_192}, keeps what each run since counting began used, once, on two launches`, async () => {
+  it(`from v0.2.192's schema ${V0_2_192}, keeps what each run since counting began used, once, through starts that end, the copy put back, and two launches`, async () => {
     const { home, record, live, at } = await ranHome();
     const db = new DatabaseSync(record);
     try {
@@ -315,6 +359,7 @@ describe("#312: the app's engine started on the record an older release left", (
       db.close();
     }
     const before = kept(record);
+    expect(before.settings).toEqual([{ id: 1, turn_limit_minutes: TURN_LIMIT }]);
     const { countedFrom } = said(record);
     expect(said(record)).toEqual({ schema: V0_2_192, opened: V0_2_192, countedFrom });
     expect(hasRunUse(record)).toBe(false);
@@ -376,12 +421,41 @@ describe("#312: the app's engine started on the record an older release left", (
     expect(live).toHaveLength(4);
     expect(eligible).toHaveLength(3);
 
-    // The hour the runs ended in: Ada's two runs and Bo's one, each counted once.
+    // Three starts migrate it, each counting those runs once, and end before they commit. The
+    // fourth puts the copy from before the first back and holds it.
+    for (let now = 1; now <= MAX_FAILED_STARTS + 1; now += 1) {
+      const opened = openForStart(home, { version: "2.0.0", now });
+      opened.db.close();
+      opened.lock.release();
+      if (now > MAX_FAILED_STARTS) {
+        expect(opened).toMatchObject({ mode: "held", why: "failing", schema: V0_2_192 });
+        continue;
+      }
+      expect(opened.mode).toBe("closed");
+      expect(said(record)).toEqual({ schema: SCHEMA_VERSION, opened: V0_2_192, countedFrom });
+      expect(useOf(record)).toEqual(used);
+      expect(runUse(record)).toEqual(eligible);
+      expect(kept(record)).toEqual(before);
+    }
+    // As the release left it: nothing counted, and the copy, put back, is gone. The record the
+    // starts migrated is set aside.
+    expect(said(record)).toEqual({ schema: V0_2_192, opened: V0_2_192, countedFrom });
+    expect(hasRunUse(record)).toBe(false);
+    expect(kept(record)).toEqual(before);
+    expect(copies(home)).toEqual([]);
+    expect(latestAside(home)?.name).toMatch(
+      new RegExp(String.raw`^record\.after-schema-${SCHEMA_VERSION}\.`),
+    );
+    expect(readAttempt(home)).toMatchObject({ failures: MAX_FAILED_STARTS, held: true });
+
+    // A restart, as the app's Try again, migrates it again and opens. The hour the runs ended in:
+    // Ada's two runs and Bo's one, each counted once.
     const first = await launch(home, at);
     const bucket = { bucket: 23, model: null, partly: 0 };
     expect(first).toEqual({
       bots: ["Ada", "Bo"],
       tasks: before.tasks.length,
+      turnLimit: TURN_LIMIT,
       used: [
         {
           ...bucket,
@@ -412,7 +486,7 @@ describe("#312: the app's engine started on the record an older release left", (
     expect(runUse(record)).toEqual(eligible);
     expect(kept(record)).toEqual(before);
     expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
-    // The copy from before is the record as the release left it.
+    // The copy from before, made by the restart, is the record as the release left it.
     const copy = join(home, copyName(V0_2_192, KEPT_MS));
     expect(copies(home)).toEqual([copyName(V0_2_192, KEPT_MS)]);
     expect(said(copy)).toEqual({ schema: V0_2_192, opened: V0_2_192, countedFrom });
@@ -431,14 +505,16 @@ describe("#312: the app's engine started on the record an older release left", (
   });
 
   it.each([74, 78, 80])(
-    "from schema %i, keeps every bot, task, message and run on two launches, and counts none of its runs",
+    "from schema %i, keeps every bot, task, message, run and setting on two launches, and counts none of its runs",
     async (schema) => {
       const home = join(tempDir("older-records-"), "home");
       fixtureFolders(home);
       const record = join(home, RECORD);
       fixtureRecord(record);
+      setTurnLimit(record, TURN_LIMIT);
       if (schema > FIXTURE_SCHEMA) broughtTo(record, schema);
       const before = kept(record);
+      expect(before.settings).toEqual([{ id: 1, turn_limit_minutes: TURN_LIMIT }]);
       expect(before.bots.map((bot) => bot.name)).toEqual(["Ada", "Bo"]);
       expect(before.messages.map((message) => message.text)).toEqual(
         expect.arrayContaining(["Hello", "Help", "Here you go."]),
@@ -452,6 +528,7 @@ describe("#312: the app's engine started on the record an older release left", (
       expect(first).toEqual({
         bots: ["Ada", "Bo"],
         tasks: before.tasks.length,
+        turnLimit: TURN_LIMIT,
         used: [],
         countedFrom,
       });

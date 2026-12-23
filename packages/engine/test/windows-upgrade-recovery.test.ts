@@ -249,12 +249,17 @@ describe("#312: a start of the app's engine that migrates an older record", () =
         failures: 1,
       });
       expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: BEFORE });
-      expect((await launch(home)).bots).toEqual(["Ada", "Bo"]);
+      const shown = { bots: ["Ada", "Bo"], tasks: before.tasks.length, turnLimit: TURN_LIMIT };
+      expect(await launch(home)).toEqual(shown);
       expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: SCHEMA_VERSION });
       expect(kept(record)).toEqual(before);
       expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
       expect(latestCopy(home)?.name).toBe(killed.copy);
       expect(kept(join(home, killed.copy))).toEqual(before);
+      // Opened again: the same.
+      expect(await launch(home)).toEqual(shown);
+      expect(kept(record)).toEqual(before);
+      expect(latestCopy(home)?.name).toBe(killed.copy);
     },
     // A process of its own starts slower on a loaded Windows runner.
     60_000,
@@ -288,11 +293,15 @@ describe("#312: a start of the app's engine that migrates an older record", () =
       new RegExp(String.raw`^record\.after-schema-${SCHEMA_VERSION}\.`),
     );
     expect(readAttempt(home)).toMatchObject({ failures: MAX_FAILED_STARTS, held: true });
-    // A restart, as the app's Try again, migrates it again and opens.
-    expect((await launch(home)).bots).toEqual(["Ada", "Bo"]);
+    // A restart, as the app's Try again, migrates it again and opens, and opens again the same.
+    const shown = { bots: ["Ada", "Bo"], tasks: before.tasks.length, turnLimit: TURN_LIMIT };
+    expect(await launch(home)).toEqual(shown);
     expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: SCHEMA_VERSION });
     expect(kept(record)).toEqual(before);
     expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
+    expect(readFileSync(decoy)).toEqual(decoyBytes);
+    expect(await launch(home)).toEqual(shown);
+    expect(kept(record)).toEqual(before);
     expect(readFileSync(decoy)).toEqual(decoyBytes);
   }, 60_000);
 });
