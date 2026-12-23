@@ -1849,7 +1849,7 @@ describe("a Mac session in the menu bar", () => {
       host.activity!({ kind: "watching", name: "Desk", stop });
       close(window);
       emit("window-all-closed");
-      expect(recorded.dockVisible).toBe(false);
+      expect(recorded.dockVisible).toBe(true);
       click("Stop computer use")();
       expect(stop).toHaveBeenCalledOnce();
       await Promise.resolve();
@@ -1859,7 +1859,7 @@ describe("a Mac session in the menu bar", () => {
       expect(recorded.ask).toHaveBeenCalledOnce();
       expect(recorded.runtimeUse).not.toContain("engine.stop");
       expect(recorded.windows).toHaveLength(1);
-      expect(recorded.dockVisible).toBe(false);
+      expect(recorded.dockVisible).toBe(true);
       expect(labels()?.[0]).toBe("1 bot working on this Mac");
       expect(labels()).not.toContain("Stop computer use");
       click("Open Clawtrate")();
@@ -1902,7 +1902,7 @@ describe("a Mac session in the menu bar", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(labels()?.[0]).toBe("No bots working right now");
     expect(labels()).toContain("Open Clawtrate");
-    expect(recorded.dockVisible).toBe(false);
+    expect(recorded.dockVisible).toBe(true);
     expect(recorded.quits).toBe(0);
   });
 
@@ -1910,6 +1910,8 @@ describe("a Mac session in the menu bar", () => {
     const { window, host } = await session();
     close(window);
     emit("window-all-closed");
+    // As after a start at login, which has no Dock icon until a window opens.
+    recorded.dockVisible = false;
     recorded.failTray = true;
     const stop = vi.fn();
     host.activity!({ kind: "bot", name: "Otto", stop });
@@ -2159,6 +2161,32 @@ describe("the desktop window's size and position", () => {
     writeFileSync(join(dataDir, "window-bounds.json"), JSON.stringify(saved));
     const window = await startWith("darwin", []);
     expect(window.bounds).toEqual({ x: 0, y: 24, width: 1440, height: 840 });
+  });
+});
+
+describe("#4755: the Dock icon once the last window has closed", () => {
+  it("#4755: closing the window leaves Clawtrate in the Dock, and a press on its icon opens the window again", async () => {
+    const window = await startWith("darwin", []);
+    close(window);
+    emit("window-all-closed");
+    expect(recorded.quits).toBe(0);
+    expect(recorded.dockVisible).toBe(true);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(2);
+    expect(recorded.dockVisible).toBe(true);
+  });
+
+  it("#4755: after a start at login the Dock icon comes with the first window and stays once it closes", async () => {
+    const first = await startWith("darwin", []);
+    close(first);
+    emit("window-all-closed");
+    recorded.dockVisible = false;
+    emit("activate", {}, false);
+    expect(recorded.dockVisible).toBe(true);
+    close(recorded.windows.at(-1)!);
+    emit("window-all-closed");
+    expect(recorded.dockVisible).toBe(true);
+    expect(recorded.quits).toBe(0);
   });
 });
 
