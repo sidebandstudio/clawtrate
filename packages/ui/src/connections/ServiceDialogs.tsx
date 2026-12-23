@@ -738,7 +738,7 @@ export function MoreSheet({
               <ServiceMark service={service} size={18} />
             </span>
             <span className="sp-words">
-              <span className="sp-title">{SERVICE_WORDS.offer[service]}</span>
+              <span className="sp-title">{SERVICE_WORDS.another[service]}</span>
               <span className="sp-line">{SERVICE_WORDS.permission[service]}</span>
             </span>
             <span className="sp-value">

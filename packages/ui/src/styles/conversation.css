@@ -770,6 +770,11 @@ button.status-line[data-tool]:hover > .status-meter {
   justify-content: flex-end;
 }
 
+/* Where a message came from, over it. */
+.msg-caption[data-over] {
+  margin: 0 0 4px;
+}
+
 .msg-caption[data-tone="danger"] > span:first-child {
   color: var(--danger);
 }

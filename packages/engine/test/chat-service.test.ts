@@ -13,6 +13,7 @@ it("#4187: a linked bot answers a private message once, in its thread, and both 
     links: [],
     cannotLink: [],
     linking: null,
+    waiting: [],
   });
 
   const linkId = await engine.link();
