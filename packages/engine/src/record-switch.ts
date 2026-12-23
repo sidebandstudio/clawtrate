@@ -267,6 +267,24 @@ const isFull = (error: unknown): boolean => {
   return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
 };
 
+/**
+ * A start that holds the record as it was, for want of a copy it could put back: `error`'s code, or
+ * `otherwise`, and for a disk that was full, how much the copy needed and how much there was,
+ * measured now.
+ */
+function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  let room: { needed: number; free: number } | undefined;
+  if (isFull(error)) {
+    try {
+      room = roomFor(home);
+    } catch {
+      // Said without the figures.
+    }
+  }
+  return new HeldStart("no-copy", typeof code === "string" ? code : otherwise, room);
+}
+
 /** The version this record was opened by is a newer one: `current` names it again, and this start ends. */
 export class NewerVersionError extends Error {
   readonly to: string;
@@ -482,21 +500,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
           copy = made.name;
           copyLink = made.link;
         } catch (error) {
-          const code = (error as { code?: unknown }).code;
-          // A disk that was full: how much the copy needed and how much there was, measured now.
-          let room: { needed: number; free: number } | undefined;
-          if (isFull(error)) {
-            try {
-              room = roomFor(home);
-            } catch {
-              // Said without the figures.
-            }
-          }
-          throw new HeldStart(
-            "no-copy",
-            typeof code === "string" ? code : "the copy could not be written",
-            room,
-          );
+          throw noCopy(error, home, "the copy could not be written");
         }
       }
       attempt = {
@@ -508,7 +512,14 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
         ...(copyLink && { copyLink }),
         ...(mine?.reason !== undefined && { reason: mine.reason }),
       };
-      writeAttempt(home, attempt);
+      // Nothing migrates without its note: a start that failed after it could neither count the
+      // failure nor put this copy back. One whose note can't be written holds the record as it is,
+      // as one whose copy can't be, and a restart tries again.
+      try {
+        writeAttempt(home, attempt);
+      } catch (error) {
+        throw noCopy(error, home, "the note of the start could not be written");
+      }
     });
   } catch (error) {
     if (!(error instanceof HeldStart)) throw error;

@@ -195,24 +195,45 @@ describe("#312: a start of the app's engine that migrates an older record", () =
     expect(kept(record)).toEqual(before);
   });
 
-  it("whose note of the start is refused leaves the record as it was, and the next start finishes", async () => {
+  it("whose note of the start is refused, start after start, holds the record as it was, and once it can be written the next start finishes and opens twice", async () => {
     const { home, record, before } = await olderHome();
     // A folder in the note's place: the note can't be renamed into it, after the copy is made.
     mkdirSync(join(home, ATTEMPT_FILE));
-    await expect(start(home)).rejects.toMatchObject({ syscall: "rename" });
-    expect(schemaOf(record)).toEqual({ schema: BEFORE, opened: BEFORE });
-    expect(kept(record)).toEqual(before);
+    const notes = () => readdirSync(home).filter((name) => name.startsWith(ATTEMPT_FILE));
+    for (const at of [1, 2]) {
+      const clock = manualClock();
+      clock.jump(at);
+      // Held, as a start whose copy can't be made: never migrated, and nothing counted.
+      const held = await start(home, clock).catch((error: unknown) => error);
+      expect(held).toBeInstanceOf(EngineHeldError);
+      expect(held).toMatchObject({ why: "no-copy", detail: expect.stringMatching(/^E[A-Z]+$/) });
+      expect(schemaOf(record)).toEqual({ schema: BEFORE, opened: BEFORE });
+      expect(kept(record)).toEqual(before);
+      expect(notes()).toEqual([ATTEMPT_FILE]);
+    }
+    // One copy is kept, the last held start's, and it is the record as the release left it.
     const refused = latestCopy(home)!;
-    expect(refused.name).toBe(copyName(BEFORE, KEPT_MS));
+    expect(refused.name).toBe(copyName(BEFORE, KEPT_MS + 2));
+    expect(kept(join(home, refused.name))).toEqual(before);
     rmSync(join(home, ATTEMPT_FILE), { recursive: true });
     const later = manualClock();
-    later.jump(1);
-    expect((await launch(home, later)).bots).toEqual(["Ada", "Bo"]);
+    later.jump(3);
+    const first = await launch(home, later);
+    expect(first).toEqual({
+      bots: ["Ada", "Bo"],
+      tasks: before.tasks.length,
+      turnLimit: TURN_LIMIT,
+    });
     expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: SCHEMA_VERSION });
     expect(kept(record)).toEqual(before);
-    // One copy is kept, from this start: the one the refused start made is gone.
-    expect(latestCopy(home)?.name).toBe(copyName(BEFORE, KEPT_MS + 1));
+    expect(notes()).toEqual([]);
+    // One copy is kept, from this start: the one the held start made is gone.
+    expect(latestCopy(home)?.name).toBe(copyName(BEFORE, KEPT_MS + 3));
     expect(existsSync(join(home, refused.name))).toBe(false);
+    // Opened again: nothing to migrate, and the same.
+    expect(await launch(home, later)).toEqual(first);
+    expect(kept(record)).toEqual(before);
+    expect(latestCopy(home)?.name).toBe(copyName(BEFORE, KEPT_MS + 3));
   });
 
   it(

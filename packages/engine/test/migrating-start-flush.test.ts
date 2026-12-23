@@ -4,8 +4,8 @@
 // to read alone (`EPERM`), so a flush through a read-only handle failed every such start there,
 // after the copy and before the migration: the app said it couldn't start, every time. The calls
 // are recorded as they happen, each still made, so the check fails on every system, and Windows'
-// refusal is played on every system too. A flush that fails, of the copy or of the note, fails the
-// start before the migration, and the next one finishes.
+// refusal is played on every system too. A flush that fails, of the copy or of the note, holds the
+// record as it was before the migration (`no-copy`), and the next start that can write both finishes.
 import { mkdirSync, readdirSync } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -227,19 +227,29 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     ]);
   });
 
-  it("fails before the migration when its note can't be flushed, leaves no part of the note, and the next start migrates", async () => {
+  it("holds the record as it was, start after start, while its note can't be flushed, leaves no part of the note, and the next start migrates", async () => {
     const { home, record } = oldHome();
     let failing = true;
     recordCalls((name) => (failing && name.startsWith(`${ATTEMPT_FILE}.`) ? "EIO" : undefined));
-    expect(() => openForStart(home, { version: "2.0.0", now: 1 })).toThrow("EIO");
-    expect(readRecord(record)).toEqual({ schema: BEFORE, mark: BEFORE });
     const notes = () => readdirSync(home).filter((name) => name.startsWith(ATTEMPT_FILE));
-    expect(notes()).toEqual([]);
+    // Each start, the note refused again: held, as one whose copy can't be made, never migrated.
+    for (const now of [1, 2]) {
+      const held = openForStart(home, { version: "2.0.0", now });
+      try {
+        expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+      } finally {
+        held.db.close();
+        held.lock.release();
+      }
+      expect(readRecord(record)).toEqual({ schema: BEFORE, mark: BEFORE });
+      expect(notes()).toEqual([]);
+      expect(readAttempt(home)).toBeUndefined();
+    }
     const first = latestCopy(home)!.name;
     failing = false;
     await startAndClose(home);
     expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: SCHEMA_VERSION });
-    // The copy the failed start made gives way to the one the start that migrated made.
+    // The copy the held start made gives way to the one the start that migrated made.
     expect(latestCopy(home)!.name).not.toBe(first);
     expect(ownFiles(home)).toEqual([
       expect.stringMatching(/^\.record-copy-id-[0-9a-f]{12}$/),
