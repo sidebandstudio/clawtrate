@@ -9,7 +9,7 @@ import {
   type OwnSkill,
   type SharedSkill,
   type SkillFiles,
-  type SkillLibrary,
+  type SkillLibrary as Library,
   type SkillPlace,
   type SkillStanding,
 } from "@clawtrate/core";
@@ -22,6 +22,8 @@ import { botsNamed, followerIds, foundBy, skillRows } from "../src/settings/skil
 import { SKILLS_WORDS as W } from "../src/settings/skills-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "../src/settings/SkillsPage.tsx";
 
+/** What a test lists: nothing deleted, unless it says so. */
+type SkillLibrary = Pick<Library, "shared" | "own"> & Partial<Library>;
 type Node = { type: unknown; props: Record<string, unknown>; children: (Node | string)[] };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
@@ -113,7 +115,7 @@ async function mount(
     invoke: async (command: BridgeCommand) => {
       if (command.type === "listSharedSkills") {
         reads += 1;
-        return structuredClone(library);
+        return structuredClone({ deleted: [], ...library });
       }
       if (command.type === "readSharedSkill" || command.type === "readBotSkill") {
         if (options.unread?.next) {
@@ -977,5 +979,183 @@ describe("Settings › Skills", () => {
     const before = await mount(library);
     await before.open("shared:s-tide");
     expect(before.shown()).not.toContain(W.see);
+  });
+
+  it("#4321: the same skill on several bots is joined from its row, with Undo; not where one of them can't be shared", async () => {
+    const library: SkillLibrary = {
+      shared: [],
+      own: [own("wren", "tide", "h"), own("otto", "tide", "h")],
+    };
+    const before = structuredClone(library);
+    const page = await mount(library, {
+      state: giving,
+      answer: (command) => {
+        if (command.type === "undoSharedSkill") return void Object.assign(library, before);
+        Object.assign(library, {
+          shared: [shared("tide", stands("wren"), stands("otto"))],
+          own: [],
+        });
+        return { skillId: "s-tide", versionId: "v-tide" };
+      },
+    });
+    const press = W.joinOf("tide", "Wren and Otto");
+    await page.press(press);
+    expect(page.sent).toMatchObject([
+      { type: "shareSkill", name: "tide", from: { botId: "wren" }, botIds: ["otto"] },
+    ]);
+    expect(page.shown()).toContain(W.joined("tide", "Wren and Otto"));
+    expect(page.rows()).toEqual(["shared:s-tide"]);
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ type: "undoSharedSkill", what: "share" });
+    expect(() => page.button(press)).not.toThrow();
+
+    const its = { ...own("otto", "tide", "h"), editable: false };
+    const other = await mount(
+      { shared: [], own: [own("wren", "tide", "h"), its] },
+      { state: giving },
+    );
+    expect(other.shown()).not.toContain(W.join);
+  });
+
+  const deletes = (library: SkillLibrary, skill: SharedSkill) => (command: BridgeCommand) => {
+    const gone = command.type === "deleteSharedSkill";
+    library.shared = gone ? [] : [skill];
+    const wasOn = skill.bots.map((each) => each.botId);
+    library.deleted = gone ? [{ id: skill.id, name: skill.name, wasOn }] : [];
+  };
+
+  it("#4321: Delete says first which bots stop using a skill and where a bot's own changes go, and Undo brings it back", async () => {
+    const tide = shared("tide", stands("wren"), stands("otto", { changed: true }));
+    const library: SkillLibrary = { shared: [tide], own: [] };
+    const page = await mount(library, { state: giving, answer: deletes(library, tide) });
+    await page.open("shared:s-tide");
+    await page.press(W.delete);
+    expect(page.shown()).toContain(W.stops("Wren and Otto", 2));
+    expect(page.shown()).toContain(W.changesGo("Otto", 1));
+    await page.press("Cancel");
+    expect(page.sent).toEqual([]);
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.sent).toMatchObject([{ type: "deleteSharedSkill", skillId: "s-tide" }]);
+    expect(page.shown()).toContain(W.deletedNow("tide"));
+    expect(page.rows()).toEqual([]);
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ type: "restoreSharedSkill", skillId: "s-tide" });
+    expect(page.rows()).toEqual(["shared:s-tide"]);
+  });
+
+  it("#4321: a bot's own skill is deleted into its archive, and a refused delete says why where it was asked", async () => {
+    let refuses = true;
+    const page = await mount(
+      { shared: [], own: [own("wren", "tide")] },
+      {
+        state: giving,
+        answer: () => {
+          if (refuses) throw new Error("Wren is gone.");
+          return { archived: "tide-1" };
+        },
+      },
+    );
+    await page.open("own:wren:tide");
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    const [dialog] = page.all((node) => node.props["data-testid"] === "confirm");
+    expect(page.text(dialog!)).toContain("Wren is gone.");
+    refuses = false;
+    await page.press(W.deleteIt);
+    expect(page.sent.at(-1)).toMatchObject({ type: "removeBotSkill", botId: "wren", name: "tide" });
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({
+      ...{ type: "restoreBotSkill", botId: "wren", archived: "tide-1" },
+    });
+  });
+
+  it("#4321: a deleted skill is brought back from Deleted; a bot with its own of the name by then is asked about, and keeping its own turns the skill off for it", async () => {
+    const library: SkillLibrary = {
+      shared: [],
+      own: [own("otto", "tide")],
+      deleted: [{ id: "s-tide", name: "tide", wasOn: ["wren", "otto"] }],
+    };
+    const page = await mount(library, {
+      state: giving,
+      answer: (command) => {
+        const off = command.type === "switchSharedSkill";
+        library.shared = [shared("tide", stands("wren"), ...(off ? [] : [stands("otto")]))];
+        library.deleted = [];
+      },
+    });
+    expect(page.shown()).toContain(W.wasOn("Wren and Otto"));
+    await page.press(W.bringBackOf("tide"));
+    expect(page.sent).toMatchObject([{ type: "restoreSharedSkill", skillId: "s-tide" }]);
+    expect(page.shown()).toContain(W.isBack("tide", "Wren and Otto"));
+    expect(page.shown()).not.toContain(W.deleted);
+    expect(page.shown()).toContain(W.which("tide", "Otto"));
+    await page.press(W.keep("Otto"));
+    expect(page.sent.at(-1)).toMatchObject({
+      ...{ type: "switchSharedSkill", skillId: "s-tide", botId: "otto", on: false },
+    });
+    expect(page.shown()).not.toContain(W.which("tide", "Otto"));
+  });
+
+  it("#4321: closing the question after a skill came back writes nothing, from Bring back as from Undo", async () => {
+    for (const how of ["bring back", "undo"]) {
+      const tide = shared("tide", stands("wren"), stands("otto"));
+      const library: SkillLibrary = { shared: [tide], own: [] };
+      const page = await mount(library, { state: giving, answer: deletes(library, tide) });
+      await page.open("shared:s-tide");
+      await page.press(W.delete);
+      await page.press(W.deleteIt);
+      // Otto makes its own meanwhile.
+      library.own.push(own("otto", "tide"));
+      await page.focus();
+      await page.press(how === "undo" ? W.undo : W.bringBackOf("tide"));
+      expect(page.shown(), how).toContain(W.which("tide", "Otto"));
+      const sent = page.sent.length;
+      const [dialog] = page.all((node) => node.props["data-testid"] === "skill-ask");
+      await page.settle(() =>
+        (dialog!.props.onCancel as (event: unknown) => void)({
+          preventDefault() {},
+          stopPropagation() {},
+        }),
+      );
+      expect(page.shown(), how).not.toContain(W.which("tide", "Otto"));
+      expect(page.sent, how).toHaveLength(sent);
+    }
+  });
+
+  it("#4321: a deleted skill whose name another shared one has now says so in place of Bring back and Undo; one on no bot here says that", async () => {
+    const tide = shared("tide", stands("wren"));
+    const library: SkillLibrary = { shared: [tide], own: [] };
+    const page = await mount(library, { state: giving, answer: deletes(library, tide) });
+    await page.open("shared:s-tide");
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.shown()).toContain(W.keptFor);
+    const offers = () =>
+      page.all((node) => [W.undo, W.bringBack].includes(String(node.props.children))).length;
+    expect(offers()).toBe(2);
+    library.shared = [{ ...shared("Tide", stands("otto")), id: "s-other" }];
+    library.deleted!.push({ id: "s-old", name: "old", wasOn: [] });
+    await page.focus();
+    expect(page.shown()).toContain(`${W.deletedNow("tide")} ${W.nameTaken("tide")}`);
+    expect(page.shown().split(W.nameTaken("tide"))).toHaveLength(3);
+    expect(page.shown()).toContain(W.wasOn(""));
+    expect(offers()).toBe(1);
+    expect(page.button(W.bringBackOf("old"))).toBeDefined();
+  });
+
+  it("#4321: a device that only reads has no Join, no Delete and nothing to bring back", async () => {
+    const page = await mount(
+      {
+        shared: [shared("boat", stands("wren"))],
+        own: [own("wren", "tide", "h"), own("otto", "tide", "h")],
+        deleted: [{ id: "s-old", name: "old", wasOn: [] }],
+      },
+      { state: stateOf(BOTS, { libraryOwn: true, canManage: false }) },
+    );
+    expect(page.shown()).not.toContain(W.join);
+    expect(page.shown()).not.toContain(W.bringBack);
+    await page.open("shared:s-boat");
+    expect(page.shown()).not.toContain(W.delete);
   });
 });

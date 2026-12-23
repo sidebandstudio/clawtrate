@@ -50,7 +50,9 @@ type LibraryCommand = Extract<
       | "saveSharedSkill"
       | "switchSharedSkill"
       | "shareBotsChange"
-      | "undoSharedSkill";
+      | "undoSharedSkill"
+      | "deleteSharedSkill"
+      | "restoreSharedSkill";
   }
 >;
 
@@ -72,6 +74,8 @@ export const LIBRARY_COMMANDS: readonly string[] = [
   "switchSharedSkill",
   "shareBotsChange",
   "undoSharedSkill",
+  "deleteSharedSkill",
+  "restoreSharedSkill",
 ] satisfies LibraryCommand["type"][];
 
 export type SkillsParam = "shared" | "own" | "none";
@@ -149,6 +153,7 @@ export function skillCommands(
     hash: hashOf(text).toString(16).padStart(64, "0"),
   });
   const shared = new Map<string, Shared>();
+  const deleted = new Map<string, Shared>();
   const written = (name: string, description: string, text: string) =>
     kept(joinSkill("", name, { description, body: text }));
   if (param === "shared" || param === "own")
@@ -250,6 +255,9 @@ export function skillCommands(
               hash,
             })),
           ),
+          deleted: [...deleted].map(([id, { name, bots: on }]) => ({
+            ...{ id, name, wasOn: [...on.keys()] },
+          })),
         } satisfies SkillLibrary;
       case "readSharedSkill": {
         const { text, hash } = sharedOf(command.skillId).now;
@@ -328,6 +336,17 @@ export function skillCommands(
         next.bots.set(...standing(botId));
         shared.set(skillId, next);
         return { versionId: copy.now.hash };
+      }
+      case "deleteSharedSkill":
+        deleted.set(command.skillId, sharedOf(command.skillId));
+        shared.delete(command.skillId);
+        return;
+      case "restoreSharedSkill": {
+        const skill = deleted.get(command.skillId);
+        if (!skill) return;
+        shared.set(command.skillId, skill);
+        deleted.delete(command.skillId);
+        return;
       }
       case "undoSharedSkill": {
         const { skillId, what } = command;

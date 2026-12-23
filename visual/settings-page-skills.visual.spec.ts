@@ -293,6 +293,51 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         ).toBeFocused();
       });
 
+      test("#4321: the same skill on two bots is joined from its row, and Undo parts them", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme, "own");
+        const join = skills.getByRole("button", {
+          name: "Join packing-list on Juniper and Pip",
+        });
+        await join.click();
+        const shared = skills.getByRole("group", { name: "Shared" });
+        await expect(shared.getByRole("button", { name: /^packing-list/u })).toBeFocused();
+        await expect(skills).toContainText("Juniper and Pip follow one packing-list now.");
+        await skills.getByRole("button", { name: "Undo" }).click();
+        await expect(join).toBeVisible();
+        await expect(shared).toHaveCount(0);
+      });
+
+      test("#4321: Delete says what goes, and the skill comes back by Undo or from Deleted", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme);
+        const row = skills
+          .getByRole("group", { name: "Shared" })
+          .getByRole("button", { name: /^trip-costs/u });
+        await row.click();
+        await skills.getByRole("button", { name: "Delete skill" }).click();
+        const ask = page.getByRole("alertdialog", { name: "Delete trip-costs?" });
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await picture(page, name("delete"));
+        await ask.getByRole("button", { name: "Delete" }).click();
+        await expect(heading(page)).toHaveText("Skills");
+        await expect(heading(page)).toBeFocused();
+        await expect(skills).toContainText("Deleted trip-costs.");
+        await skills.getByRole("button", { name: "Undo" }).click();
+        await row.click();
+        await skills.getByRole("button", { name: "Delete skill" }).click();
+        await ask.getByRole("button", { name: "Delete" }).click();
+        await skills.getByTestId("skills-deleted").locator("summary").click();
+        const back = skills.getByRole("button", { name: "Bring back trip-costs" });
+        await back.scrollIntoViewIfNeeded();
+        await picture(page, name("deleted"));
+        await back.click();
+        await expect(row).toBeFocused();
+        await expect(skills).toContainText("trip-costs is back on Juniper and Marlow.");
+      });
+
       test("#4321: a new skill is written here, and its page asks for its bots", async ({
         page,
       }) => {

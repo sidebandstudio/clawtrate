@@ -43,5 +43,6 @@
           - cell "Staying"
     - paragraph: Say what you left out, and why.
     - paragraph: scripts/convert.py, a script it can run
+  - button "Delete skill"
   - status
 - status

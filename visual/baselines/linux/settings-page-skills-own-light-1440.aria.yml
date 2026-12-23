@@ -34,7 +34,8 @@
   - paragraph: Open a skill and turn on another bot. Both then follow one text, and you change it in one place.
   - group "Each bot's own":
     - heading "Each bot's own" [level=4]
-    - button "packing-list": packing-list Juniper and Pip have the same one, every file alike.
+    - button "packing-list Juniper and Pip have the same one, every file alike."
+    - button "Join packing-list on Juniper and Pip": Join them
     - button "weekly-note Marlow's own": weekly-note Not the same as Quartermaster of the Family Calendar and Errands's own. Marlow's own
     - button "weekly-note Quartermaster of the Family Calendar and Errands's own": weekly-note Not the same as Marlow's own. Quartermaster of the Family Calendar and Errands's own
     - button "proofread Marlow's own"

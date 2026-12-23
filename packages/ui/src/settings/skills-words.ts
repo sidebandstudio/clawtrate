@@ -83,6 +83,31 @@ export const SKILLS_WORDS = {
   sameWords: "The words are the same. Only the spacing differs.",
   tooMuch: "Too much of it differs to show line by line.",
 
+  join: "Join them",
+  joinOf: (name: string, names: string) => `Join ${name} on ${names}`,
+  joined: (name: string, names: string) => `${names} follow one ${name} now.`,
+
+  delete: "Delete skill",
+  deleteAsk: (name: string) => `Delete ${name}?`,
+  deleteIt: "Delete",
+  stops: (names: string, count: number) =>
+    count === 0
+      ? "No bot uses it."
+      : `${one(names, count, "stops", "stop")} using it from ${their(count)} next run.`,
+  canUndo: "You can undo this.",
+  changesGo: (names: string, count: number) =>
+    `${names}'s own changes go to ${their(count)} archive${count === 1 ? "" : "s"}.`,
+  deletedNow: (name: string) => `Deleted ${name}.`,
+  deleted: "Deleted",
+  keptFor: "Kept for up to 30 days.",
+  wasOn: (names: string) => (names === "" ? "Not on a bot here." : `Was on ${names}`),
+  nameTaken: (name: string) =>
+    `There's another shared skill named ${name} now. Delete that one first.`,
+  bringBack: "Bring back",
+  bringBackOf: (name: string) => `Bring back ${name}`,
+  isBack: (name: string, names: string) =>
+    names === "" ? `${name} is back.` : `${name} is back on ${names}.`,
+
   openSkills: (bot: string) => `Open ${bot}'s skills`,
   undo: "Undo",
   undone: "Undone",

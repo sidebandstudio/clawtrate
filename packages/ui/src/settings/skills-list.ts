@@ -57,7 +57,10 @@ export function botsNamed(bots: readonly Bot[], ids: readonly string[]): string 
  * The rows: shared skills, those a bot changed for itself first, then by name; and each bot's own,
  * the same one on several bots as one row, before skills that only share a name, before the rest.
  */
-export function skillRows({ shared, own }: SkillLibrary, bots: readonly Bot[]) {
+export function skillRows(
+  { shared, own }: Pick<SkillLibrary, "shared" | "own">,
+  bots: readonly Bot[],
+) {
   const sharedRows = shared
     .map((skill) => ({ key: sharedKey(skill.id), kind: "shared" as const, skill }))
     .sort((a, b) => changedIds(b.skill).length - changedIds(a.skill).length || byName(a, b));

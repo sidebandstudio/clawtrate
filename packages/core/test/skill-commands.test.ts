@@ -43,6 +43,8 @@ describe("Settings › Skills' commands", () => {
       { type: "undoSharedSkill", skillId: "s-1", what: { botId: "otto" }, stamp },
       { type: "undoSharedSkill", skillId: "s-1", what: { versionId: "v-2" }, stamp },
       { type: "undoSharedSkill", skillId: "s-1", what: "share", stamp },
+      { type: "deleteSharedSkill", skillId: "s-1", stamp },
+      { type: "restoreSharedSkill", skillId: "s-1", stamp },
     ])
       expect(parseBridgeCommand({ ...command, more: 1 })).toEqual(command);
   });
@@ -61,6 +63,7 @@ describe("Settings › Skills' commands", () => {
       { ...change, hash: "short", stamp },
       { ...change },
       { type: "undoSharedSkill", skillId: "s-1", what: "everything", stamp },
+      { type: "deleteSharedSkill", skillId: "s-1" },
     ])
       expect(() => parseBridgeCommand(command), JSON.stringify(command).slice(0, 80)).toThrow();
   });
