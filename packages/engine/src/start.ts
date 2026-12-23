@@ -720,6 +720,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       store: createFileStore(folder, { under: "library", log: log ?? fileNotRemovedToStderr }),
       now: clock.now,
     });
+    /** When each machine's link last closed. */
+    const lostAt = new Map<string, number>();
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
@@ -749,6 +751,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             // The record was closed first: the next start's `turns.recover` starts them.
           }
         },
+        lost: (machineId) => lostAt.set(machineId, clock.now()),
         land: moveLander({ record, botsRoot, now: clock.now }),
       });
     own = ownBots({
@@ -1005,11 +1008,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
         ...(machines && {
           away: (botId) => {
-            // Until a machine has had time to dial again after the home starts (its longest wait
-            // between dials, and the dial), a routine's run waits for it as a message does.
-            if (clock.now() - scheduledFrom < RECONNECT_MAX_MS + DIAL_MS) return undefined;
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
-            if (machine === null || machines.linked(machine)) return undefined;
+            if (machine === null || machines.connected(machine)) return undefined;
+            // Until a machine has had time to dial again after the home starts or its link is lost
+            // (its longest wait between dials, and the dial), a routine's run waits for it as a
+            // message does.
+            const since = lostAt.get(machine) ?? scheduledFrom;
+            if (clock.now() - since < RECONNECT_MAX_MS + DIAL_MS) return undefined;
             return names.machine(machine) ?? ITS_MACHINE;
           },
         }),
