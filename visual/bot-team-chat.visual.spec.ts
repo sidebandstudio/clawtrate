@@ -405,6 +405,15 @@ for (const [size, theme] of [
       await shot(page, "mail");
     });
 
+    test("#4811: someone who can't send another bot's email can still choose Don't send", async ({
+      page,
+    }) => {
+      await open(page, "mail", theme);
+      await expect(card(page, "Marlow")).toContainText(
+        "Only Noor can send this email. You can still choose Don't send in Marlow.",
+      );
+    });
+
     test("#4322: Stop in the chat says who was stopped", async ({ page }) => {
       await open(page, "stopped", theme);
       await expect(page.getByTestId("transcript")).toContainText("Also stopped: Marlow and Pip.");

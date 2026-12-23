@@ -7,7 +7,7 @@
 import type { ApprovalCard as Approval, ApprovalDecision, ApprovalMail } from "@clawtrate/core";
 import { useState, type FocusEvent, type RefObject } from "react";
 import { useCardEnv } from "./context.tsx";
-import { mailRows, mailShown, mailWords, maySend, pressFailed } from "./mail-words.ts";
+import { mailRows, mailShown, mailWords, mayDecline, maySend, pressFailed } from "./mail-words.ts";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { engineMachine } from "../format.ts";
 
@@ -76,9 +76,7 @@ export function MailCardView({
   const shown = mailShown(card, mail);
   const machine = engineMachine(env.connection);
   const words = mailWords(shown, mail, env.bot?.name ?? "The bot", mine, machine, card);
-  // Declining sends nothing: any device that answers cards may, unless the engine says otherwise.
-  const declinable =
-    shown === "waiting" && (card.you?.decline ?? (mine || env.connection.canApprove));
+  const declinable = shown === "waiting" && mayDecline(card, mine, env.connection.canApprove);
   const decide = async (decision: ApprovalDecision) => {
     if (busy) return;
     pressedHere = card.id;

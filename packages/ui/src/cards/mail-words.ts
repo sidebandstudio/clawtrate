@@ -13,6 +13,13 @@ type Whose = Pick<Approval, "you" | "canAnswer">;
 export const maySend = (scopes: readonly string[], card: Whose = {}): boolean =>
   card.you?.answer ?? scopes.includes("owner");
 
+/**
+ * Whether this connection may choose Don't send: declining sends nothing, so any device that answers
+ * cards may, unless the engine says otherwise.
+ */
+export const mayDecline = (card: Whose, mine: boolean, canApprove: boolean): boolean =>
+  card.you?.decline ?? (mine || canApprove);
+
 /** The card's state: the engine's, with an unanswered email whose request ended as not sent. */
 export type MailShown = ApprovalMail["state"] | "ended";
 
