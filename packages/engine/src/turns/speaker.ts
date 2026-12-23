@@ -264,6 +264,15 @@ export const chatsOf = (state: StateView, sources: readonly HandedSource[]): str
 export const readService = (state: StateView, turn: Turn): boolean =>
   [...retriedTurns(state, turn), turn.id].some((id) => state.readService(id));
 
+/** Whether the turn, or one it runs again, used one of the owner's connected accounts. */
+export function usedAccount(state: StateView, turnId: string): boolean {
+  const turn = state.turn(turnId);
+  return (
+    turn !== undefined &&
+    [...retriedTurns(state, turn), turn.id].some((id) => state.usedAccount(id))
+  );
+}
+
 /**
  * Who `words`, a turn's, are from. Where it counts (`chatCounts`), everyone else who wrote in the
  * turn's chat is among them: what they wrote stays in what its agent is given. Its words with no

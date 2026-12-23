@@ -7,7 +7,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BRIEF_READS, type CheckIn } from "../checkins/state.ts";
 import { usableTimeZone } from "../situation.ts";
-import { chatsOf, holdsService } from "../turns/speaker.ts";
+import { chatsOf, holdsService, usedAccount } from "../turns/speaker.ts";
 import type { Decider, Message, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
@@ -418,7 +418,9 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
    * `{ turnId, checkInId, sources, read }`, the ids the run is handed and the counts, kept for that
    * turn: the runner's, as a brief routine's run starts; or `start_brief`'s, `checkInId` null with
    * `botId` and `timeZone`, for a running turn of that bot's own task with no routine behind its
-   * brief. The first one a turn is handed stays.
+   * brief. The first one a turn is handed stays. One that used the owner's connected accounts is
+   * handed no list made from a chat with words from Slack or Discord (`tools/turn-reads.ts`): a
+   * routine's run made a brief's since it began, which a restart starts again.
    */
   "brief.hand"(state, command) {
     const { turnId, checkInId, read, botId, timeZone } = command.payload;
@@ -443,15 +445,15 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
     if (sources === undefined || typeof read !== "object" || read === null) {
       return { refused: "Bad hand-off." };
     }
+    const service = chatsOf(state, sources).some((id) => id !== taskId && holdsService(state, id));
+    if (service && usedAccount(state, turnId)) return NOTHING;
     const payload = {
       turnId,
       checkInId,
       ...(checkInId === null ? { timeZone } : {}),
       sources,
       read,
-      ...(chatsOf(state, sources).some((id) => id !== taskId && holdsService(state, id)) && {
-        readService: true,
-      }),
+      ...(service && { readService: true }),
     };
     return { events: [{ kind: "brief.handed", taskId, payload }], effects: [] };
   },

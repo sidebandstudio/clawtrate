@@ -233,6 +233,8 @@ export interface StateView
   chatService(taskId: string): ChatService | undefined;
   /** Whether the turn was given words from Slack or Discord of another chat, by a tool or a brief's list. */
   readService(turnId: string): boolean;
+  /** Whether the turn used one of the owner's connected accounts, one under way among them. */
+  usedAccount(turnId: string): boolean;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */

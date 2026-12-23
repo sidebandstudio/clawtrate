@@ -91,6 +91,13 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
       : null,
 });
 
+/** Keeps on a turn that it was given words from Slack or Discord, or used an account; or takes it back. */
+export type MarkTurn = (
+  turnId: string,
+  what: "read_service" | "used_account",
+  on?: boolean,
+) => void;
+
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
@@ -144,13 +151,16 @@ export class EngineRecord {
   }
 
   /**
-   * `view`, for a call that may give a turn words from Slack or Discord of another chat: `mark`
-   * keeps on the turn that it was given them, in the same transaction. One it can't keep throws,
-   * so the call gives nothing.
+   * `view`, for a call that may give a turn words from Slack or Discord of another chat, or use an
+   * account in it: `mark` keeps that on the turn, in the same transaction. One it can't keep throws,
+   * so the call does neither.
    */
-  viewMarking<T>(read: (state: StateView, mark: (turnId: string) => void) => T): T {
-    const mark = this.#db.prepare("UPDATE turns SET read_service = 1 WHERE id = ?");
-    return this.view((state) => read(state, (turnId) => void mark.run(turnId)));
+  viewMarking<T>(read: (state: StateView, mark: MarkTurn) => T): T {
+    return this.view((state) =>
+      read(state, (turnId, what, on = true) => {
+        this.#db.prepare(`UPDATE turns SET ${what} = ? WHERE id = ?`).run(Number(on), turnId);
+      }),
+    );
   }
 
   /**

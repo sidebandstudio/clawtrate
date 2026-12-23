@@ -500,6 +500,8 @@ export function stateView(
     },
     readService: (turnId) =>
       stmt(db, "SELECT 1 FROM turns WHERE id = ? AND read_service = 1").get(turnId) !== undefined,
+    usedAccount: (turnId) =>
+      stmt(db, "SELECT 1 FROM turns WHERE id = ? AND used_account = 1").get(turnId) !== undefined,
     chatFrom(taskId) {
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);

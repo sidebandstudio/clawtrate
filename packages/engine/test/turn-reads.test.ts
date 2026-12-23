@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readLine } from "../src/briefs/commands.ts";
@@ -1134,6 +1134,102 @@ for (const team of [false, true]) {
     expect(e.may(e.ask(run))).toEqual(OWNS);
     expect(await (await e.session(run.taskId)).calendar()).toMatchObject(OK);
     expect(e.marked()).toEqual([]);
+  });
+
+  it(`#4187: ${when}, a run tried again after a restart can't read words from Slack once its first try used the owner's accounts, and one that didn't can`, async () => {
+    for (const uses of [true, false]) {
+      const before = await inTeam();
+      const slack = before.linked();
+      const lead = await before.lead();
+      if (uses) expect(await lead.calendar()).toMatchObject(OK);
+      const { e, run } = await before.limited(lead);
+      const again = await e.session(run.taskId);
+      const read = await again.read(slack);
+      const brief = await again.brief();
+      if (uses) {
+        expect([read, brief]).toEqual([refused(USED), refused(USED)]);
+        expect(e.marked()).toEqual([]);
+        // The next message can.
+        e.end(run.turnId);
+        e.begin(e.send(run.taskId, OWNERS));
+        expect(await again.read(slack)).toMatchObject(OK);
+      } else expect([read, brief]).toMatchObject([OK, OK]);
+    }
+  });
+
+  it(`#4187: ${when}, an account is not used when that can't be kept with the run`, async () => {
+    const e = await inTeam();
+    const slack = e.linked();
+    const lead = await e.lead();
+    e.db.exec(`CREATE TRIGGER full BEFORE UPDATE OF used_account ON turns
+      BEGIN SELECT RAISE(ABORT, 'full'); END`);
+    expect(await lead.calendar()).toEqual({ refused: true, text: "The tool failed." });
+    expect(e.fake.api).toEqual([]);
+    expect(await lead.read(slack)).toMatchObject(OK);
+  });
+
+  it(`#4187: ${when}, of two uses of an account at once, one that fails takes back nothing of the other`, async () => {
+    const e = await inTeam();
+    const slack = e.linked();
+    const lead = await e.lead();
+    const held: ((status: number) => void)[] = [];
+    e.fake.beforeApi = () =>
+      new Promise((resolve) => {
+        held.push((status) => {
+          e.fake.apiStatus = status;
+          resolve();
+        });
+      });
+    const both = async () => {
+      held.length = 0;
+      const calls = [lead.calendar(), lead.calendar()];
+      await vi.waitFor(() => expect(held.length).toBe(2));
+      return calls;
+    };
+    // One fails while the other is under way, and then that one too: neither was made.
+    const fail = await both();
+    held[0]!(500);
+    expect(await Promise.race(fail)).toMatchObject({ refused: true });
+    expect(await lead.read(slack)).toEqual(refused(USED));
+    held[1]!(500);
+    await Promise.all(fail);
+    const used = () => e.record.view((state) => state.usedAccount(lead.turnId));
+    expect(used()).toBe(false);
+    // One is made, then the other fails.
+    const one = await both();
+    held[0]!(200);
+    expect(await Promise.race(one)).toMatchObject(OK);
+    held[1]!(500);
+    expect((await Promise.all(one)).filter((each) => each.refused).length).toBe(1);
+    expect(used()).toBe(true);
+    expect(await lead.read(slack)).toEqual(refused(USED));
+  });
+
+  it(`#4187: ${when}, a routine's run that used the owner's accounts is handed no brief made from words from Slack`, async () => {
+    for (const [uses, service] of [
+      [true, true],
+      [true, false],
+      [false, true],
+    ]) {
+      const e = await inTeam();
+      if (service) e.linked();
+      else e.wrote(OWNERS);
+      const schedule = { kind: "once", at: 86_400_000 };
+      const plain = { botId: BOT, name: "Morning", text: "Plan", target: "new-task", schedule };
+      const checkInId = e.commit("checkin.create", plain, OWNERS).receipt.made[0]!;
+      const { events } = e.commit("checkin.run", { checkInId }, OWNERS);
+      const sent = events.find((event) => event.kind === "message.sent")!;
+      const [taskId, turnId] = [String(sent.taskId), e.begin(String(sent.payload.messageId))];
+      if (uses) expect(await (await e.session(taskId)).calendar()).toMatchObject(OK);
+      // Made a brief's while its run is on, which a restart then starts again as one.
+      const brief = { purpose: "brief", reads: [{ kind: "overnight" }] };
+      const deliver = { chat: true, phone: false };
+      e.commit("checkin.update", { checkInId, ...brief, deliver }, OWNERS);
+      const ids = { botId: BOT, taskId, turnId, asksChanges: true };
+      freezeBrief(e.record, ids, (given) => e.commit("brief.hand", given));
+      const handed = e.record.view((state) => state.briefHandoff(turnId));
+      expect(handed === undefined, `${uses} ${service}`).toBe(uses && service);
+    }
   });
 
   it(`#4187: ${when}, that a run read words from Slack is kept until its own task is deleted, and nothing of it after`, async () => {
