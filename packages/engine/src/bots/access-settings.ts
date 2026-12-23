@@ -113,11 +113,14 @@ function doing(action: AllowedAction): Doing {
     };
   }
   if (action.kind === "tool") {
-    const tool = cleanText(action.tool, COMMAND_CHARS);
-    const [before, may] = Object.hasOwn(TOOL_USES, action.tool)
-      ? TOOL_USES[action.tool]!
-      : [`using ${tool}`, `use ${tool}`];
-    return { before, may, back: `${before.charAt(0).toUpperCase()}${before.slice(1)}` };
+    const known = Object.hasOwn(TOOL_USES, action.tool) ? TOOL_USES[action.tool] : undefined;
+    const name = cleanText(action.tool, COMMAND_CHARS);
+    const tool = name === action.tool ? name : `${name}…`;
+    const [before, may] = known ?? [`using ${tool}`, `use ${tool}`];
+    return {
+      ...{ before, may, back: `${before.charAt(0).toUpperCase()}${before.slice(1)}` },
+      ...(known === undefined && tool !== action.tool && { whole: action.tool }),
+    };
   }
   const command = action.command.trim();
   const line = cleanText(command.split("\n")[0]!, COMMAND_CHARS);

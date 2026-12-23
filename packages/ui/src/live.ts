@@ -181,6 +181,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "connect_computer_again",
     ["connect a computer again", "Connecting a computer again", "Connected a computer again"],
   ],
+  ["rename_computer", ["rename a computer", "Renaming a computer", "Renamed a computer"]],
   ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
   // A send and a start are their Messaged card once the engine has the record of it.
   [

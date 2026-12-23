@@ -29,6 +29,18 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
     "one entry for each engine client the app holds, gone with that client",
   // Static: built once from constants, never grown.
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.may":
+    "static, the fields a request may have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
     "static, the answers to what waits from Slack and Discord",
