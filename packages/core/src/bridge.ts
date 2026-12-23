@@ -2265,7 +2265,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   updateBotTeam: void;
   removeBotTeam: void;
   restoreBotTeam: void;
-  openBotTeamChat: { key: string };
+  /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
+  openBotTeamChat: { key: string; botId: string };
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */

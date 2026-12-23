@@ -2,10 +2,15 @@
 // engine, and which commands the bridge lets through.
 import { describe, expect, it } from "vitest";
 import {
+  BOT_TEAM_GOAL_MAX_CHARS,
+  BOT_TEAM_NAME_MAX_CHARS,
+  BOT_TEAM_ROLE_MAX_CHARS,
   BOT_TEAM_WORDS,
   botTeamCountProblem,
   botTeamNameProblem,
   botTeamRows,
+  enforceState,
+  initialState,
   parseBridgeCommand,
   type Bot,
   type BotTeam,
@@ -78,5 +83,20 @@ describe("a bot team in the app", () => {
     ];
     for (const each of refused)
       expect(() => parseBridgeCommand({ ...create, team: each })).toThrow();
+  });
+
+  it("#4322: what the engine takes at its longest is kept whole in the state, quotes and all", () => {
+    const words = (length: number) => '"\\\n\u0001'.repeat(length).slice(0, length);
+    const team: BotTeam = {
+      id: "team-1",
+      name: words(BOT_TEAM_NAME_MAX_CHARS),
+      goal: words(BOT_TEAM_GOAL_MAX_CHARS),
+      example: words(BOT_TEAM_GOAL_MAX_CHARS),
+      leadBotId: "pip",
+      revision: 1,
+      chatKey: null,
+      members: ["pip", "june"].map((botId) => ({ botId, role: words(BOT_TEAM_ROLE_MAX_CHARS) })),
+    };
+    expect(enforceState({ ...initialState, botTeams: [team] }).botTeams).toEqual([team]);
   });
 });
