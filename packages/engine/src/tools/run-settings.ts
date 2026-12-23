@@ -221,10 +221,11 @@ export const setWeekLimit = defineTool({
     const { botId, turnId } = context;
     const [changed] = commit(context, { setting: "week", tokens, turnId }).events;
     if (changed === undefined) {
+      const kept = context.record.view((state) => state.bot(botId)?.weekLimit);
       const now =
-        tokens === 0
+        tokens === 0 || !kept
           ? "You have no weekly limit"
-          : `Your weekly limit is already ${tokensText(tokens)} tokens`;
+          : `Your weekly limit is already ${weekLimitText(kept)}`;
       return `${now}. Nothing was changed.`;
     }
     const week = context.record.readers()["bot.week"]!({ botId, now: changed.occurredAt });
@@ -240,6 +241,7 @@ export const setWeekLimit = defineTool({
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
+      timeZoneName: "short",
     });
     return (
       `Your weekly limit is now ${weekLimitText({ until: null, ...limit })}. You have used ` +

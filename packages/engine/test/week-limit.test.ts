@@ -981,6 +981,7 @@ describe("a bot's own change to its weekly limit", () => {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZoneName: "short",
   });
   const ONLY = (now: string) => ({
     refused:
@@ -1037,6 +1038,10 @@ describe("a bot's own change to its weekly limit", () => {
         "so you can go on.",
     );
     expect(e.shown()).toEqual({ tokens: 1000, pause: false, until: WEEK.to, held: true });
+    expect(await nothingWritten(e, () => sets(e, from, 1000))).toBe(
+      "Your weekly limit is already 1,000 tokens this week only, and only warns. Nothing was " +
+        "changed.",
+    );
     e.end(from.turnId);
     // Once that week is over there is no limit, so any number is a first one.
     e.set(WEEK.to + HOUR);
@@ -1054,7 +1059,7 @@ describe("a bot's own change to its weekly limit", () => {
     for (const tokens of [2_000_001, 0])
       expect(await nothingWritten(e, () => sets(e, from, tokens))).toEqual(ONLY(MILLIONS));
     expect(await nothingWritten(e, () => sets(e, from, 2_000_000))).toBe(
-      "Your weekly limit is already 2,000,000 tokens. Nothing was changed.",
+      `Your weekly limit is already ${MILLIONS} Nothing was changed.`,
     );
     // The tool takes the number alone, and its command refuses the rest.
     expect(Object.keys(setWeekLimit.input)).toEqual(["tokens"]);
