@@ -65,6 +65,10 @@ For one reply, the app starts `ClawtrateSpeech --speak` and writes one line of J
 
 Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac to check both architectures and the conversation with a stand-in voice. The check records and plays no audio.
 
+### Checking a recording
+
+`ClawtrateSpeech --record` asks for the microphone alone. Each `sound` line is the next piece in base64: 16-bit samples, one channel, 16,000 a second. `stop` turns the microphone off, sends what is left and ends with `recorded`. Closing the input ends it with nothing more said. The Mac speech tests turn a tone made in the test, at several rates and channel counts, and never run this mode of the actual helper.
+
 ### Checking the languages
 
 `ClawtrateSpeech --languages` prints the languages this Mac recognizes on the device and, as `own`, the one the person's first language is heard as. It asks for nothing. `--probe`, `--listen`, `--call-probe` and `--call-listen` take one of them as a second argument, as in `ClawtrateSpeech --probe de-DE`.

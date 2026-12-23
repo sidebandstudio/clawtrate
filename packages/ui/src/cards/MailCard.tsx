@@ -2,12 +2,13 @@
 // of it as the engine recorded it. Send goes only from a device of the person who connected the
 // account, and names the email it showed; anywhere else the card says who can send it, and offers
 // Don't send to a device that answers cards. "Sent" is drawn only when the engine recorded Gmail's
-// receipt.
+// receipt. Its files are drawn as any file a bot hands over, each by its whole name and size.
 
 import type { ApprovalCard as Approval, ApprovalDecision, ApprovalMail } from "@clawtrate/core";
 import { useState, type FocusEvent, type RefObject } from "react";
 import { useCardEnv } from "./context.tsx";
 import { mailRows, mailShown, mailWords, maySend, pressFailed } from "./mail-words.ts";
+import { MessageFiles } from "./MessageFiles.tsx";
 import { engineMachine } from "../format.ts";
 
 /** Whether an element's text runs onto a second line where it stands. */
@@ -142,6 +143,13 @@ export function MailCardView({
         </dl>
         <h3 className="mail-subject">{mail.subject || "No subject"}</h3>
         <p className="mail-body">{mail.body}</p>
+        {/* Part of the email. Each opens beside the chat while the engine keeps its copy; after,
+            it is its name and size. */}
+        {mail.files !== undefined && mail.files.length > 0 && (
+          <div className="mail-files" role="group" aria-label="Files">
+            <MessageFiles taskKey={env.taskKey} files={mail.files} />
+          </div>
+        )}
       </article>
       {declinable && (
         <div className="request-actions">

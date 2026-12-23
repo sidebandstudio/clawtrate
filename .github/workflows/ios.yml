@@ -97,7 +97,13 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      # Setting up pnpm checks its signature with the registry, and a cut-off check stops the
+      # job before anything is built or opened. That step alone is tried once more (#4771).
+      - id: pnpm
+        uses: pnpm/action-setup@v6
+        continue-on-error: true
+      - if: steps.pnpm.outcome == 'failure'
+        uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -141,7 +147,12 @@ jobs:
       EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      # As in the build, setting up pnpm is tried once more, before the Simulator or the app.
+      - id: pnpm
+        uses: pnpm/action-setup@v6
+        continue-on-error: true
+      - if: steps.pnpm.outcome == 'failure'
+        uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26

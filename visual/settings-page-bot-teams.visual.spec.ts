@@ -288,6 +288,54 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue(/Compare 14 Willow Lane/);
   });
 
+  for (const [name, width, stays] of [
+    ["a drawer over the chat closes", 1000, false],
+    ["docked beside it stays", 1440, true],
+  ] as const)
+    test(`#4322: opening a team's chat shows the chat: Work as ${name}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&access=admin&panel=open&engine=on&teams=one`,
+        "dark",
+      );
+      const work = page.getByTestId("work-panel");
+      await expect(work).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+,");
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("button", { name: "Bot teams", exact: true })
+        .click();
+      await settingsPage(page).getByTestId("open-team-chat").click();
+      await expect(settingsPage(page)).toHaveCount(0);
+      if (stays) await expect(work).toBeVisible();
+      else await expect(work).toBeHidden();
+      await expect(page.locator(".composer-input")).toBeFocused();
+    });
+
+  test("#4322: a team made after another was removed is a team of its own", async ({ page }) => {
+    const settings = await open(page, "dark", "none");
+    const make = async (name: string) => {
+      await settings.getByTestId("new-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      await sheet.getByLabel("Team name").fill(name);
+      await sheet.getByRole("checkbox", { name: "Otto" }).check();
+      await sheet.getByRole("checkbox", { name: "Marlow" }).check();
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await sheet.getByRole("button", { name: "Create team" }).click();
+      await expect(settings.locator("#sp-team-name")).toHaveText(name);
+    };
+    await make("First");
+    await make("Second");
+    await settings.getByTestId("choose-team").click();
+    await page.getByRole("menuitemradio", { name: "First" }).click();
+    await settings.getByTestId("remove-team").click();
+    await expect(settings.locator("#sp-team-name")).toHaveText("Second");
+    await make("Third");
+    await settings.getByTestId("choose-team").click();
+    await expect(page.getByRole("menuitemradio")).toHaveText(["Second", "Third"]);
+  });
+
   test("#4322: deleting a team's lead says what the team loses, the same with the folder kept or removed", async ({
     page,
   }) => {

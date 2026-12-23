@@ -35,7 +35,9 @@ export async function createWorld({
   const slack = createSlackStandIn(discord.fetch);
   const lines: string[] = [];
   let shift = 0;
-  const now = () => Date.now() + shift;
+  // Each look at the clock is a millisecond after the one before, as on a slow machine, so what two
+  // of them decide between comes out the same on every one.
+  const now = () => Date.now() + (shift += 1);
   let host: NodeHost;
   const start = async (seal = 7) => {
     host = await startNodeHost({

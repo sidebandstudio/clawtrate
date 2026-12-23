@@ -432,6 +432,8 @@ export interface StateView
   unsentFiles(before: number): StoredFile[];
   /** The bytes of every file put and not sent with a message, across the engine. */
   unsentFileBytes(): number;
+  /** The bytes of the files kept for the task's email cards still waiting for an answer. */
+  waitingCardBytes(taskId: string): number;
 }
 
 /**

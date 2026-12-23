@@ -41,7 +41,7 @@ This builds and starts the Electron app on its engine. The first run downloads t
 
 The packaged window check uses `--clawtrate-test-dictate` in a setup sandbox. An in-memory stand-in answers the app with sample words and failures, after the check turns on Show microphone in Settings → Voice. A setup sandbox never starts the Mac speech helper or asks for microphone access, and without the flag it has no Dictate at all. A development build has no helper, so it has no Dictate either.
 
-On a person's own launch of a packaged Mac app, Dictate is off until they turn it on. Each press then starts the app's own helper, `Contents/Helpers/ClawtrateSpeech`: first `--probe`, then `--listen`. Packaging and the helper's own test on a Mac run `--probe`, which asks for nothing. Only a person tries `--listen`, with a real microphone; no check does.
+On a person's own launch of a packaged Mac app, Dictate is off until they turn it on. Each press then starts the app's own helper, `Contents/Helpers/ClawtrateSpeech`: first `--probe`, then `--listen`, or `--record` where a speech service turns the recording into text. Packaging and the helper's own test on a Mac run `--probe`, which asks for nothing. Only a person tries `--listen` or `--record`, with a real microphone; no check does. The checks of the requests answer them from a stand-in in the test, with a made-up key.
 
 ### Checking a call on a Mac
 

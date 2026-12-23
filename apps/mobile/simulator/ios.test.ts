@@ -10443,10 +10443,10 @@ describe("the iOS app", () => {
     },
   );
 
-  it(
-    "on the engine: F-003 F-009: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
-    { tags: ["engine"] },
-    async () => {
+  // Connecting, can't reach and Machines at each of `sizes`. The default size and the largest are
+  // a check each: together they take longer than one check may (#4771).
+  const connectingAndMachines =
+    (sizes: readonly ("large" | "accessibility-extra-extra-extra-large")[]) => async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada"]));
@@ -10484,7 +10484,7 @@ describe("the iOS app", () => {
       onTestFinished(release);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
-        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+        for (const size of sizes) {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
           launch({ fresh: true, engine: "joined" });
@@ -10689,7 +10689,18 @@ describe("the iOS app", () => {
           () => simctlOnce(["ui", env.device, "appearance", "light"]),
         );
       }
-    },
+    };
+
+  it(
+    "on the engine: F-003 F-009: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
+    { tags: ["engine"] },
+    connectingAndMachines(["large"]),
+  );
+
+  it(
+    "on the engine: #4771: connecting, can't reach and Machines at the largest text size: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm, its explanation scrolled to its end above both choices",
+    { tags: ["engine"] },
+    connectingAndMachines(["accessibility-extra-extra-extra-large"]),
   );
 
   it(

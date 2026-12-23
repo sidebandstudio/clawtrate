@@ -144,14 +144,14 @@ export function BotTeamsSection({
       await bridge.invoke({ type: "restoreBotTeam", teamId: gone.id, stamp: await stamp() });
       setChosen(gone.id);
     });
-  const openChat = (of: BotTeam, leadId: string, words?: string) =>
+  const openChat = (of: BotTeam, words?: string) =>
     void once("open the chat", async () => {
-      const { key } = await bridge.invoke({
+      const { key, botId } = await bridge.invoke({
         type: "openBotTeamChat",
         teamId: of.id,
         stamp: await stamp(),
       });
-      onOpenTask?.(leadId, key, words);
+      onOpenTask?.(botId, key, words);
     });
 
   const { canManage } = connection;
@@ -235,7 +235,7 @@ export function BotTeamsSection({
                         className="button"
                         data-testid="open-team-chat"
                         disabled={busy}
-                        onClick={() => openChat(team, lead.botId)}
+                        onClick={() => openChat(team)}
                       >
                         <ChatsIcon />
                         Open chat
@@ -291,7 +291,7 @@ export function BotTeamsSection({
                         data-size="sm"
                         data-testid="try-in-chat"
                         disabled={busy}
-                        onClick={() => openChat(team, lead.botId, team.example!)}
+                        onClick={() => openChat(team, team.example!)}
                       >
                         <TryIcon />
                         Try in chat

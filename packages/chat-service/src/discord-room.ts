@@ -179,8 +179,10 @@ export class DiscordRoom extends InstallationRoom {
     if (what.kind !== "stop" && !this.events(link.linkId)) return say(LINES.busy(bot));
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return say(LINES.refused(bot));
-    pressed?.heeded?.();
     const until = now + TOKEN_MS;
+    // First: what a press plans itself is never due before this, so it plans nothing anew.
+    this.plan(until);
+    pressed?.heeded?.();
     // "See it" is answered with a new message to this person alone, as a command is.
     const press = what.kind === "stop" || (what.kind === "press" && what.press !== "see");
     this.#stands(token, {
@@ -188,7 +190,6 @@ export class DiscordRoom extends InstallationRoom {
       shows: press ? "post" : "thinking",
       ...(what.kind === "press" && { card: what.card }),
     });
-    this.plan(until);
     this.host.background(
       this.#deliver(link, token, {
         ...this.place(link.workspaceId, link.placeId, link.senderId, link.audience),

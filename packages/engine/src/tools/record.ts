@@ -33,19 +33,13 @@ import type {
   TaskFile,
   Turn,
 } from "../types.ts";
-import {
-  MAX_MESSAGE_FILES,
-  MAX_SENT_FILE_BYTES,
-  MAX_TASK_FILE_BYTES,
-  reachesComputer,
-} from "../wire/frames.ts";
+import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
-import type { OutgoingFile } from "./outgoing.ts";
-import { copyFiles, nameRefusal, type NamedFile } from "./put.ts";
+import { copyFiles, newFiles, type NamedFile } from "./put.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { carried, chatOfTurn, speakerColumns } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
@@ -113,8 +107,6 @@ function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left:
   return { files, left };
 }
 
-const HASH = /^[0-9a-f]{64}$/;
-
 /**
  * The files a bot sends another bot with its message, as `file.put` puts each in the new task; none
  * for no `given`. Their bytes are in the engine's store before the command (`outgoing.ts`).
@@ -125,26 +117,10 @@ function startedFiles(
   newId: () => string,
 ): { files: TaskFile[]; puts: { file: TaskFile; hash: string }[] } | { refused: string } {
   if (given === undefined) return { files: [], puts: [] };
-  const list = Array.isArray(given) ? (given as Partial<OutgoingFile>[]) : [];
-  const total = list.reduce((sum, { size }) => sum + Number(size), 0);
-  const whole = list.every(
-    ({ name, type, size, hash }) =>
-      nameRefusal(name) === undefined &&
-      typeof type === "string" &&
-      Number.isSafeInteger(size) &&
-      size! >= 0 &&
-      size! <= MAX_SENT_FILE_BYTES &&
-      HASH.test(String(hash)),
-  );
-  if (!takesFiles || !whole || list.length === 0 || list.length > MAX_MESSAGE_FILES) {
-    return { refused: "Bad files." };
-  }
-  if (total > MAX_TASK_FILE_BYTES) return { refused: "Bad files." };
-  const puts = (list as OutgoingFile[]).map(({ hash, name, type, size }) => ({
-    file: { id: newId(), name, type, size },
-    hash,
-  }));
-  return { files: puts.map(({ file }) => file), puts };
+  if (!takesFiles) return { refused: "Bad files." };
+  const made = newFiles(given, MAX_TASK_FILE_BYTES, newId);
+  if ("refused" in made) return made;
+  return { files: made.puts.map(({ file }) => file), puts: made.puts };
 }
 
 /**

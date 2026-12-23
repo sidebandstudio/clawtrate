@@ -51,6 +51,8 @@ const RELEASE: BotTeam = {
 };
 
 let failing = false;
+/** How many teams were made here: a removed one's id is never given again. */
+let teamsMade = 0;
 /** The teams removed here, for Undo, each with where it stood. */
 const removed = new Map<string, { team: BotTeam; at: number }>();
 
@@ -110,7 +112,7 @@ export function botTeamsCommand(
   switch (command.type) {
     case "createBotTeam": {
       if (failing) return Promise.reject(new Error(BOT_TEAM_WORDS.nameTaken));
-      const teamId = `team-made-${teams.length + 1}`;
+      const teamId = `team-made-${++teamsMade}`;
       put([...teams, made(teamId, command.team)]);
       return Promise.resolve({ teamId });
     }
@@ -141,7 +143,7 @@ export function botTeamsCommand(
       const team = teams.find((each) => each.id === command.teamId);
       const task = get().tasksByBot[team?.leadBotId ?? ""]?.[0];
       if (failing || !task) return Promise.reject(new Error("That team is no longer available."));
-      return Promise.resolve({ key: task.key });
+      return Promise.resolve({ key: task.key, botId: team!.leadBotId! });
     }
     default:
       return undefined;

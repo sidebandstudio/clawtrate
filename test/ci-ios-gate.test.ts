@@ -24,6 +24,7 @@ type Step = {
   run?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
+  "continue-on-error"?: boolean;
 };
 type Job = { env?: Record<string, string>; steps: Step[]; "timeout-minutes"?: number | string };
 type Input = { description: string; type: string; default: unknown };
@@ -449,5 +450,35 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
         },
       },
     ]);
+  });
+});
+
+describe("the iOS workflow's set-up", () => {
+  it("#4771: tries setting up pnpm once more when the first try fails, and no other step", () => {
+    const setUp = (job: Job) =>
+      job.steps.flatMap((step, at) => (step.uses?.startsWith("pnpm/action-setup@") ? [at] : []));
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      if (name !== "build" && name !== "simulator") {
+        expect(setUp(job), name).toEqual([]);
+        continue;
+      }
+      // Straight after the checkout, before anything is built, booted or opened.
+      expect(setUp(job), name).toEqual([1, 2]);
+      expect(job.steps[0]!.uses, name).toBe("actions/checkout@v7");
+      expect(job.steps[1], name).toEqual({
+        id: "pnpm",
+        uses: "pnpm/action-setup@v6",
+        "continue-on-error": true,
+      });
+      // The second try only after a failed first, with nothing changed; its failure stops the job.
+      expect(job.steps[2], name).toEqual({
+        if: "steps.pnpm.outcome == 'failure'",
+        uses: "pnpm/action-setup@v6",
+      });
+      expect(
+        job.steps.filter((step) => /steps\.pnpm\b/.test(step.if ?? "")),
+        name,
+      ).toHaveLength(1);
+    }
   });
 });

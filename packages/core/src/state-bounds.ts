@@ -2651,17 +2651,18 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     MAX_BOT_TEAMS,
     object<BotTeam>()({
       id: ID,
-      name: text(BOT_TEAM_NAME_MAX_CHARS),
-      goal: text(BOT_TEAM_GOAL_MAX_CHARS),
+      // As JSON, where each character may take six, with its quotes: what the engine takes stays whole.
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 6 + 2),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS * 6 + 2),
       leadBotId: ID,
-      example: text(BOT_TEAM_GOAL_MAX_CHARS),
+      example: text(BOT_TEAM_GOAL_MAX_CHARS * 6 + 2),
       revision: NUMBER,
       chatKey: ID,
       members: list(
         BOT_TEAM_MAX_BOTS,
         object<BotTeamMember>()({
           botId: ID,
-          role: text(BOT_TEAM_ROLE_MAX_CHARS),
+          role: text(BOT_TEAM_ROLE_MAX_CHARS * 6 + 2),
           removed: NAME,
           unreachable: ENUM,
         }),

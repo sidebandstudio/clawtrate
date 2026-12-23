@@ -10,6 +10,8 @@ export const BOT_TEAM_GOAL_MAX_CHARS = 300;
 export const BOT_TEAM_ROLE_MAX_CHARS = 128;
 /** The most teams an app holds. The engine sets no limit of its own. */
 export const MAX_BOT_TEAMS = 100;
+/** Why an app makes no more, and puts none back, once it holds that many. */
+export const BOT_TEAMS_FULL = `Clawtrate shows ${MAX_BOT_TEAMS} bot teams at most. Remove one first.`;
 
 export interface BotTeam {
   id: string;

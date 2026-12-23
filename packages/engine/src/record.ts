@@ -16,6 +16,7 @@ import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { shellImport } from "./import/record.ts";
+import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { withCheckIns } from "./checkins/state.ts";
@@ -714,6 +715,8 @@ export class EngineRecord {
       const said = { messageId: this.#newId(), role: "system", status: "whole", ordinal, ...ended };
       events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
     }
+    // An email's card that ended without its email going keeps no files, in the same commit.
+    events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {

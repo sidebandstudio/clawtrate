@@ -1,6 +1,7 @@
 // ClawtrateSpeech: the Mac app's speech helper. The app starts one for each dictation and reads one
 // JSON object a line from it. Recognition runs on this Mac only: a recognizer that can't work on the
-// device is never used, and no audio or words leave the process except as these lines.
+// device is never used, and no audio or words leave the process except as these lines. It has no way
+// to the network: a recording for a speech service goes to the app, which sends it.
 //
 //   ClawtrateSpeech --probe   what this Mac offers now, as one line. It reads the current answers
 //                             and asks the system for nothing.
@@ -10,6 +11,9 @@
 //                             ends the audio at once and sends the settled words; standard input
 //                             closing ends it at once with nothing more said, even while the system
 //                             is still asking.
+//   ClawtrateSpeech --record  asks for the microphone alone and gives the sound itself, for a speech
+//                             service of the person's own. It recognizes nothing. "stop" ends it as
+//                             it ends --listen.
 //   ClawtrateSpeech --languages  the languages this Mac recognizes on the device, as one line, and
 //                             which of them the person's first language is heard as, null for none.
 //                             It asks the system for nothing.
@@ -28,6 +32,8 @@
 //   {"ready":true}            the system said yes and the microphone is on
 //   {"words":"…"}             all the words heard so far, which may revise earlier ones
 //   {"level":0.42}            how loud the voice is now, from 0 to 1, at most every 50 ms
+//   {"sound":"…"}             a recording's next piece, in base64 (speech-sound.h)
+//   {"recorded":true}         a recording after "stop": every piece was sent, then the helper exits
 //   {"final":"…"}             Dictate after "stop": the settled words, then the helper exits
 //   {"utterance":"…"}         one settled phrase in a call, empty to clear an abandoned caption
 //   {"paused":true}           after "pause": recognition stopped before reading a reply aloud
@@ -45,6 +51,7 @@
 #import <string.h>
 #import <unistd.h>
 #import "speech-session.h"
+#import "speech-sound.h"
 #import "speech-voice.h"
 
 /** The level of silence, in decibels: anything quieter reads as 0. */
@@ -207,21 +214,11 @@ static float levelOf(AVAudioPCMBuffer *buffer) {
     return fminf(1, fmaxf(0, (db - LEVEL_FLOOR_DB) / -LEVEL_FLOOR_DB));
 }
 
-/** After both yeses: the recognizer checked on the device, then the microphone on. */
-static void start(void) {
-    recognizer = onDevice(language(), chosen != nil);
-    if (!recognizer) {
-        NSString *name = [[NSLocale localeWithLocaleIdentifier:@"en"]
-            localizedStringForLocaleIdentifier:language()] ?: language();
-        [session fail:[NSString stringWithFormat:@"This Mac can’t recognize %@.%@", name,
-                                                 chosen ? @" Choose another language." : @""]];
-        return;
-    }
-    if (!recognizer.isAvailable) {
-        [session fail:@"Speech recognition isn’t available right now."];
-        return;
-    }
-    recognizer.queue = NSOperationQueue.mainQueue;
+/**
+ * The microphone on. `heard` gets each buffer on the audio thread. `before` runs once there is a
+ * microphone, just before its first buffer.
+ */
+static void microphone(void (^before)(AVAudioFormat *), void (^heard)(AVAudioPCMBuffer *)) {
     engine = [AVAudioEngine new];
     AVAudioInputNode *input = engine.inputNode;
     AVAudioFormat *format = [input outputFormatForBus:0];
@@ -229,9 +226,10 @@ static void start(void) {
         [session fail:@"There’s no microphone."];
         return;
     }
-    listenPiece();
+    before(format);
+    if (session.over) return;
     [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-        appendAudio(buffer);
+        heard(buffer);
         float value = levelOf(buffer);
         dispatch_async(dispatch_get_main_queue(), ^{ [session level:value]; });
     }];
@@ -250,29 +248,76 @@ static void start(void) {
     [session ready];
 }
 
-static void ask(void) {
+/** A recording's own turning of its sound. */
+static SpeechSound *sound;
+
+/** After the one yes a recording needs. */
+static void record(void) {
+    microphone(^(AVAudioFormat *format) {
+        sound = [[SpeechSound alloc] initFrom:format];
+        if (!sound) [session fail:@"The microphone didn’t start."];
+    }, ^(AVAudioPCMBuffer *buffer) {
+        NSData *piece = [sound piece:buffer];
+        dispatch_async(dispatch_get_main_queue(), ^{ [session sound:piece]; });
+    });
+}
+
+/** After both yeses: the recognizer checked on the device, then the microphone on. */
+static void start(void) {
+    recognizer = onDevice(language(), chosen != nil);
+    if (!recognizer) {
+        NSString *name = [[NSLocale localeWithLocaleIdentifier:@"en"]
+            localizedStringForLocaleIdentifier:language()] ?: language();
+        [session fail:[NSString stringWithFormat:@"This Mac can’t recognize %@.%@", name,
+                                                 chosen ? @" Choose another language." : @""]];
+        return;
+    }
+    if (!recognizer.isAvailable) {
+        [session fail:@"Speech recognition isn’t available right now."];
+        return;
+    }
+    recognizer.queue = NSOperationQueue.mainQueue;
+    microphone(^(AVAudioFormat *format) { listenPiece(); },
+               ^(AVAudioPCMBuffer *buffer) { appendAudio(buffer); });
+}
+
+static void askMicrophone(void (^granted)(void)) {
     // An answer already given is not asked again: the system would say no without asking.
     AVAuthorizationStatus microphone = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
     if (microphone == AVAuthorizationStatusDenied || microphone == AVAuthorizationStatusRestricted) {
         [session refused:@"microphone"];
         return;
     }
-    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL yes) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (session.over) return;
-            if (!granted) {
-                [session refused:@"microphone"];
-                return;
-            }
-            [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (session.over) return;
-                    if (status == SFSpeechRecognizerAuthorizationStatusAuthorized) start();
-                    else [session refused:@"speech"];
-                });
-            }];
+            if (yes) granted();
+            else [session refused:@"microphone"];
         });
     }];
+}
+
+static void ask(void) {
+    askMicrophone(^{
+        [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (session.over) return;
+                if (status == SFSpeechRecognizerAuthorizationStatusAuthorized) start();
+                else [session refused:@"speech"];
+            });
+        }];
+    });
+}
+
+static int recording(void) {
+    session = [[SpeechSession alloc] initWithOutput:[[SpeechOutput alloc] initWithDescriptor:STDOUT_FILENO]
+                                        stopCapture:^{ endAudio(); }];
+    [session recordSound:^{ return [sound rest]; }];
+    [session watchParent];
+    [session readCommands:STDIN_FILENO];
+    askMicrophone(^{ record(); });
+    [NSRunLoop.mainRunLoop run];
+    return 0;
 }
 
 static int listening(BOOL call) {
@@ -308,6 +353,7 @@ int main(int argc, char *argv[]) {
         if (argc == 2 && (!strcmp(argv[1], "--probe") || !strcmp(argv[1], "--call-probe"))) return probe();
         if (argc == 2 && !strcmp(argv[1], "--listen")) return listening(NO);
         if (argc == 2 && !strcmp(argv[1], "--call-listen")) return listening(YES);
+        if (argc == 2 && !strcmp(argv[1], "--record")) return recording();
         if (argc == 2 && !strcmp(argv[1], "--languages")) return languages();
         if (argc == 2 && !strcmp(argv[1], "--voice")) {
             say(@{@"available": @(hasLocalVoice())});
@@ -318,7 +364,7 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (argc == 2 && !strcmp(argv[1], "--speak")) return readReply(localVoice());
-        fputs("usage: ClawtrateSpeech --probe | --listen | --call-probe | --call-listen [language] | --languages | --voice | --voices | --speak\n", stderr);
+        fputs("usage: ClawtrateSpeech --probe | --listen | --call-probe | --call-listen [language] | --record | --languages | --voice | --voices | --speak\n", stderr);
         return 2;
     }
 }

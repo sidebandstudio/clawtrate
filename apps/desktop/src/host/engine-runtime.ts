@@ -119,6 +119,7 @@ export async function startEngineRuntime(
     // The composer checks a message against the limits its store below holds files to.
     fileLimits: ENGINE_SEND_LIMITS,
     showsFiles: true,
+    showsMailFiles: true,
     readsProgress: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).
     liveness: true,

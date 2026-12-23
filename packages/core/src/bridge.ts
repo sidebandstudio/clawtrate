@@ -2270,7 +2270,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   updateBotTeam: void;
   removeBotTeam: void;
   restoreBotTeam: void;
-  openBotTeamChat: { key: string };
+  /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
+  openBotTeamChat: { key: string; botId: string };
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -2462,7 +2463,8 @@ export type ClawtrateBridge = {
     open(permission: MacPermission): void;
   };
   /**
-   * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
+   * Speech turned into text for the composer's Dictate (`speech.ts`), on this device or by the
+   * speech service the person added a key for. Absent where
    * the host has no on-device recognition: the composer then shows no microphone.
    */
   speech?: SpeechSource;
