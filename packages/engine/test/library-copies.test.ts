@@ -1020,7 +1020,7 @@ describe("a bot's own skill of a shared one's name", () => {
   });
 
   // A test for each: every stop copies the whole home and runs twice, and all of them in one test
-  // passed a test's time on a busy machine.
+  // passed a test's time on a busy machine. Each alone takes about 4 s, but up to 23 s in a full run.
   for (const kind of ["its own", "the very same one", "its changed copy"])
     for (const what of ["gives way", "comes back"])
       it(`#4321: stopped after any step, the bot has its own or the shared one, neither is lost, and the next run finishes it (${kind} ${what})`, async () => {
@@ -1063,7 +1063,7 @@ describe("a bot's own skill of a shared one's name", () => {
                 : { botId: "bot-1" },
           );
         }
-      });
+      }, 60_000);
 
   it("#4321: whatever takes the shared one away, before or after the bot's run, its own skill is there again, listed, and gone from the archive", async () => {
     for (const how of ["off", "delete", "rename", "undo"] as const) {
