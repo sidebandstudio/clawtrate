@@ -47,6 +47,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
@@ -112,6 +113,7 @@ import {
   RenameField,
   useActionRunner,
   type DialogSpec,
+  type RailNotice,
 } from "./RailActions.tsx";
 import {
   AllBotsRow,
@@ -180,6 +182,7 @@ import {
 } from "./OtherComputer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
+import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
 import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
@@ -187,6 +190,19 @@ import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitle } from "./rail-task-title.ts";
+
+/** Where a chat link's notice floats in one pane: under the header, on a solid card. */
+const LINK_FLOAT: CSSProperties = {
+  position: "fixed",
+  zIndex: 9,
+  top: "calc(var(--titlebar-height, 0px) + var(--header-height, 56px) + 8px)",
+  left: 12,
+  right: 12,
+  overflow: "hidden",
+  borderRadius: "var(--radius-md)",
+  background: "var(--bg-raised)",
+  boxShadow: "var(--shadow-pop)",
+};
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -1501,6 +1517,8 @@ export const Rail = memo(function Rail({
   // Task actions ---------------------------------------------------------------
 
   const runner = useActionRunner(setAnnouncement);
+  // A chat link's own notices, so neither takes the other's place.
+  const linkNotices = useActionRunner(setAnnouncement);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
   const menuBotId =
@@ -2944,7 +2962,7 @@ export const Rail = memo(function Rail({
 
   const addWords = (gatewayId: string, taskKey: string, text: string) => {
     addLinkWords({ gatewayId, taskKey, text });
-    runner.tell({ text: LINK_WORDS.added, tone: "info" });
+    linkNotices.tell({ text: LINK_WORDS.added, tone: "info" });
   };
 
   const finishVisit = useEffectEvent((visit: Visit, home: BotHome) => {
@@ -2986,23 +3004,102 @@ export const Rail = memo(function Rail({
   });
 
   const heldLink = useHeldChatLink();
-  // A chat link opens its task as a press on its row does, on its own machine, and only adds its
-  // words to the draft: sending them is the person's press. What it can't open, it says.
-  const openChatLink = useEffectEvent((delivery: ChatDelivery) => {
-    const target = chatLinkTarget(
+  // Settings' own (`ConnectionsLink`), and what waits for the person (`openWaiting`).
+  const chatLink =
+    heldLink.link?.status === "connections" || heldLink.link?.status === "waiting"
+      ? null
+      : heldLink.link;
+  // Until the machine on screen has read its bots and tasks, a link for it waits rather than miss them.
+  const linkMachines = {
+    botHomes,
+    connection,
+    read: botsShown !== null && !!discovery.tasksRead,
+  };
+  const linkTarget = (delivery: ChatDelivery) => {
+    const refusal = chatLinkUnready(delivery, linkMachines);
+    if (refusal !== null) return { refusal };
+    return chatLinkTarget(
       delivery,
       botHomes,
       connection.gatewayId,
       (home) => (home ? [...homes].flatMap(([bot, at]) => (at === home ? [bot] : [])) : bots),
       withMain,
     );
-    if ("refusal" in target) return runner.tell({ text: target.refusal, tone: "danger" });
+  };
+  // A chat link opens its task as a press on its row does, on its own machine, and only adds its
+  // words to the draft: sending them is the person's press. What it can't open, it says, and keeps
+  // saying it where the person has had to wait for it.
+  const openChatLink = (delivery: ChatDelivery, waited = false) => {
+    heldLink.done(delivery.id);
+    linkNotices.dismiss();
+    const target = linkTarget(delivery);
+    if ("refusal" in target)
+      return linkNotices.tell({
+        text: target.refusal,
+        tone: "danger",
+        ...(waited && { stays: true as const }),
+      });
     const { link, bot, task } = target;
     if (request(bot, { task, words: link.text })) return;
     if (task.isMain) openMain(bot);
     else openTask(bot.id, task.key);
     addWords(link.gateway, task.key, link.text);
-  });
+  };
+  const linkFor = chatLink ? chatLinkWaitsFor(chatLink, linkMachines) : undefined;
+  const linkWait = useChatLinkWait(
+    chatLink,
+    linkFor !== undefined,
+    (delivery) => !("refusal" in linkTarget(delivery)),
+    openChatLink,
+  );
+  // None once a machine offered isn't listed any more: Open then says so.
+  const linkMachine = botHomes
+    ? (botHomes.find(
+        (home) => chatLink?.status === "valid" && home.gatewayId === chatLink.link.gateway,
+      )?.name ?? null)
+    : LINK_WORDS.here;
+  // It stays until the link opens, is refused, dismissed or replaced by a newer one.
+  const linkNotice: RailNotice | null =
+    chatLink && linkWait === "offered"
+      ? {
+          text: LINK_WORDS.ready(linkMachine),
+          tone: "info",
+          action: {
+            label: LINK_WORDS.open,
+            // Looked up again now. The keyboard goes with the words, to the message field.
+            onSelect: () => {
+              if (!onePane) document.querySelector<HTMLElement>(".composer-input")?.focus();
+              openChatLink(chatLink);
+            },
+          },
+        }
+      : linkWait === "waiting"
+        ? { text: LINK_WORDS.waiting(linkFor ?? null), tone: "info" }
+        : linkNotices.notice;
+  // A wait and an offer are each said once, where they can be heard: an inert sidebar says the one
+  // that came under it as it comes back. Beside, the announcer says them and the line keeps quiet,
+  // as a line that comes with its words may not be read. In one pane the line floats over whatever
+  // shows, outside a sidebar that may be hidden, and is its own announcement.
+  const linkSaid = useRef<typeof linkWait>(null);
+  const sayLink = useEffectEvent(() => linkNotice && setAnnouncement(linkNotice.text));
+  useEffect(() => {
+    if (!linkWait) linkSaid.current = null;
+    else if (!inert && linkSaid.current !== linkWait) {
+      linkSaid.current = linkWait;
+      if (!onePane) sayLink();
+    }
+  }, [linkWait, inert, onePane]);
+  const linkLine = linkNotice && (
+    <RailNoticeLine
+      notice={linkNotice}
+      quiet={!onePane && !!linkWait}
+      dismiss={() => {
+        linkNotices.dismiss();
+        if (chatLink) heldLink.done(chatLink.id);
+      }}
+      onHold={linkNotices.hold}
+    />
+  );
   // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
   // where a device waits to be let in: a link never goes past that question, nor opens it. With
   // another machine's row pressed just before, that one opens and this doesn't.
@@ -3022,23 +3119,15 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     if (needsAsked) setNeedsAsked(false);
   }, [needsAsked]);
-  // Until the machine on screen has read its bots and tasks, a link waits rather than miss them.
-  const { tasksRead } = discovery;
-  const linkReady = botsShown !== null && !!tasksRead;
   // Tasks read before a reconnect can name what no longer waits.
+  const { tasksRead } = discovery;
   const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
   useEffect(() => {
     const delivery = heldLink.link;
-    // Settings' own (`ConnectionsLink`).
-    if (!delivery || delivery.status === "connections" || !linkReady) return;
-    if (delivery.status === "waiting") {
-      if (!waitsRead) return;
-      heldLink.done(delivery.id);
-      return openWaiting();
-    }
+    if (delivery?.status !== "waiting" || !waitsRead) return;
     heldLink.done(delivery.id);
-    openChatLink(delivery);
-  }, [heldLink, linkReady, waitsRead]);
+    openWaiting();
+  }, [heldLink, waitsRead]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -3605,6 +3694,16 @@ export const Rail = memo(function Rail({
       {runner.notice && (
         <RailNoticeLine notice={runner.notice} dismiss={runner.dismiss} onHold={runner.hold} />
       )}
+      {/* In one pane the sidebar isn't drawn beside a chat: it floats over whichever shows. */}
+      {onePane && linkLine
+        ? createPortal(
+            <div style={LINK_FLOAT} inert={inert}>
+              <div style={{ margin: "0 -12px -8px" }}>{linkLine}</div>
+            </div>,
+            document.body,
+          )
+        : // Beside a sidebar of pictures there is one place: a notice that goes by itself is first.
+          !(pictures && runner.notice) && linkLine}
       {notice}
       {onOpenRoutines && !settings && (
         <div className="rail-routines">

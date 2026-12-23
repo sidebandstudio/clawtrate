@@ -41,6 +41,7 @@ import {
 import { Creature } from "./Avatar.tsx";
 import { backgroundShown, backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { choseElsewhere } from "./chat-link-ready.ts";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
@@ -1104,6 +1105,8 @@ export function OtherComputerSheetProvider({
     () =>
       bridge.onChatLink?.((delivery) => {
         if (delivery.status !== "pair") return setChatLink(delivery);
+        // Its sheet takes the window, so a chat link still waiting is offered instead of opening.
+        choseElsewhere();
         // One a command printed has its engine's key: it is for the wait that shows the command.
         if (taker.current && delivery.link.includes("&key=")) taker.current(delivery.link);
         else setOpen({ link: delivery.link, at: delivery.id });

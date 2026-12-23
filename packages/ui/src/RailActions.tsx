@@ -515,11 +515,14 @@ export function RailNoticeLine({
   notice,
   dismiss,
   studio = false,
+  quiet = false,
   onHold,
 }: {
   notice: RailNotice;
   dismiss(): void;
   studio?: boolean;
+  /** Said by someone else, so the line isn't a live region of its own. An alert still is. */
+  quiet?: boolean;
   /** Told whether the pointer is over the notice or the keyboard is in it, which holds its time. */
   onHold?: (held: boolean) => void;
 }) {
@@ -564,7 +567,7 @@ export function RailNoticeLine({
     <div
       ref={line}
       className="rail-notice"
-      role={notice.tone === "danger" ? "alert" : "status"}
+      role={notice.tone === "danger" ? "alert" : quiet ? undefined : "status"}
       data-tone={notice.tone === "info" ? "info" : undefined}
       data-studio={studio || undefined}
       data-held={held || undefined}
