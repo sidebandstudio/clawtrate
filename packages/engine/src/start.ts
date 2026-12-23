@@ -822,7 +822,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }
         },
         lost: (machineId) => lostAt.set(machineId, clock.now()),
-        land: moveLander({ record, botsRoot, now: clock.now }),
+        land: moveLander({ record, botsRoot, machineName: names.machine, now: clock.now }),
       });
     own = ownBots({
       record,

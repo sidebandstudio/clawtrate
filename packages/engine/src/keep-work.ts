@@ -16,6 +16,7 @@ import {
   MOVE_NOT_LINKED,
   MOVE_NOT_TAKEN,
   MOVE_NO_ASK_FIRST,
+  MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
   MOVE_OTHER_JOIN,
   MOVE_TOO_MANY,
@@ -27,6 +28,7 @@ import {
   OTHER_SIGN_IN,
   OtherJoin,
   RemovedThere,
+  updateFirst,
   type OwnBots,
 } from "./move.ts";
 import { MOVE_ALLOW_MS, MOVE_BOTS_MAX } from "./remote.ts";
@@ -79,6 +81,11 @@ export function moveWords(here = "the engine's computer", there = `the computer 
       MOVE_NO_ASK_FIRST,
       `Clawtrate on ${there} is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.`,
     ],
+    [
+      MOVE_NO_LIMITS,
+      `Clawtrate on ${there} can't take that bot's permissions and rules, so the bot stays on ${here}. Update Clawtrate there, then move the bot again.`,
+    ],
+    [updateFirst(), updateFirst(here)],
     [
       MOVE_TOO_MANY,
       `${at(there)} allowed fewer bots than that. Allow more there, then move them again.`,

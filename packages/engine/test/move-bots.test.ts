@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type * as nodeFs from "node:fs";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -25,6 +26,7 @@ import {
   UNREADABLE,
   fileTooLarge,
   FOLDER_GONE,
+  MOVED_LIMITS,
   MOVE_CHANGED,
   MOVE_LOST,
   MOVE_NOT_ALLOWED,
@@ -34,6 +36,7 @@ import {
   MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
   MOVE_NO_ASK_FIRST,
+  MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
@@ -46,6 +49,7 @@ import {
   skillAside,
   skillWaits,
   type OwnBots,
+  updateFirst,
 } from "../src/move.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
@@ -408,9 +412,80 @@ async function cutAfterDrop(at: At) {
   return landing!;
 }
 
+/** Each thing that limits a bot: as Wren has it here, as the home then shows it, and as none takes it. */
+const LIMITED: Record<
+  (typeof MOVED_LIMITS)[number],
+  { set?: (at: At) => Payload; shown: unknown; bad: unknown }
+> = {
+  permissions: { set: () => ({ permissions: "ask" }), shown: "ask", bad: "sometimes" },
+  rules: {
+    set: () => ({ rules: { deny: ["mcp__mail"] } }),
+    shown: { deny: ["mcp__mail"] },
+    bad: { deny: ["no such rule"] },
+  },
+  askFirst: {
+    set: () => ({ askFirst: ["mcp__clawtrate__message_bot"] }),
+    shown: ["mcp__clawtrate__message_bot"],
+    bad: ["mcp__clawtrate__no_such"],
+  },
+  // Otto isn't there, so there it is closed to every bot.
+  closedTo: { set: (at) => ({ closedTo: [at.otto] }), shown: "all", bad: ["otto"] },
+  usesProfile: { set: () => ({ usesProfile: false }), shown: false, bad: "no" },
+  runsADay: { set: () => ({ runsADay: 12 }), shown: 12, bad: 0 },
+  weekLimit: {
+    set: () => ({ weekLimit: { tokens: 50_000, pause: true, once: false } }),
+    shown: { tokens: 50_000, pause: true, held: true },
+    bad: { tokens: 0, pause: true },
+  },
+  // Only a card or the owner's own app sets it.
+  macViewOnly: { shown: true, bad: "yes" },
+};
+const ALL_LIMITS = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, LIMITED[limit].shown]));
+
+/** Limits Wren here so, and in no other way. */
+async function limitWren(at: At, limits: readonly (typeof MOVED_LIMITS)[number][]) {
+  if (limits.includes("macViewOnly"))
+    await at.restartMac((db) =>
+      db.prepare("UPDATE bots SET mac_view_only = 1 WHERE id = ?").run(at.wren),
+    );
+  const set = limits.map((limit) => LIMITED[limit].set?.(at));
+  const payload = Object.assign({ botId: at.wren, permissions: "full" }, ...set) as Payload;
+  expect(await command(at.mac.me, "bot.update", payload)).toMatchObject({ ok: true });
+}
+
+/** A move the home stops just after it has made the bot: it takes no such model. */
+const stoppedOnceMade = (own: OwnBots): OwnBots => ({
+  ...own,
+  read(botId) {
+    const leaving = own.read(botId);
+    if (typeof leaving === "string") return leaving;
+    return { ...leaving, bot: { ...leaving.bot, model: "two\nlines" } };
+  },
+});
+
+/**
+ * Wren at home, with whether it may only look at a Mac, which the shell doesn't say of a bot that
+ * lands. The engine there holds its record alone, so this reads a copy.
+ */
+async function limitsAtHome(at: At): Promise<Frame & { id: string }> {
+  const bot = (await wrenAtHome(at)).find(({ status }) => status !== "removed");
+  const copy = tempDir("move-record-");
+  for (const name of ["record.sqlite", "record.sqlite-wal"])
+    if (existsSync(join(at.homeHome, name)))
+      copyFileSync(join(at.homeHome, name), join(copy, name));
+  const db = new DatabaseSync(join(copy, "record.sqlite"));
+  try {
+    const row = db.prepare("SELECT mac_view_only FROM bots WHERE id = ?").get(bot!.id);
+    return { ...bot!, macViewOnly: row!.mac_view_only === 1 };
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * This computer's own session at home, on a socket of its own as a hostile machine would hold it:
- * each part of a move it sends gets the home's answer.
+ * each part of a move it sends gets the home's answer. A bot's part names all that limits a bot,
+ * unless it says otherwise.
  */
 async function machineParts(at: At, agents = ["codex"]) {
   const machine = await connect(at.home.running.port);
@@ -428,7 +503,8 @@ async function machineParts(at: At, agents = ["codex"]) {
   let parts = 0;
   return async (body: Frame) => {
     const id = `p${++parts}`;
-    machine.send({ t: "work", body: { kind: "move", id, ...body } });
+    const names = body.part === "bot" && body.dropped !== true && { limits: MOVED_LIMITS };
+    machine.send({ t: "work", body: { kind: "move", id, ...names, ...body } });
     const answer = await until(
       machine,
       (frame) => frame.t === "work" && (frame.body as Frame).id === id,
@@ -520,7 +596,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     });
   });
 
-  it("#4659: a bot whose agent doesn't count tokens there, or whose one-week limit has ended, lands with no limit", async () => {
+  it("#4659: a weekly limit lands on an agent that doesn't count tokens too, not held there, and a one-week limit that has ended doesn't", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const part = await machineParts(at, ["codex", "kiro"]);
     await at.allowed(3);
@@ -536,7 +612,7 @@ describe("moving this computer's bots to the engine it joined", () => {
       return bots.find((each) => each.name === name)?.weekLimit;
     };
     const every = { tokens: 50_000, pause: true };
-    expect(await land("Kit", "kiro", every)).toBeNull();
+    expect(await land("Kit", "kiro", every)).toEqual({ ...every, held: false });
     expect(await land("Pip", "codex", { ...every, until: Date.now() - 1000 })).toBeNull();
     // One that still holds lands, for that engine's own week.
     const until = Date.now() + 8 * 24 * 60 * 60 * 1000;
@@ -565,6 +641,8 @@ describe("moving this computer's bots to the engine it joined", () => {
         [at.wren],
         "0.2.190",
         weekLimits,
+        false,
+        MOVED_LIMITS,
       );
     const limit = (weekLimit: Payload | null) =>
       command(at.mac.me, "bot.update", { botId: at.wren, weekLimit });
@@ -627,16 +705,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     const askFirst = ["mcp__clawtrate__message_bot"];
     await command(at.mac.me, "bot.update", { botId: at.wren, askFirst });
     const own = at.mac.running.own!;
-    // Settings the home refuses, after it has made the bot.
-    const refusing: OwnBots = {
-      ...own,
-      read(botId) {
-        const leaving = own.read(botId);
-        if (typeof leaving === "string") return leaving;
-        return { ...leaving, bot: { ...leaving.bot, rules: { deny: ["no such rule"] } } };
-      },
-    };
-    const first = at.startLink(refusing);
+    const first = at.startLink(stoppedOnceMade(own));
     await at.allowed();
     await expect(first.running.move([at.wren])).rejects.toThrow();
     expect(await wrenAtHome(at)).toMatchObject([{ askFirst }]);
@@ -651,19 +720,25 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await wrenAtHome(at)).toMatchObject([{ askFirst: now }]);
   });
 
-  it("#4320: finishing a move that was cut off leaves the tools a bot asks about as they were set at home meanwhile", async () => {
+  it("#4320: finishing a move that was cut off leaves what limits a bot as it was set at home meanwhile", async () => {
     const at = await thisComputerAndHome({ joined: true });
-    const own = ["mcp__clawtrate__send_file"];
-    await command(at.mac.me, "bot.update", { botId: at.wren, askFirst: own });
+    await limitWren(at, MOVED_LIMITS);
     const { id } = await cutAfterDrop(at);
-    expect(await wrenAtHome(at)).toMatchObject([{ id, askFirst: own }]);
-    const askFirst = ["mcp__clawtrate__message_bot"];
-    const set = await command(at.home.me, "bot.update", { botId: id, askFirst });
-    expect(set).toMatchObject({ ok: true });
+    expect(await limitsAtHome(at)).toMatchObject({ id, ...ALL_LIMITS });
+    const set = {
+      ...{ permissions: "full", rules: { deny: ["mcp__files"] }, usesProfile: true, runsADay: 3 },
+      askFirst: ["mcp__clawtrate__send_file"],
+    };
+    const update = { botId: id, ...set, closedTo: [], weekLimit: null };
+    expect(await command(at.home.me, "bot.update", update)).toMatchObject({ ok: true });
+    const before = await limitsAtHome(at);
+    expect(before).toMatchObject({ ...set, weekLimit: null, macViewOnly: true });
+    expect(before).not.toHaveProperty("closedTo");
     const link = at.startLink();
     await at.allowed();
     expect(await link.running.move([at.wren])).toEqual([{ from: at.wren, botId: id }]);
-    expect(await wrenAtHome(at)).toMatchObject([{ id, askFirst }]);
+    const after = await limitsAtHome(at);
+    for (const limit of MOVED_LIMITS) expect(after[limit], limit).toEqual(before[limit]);
   });
 
   it("#4320: a try again brings a bot with no tool it asks about any more, and changes nothing before a person at home allows it", async () => {
@@ -688,6 +763,177 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await part(sent)).toMatchObject({ ok: true });
     expect(await landed()).toMatchObject({ id: "wren" });
     expect(await landed()).not.toHaveProperty("askFirst");
+  });
+
+  it("#4320: a bot that moves arrives with its permissions, its rules and all else that limits it, also when a first try stopped or a person at home removed what it left", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await limitWren(at, MOVED_LIMITS);
+    const stopped = async () => {
+      const link = at.startLink(stoppedOnceMade(at.mac.running.own!));
+      await at.allowed();
+      await expect(link.running.move([at.wren])).rejects.toThrow();
+      link.stop();
+      await link.running.done;
+      await at.unlinked();
+      return limitsAtHome(at);
+    };
+    // It has them all from the commit that made it, and those of the next try after that.
+    expect(await stopped()).toMatchObject(ALL_LIMITS);
+    const changed = { permissions: "full", rules: null, askFirst: [], usesProfile: true };
+    const now = { ...changed, closedTo: [], runsADay: 5, weekLimit: null };
+    await command(at.mac.me, "bot.update", { botId: at.wren, ...now });
+    const again = await stopped();
+    expect(again).toMatchObject({
+      ...{ permissions: "full", usesProfile: true, runsADay: 5, weekLimit: null },
+      macViewOnly: true,
+    });
+    for (const none of ["rules", "askFirst", "closedTo"]) expect(again).not.toHaveProperty(none);
+
+    // Removed at home meanwhile, it is made there anew.
+    await limitWren(at, MOVED_LIMITS);
+    expect(await command(at.home.me, "bot.remove", { botId: again.id })).toMatchObject({
+      ok: true,
+    });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toMatchObject([{ id: again.id, status: "removed" }]),
+    );
+    const { botId } = await movedHome(at);
+    expect(botId).not.toBe(again.id);
+    expect(await limitsAtHome(at)).toMatchObject({ id: botId, ...ALL_LIMITS });
+
+    // Working at home by its owner's choice, it would move on from there with the same.
+    await settle(async () =>
+      expect((await shellNow(at.home.me)).subscriptions).toContainEqual(
+        expect.objectContaining({ id: "codex", state: "ready" }),
+      ),
+    );
+    const relocate = { botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.home.me, "bot.relocate", relocate)).toMatchObject({ ok: true });
+    await settle(() => {
+      const leaving = at.home.running.own!.read(botId);
+      const weekLimit = { tokens: 50_000, pause: true };
+      expect(leaving).toMatchObject({ bot: { ...ALL_LIMITS, weekLimit } });
+    });
+  });
+
+  it.each(MOVED_LIMITS)(
+    "#4320: a bot isn't made on an engine that doesn't take its %s, and stays here as it was, with the reason",
+    async (limit) => {
+      const at = await thisComputerAndHome({ joined: true });
+      await limitWren(at, [limit]);
+      const own = at.mac.running.own!;
+      const parent = join(at.work, "bots", at.home.running.engineId);
+      mkdirSync(parent, { recursive: true });
+      const sent: Payload[] = [];
+      const move = (limits: readonly string[]) =>
+        moveOut(
+          own,
+          async (body) => {
+            sent.push(body);
+            throw new MoveRefused(MOVE_NOT_ALLOWED);
+          },
+          parent,
+          "home/join",
+          [at.wren],
+          undefined,
+          true,
+          true,
+          limits,
+        );
+      // One that doesn't know it is sent nothing; one that does is.
+      await expect(move(MOVED_LIMITS.filter((each) => each !== limit))).rejects.toThrow(
+        MOVE_NO_LIMITS,
+      );
+      expect(sent).toEqual([]);
+      await expect(move([limit])).rejects.toThrow(MOVE_NOT_ALLOWED);
+      expect(sent).toHaveLength(1);
+      // One that knows it, but not as it is.
+      const part = await machineParts(at);
+      await at.allowed();
+      const bot = { ...(sent[0]!.bot as Payload), [limit]: LIMITED[limit].bad };
+      expect(await part({ ...sent[0], bot } as Frame)).toMatchObject({
+        ok: false,
+        reason: MOVE_NO_LIMITS,
+      });
+      expect(await wrenAtHome(at)).toEqual([]);
+      await stillHere(at);
+    },
+  );
+
+  it("#4320: a bot is made only from a part that names all that limits a bot; without, it stays on its computer, which is told to update, and goes once it has", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await limitWren(at, ["closedTo", "macViewOnly"]);
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const part = await machineParts(at);
+    await at.allowed();
+    const move = (limits?: readonly string[]) =>
+      moveOut(
+        at.mac.running.own!,
+        async (body) => {
+          // The parts of an engine that names `limits`, or none of them.
+          const answer = await part((body.part === "bot" ? { ...body, limits } : body) as Frame);
+          if (answer.ok !== true) throw new MoveRefused(String(answer.reason));
+          return answer.value;
+        },
+        parent,
+        "home/join",
+        [at.wren],
+        undefined,
+        true,
+        true,
+        MOVED_LIMITS,
+      );
+    // An engine from before the names sends none, and shows the words as they come.
+    const update = "Update Clawtrate on This Mac, then move the bot again.";
+    await expect(move()).rejects.toThrow(update);
+    for (const limit of MOVED_LIMITS) {
+      const rest = MOVED_LIMITS.filter((each) => each !== limit);
+      await expect(move(rest), limit).rejects.toThrow(update);
+    }
+    expect(await wrenAtHome(at)).toEqual([]);
+    await stillHere(at);
+    const main = (await shellNow(at.mac.me)).tasks.find(
+      (task) => task.botId === at.wren && task.isMain,
+    )!;
+    await command(at.mac.me, "message.send", { taskId: main.id, text: "Still there?" });
+    await settle(async () =>
+      expect((await messagesOf(at.mac.me, main.id)).at(-1)).toEqual({
+        role: "bot",
+        text: "Noted.",
+      }),
+    );
+    expect(updateFirst()).toBe(
+      "Update Clawtrate on the computer that bot is on, then move it again.",
+    );
+    expect(moveWords("studio", "office")(updateFirst())).toBe(
+      "Update Clawtrate on studio, then move the bot again.",
+    );
+    await settle(() => expect(at.mac.running.own!.read(at.wren)).toBeTypeOf("object"));
+    // The same allowing takes it once its computer names them all.
+    const [moved] = await move(MOVED_LIMITS);
+    // Its shell from before the move may still come first.
+    const landed = await settle(() => limitsAtHome(at));
+    expect(landed).toMatchObject({ id: moved!.botId, closedTo: "all", macViewOnly: true });
+  });
+
+  it("#4320: a bot with a weekly limit and another is told to update the engine it goes to, and a one-week limit that has ended keeps no bot here", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const never = () => Promise.reject(new MoveRefused(MOVE_NOT_ALLOWED));
+    /** To an engine that takes no limit of any kind. */
+    const move = () => moveOut(at.mac.running.own!, never, parent, "home/join", [at.wren]);
+    await limitWren(at, ["weekLimit", "runsADay"]);
+    await expect(move()).rejects.toThrow(MOVE_NO_LIMITS);
+    const weekLimit = { tokens: 50_000, pause: true, once: true };
+    const only = { botId: at.wren, runsADay: null, weekLimit };
+    expect(await command(at.mac.me, "bot.update", only)).toMatchObject({ ok: true });
+    await expect(move()).rejects.toThrow(MOVE_NO_WEEK_LIMIT);
+    await at.restartMac((db) =>
+      db.prepare("UPDATE bots SET week_until = 1 WHERE id = ?").run(at.wren),
+    );
+    await expect(move()).rejects.toThrow(MOVE_NOT_ALLOWED);
   });
 
   it("F-713 #4357: a bot moved in from a machine needs a subscription chosen here once that machine goes, though Codex is signed in here", async () => {
@@ -1124,6 +1370,47 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await wrenAtHome(at)).toEqual([expect.objectContaining({ id: botId })]);
     expect(readFileSync(join(folder, "notes.txt"), "utf8")).toBe("Draft.");
     expect(await routinesOf(at.home.me, botId)).toEqual([{ name: "Morning", enabled: true }]);
+  });
+
+  it("#4320: a rule set while a move that had stopped is finished goes with the bot, once it is moved again", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    // The bot's folder went in a try that stopped before this computer's engine kept the drop.
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    let folder = "";
+    const stopping = at.startLink({
+      ...at.mac.running.own!,
+      drop: async (botId, to) => {
+        renameSync(join(at.macHome, "bots", botId), to);
+        folder = to;
+        return "Stopped.";
+      },
+    });
+    await at.allowed();
+    await expect(stopping.running.move([at.wren])).rejects.toThrow();
+    expect(folder.startsWith(parent)).toBe(true);
+    stopping.stop();
+    await stopping.running.done;
+    await at.unlinked();
+    await at.restartMac();
+
+    const own = at.mac.running.own!;
+    const rules = { deny: ["mcp__mail"] };
+    const link = at.startLink({
+      ...own,
+      async drop(botId, ...rest) {
+        const set = await command(at.mac.me, "bot.update", { botId, rules });
+        expect(set).toMatchObject({ ok: true });
+        return own.drop(botId, ...rest);
+      },
+    });
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_CHANGED);
+    link.stop();
+    await link.running.done;
+    await at.unlinked();
+    const { botId } = await movedHome(at);
+    expect(await wrenAtHome(at)).toMatchObject([{ id: botId, rules }]);
+    expect(existsSync(join(folder, "notes.txt"))).toBe(true);
   });
 
   it("F-713 #2535: the folder a moved bot works in keeps none of the files the home now keeps for it", async () => {
@@ -2354,7 +2641,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     const said = [
       ...[MOVE_STOPPED, MOVE_UNCONFIRMED, MOVE_NOT_JOINED, MOVE_NOT_LINKED, MOVE_LOST],
       ...[MOVE_NOT_ALLOWED, MOVE_TOO_OLD, MOVE_TOO_MANY, MOVE_NOT_TAKEN, WORK_HELD, MOVE_CHANGED],
-      MOVE_NO_WEEK_LIMIT,
+      ...[MOVE_NO_WEEK_LIMIT, MOVE_NO_ASK_FIRST, MOVE_NO_LIMITS, updateFirst()],
       ...[FOLDER_GONE, OTHER_DISK, OTHER_SIGN_IN, MOVE_OTHER_JOIN, MOVE_UNKNOWN_JOIN],
       MOVE_UPDATE_THERE,
     ];

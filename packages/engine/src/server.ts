@@ -66,6 +66,7 @@ import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
+import { MOVED_LIMITS } from "./move.ts";
 import type { EngineRecord } from "./record.ts";
 import { NOT_IN_TASK } from "./tools/files.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -2273,8 +2274,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(scopes.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
       // A machine's own bots may be moved here on its link (`move.ts`).
-      // One moved here keeps its weekly limit.
-      ...(scopes.includes("work") && { moves: true as const, movesWeekLimit: true as const }),
+      // One moved here keeps its weekly limit, and arrives with all that limits it.
+      ...(scopes.includes("work") && {
+        moves: true as const,
+        movesWeekLimit: true as const,
+        movesLimits: MOVED_LIMITS,
+      }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(Object.hasOwn(readTable, "library.own") &&
         scopes.includes("read") && { library: true as const, libraryOwn: true as const }),

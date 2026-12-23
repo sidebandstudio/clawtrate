@@ -968,6 +968,8 @@ export function startWork(options: WorkOptions): Work {
         movesWeekLimit: boolean;
         /** And that a bot moved to it goes on asking before each use of a tool. */
         askFirst: boolean;
+        /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
+        movesLimits: readonly unknown[];
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1468,6 +1470,7 @@ export function startWork(options: WorkOptions): Work {
           moves: frame.moves === true,
           movesWeekLimit: frame.movesWeekLimit === true,
           askFirst: typeof frame.askFirst === "object",
+          movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -1568,6 +1571,7 @@ export function startWork(options: WorkOptions): Work {
         linked.version,
         linked.movesWeekLimit,
         linked.askFirst,
+        linked.movesLimits,
       );
     },
     async open(asked, own = {}, link) {
