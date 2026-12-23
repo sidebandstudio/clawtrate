@@ -29,14 +29,17 @@ const SURELY = "[clawtrate:".length;
 /** No word at all: what quotation marks, a full stop or Markdown around such a line leave of it. */
 const BARE = /^[^\p{L}\p{N}]*$/u;
 
+/** The longest end of a text that is looked at for the start of one. */
+const END = 120;
 /** Where the start of one stands at the end of a text, and how much of it. */
 function begunIn(text: string): { at: number; part: string } | undefined {
-  const open = /\[[^[\]\n]{0,120}$/.exec(text);
-  if (open === null) return undefined;
-  const part = packed(open[0]);
-  return BEGINS.some((ask) => ask.startsWith(part) || part.startsWith(ask))
-    ? { at: open.index, part }
-    : undefined;
+  // From the left, as what a bot puts into one may have a bracket of its own.
+  for (let at = text.indexOf("[", text.length - END); at >= 0; at = text.indexOf("[", at + 1)) {
+    if (/[\]\n]/.test(text.slice(at))) continue;
+    const part = packed(text.slice(at));
+    if (BEGINS.some((ask) => ask.startsWith(part) || part.startsWith(ask))) return { at, part };
+  }
+  return undefined;
 }
 
 /**
@@ -61,7 +64,7 @@ export function withoutAsks(
   // What stood before one may be the start of another.
   hold();
   // It ended in the middle of one.
-  const begun = streaming || asks !== undefined ? undefined : begunIn(text);
+  const begun = streaming ? undefined : begunIn(text);
   if (begun && begun.part.length >= SURELY) cut(begun.at);
   if ((streaming || text !== said) && BARE.test(text)) text = "";
   return { text, asks };
@@ -129,7 +132,7 @@ function lineOf({ at, by, cut, files, text }: ChatReadMessage, timeZone: string)
   const names = (files ?? []).map(quotedName).join(", ");
   return [
     `${whose(by)}, ${when(Number(at) * 1000, timeZone)}:`,
-    quotedLines(guardMarks(text)),
+    guardMarks(quotedLines(text)),
     cut && "(It goes on.)",
     names && quotedLines(`(With files you can't open: ${names}.)`),
   ]

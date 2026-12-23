@@ -175,10 +175,13 @@ export abstract class InstallationRoom implements InstallationPort {
     this.keepHold(request, { engineId, senderId, workspaceId, until, through: linkId });
     return true;
   }
-  /** In the place of an older one of theirs from the same engine, which was given up. */
+  /**
+   * In the place of an older one of theirs from the same engine, which was given up. One for Read
+   * channel takes the place of none: Slack may answer for it once they are linking something else.
+   */
   protected keepHold(request: string, hold: Hold): void {
     const { kept } = this.host;
-    for (const [name, { engineId, senderId }] of kept.list<Hold>("hold:"))
+    for (const [name, { engineId, senderId }] of hold.reads ? [] : kept.list<Hold>("hold:"))
       if (engineId === hold.engineId && senderId === hold.senderId) kept.delete(name);
     kept.put(`hold:${request}`, hold);
     this.plan(hold.until);

@@ -198,6 +198,30 @@ describe("turning it on", () => {
     expect(world.host.everything()).not.toContain("hold:");
   });
 
+  it("#4187: given up for linking another channel while Slack answers, that linking goes on", async () => {
+    const engine = await world.engine();
+    await linked(engine);
+    await world.link(engine, { linkId: "link-own" });
+    const before = world.slack.of("oauth.v2.access").length;
+    const release = world.slack.hold("oauth.v2.access");
+    const on = turnsOn(engine);
+    await expect.poll(() => world.slack.of("oauth.v2.access").length).toBeGreaterThan(before);
+    await engine.call({ kind: "read-off", linkId: "link-1" });
+    const { value } = (await engine.call({ kind: "channel", linkId: "link-own" })) as {
+      value: { request: string };
+    };
+    release();
+    expect(await on).toMatchObject({ ok: false });
+    await world.post(world.event(world.mention("here", { channel: "C0OTHER" })));
+    const { request } = value;
+    expect(await engine.seen("place", (one) => one.request === request)).toMatchObject({
+      place: { placeId: "C0OTHER" },
+    });
+    const link = { kind: "link", linkId: "link-2", request, placeId: "C0OTHER", face: FACE };
+    expect(await engine.call(link)).toMatchObject({ ok: true });
+    expect(await reads(engine)).toMatchObject(OFF);
+  });
+
   it("#4187: a private or archived channel and a person's own conversation can't be read", async () => {
     const engine = await world.engine();
     await linked(engine);
@@ -423,11 +447,12 @@ describe("what is passed on of a message", () => {
     const post = { user: undefined, subtype: "bot_message", bot_id: "B0APP", username: "Otto" };
     writes(
       { ...post, app_id: "A0CLAWTRATE", text: "The light is on." },
+      { ...post, bot_profile: { app_id: "A0CLAWTRATE", name: "Otto" }, text: "It still is." },
       { ...post, app_id: "A0ELSE", bot_id: "B0ELSE", text: "Built." },
       { text: "Thanks." },
     );
     const { messages } = await given(reads(engine));
-    expect(messages.map(({ by }) => by)).toEqual(["app", 1, 2]);
+    expect(messages.map(({ by }) => by)).toEqual(["app", "app", 1, 2]);
   });
 
   it("#4187: a long message is cut, and of too many words the oldest go", async () => {

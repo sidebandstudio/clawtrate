@@ -63,29 +63,32 @@ export function readOf(
   };
   const read = given
     .toSorted((a, b) => (newer(String(a.ts), String(b.ts)) ? 1 : -1))
-    .flatMap(({ app_id, bot_id, files, subtype, text, ts, user }): ChatReadMessage[] => {
-      const at = stableId(ts);
-      const id = stableId(user) ?? stableId(bot_id);
-      if (at === null || id === null || !WRITTEN.has(subtype)) return [];
-      const by = app.id !== undefined && app_id === app.id ? "app" : whose(id);
-      const words = typeof text === "string" ? wordsOf(text, whose).trim() : "";
-      const names = (Array.isArray(files) ? files : [])
-        .flatMap((file) => record(file)?.name ?? [])
-        .filter((name): name is string => typeof name === "string" && name !== "")
-        .slice(0, CHAT_FILES_MAX)
-        .map((name) => name.slice(0, FILE_NAME_MAX));
-      if (words === "" && names.length === 0) return [];
-      return [
-        {
-          at,
-          by,
-          // Never half of a sign that takes two.
-          text: words.slice(0, CHAT_READ_TEXT_MAX).replace(/[\uD800-\uDBFF]$/, ""),
-          ...(words.length > CHAT_READ_TEXT_MAX && { cut: true as const }),
-          ...(names.length > 0 && { files: names }),
-        },
-      ];
-    });
+    .flatMap(
+      ({ app_id, bot_id, bot_profile, files, subtype, text, ts, user }): ChatReadMessage[] => {
+        const at = stableId(ts);
+        const id = stableId(user) ?? stableId(bot_id);
+        if (at === null || id === null || !WRITTEN.has(subtype)) return [];
+        const sender = app_id ?? record(bot_profile)?.app_id;
+        const by = app.id !== undefined && sender === app.id ? "app" : whose(id);
+        const words = typeof text === "string" ? wordsOf(text, whose).trim() : "";
+        const names = (Array.isArray(files) ? files : [])
+          .flatMap((file) => record(file)?.name ?? [])
+          .filter((name): name is string => typeof name === "string" && name !== "")
+          .slice(0, CHAT_FILES_MAX)
+          .map((name) => name.slice(0, FILE_NAME_MAX));
+        if (words === "" && names.length === 0) return [];
+        return [
+          {
+            at,
+            by,
+            // Never half of a sign that takes two.
+            text: words.slice(0, CHAT_READ_TEXT_MAX).replace(/[\uD800-\uDBFF]$/, ""),
+            ...(words.length > CHAT_READ_TEXT_MAX && { cut: true as const }),
+            ...(names.length > 0 && { files: names }),
+          },
+        ];
+      },
+    );
   let room = CHAT_READ_MAX_BYTES;
   const fits = read.findLastIndex((message) => (room -= utf8Length(JSON.stringify(message))) < 0);
   const left = fits + 1;
