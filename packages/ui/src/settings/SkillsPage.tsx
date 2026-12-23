@@ -796,7 +796,10 @@ export function useSkillsSection({
       const to = { name: skill.name, from: { botId: skill.botId }, botIds, stamp: await stamp() };
       const made = await bridge.invoke({ type: "shareSkill", ...to });
       const { skillId } = made;
-      await load();
+      // A switch pressed meanwhile on the page of what was the bot's own turns this one on.
+      sharedAs.current.set(rowKey, skillId);
+      const answer = await load();
+      flushSync(() => became(rowKey, answer, sharedKey(skillId)));
       if (here.current === place) focusOn(rowFor(sharedKey(skillId)));
       tell({
         of: place,
@@ -806,6 +809,7 @@ export function useSkillsSection({
         undo: async () => {
           const what = "share" as const;
           await bridge.invoke({ type: "undoSharedSkill", skillId, what, stamp: await stamp() });
+          sharedAs.current.delete(rowKey);
           await load();
         },
       });

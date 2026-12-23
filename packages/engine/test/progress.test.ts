@@ -1,7 +1,13 @@
 // A bot's words on the way to its answer are marked progress notes in the record, by the same
 // rule that picks a hand-off's answer (`TaskAnswer`), so a reload reads them as they were drawn.
 import { randomUUID } from "node:crypto";
-import { CodexAdapter, ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import {
+  CodexAdapter,
+  ScriptedAgent,
+  type AgentAdapter,
+  type MessageEvent,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createTurnRunner, Live, openRecord, type BotSetup } from "../src/index.ts";
 import { TaskAnswer } from "../src/turns/task-result.ts";
@@ -19,8 +25,15 @@ const work = (id: string, kind: "command" | "thinking" = "command") =>
 async function played(
   steps: readonly ScriptStep[],
   agent: AgentAdapter = new ScriptedAgent({ turns: [steps] }),
-  /** Told each event's kind as it is recorded, with a way to send the person's words. */
-  during?: (kind: string, send: (text: string) => void) => void,
+  /**
+   * Told each event's kind as it is recorded, with a way to send the person's words, and one to
+   * press an option of the question open now: false when there is none.
+   */
+  during?: (
+    kind: string,
+    send: (text: string) => void,
+    press: (optionId: string) => boolean,
+  ) => void,
 ) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
@@ -39,10 +52,17 @@ async function played(
   const kinds: string[] = [];
   const send = (text: string) =>
     record.commit({ id: randomUUID(), kind: "message.send", payload: { taskId, text }, at: 6000 });
+  const press = (optionId: string) => {
+    const open = record.snapshot(taskId).requests.find((each) => each.status === "open");
+    if (open === undefined) return false;
+    const payload = { turnId: open.turnId, requestId: open.id, answer: { optionId } };
+    record.commit({ id: randomUUID(), kind: "request.answer", payload, at: 6000 });
+    return true;
+  };
   const ended = new Promise<void>((resolve) => {
     record.subscribe((event) => {
       kinds.push(event.kind);
-      during?.(event.kind, send);
+      during?.(event.kind, send, press);
       if (event.kind === "turn.ended") resolve();
     });
   });
@@ -214,11 +234,65 @@ describe("progress notes", () => {
     ).toBe(true);
     answer.act("tests");
     expect(answer.said).toBe("Ok.");
-    expect(answer.repeated("final_answer")).toEqual(["a"]);
+    expect(answer.repeated({ phase: "final_answer" })).toEqual(["a"]);
     expect(answer.ids).toEqual(["a"]);
     expect(answer.end()).toEqual([]);
     answer.heard();
     expect(answer.said).toBeUndefined();
+  });
+
+  it("#4745: words said again stay the answer with what follows them in the same reply, and as the part of it they were", () => {
+    const said = (id: string, text: string, more: Partial<MessageEvent> = {}) =>
+      ({ type: "message", turnId: "t", id, text, streaming: false, ...more }) as const;
+    const next = { phase: "final_answer", responseId: "r2" } as const;
+    const note = new TaskAnswer();
+    note.add("a", said("a", "First section.", { phase: "commentary" }));
+    expect(note.repeated(next)).toEqual(["a"]);
+    note.add("b", said("b", "Last section.", next));
+    expect(note.ids).toEqual(["a", "b"]);
+
+    // Said first as the answer, in the reply before.
+    const answer = new TaskAnswer();
+    answer.add("a", said("a", "First section.", { responseId: "r1" }));
+    expect(answer.repeated(next)).toEqual([]);
+    answer.add("b", said("b", "Last section.", next));
+    expect(answer.ids).toEqual(["a", "b"]);
+
+    // Again as a part of the answer: a later whole one keeps it.
+    const part = new TaskAnswer();
+    part.add("a", said("a", "First section.", { phase: "commentary" }));
+    expect(part.repeated({ phase: "partial_answer" })).toEqual(["a"]);
+    part.add("b", said("b", "Last section.", { phase: "final_answer" }));
+    expect(part.ids).toEqual(["a", "b"]);
+  });
+
+  it("#4745: the same words after the person answered a question are said again", async () => {
+    let pressed = false;
+    const turn = await played(
+      [
+        say("Which shelf first?"),
+        {
+          type: "ask",
+          id: "q1",
+          kind: "question",
+          prompt: "Start at the top?",
+          options: [
+            { id: "yes", label: "Yes" },
+            { id: "no", label: "No" },
+          ],
+        },
+        say("Which shelf first?"),
+      ],
+      undefined,
+      (_kind, _send, press) => {
+        if (!pressed) pressed = press("no");
+      },
+    );
+    expect(pressed).toBe(true);
+    expect(turn.words.map(({ text }) => text)).toEqual([
+      "Which shelf first?",
+      "Which shelf first?",
+    ]);
   });
 
   it("#4745: Codex's sentence said while a command runs and again as the turn ends, played from its recording, shows once", async () => {

@@ -89,16 +89,24 @@ export class TaskAnswer {
 
   /**
    * The turn's last words were said again (`said`), and the repeat is left out: the words said
-   * first stand for it. When the repeat was no note, those words are the answer now. Their id when
-   * that takes away their mark.
+   * first stand for it, in its response and as the part of the answer it was. When the repeat was
+   * no note, those words are the answer now. Their id when that takes away their mark.
    */
-  repeated(phase: MessageEvent["phase"]): string[] {
+  repeated({ phase, responseId }: Pick<MessageEvent, "phase" | "responseId">): string[] {
     const last = this.#last;
-    if (last === undefined || !last.note || phase === "commentary") return [];
+    if (last === undefined || phase === "commentary") return [];
+    const { note } = last;
     last.note = false;
-    this.#final.length = 0;
-    this.#final.push(last.id);
-    this.#responseId = undefined;
+    if (phase === "partial_answer") {
+      if (!note) return [];
+      this.#parts.push(last.id);
+      this.#last = undefined;
+      return [last.id];
+    }
+    if (!responseId || responseId !== this.#responseId) this.#final.length = 0;
+    this.#responseId = responseId;
+    if (!this.#final.includes(last.id)) this.#final.push(last.id);
+    if (!note) return [];
     this.#since.push(last.id);
     return [last.id];
   }

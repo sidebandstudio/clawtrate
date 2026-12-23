@@ -1017,6 +1017,38 @@ describe("Settings › Skills", () => {
     expect(other.shown()).not.toContain(W.join);
   });
 
+  it("#4321: a bot turned on from a skill's page while it is joined is turned on for the joined one", async () => {
+    const go: (() => void)[] = [];
+    const library: SkillLibrary = {
+      shared: [],
+      own: [own("wren", "tide", "h"), own("otto", "tide", "h")],
+    };
+    const page = await mount(library, {
+      state: giving,
+      answer: (command) =>
+        new Promise((done) => go.push(() => done(undefined))).then(() => {
+          if (command.type === "switchSharedSkill")
+            return void library.shared[0]!.bots.push(stands(command.botId));
+          Object.assign(library, {
+            shared: [shared("tide", stands("wren"), stands("otto"))],
+            own: [],
+          });
+          return { skillId: "s-tide", versionId: "v-tide" };
+        }),
+    });
+    await page.press(W.joinOf("tide", "Wren and Otto"));
+    await page.open("own:wren:tide");
+    await page.toggle("pip");
+    expect(page.sent).toHaveLength(1);
+    await page.settle(() => go.shift()!());
+    await page.settle(() => go.shift()!());
+    expect(page.sent).toMatchObject([
+      { type: "shareSkill", name: "tide", botIds: ["otto"] },
+      { type: "switchSharedSkill", skillId: "s-tide", botId: "pip", on: true },
+    ]);
+    expect(page.switched("pip")).toEqual([true, false]);
+  });
+
   const deletes = (library: SkillLibrary, skill: SharedSkill) => (command: BridgeCommand) => {
     const gone = command.type === "deleteSharedSkill";
     library.shared = gone ? [] : [skill];
