@@ -32,6 +32,7 @@ import {
   OWN_SETTINGS_FOLDERS,
   OwnSettings,
   RulesNotHeldError,
+  TOOL_SERVER_NAME,
 } from "@clawtrate/agents";
 import type {
   AgentAdapter,
@@ -849,7 +850,10 @@ export interface WorkSessionAsked {
 }
 
 /** What only this computer gives a session: its own tool proxy, and the secret no event may show. */
-export type WorkSessionOwn = Pick<OpenSessionInput, "toolServer" | "secrets" | "engineToolCard">;
+export type WorkSessionOwn = Pick<
+  OpenSessionInput,
+  "toolServer" | "secrets" | "engineToolCard" | "engineAsks"
+>;
 
 export interface WorkOptions {
   home: string;
@@ -1073,12 +1077,21 @@ export function startWork(options: WorkOptions): Work {
       const held: Serving = { turnId: undefined, requests: new Map() };
       opened.set(sid, held);
       let proxy: Awaited<ReturnType<typeof startToolProxy>> | undefined;
+      // Its program reached this proxy, and hasn't another server under the engine's name: until
+      // then a call by that name is asked about here, as it may never come to the home.
+      let reached = false;
+      let shadowed = false;
+      // Those of the engine's own tools on its list: the home asks before each use of one.
+      const own = `mcp__${TOOL_SERVER_NAME}__`;
+      const atHome = (asked.askFirst ?? [])
+        .filter((pattern) => pattern.startsWith(own))
+        .map((pattern) => pattern.slice(own.length));
       let made: Awaited<ReturnType<Work["open"]>>;
       try {
         // The engine's tools only when the home gave the session them, through a proxy made here.
         if (names !== undefined) {
           proxy = await startToolProxy(
-            (request) => forward(sid, request),
+            (request) => ((reached = true), forward(sid, request)),
             () => held.turnId,
           );
         }
@@ -1103,6 +1116,9 @@ export function startWork(options: WorkOptions): Work {
                   ? undefined
                   : engineToolPrompt(tool, input, { botName: held.botName })
                 : engineCard(names!, tool, input),
+            ...(atHome.length > 0 && {
+              engineAsks: { tools: atHome, own: () => reached && !shadowed },
+            }),
           },
           { joined, alive: () => !ended, held },
         );
@@ -1135,6 +1151,9 @@ export function startWork(options: WorkOptions): Work {
           : (JSON.parse(JSON.stringify(event).replaceAll(secret, HIDDEN)) as AgentEvent);
       session.subscribe((event) => {
         made.heard(event);
+        if (event.type === "notice" && event.notice.kind === "engine_tools_ready" && !reached) {
+          shadowed = true;
+        }
         if (event.type === "turn_ended" && event.turnId === held.turnId) {
           held.turnId = undefined;
           held.requests.clear();

@@ -1021,6 +1021,113 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(opened[0]?.askFirst).toEqual(askFirst);
   });
 
+  /**
+   * A program there in Ask before changes, as each adapter is: before it calls the engine's tool it
+   * puts it to the person itself, unless `leaves` it to the engine. The question comes first, so a
+   * test can act while the session is open.
+   */
+  const askingThere = (leaves: (input: OpenSessionInput) => boolean): AgentAdapter => ({
+    kind: "scripted",
+    capabilities: () => scripted().capabilities(),
+    openSession: (given) => {
+      const options = [
+        { id: "allow", label: "Allow once" },
+        { id: "decline", label: "Decline" },
+      ];
+      const own: ScriptStep = {
+        type: "ask",
+        id: "own",
+        kind: "approval",
+        prompt: "Start?",
+        options,
+      };
+      const input = { handoff: "background", message: "Water the beds." };
+      return scripted([
+        { type: "ask", id: "q1", kind: "question", prompt: "Now?", options },
+        ...(leaves(given) ? [] : [own]),
+        { type: "tool", id: "t1", tool: "start_task", input },
+      ]).openSession(given);
+    },
+  });
+
+  it.each([
+    ["one card, the engine's", true, ["Now?", "Start"]],
+    [
+      "two cards, never none, from a program there that doesn't leave it to the engine",
+      false,
+      ["Now?", "Start?", "Start"],
+    ],
+  ])(
+    "#4320: a call there that a bot in Ask before changes asks about first gets %s, also taken off the list while its session is open",
+    async (_, newer, prompts) => {
+      const agent = askingThere(
+        (given) => newer && given.engineAsks?.tools.includes("start_task") === true,
+      );
+      const at = await machineAndHome(agent);
+      const askFirst = ["mcp__clawtrate__start_task"];
+      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask", askFirst });
+      await at.send("Plan the beds.");
+      const next = (count: number) =>
+        settle(async () => {
+          const { requests } = await snapshot(at.me, at.taskId);
+          expect(requests).toHaveLength(count);
+          expect(requests.at(-1)).toMatchObject({ status: "open" });
+          return requests.at(-1)!;
+        });
+      const [turn] = await settle(async () => {
+        const turns = await at.turns();
+        expect(turns).toHaveLength(1);
+        return turns;
+      });
+      const asked: string[] = [];
+      for (const [index] of prompts.entries()) {
+        const card = await next(index + 1);
+        asked.push(card.prompt);
+        if (index === 0) {
+          await command(at.me, "bot.update", { botId: at.botId, askFirst: [] });
+        }
+        const last = index === prompts.length - 1;
+        if (last) expect(card).toMatchObject({ ruleAsked: true });
+        const answer = { optionId: last ? "decline" : "allow" };
+        await command(at.me, "request.answer", { turnId: turn!.id, requestId: card.id, answer });
+      }
+      expect(asked).toEqual(prompts.map((prompt) => expect.stringContaining(prompt)));
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+      expect((await snapshot(at.me, at.taskId)).items).toMatchObject([{ status: "failed" }]);
+    },
+  );
+
+  it("#4320: a program there leaves the tools on its bot's list to the engine only while the server by that name is the engine's", async () => {
+    const opened: OpenSessionInput[] = [];
+    const ready: ScriptStep = { type: "notice", notice: { kind: "engine_tools_ready" } };
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: (given) => (opened.push(given), scripted([ready]).openSession(given)),
+    };
+    const at = await machineAndFakeHome(agent);
+    const askFirst = ["mcp__clawtrate__start_task", "mcp__mail__send"];
+    const names: never[] = [];
+    await at.open("reached", { askFirst, names })();
+    const [first] = opened;
+    expect(first!.engineAsks?.tools).toEqual(["start_task"]);
+    expect(first!.engineAsks?.own()).toBe(false);
+    await proxyCall(first!.toolServer!, "tools/list");
+    expect(first!.engineAsks?.own()).toBe(true);
+    // Its tools are up by the program's word, and nothing came: another server has the name.
+    await at.open("shadowed", { askFirst, names })();
+    await at.call("shadowed", "start", { turnId: "turn-1", text: "Go.", files: [] });
+    await settle(() =>
+      expect(at.heard).toContainEqual(
+        expect.objectContaining({ kind: "event", event: expect.objectContaining(ready) }),
+      ),
+    );
+    await proxyCall(opened[1]!.toolServer!, "tools/list");
+    expect(opened[1]!.engineAsks?.own()).toBe(false);
+    await at.open("none", { names })();
+    expect(opened[2]).not.toHaveProperty("engineAsks");
+  });
+
   it("#2531: runs there, on that machine's own program and sign-in, and its events land at home", async () => {
     // It names the file it made by its whole path on the machine, as a program does.
     const opened: OpenSessionInput[] = [];

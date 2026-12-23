@@ -435,6 +435,11 @@ export interface GrantCalls {
   waiting?: (turnId: string, requestId: string, waits: boolean) => void;
   /** The engine asks the person about its calls itself: its adapter is told which (`engineAsks`). */
   asks?: boolean;
+  /**
+   * The list its session was opened with (`OpenSessionInput.askFirst`), on a machine bots work on:
+   * its program leaves these to the engine until it closes, whatever the list says meanwhile.
+   */
+  askFirst?: readonly string[];
   /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
   asksChanges?: boolean | "never";
   /** Real work from a person's private chat: its own few tools, for such turns alone. */
@@ -2311,6 +2316,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Not on a machine bots work on, whose adapter asks there, nor for a program that never asks
       // first. The session is told the tools from the grant, so one of the two always asks.
       asks: !elsewhere && !ownPermissions,
+      ...(elsewhere && bot.askFirst !== undefined && { askFirst: bot.askFirst }),
       asksChanges: opensAsking(bot),
       ...(bot.forWork !== undefined && { work: true }),
     });

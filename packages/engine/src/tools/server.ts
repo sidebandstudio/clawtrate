@@ -285,6 +285,8 @@ interface Grant {
   readonly waiting: GrantCalls["waiting"];
   /** The engine asks the person about this session's calls itself (`asking.ts`). */
   readonly asks: boolean;
+  /** The list its session was opened with, on a machine bots work on (`GrantCalls.askFirst`). */
+  readonly askFirst: readonly string[];
   /** Its program was opened to ask before changes (`ToolContext.asksChanges`). */
   readonly asksChanges: boolean | "never";
   /** The session is one for real work from a person's private chat (`work.ts`). */
@@ -655,10 +657,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     throw new ToolRefusal(refusalText(what));
   };
 
-  /** Whether the bot asks before each use of the engine's `tool`, as it is set now. */
-  const ruleAsks = ({ botId }: Grant, tool: string): boolean => {
-    const askFirst = record.view((state) => state.bot(botId)?.askFirst) ?? [];
-    return denyingRule(askFirst, `mcp__${TOOL_SERVER_NAME}__${tool}`) !== undefined;
+  /**
+   * Whether the bot asks before each use of the engine's `tool`, as it is set now or, on a machine
+   * bots work on, was as its session opened: the program there doesn't ask about one of those.
+   */
+  const ruleAsks = ({ botId, askFirst }: Grant, tool: string): boolean => {
+    const now = record.view((state) => state.bot(botId)?.askFirst) ?? [];
+    const name = `mcp__${TOOL_SERVER_NAME}__${tool}`;
+    return denyingRule([...now, ...askFirst], name) !== undefined;
   };
 
   /**
@@ -1008,6 +1014,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         elsewhere: calls.elsewhere === true,
         waiting: calls.waiting,
         asks: calls.asks === true,
+        askFirst: calls.askFirst ?? [],
         asksChanges: calls.asksChanges ?? false,
         work: calls.work === true,
         starts: undefined,
