@@ -123,6 +123,31 @@ async function refused(page: Page) {
   await expect(refusal(page)).toBeVisible();
 }
 
+test("#103: a key already down as the window comes forward doesn't press Send once anyway", async ({
+  page,
+}) => {
+  await openChat(page);
+  await refused(page);
+  await once(page).focus();
+  // The page sees only the repeats: the press itself went to another app.
+  const cdp = await page.context().newCDPSession(page);
+  for (let count = 0; count < 3; count++)
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      text: "\r",
+      autoRepeat: true,
+    });
+  await page.keyboard.up("Enter");
+  await expect(refusal(page)).toBeVisible();
+  await expect(box(page)).toHaveValue(WORDS);
+  expect(await past(page, "sendMessage")).toEqual([false]);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => past(page, "sendMessage")).toEqual([false, true]);
+});
+
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
     test.describe(`A message refused at a bot's weekly limit at ${size.name}, ${theme}`, () => {
