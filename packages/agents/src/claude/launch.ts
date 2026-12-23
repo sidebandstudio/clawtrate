@@ -33,7 +33,16 @@
 // - model, effort: only when the turn names them; Claude Code judges them.
 // - settings: the flag-tier `fastMode`, false unless the turn asks for fast, so the person's own
 //   setting of it does not run a bot faster and costlier unasked. A later turn's other model,
-//   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`.
+//   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`. In a
+//   session that asks every time, `disableAllHooks` too: the hooks and mods set up in Claude Code
+//   don't run there, so none answers for the person. The hooks above still do, as an
+//   administrator's do. Its environment has CLAUDE_CODE_DISABLE_CRON, so nothing Claude Code's own
+//   scheduler was given earlier in the conversation comes due there.
+// - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
+//   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
+//   but the bot's (`strictMcpConfig`) and a running editor. Prompts go as written, so an `@path` in
+//   one is never read, nor a `/command` run. Claude Code itself refuses a file outside the folder
+//   (`blockReadsOutsideWorkingDirectories`), beside the hook above.
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
 //   or environment, and the first prompt waits until Claude Code has taken the server. Its
@@ -52,7 +61,7 @@
 // refuses it), JSON output, the prompt on stdin.
 
 import { access } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute, sep } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
@@ -81,6 +90,7 @@ import type {
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import { systemPath } from "../paths.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 
 /**
@@ -302,6 +312,24 @@ function hooksOf(asking: HookCallback | undefined, ticket: HookCallback | undefi
   };
 }
 
+/**
+ * The instructions Claude Code would load from the folders above `folder`, as `claudeMdExcludes`
+ * takes them: by the folder's path as given and by where it leads.
+ */
+export function instructionsAbove(folder: string): string[] {
+  const above = new Set<string>();
+  for (const start of [folder, systemPath(folder)])
+    for (let at = start; dirname(at) !== at;) above.add((at = dirname(at)));
+  return [...above].flatMap((path) => {
+    const at = (sep === "\\" ? path.replaceAll(sep, "/") : path)
+      .replace(/\/$/u, "")
+      .replaceAll(/[\\*?[\]{}()!+@|^$]/gu, "\\$&");
+    return ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/**"].map(
+      (name) => `${at}/${name}`,
+    );
+  });
+}
+
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
   input: OpenSessionInput,
@@ -313,13 +341,24 @@ export function queryOptions(
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
-    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
+    env: {
+      ...claudeEnv(input.env, input.home),
+      CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
+      ...(input.ownFolderOnly === true && {
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      }),
+    },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
       ...(input.instructions === "" ? {} : { append: input.instructions }),
     },
-    settingSources: ["user", "project", "local"],
+    settingSources:
+      input.ownFolderOnly === true ? ["project", "local"] : ["user", "project", "local"],
+    ...(input.ownFolderOnly === true && { verbatimPrompts: true, strictMcpConfig: true }),
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
@@ -335,7 +374,19 @@ export function queryOptions(
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
-    settings: { fastMode: input.fast === true },
+    settings: {
+      fastMode: input.fast === true,
+      ...(input.asksEveryTime === true && { disableAllHooks: true }),
+      ...(input.ownFolderOnly === true && {
+        autoMemoryEnabled: false,
+        disableClaudeAiConnectors: true,
+        claudeMdExcludes: instructionsAbove(input.cwd),
+        permissions: {
+          blockReadsOutsideWorkingDirectories: true,
+          ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
+        },
+      }),
+    },
     ...(server === undefined
       ? {}
       : {

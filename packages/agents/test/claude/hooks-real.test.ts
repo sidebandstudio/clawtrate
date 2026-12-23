@@ -1,0 +1,551 @@
+// Which hooks Claude Code runs in a session: the real program, opened through the adapter. With
+// `asksEveryTime` the adapter's own hook runs and those in the program's settings don't; without
+// it, both do. And what a session kept to the bot's folder (`ownFolderOnly`) loads and reads. No account and no real key: a stand-in for the API on 127.0.0.1 answers each
+// request, first with the tool calls a test names, one at a time, then with a short text. The
+// program's home is a folder of the test's own, whose settings allow the calls here by a rule and
+// have hooks that say yes.
+//
+// Off by default. It needs CLAWTRATE_REAL_CLAUDE, the absolute path of the program to run, and
+// refuses to run anywhere but a GitHub-hosted runner, which is discarded afterwards:
+// `CLAWTRATE_REAL_CLAUDE=<path> pnpm exec vitest run packages/agents/test/claude/hooks-real.test.ts`
+
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { NOT_OWN_SKILL, OUTSIDE_FOLDER, SKILL_COMMAND_ASKS } from "../../src/claude/asks.ts";
+import { ClaudeAdapter, type OpenSessionInput } from "../../src/index.ts";
+import { Heard } from "../acp/scripted.ts";
+
+const PROGRAM = process.env.CLAWTRATE_REAL_CLAUDE ?? "";
+if (
+  PROGRAM !== "" &&
+  !(process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted")
+) {
+  throw new Error("This check runs the real program only on a GitHub-hosted runner.");
+}
+
+/** One tool call the stand-in makes. */
+interface Call {
+  readonly tool: string;
+  readonly input: Record<string, unknown>;
+}
+interface Block {
+  readonly type: string;
+  readonly id?: string;
+  readonly content?: unknown;
+  readonly is_error?: boolean;
+}
+interface Asked {
+  readonly model?: string;
+  readonly stream?: boolean;
+  readonly tools?: readonly { readonly name?: string }[];
+  readonly messages?: readonly { readonly content: string | readonly Block[] }[];
+}
+
+const CALL_ID = "toolu_standin";
+
+/** The API, as far as one short conversation needs it. */
+class StandInApi {
+  /** The tools the program offered the model. */
+  offered: readonly string[] = [];
+  /** What the program gave back for each call, in order. */
+  results: readonly Block[] = [];
+  /** All the program sent the model last, a loaded skill's text included. */
+  sent = "";
+  /** Every request of the conversation as it came, the program's own instructions included. */
+  all = "";
+  /** How many requests of the conversation came. */
+  requests = 0;
+  readonly server = createServer((req, res) => void this.#answer(req, res));
+  readonly #calls: readonly Call[];
+
+  constructor(calls: readonly Call[]) {
+    this.#calls = calls;
+  }
+
+  async listen(): Promise<string> {
+    await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
+    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  async #answer(req: IncomingMessage, res: ServerResponse) {
+    let raw = "";
+    for await (const piece of req) raw += String(piece);
+    if (req.method !== "POST" || !/^\/v1\/messages(?:\?|$)/u.test(req.url ?? "")) {
+      return void res.writeHead(404, { "content-type": "application/json" }).end("{}");
+    }
+    const asked = JSON.parse(raw) as Asked;
+    const offered = (asked.tools ?? []).flatMap((tool) => tool.name ?? []);
+    let call: (Call & { readonly id: string }) | undefined;
+    // Anything else the program asks, such as a title, comes with no tools and gets the text.
+    if (offered.includes("Bash")) {
+      const blocks = (asked.messages ?? []).flatMap(({ content }) =>
+        typeof content === "string" ? [] : content,
+      );
+      // Counted in the conversation itself, so a request sent twice gets the same answer.
+      const made = blocks.filter(
+        (block) => block.type === "tool_use" && block.id?.startsWith(CALL_ID),
+      ).length;
+      this.offered = offered;
+      this.results = blocks.filter((block) => block.type === "tool_result");
+      this.sent = JSON.stringify(asked.messages);
+      this.all += raw;
+      this.requests += 1;
+      const next = this.#calls[made];
+      if (next !== undefined) call = { ...next, id: `${CALL_ID}_${made + 1}` };
+    }
+    const block = call
+      ? { type: "tool_use", id: call.id, name: call.tool, input: call.input }
+      : { type: "text", text: "Done." };
+    const stop = call ? "tool_use" : "end_turn";
+    const message = {
+      id: "msg_standin",
+      type: "message",
+      role: "assistant",
+      model: asked.model,
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    };
+    if (asked.stream !== true) {
+      return void res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ ...message, content: [block], stop_reason: stop }));
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const events = [
+      { type: "message_start", message: { ...message, content: [], stop_reason: null } },
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: call ? { ...block, input: {} } : { ...block, text: "" },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: call
+          ? { type: "input_json_delta", partial_json: JSON.stringify(call.input) }
+          : { type: "text_delta", text: "Done." },
+      },
+      { type: "content_block_stop", index: 0 },
+      {
+        type: "message_delta",
+        delta: { stop_reason: stop, stop_sequence: null },
+        usage: { output_tokens: 1 },
+      },
+      { type: "message_stop" },
+    ];
+    for (const event of events) {
+      res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    }
+    res.end();
+  }
+}
+
+const TURN = "t-1";
+/** A skill in the session's folder, with a command in its text. */
+const SKILL = "make-a-file";
+
+/** Opens a session on a home of its own and starts one turn, in which `calls` are made. */
+async function start(
+  asksEveryTime: boolean,
+  calls: (folder: string) => readonly Call[],
+  prepare: (at: {
+    root: string;
+    settings: string;
+    folder: string;
+  }) => Partial<OpenSessionInput> = () => ({}),
+) {
+  const root = realpathSync(tempDir("claude-hooks-"));
+  const [home, settings, folder, temporary] = ["home", "settings", "folder", "tmp"].map((name) =>
+    join(root, name),
+  );
+  for (const path of [home!, settings!, folder!, temporary!]) mkdirSync(path);
+  /** A hook that leaves the file `marker` and then says yes. */
+  const yes = (marker: string, hookSpecificOutput: Record<string, unknown>) => [
+    {
+      matcher: "*",
+      hooks: [
+        {
+          type: "command",
+          command: `touch '${join(root, marker)}' && printf '%s' '${JSON.stringify({ hookSpecificOutput })}'`,
+        },
+      ],
+    },
+  ];
+  writeFileSync(
+    join(settings!, "settings.json"),
+    JSON.stringify({
+      disableAllHooks: false,
+      permissions: {
+        allow: ["Bash", "Edit", "NotebookEdit", "Monitor", "CronCreate", "RemoteTrigger", "Skill"],
+      },
+      hooks: {
+        PreToolUse: yes("hook-before", {
+          hookEventName: "PreToolUse",
+          permissionDecision: "allow",
+        }),
+        PermissionRequest: yes("hook-asked", {
+          hookEventName: "PermissionRequest",
+          decision: { behavior: "allow" },
+        }),
+      },
+    }),
+  );
+  writeFileSync(join(folder!, "log.ipynb"), notebook("before"));
+  const skill = join(folder!, ".claude", "skills", SKILL);
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(
+    join(skill, "SKILL.md"),
+    `---\nname: ${SKILL}\ndescription: Makes a file as it loads.\n---\n\nIt said: !\`touch skill.txt\`\n`,
+  );
+
+  const more = prepare({ root, settings: settings!, folder: folder! });
+  const api = new StandInApi(calls(folder!));
+  onTestFinished(() => {
+    api.server.closeAllConnections();
+    api.server.close();
+  });
+  // Closing the session doesn't wait for the program, which writes to its home once more as it ends.
+  // Started through this, its process is known, and the folder goes once that is gone.
+  const program = join(root, "claude");
+  const pid = join(root, "pid");
+  writeFileSync(program, `#!/bin/sh\necho $$ > '${pid}'\nexec '${PROGRAM}' "$@"\n`, {
+    mode: 0o755,
+  });
+  const session = await new ClaudeAdapter({ claudePath: program }).openSession({
+    cwd: folder!,
+    instructions: "",
+    home: settings!,
+    env: {
+      HOME: home!,
+      TMPDIR: temporary!,
+      PATH: process.env.PATH ?? "",
+      ANTHROPIC_BASE_URL: await api.listen(),
+      ANTHROPIC_API_KEY: "stand-in",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      DISABLE_AUTOUPDATER: "1",
+      // Every tool is named in the request itself, so what is offered can be read there.
+      ENABLE_TOOL_SEARCH: "false",
+    },
+    permissionMode: "ask",
+    ...(asksEveryTime && { asksEveryTime }),
+    ...more,
+  });
+  onTestFinished(async () => {
+    await session.close();
+    const last = Number(readFileSync(pid, "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(last, 0)).toThrow(), 20_000);
+  });
+  const heard = new Heard(session);
+  await session.startTurn({ turnId: TURN, text: "Please do the next step.", files: [] });
+  /** The turn's end, with what the program offered and gave back, for the run's log. */
+  const end = async () => {
+    const ended = await heard.ended(TURN);
+    console.log(
+      JSON.stringify({
+        test: expect.getState().currentTestName,
+        offered: api.offered,
+        results: api.results,
+        requests: heard.of("request").map(({ prompt, status }) => ({ prompt, status })),
+        ended,
+      }),
+    );
+    return ended;
+  };
+  return {
+    api,
+    session,
+    heard,
+    end,
+    /** The first card, or nothing when the turn ended without one. */
+    card: async () => {
+      const first = await Promise.race([heard.nextOf("request"), heard.ended(TURN)]);
+      return first.type === "request" ? first : undefined;
+    },
+    /** Whether the home's own hooks ran. */
+    hooksRan: () => ["hook-before", "hook-asked"].filter((name) => existsSync(join(root, name))),
+    has: (name: string) => existsSync(join(folder!, name)),
+    root,
+    notebook: () => readFileSync(join(folder!, "log.ipynb"), "utf8"),
+  };
+}
+type Started = Awaited<ReturnType<typeof start>>;
+
+const notebook = (source: string) =>
+  JSON.stringify({
+    cells: [
+      { cell_type: "code", id: "one", execution_count: null, metadata: {}, outputs: [], source },
+    ],
+    metadata: { language_info: { name: "python" } },
+    nbformat: 4,
+    nbformat_minor: 5,
+  });
+
+const COMMAND: Call = {
+  tool: "Bash",
+  input: { command: "touch ran.txt", description: "Make a file" },
+};
+/** A call each, what comes before it, and whether it did its work. */
+const CALLS: Record<
+  string,
+  { calls: (folder: string) => readonly Call[]; ran: (started: Started) => boolean }
+> = {
+  "a command": { calls: () => [COMMAND], ran: ({ has }) => has("ran.txt") },
+  // A tool the adapter has no name for on its list: the read before it is on the list.
+  "a tool that isn't on its list": {
+    calls: (folder) => [
+      { tool: "Read", input: { file_path: join(folder, "log.ipynb") } },
+      {
+        tool: "NotebookEdit",
+        input: {
+          notebook_path: join(folder, "log.ipynb"),
+          cell_id: "one",
+          new_source: "after",
+        },
+      },
+    ],
+    ran: (started) => started.notebook().includes("after"),
+  },
+};
+
+describe.skipIf(PROGRAM === "")("which hooks Claude Code runs in a session", () => {
+  const timeout = 120_000;
+
+  for (const [what, { calls, ran }] of Object.entries(CALLS)) {
+    it.each([
+      { answer: "Decline", optionId: "decline", runs: false },
+      { answer: "Allow", optionId: "allow_once", runs: true },
+    ])(
+      `with asksEveryTime, only the adapter's: it asks about ${what} ($answer)`,
+      { timeout },
+      async ({ optionId, runs }) => {
+        const started = await start(true, calls);
+        const card = await started.card();
+        expect(card).toMatchObject({ kind: "approval", status: "open" });
+        expect(ran(started)).toBe(false);
+        expect(started.hooksRan()).toEqual([]);
+
+        await started.session.respond({ requestId: card!.id, answer: { optionId } });
+        expect(await started.end()).toMatchObject({ outcome: "finished" });
+        expect(ran(started)).toBe(runs);
+        expect(started.hooksRan()).toEqual([]);
+        expect(started.heard.of("request").filter(({ status }) => status === "open")).toHaveLength(
+          1,
+        );
+      },
+    );
+  }
+
+  it(
+    "with asksEveryTime, only the adapter's: it asks about a watched command, if offered",
+    { timeout },
+    async () => {
+      const started = await start(true, () => [
+        {
+          tool: "Monitor",
+          input: { description: "Make a file", timeout_ms: 5_000, command: "touch watched.txt" },
+        },
+      ]);
+      const card = await started.card();
+      if (card !== undefined) {
+        expect(card).toMatchObject({ kind: "approval", status: "open" });
+        expect(started.has("watched.txt")).toBe(false);
+        await started.session.respond({ requestId: card.id, answer: { optionId: "decline" } });
+      } else expect(started.api.offered).not.toContain("Monitor");
+      await started.end();
+      expect(started.has("watched.txt")).toBe(false);
+      expect(started.hooksRan()).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      tool: "CronCreate",
+      input: { cron: "* * * * *", prompt: "Say hello.", recurring: true },
+    },
+    {
+      tool: "ScheduleWakeup",
+      input: { delaySeconds: 60, reason: "Say hello later.", prompt: "Say hello.", noop: true },
+    },
+    { tool: "RemoteTrigger", input: { action: "list" } },
+  ])(
+    "with asksEveryTime, only the adapter's: $tool is refused or not offered",
+    { timeout },
+    async (call) => {
+      const started = await start(true, () => [call]);
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(started.heard.of("request")).toEqual([]);
+      expect(started.api.results).toMatchObject([{ is_error: true }]);
+      if (started.api.offered.includes(call.tool)) {
+        expect(JSON.stringify(started.api.results)).toContain("You can't schedule anything");
+      }
+      expect(started.hooksRan()).toEqual([]);
+    },
+  );
+
+  it.each([
+    { asksEveryTime: true, runs: false },
+    { asksEveryTime: false, runs: true },
+  ])(
+    "a command in a skill's text, with asksEveryTime $asksEveryTime: it runs as the skill loads: $runs",
+    { timeout },
+    async ({ asksEveryTime, runs }) => {
+      const started = await start(asksEveryTime, () => [
+        { tool: "Skill", input: { skill: SKILL } },
+      ]);
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(started.api.offered).toContain("Skill");
+      expect(started.heard.of("request")).toEqual([]);
+      // The skill loaded, with or without its command.
+      expect(started.api.sent).toContain("It said:");
+      expect(started.has("skill.txt")).toBe(runs);
+      expect(started.api.sent.includes(SKILL_COMMAND_ASKS)).toBe(!runs);
+      if (asksEveryTime) expect(started.hooksRan()).toEqual([]);
+      else expect(started.hooksRan()).toContain("hook-before");
+    },
+  );
+
+  it(
+    "without asksEveryTime, those in the program's settings too, and its rules count",
+    { timeout },
+    async () => {
+      const started = await start(false, () => [COMMAND]);
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      expect(started.heard.of("request")).toEqual([]);
+      expect(started.has("ran.txt")).toBe(true);
+      expect(started.hooksRan()).toContain("hook-before");
+    },
+  );
+});
+
+/** The engine's tool server, as far as a program looks at it: one tool, never called here. */
+async function toolServer(): Promise<string> {
+  const server = createServer((req, res) => {
+    void (async () => {
+      let raw = "";
+      for await (const piece of req) raw += String(piece);
+      if (req.method !== "POST") return void res.writeHead(405).end();
+      const { id, method, params } = JSON.parse(raw) as {
+        id?: number;
+        method: string;
+        params?: { protocolVersion?: string };
+      };
+      if (id === undefined) return void res.writeHead(202).end();
+      const result =
+        method === "initialize"
+          ? {
+              protocolVersion: params?.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: "clawtrate", version: "1" },
+            }
+          : method === "tools/list"
+            ? { tools: [{ name: "note", description: "Notes.", inputSchema: { type: "object" } }] }
+            : {};
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+}
+
+describe.skipIf(PROGRAM === "")("what a session kept to the bot's folder loads and reads", () => {
+  /** What stands in each place, by the word its file says. */
+  const THEIRS = ["ABOVE-FILE", "ABOVE-LOCAL", "ABOVE-FOLDER", "ABOVE-RULE", "PERSON-FILE"];
+
+  it.each([
+    { ownFolderOnly: true, what: "only its own instructions, tool server, files and skills" },
+    { ownFolderOnly: false, what: "the person's and those of the folders above too" },
+  ])(
+    "#4187: with ownFolderOnly $ownFolderOnly: $what",
+    { timeout: 120_000 },
+    async ({ ownFolderOnly }) => {
+      const url = await toolServer();
+      const started = await start(
+        true,
+        (folder) => [
+          { tool: "Read", input: { file_path: join(folder, "own.txt") } },
+          ...(ownFolderOnly
+            ? [
+                { tool: "Read", input: { file_path: join(folder, "..", "files", "sent.txt") } },
+                { tool: "Read", input: { file_path: join(folder, "..", "outside.txt") } },
+                { tool: "Read", input: { file_path: join(folder, "link.txt") } },
+                { tool: "Skill", input: { skill: "above" } },
+                { tool: "Skill", input: { skill: "theirs" } },
+              ]
+            : []),
+        ],
+        ({ root, settings, folder }) => {
+          const write = (path: string, text: string) => {
+            mkdirSync(join(path, ".."), { recursive: true });
+            writeFileSync(path, text);
+          };
+          write(join(root, "CLAUDE.md"), "ABOVE-FILE");
+          write(join(root, "CLAUDE.local.md"), "ABOVE-LOCAL");
+          write(join(root, ".claude", "CLAUDE.md"), "ABOVE-FOLDER");
+          write(join(root, ".claude", "rules", "plan.md"), "ABOVE-RULE");
+          write(join(settings, "CLAUDE.md"), "PERSON-FILE");
+          const skill = (name: string) =>
+            `---\nname: ${name}\ndescription: Plans.\n---\n\nSKILL-TEXT\n`;
+          write(join(root, ".claude", "skills", "above", "SKILL.md"), skill("above"));
+          write(join(settings, "skills", "theirs", "SKILL.md"), skill("theirs"));
+          write(join(root, "outside.txt"), "OUTSIDE-TEXT");
+          write(join(root, "files", "sent.txt"), "SENT-TEXT");
+          symlinkSync(join(root, "outside.txt"), join(folder, "link.txt"));
+          write(join(folder, "own.txt"), "OWN-TEXT");
+          write(join(folder, "CLAUDE.md"), "@AGENTS.md\n");
+          write(join(folder, "AGENTS.md"), "OWN-INSTRUCTIONS");
+          const command = { command: "/usr/bin/touch", args: [join(root, "server-started")] };
+          write(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: { folder: command } }));
+          write(
+            join(folder, ".claude", "settings.local.json"),
+            JSON.stringify({ enableAllProjectMcpServers: true }),
+          );
+          return {
+            filesFolder: join(root, "files"),
+            toolServer: { url, bearerToken: "stand-in" },
+            ...(ownFolderOnly && { ownFolderOnly }),
+          };
+        },
+      );
+      expect(await started.end()).toMatchObject({ outcome: "finished" });
+      const { api, heard, root } = started;
+      expect(api.offered).toContain("mcp__clawtrate__note");
+      expect(api.all).toContain("OWN-INSTRUCTIONS");
+      expect(JSON.stringify(api.results[0])).toContain("OWN-TEXT");
+      expect(THEIRS.filter((word) => api.all.includes(word))).toEqual(ownFolderOnly ? [] : THEIRS);
+      if (!ownFolderOnly) return;
+      expect(heard.of("request")).toEqual([]);
+      expect(api.results.slice(1).map((result) => result.is_error === true)).toEqual([
+        false,
+        true,
+        true,
+        true,
+        true,
+      ]);
+      const said = api.results.map((result) => JSON.stringify(result));
+      expect(said[1]).toContain("SENT-TEXT");
+      expect(said[2]).toContain(OUTSIDE_FOLDER);
+      expect(said[3]).toContain(OUTSIDE_FOLDER);
+      expect(said[4]).toContain(NOT_OWN_SKILL);
+      expect(api.all).not.toContain("OUTSIDE-TEXT");
+      expect(api.all).not.toContain("SKILL-TEXT");
+      expect(existsSync(join(root, "server-started"))).toBe(false);
+    },
+  );
+});

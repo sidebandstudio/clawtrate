@@ -9,7 +9,13 @@ import type {
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
-import { APPROVAL_PATH_MAX_CHARS, Asks } from "../../src/claude/asks.ts";
+import {
+  APPROVAL_PATH_MAX_CHARS,
+  Asks,
+  NOT_OWN_SKILL,
+  OUTSIDE_FOLDER,
+  SKILL_COMMAND_ASKS,
+} from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { codexFolder } from "../codex-folder.ts";
 
@@ -560,6 +566,311 @@ describe("the hook before each tool is used, when asking", () => {
     expect(await asks.beforeTool("turn-1", hookInput(at, "Bash", { command }))).toEqual({
       hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" },
     });
+  });
+
+  /** A session that asks every time, or with `every` off an ordinary one, beside the engine's tools. */
+  function askingEveryTime(at: string, every = true) {
+    const engine = { name: "clawtrate" };
+    const asks = new Asks(
+      (event) => stand.push(event),
+      true,
+      undefined,
+      at,
+      engine,
+      undefined,
+      undefined,
+      every,
+    );
+    const stand = program(asks, at);
+    return { asks, stand };
+  }
+
+  it("#3617: a session that asks every time puts every call to the person but those that only read, keep notes or are the engine's own, and an ordinary one leaves them to the callback", async () => {
+    const at = folder();
+    const { asks } = askingEveryTime(at);
+    const asked = [
+      hookInput(at, "Bash", { command: "git status" }),
+      hookInput(at, "PowerShell", { command: "git status" }),
+      hookInput(at, "Monitor", { command: "tail -f log" }),
+      hookInput(at, "Monitor", { ws: { url: "wss://example.com" } }),
+      hookInput(at, "Write", { file_path: join(at, "notes.md"), content: "x" }),
+      hookInput(at, "Edit", { file_path: join(at, "notes.md"), old_string: "a", new_string: "b" }),
+      hookInput(at, "NotebookEdit", { notebook_path: join(at, "n.ipynb"), new_source: "x" }),
+      hookInput(at, "mcp__mail__send", { to: "kit@example.com" }),
+      hookInput(at, "Bash", { command: "git status" }, { agent_id: "a1" }),
+      hookInput(at, "Artifact", { file_path: join(at, "page.html") }),
+      hookInput(at, "EnterWorktree", { name: "plan" }),
+      hookInput(at, "Agent", { prompt: "Plan", isolation: "remote" }),
+      hookInput(at, "Agent", { prompt: "Plan", name: "planner" }),
+      // Its own file can give it a folder and a branch of its own, one named as a built-in's too.
+      hookInput(at, "Agent", { prompt: "Plan", subagent_type: "Explore" }),
+      hookInput(at, "MadeUpTool", {}),
+    ];
+    const left = [
+      hookInput(at, "Read", { file_path: join(at, "notes.md") }),
+      ...["Glob", "Grep", "LSP", "WebFetch", "WebSearch", "ToolSearch", "Skill"].map((tool) =>
+        hookInput(at, tool, {}),
+      ),
+      ...["TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate"].map((tool) =>
+        hookInput(at, tool, {}),
+      ),
+      ...["TaskOutput", "BashOutput"].map((tool) => hookInput(at, tool, { task_id: "b1" })),
+      hookInput(at, "ReportFindings", { findings: [] }),
+      hookInput(at, "AskUserQuestion", { questions: [] }),
+      hookInput(at, "mcp__clawtrate__start_task", { message: "Plan" }),
+    ];
+    const answers = (inputs: HookInput[], by = asks) =>
+      Promise.all(inputs.map((input) => by.beforeTool("turn-1", input)));
+    const ask = {
+      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" },
+    };
+    expect(await answers(asked)).toEqual(asked.map(() => ask));
+    expect(await answers(left)).toEqual(left.map(() => ({})));
+    const ordinary = askingEveryTime(at, false).asks;
+    expect(await answers([...asked, ...left], ordinary)).toEqual(
+      [...asked, ...left].map(() => ({})),
+    );
+  });
+
+  it("#3617: a session that asks every time refuses the program's own scheduler, RemoteTrigger's runs in the cloud and messages to another session, and an ordinary one doesn't", async () => {
+    const at = folder();
+    const later = "You can't schedule anything with this tool here.";
+    for (const [tool, words] of [
+      ["CronCreate", later],
+      ["ScheduleWakeup", later],
+      ["RemoteTrigger", later],
+      ["McpEvents", later],
+      ["SendMessage", "You can't send a message with this tool here."],
+    ] as const) {
+      const input = hookInput(at, tool, { prompt: "Plan" });
+      const said = (every: boolean) => askingEveryTime(at, every).asks.beforeTool("turn-1", input);
+      expect(await said(true), tool).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: expect.stringContaining(words),
+        },
+      });
+      expect(await said(false), tool).toEqual({});
+    }
+  });
+
+  it("#3617: a session that asks every time gives the person's no on a command to the program", async () => {
+    const at = folder();
+    const { stand } = askingEveryTime(at);
+    stand.rules.prefixes.push("git ");
+    expect(await stand.use("Bash", { command: "git status" }, [], "decline")).toMatchObject({
+      behavior: "deny",
+    });
+    expect(stand.events).toMatchObject([
+      { type: "request", kind: "approval", prompt: "git status", status: "open" },
+      { status: "answered" },
+    ]);
+  });
+
+  it("#3617: a session that asks every time refuses a settings file as any that asks does, and runs no command as a skill loads", async () => {
+    const at = folder();
+    const { asks } = askingEveryTime(at);
+    const own = hookInput(at, "Write", { file_path: join(at, "bot.json") });
+    expect(await asks.beforeTool("turn-1", own)).toEqual(DENIED);
+    const skill = {
+      ...hookInput(at, "Bash", { command: "git status" }),
+      hook_event_name: "PreSkillShellCommand",
+    } as HookInput;
+    expect(await asks.beforeTool("turn-1", skill)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreSkillShellCommand",
+        permissionDecision: "deny",
+        permissionDecisionReason: SKILL_COMMAND_ASKS,
+      },
+    });
+    const ordinary = askingEveryTime(at, false).asks;
+    expect(await ordinary.beforeTool("turn-1", skill)).toEqual({});
+  });
+
+  /** A session that asks every time and is kept to the bot's folder, with a task's files. */
+  function keptToFolder(at: string, files?: string) {
+    const engine = { name: "clawtrate" };
+    const asks = new Asks(
+      (event) => stand.push(event),
+      true,
+      files,
+      at,
+      engine,
+      undefined,
+      undefined,
+      true,
+      true,
+    );
+    const stand = program(asks, at);
+    return { asks, stand };
+  }
+  const refusedWith = (permissionDecisionReason: string) => ({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason,
+    },
+  });
+  const ASKED = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } };
+
+  it("#4187: a session kept to the bot's folder puts every web address and search to the person, with no answer for good", async () => {
+    const at = folder();
+    const { asks, stand } = keptToFolder(at);
+    const web = [
+      ["WebFetch", { url: "https://example.com/menu", prompt: "What is on it?" }],
+      ["WebSearch", { query: "lunch menu" }],
+    ] as const;
+    for (const [n, [tool, input]] of web.entries()) {
+      expect(await asks.beforeTool("turn-1", hookInput(at, tool, input)), tool).toEqual(ASKED);
+      const suggestions: PermissionUpdate[] = [
+        {
+          type: "addRules",
+          rules: [{ toolName: tool }],
+          behavior: "allow",
+          destination: "session",
+        },
+      ];
+      const asked = asks.decide("turn-1", tool, input, { ...options(n), suggestions });
+      const card = stand.events.at(-1) as RequestEvent;
+      expect(card.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+      asks.answer(card.id, { optionId: "decline" });
+      expect(await asked).toMatchObject({ behavior: "deny" });
+    }
+  });
+
+  it("#4187: a session kept to the bot's folder puts a command to the person, one that only reads a file elsewhere too, with the path on its card", async () => {
+    const at = folder();
+    const h = home();
+    const { asks, stand } = keptToFolder(at, h.own);
+    stand.rules.prefixes.push("cat ");
+    const input = { command: `cat ${h.engine}` };
+    expect(await asks.beforeTool("turn-1", hookInput(at, "Bash", input))).toEqual(ASKED);
+    expect(await stand.use("Bash", input, [], "decline")).toMatchObject({ behavior: "deny" });
+    expect(stand.events[0]).toMatchObject({ kind: "approval", prompt: input.command });
+  });
+
+  it("#4187: a session kept to the bot's folder reads no other file, by a link, a pattern or a path that goes up either", async () => {
+    const at = folder();
+    const h = home();
+    const { asks } = keptToFolder(at, h.own);
+    mkdirSync(join(at, "notes"));
+    writeFileSync(join(at, "notes", "a.md"), "a");
+    symlinkSync(join(at, "notes"), join(at, "same"));
+    symlinkSync(h.engine, join(at, "out.txt"));
+    // A folder two below the engine's home: ".." after it leads there, and before it to the bot's.
+    symlinkSync(h.own, join(at, "out"));
+    const inside: [string, Record<string, unknown>][] = [
+      ["Read", { file_path: join(at, "notes", "a.md") }],
+      ["Read", { file_path: "notes/a.md" }],
+      ["Read", { file_path: "notes/../notes/a.md" }],
+      ["Read", { file_path: "same/a.md" }],
+      ["Read", { file_path: join(at, "not-made.md") }],
+      ["Read", { file_path: h.sent }],
+      ["Grep", { pattern: "first", path: h.sent }],
+      ["Glob", { pattern: "**/*.md" }],
+      ["Glob", { pattern: "*.md", path: join(at, "notes") }],
+      ["Glob", { pattern: join(at, "notes", "*.md") }],
+      ["Grep", { pattern: "a../b" }],
+      ["Grep", { pattern: "a", path: at }],
+      ["LSP", { operation: "hover", filePath: "notes/a.md" }],
+    ];
+    const outside: [string, Record<string, unknown>][] = [
+      ["Read", { file_path: h.engine }],
+      ["Read", { file_path: ` ${h.engine}` }],
+      ["Read", { file_path: "../bot.json" }],
+      ["Read", { file_path: join(at, "..", "bot-2", "notes.md") }],
+      ["Read", { file_path: "~/notes.txt" }],
+      ["Read", { file_path: "out.txt" }],
+      ["Read", { file_path: join(at, "out.txt") }],
+      ["Read", { file_path: "out/file-1/notes.txt" }],
+      ["Read", { file_path: "out/../../engine.db" }],
+      ["Read", { file_path: "out/../notes" }],
+      ["Read", { file_path: h.linkedFile }],
+      ["Read", { file_path: h.hardLinked }],
+      ["Read", { file_path: h.other }],
+      ["Read", {}],
+      ["Read", { file_path: 7 }],
+      ["Glob", { pattern: "*", path: join(at, "..") }],
+      ["Glob", { pattern: "../*" }],
+      ["Glob", { pattern: "{..,notes}/*" }],
+      ["Glob", { pattern: join(h.engine, "..", "*") }],
+      ["Glob", { pattern: "~/*" }],
+      ["Glob", { pattern: "out/*" }],
+      ["Grep", { pattern: "a", path: join(h.engine, "..") }],
+      ["Grep", { pattern: "a", path: "out" }],
+      ["Grep", { pattern: "a", path: h.own }],
+      ["LSP", { operation: "hover", filePath: h.engine }],
+    ];
+    for (const [tool, input] of inside) {
+      const said = await asks.beforeTool("turn-1", hookInput(at, tool, input));
+      expect(said, `${tool} ${JSON.stringify(input)}`).toEqual({});
+    }
+    for (const [n, [tool, input]] of outside.entries()) {
+      const what = `${tool} ${JSON.stringify(input)}`;
+      // The callback says the same, whatever the hook did.
+      expect(await asks.decide("turn-1", tool, input, options(100 + n)), what).toMatchObject({
+        behavior: "deny",
+        message: OUTSIDE_FOLDER,
+      });
+      const said = await asks.beforeTool("turn-1", hookInput(at, tool, input));
+      expect(said, what).toEqual(refusedWith(OUTSIDE_FOLDER));
+    }
+    const ordinary = askingEveryTime(at).asks;
+    for (const [tool, input] of outside) {
+      expect(await ordinary.beforeTool("turn-1", hookInput(at, tool, input))).toEqual({});
+    }
+  });
+
+  it("#4187: a session kept to the bot's folder takes a relative path from where the program is, and refuses one from elsewhere", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    mkdirSync(join(at, "notes"));
+    writeFileSync(join(at, "a.md"), "a");
+    const up = { file_path: "../a.md" };
+    const read = (cwd: string, input: Record<string, unknown>, tool = "Read") =>
+      asks.beforeTool("turn-1", hookInput(cwd, tool, input));
+    expect(await read(join(at, "notes"), up)).toEqual({});
+    // The callback isn't told the folder: it goes by what the hook of the same call was told.
+    const asked = asks.decide("turn-1", "Read", up, options(1));
+    asks.answer("tool-1", { optionId: "allow_once" });
+    expect(await asked).toMatchObject({ behavior: "allow" });
+    expect(await read(join(at, ".."), { file_path: "engine.db" })).toEqual(
+      refusedWith(OUTSIDE_FOLDER),
+    );
+    expect(await read(join(at, ".."), { pattern: "*" }, "Glob")).toEqual(
+      refusedWith(OUTSIDE_FOLDER),
+    );
+  });
+
+  it("#4187: a session kept to the bot's folder loads a skill or command only from there, and none a link leads out to", async () => {
+    const at = folder();
+    const elsewhere = tempDir("claude-skills-");
+    const { asks } = keptToFolder(at);
+    const skill = (root: string, ...parts: string[]) => {
+      mkdirSync(join(root, ...parts), { recursive: true });
+      writeFileSync(join(root, ...parts, "SKILL.md"), "Plan a trip.");
+    };
+    skill(at, "skills", "trips");
+    skill(at, ".claude", "skills", "menus");
+    symlinkSync("../../skills/trips", join(at, ".claude", "skills", "trips"));
+    mkdirSync(join(at, ".claude", "commands"));
+    writeFileSync(join(at, ".claude", "commands", "tidy.md"), "Tidy up.");
+    skill(elsewhere, "theirs");
+    symlinkSync(join(elsewhere, "theirs"), join(at, ".claude", "skills", "theirs"));
+    mkdirSync(join(at, ".claude", "skills", "empty"));
+    const use = async (named: unknown) =>
+      asks.beforeTool("turn-1", hookInput(at, "Skill", { skill: named }));
+    for (const named of ["trips", "menus", "tidy", "/tidy", " menus "]) {
+      expect(await use(named), named).toEqual({});
+    }
+    for (const named of ["theirs", "empty", "loop", "mail:send", "../skills/menus", "..", "", 7]) {
+      expect(await use(named), String(named)).toEqual(refusedWith(NOT_OWN_SKILL));
+      expect(await asks.decide("turn-1", "Skill", { skill: named }, options(1))).toMatchObject({
+        behavior: "deny",
+        message: NOT_OWN_SKILL,
+      });
+    }
   });
 
   it("answers nothing with full access", async () => {
