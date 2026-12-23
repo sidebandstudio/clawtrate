@@ -991,24 +991,14 @@
 .r-schedule .b-switch {
   width: 36px;
   height: 21px;
-  box-shadow: none;
-  background: color-mix(in srgb, var(--text) 24%, var(--bg-pane));
 }
 
 .r-schedule .b-switch::after {
-  top: 3px;
-  left: 3px;
   width: 15px;
   height: 15px;
-  background: #fff;
-}
-
-.r-schedule .b-switch[aria-checked="true"] {
-  background: var(--accent);
 }
 
 .r-schedule .b-switch[aria-checked="true"]::after {
-  background: var(--accent-on);
   transform: translateX(15px);
 }
 
