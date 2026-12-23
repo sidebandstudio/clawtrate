@@ -34,6 +34,10 @@ async function boot() {
     });
     // An update that installs by itself waits while anything here is unsent.
     if (api.setUnsent) followUnsent(api.setUnsent);
+    if (api.platform === "darwin")
+      api.onDifferentiateColor((on) =>
+        document.documentElement.toggleAttribute("data-differentiate-color", on),
+      );
     if (api.platform === "win32") {
       keepCaptionColor();
       followComputerKeys(api.computerKeys);

@@ -222,6 +222,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
+  // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
@@ -239,6 +240,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "hello",
     "notifications",
     "onChatLink",
+    "onDifferentiateColor",
     "onFullScreen",
     "onLowPower",
     "onMenuShortcut",

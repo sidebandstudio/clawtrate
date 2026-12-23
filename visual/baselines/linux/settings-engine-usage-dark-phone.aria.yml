@@ -2,12 +2,39 @@
 - region "Usage":
   - button "Back to settings"
   - heading "Usage" [level=3]
-  - heading "Limits" [level=4]
-  - text: Your ChatGPT plan 64% used Resets Nov 20 · Read 5:38 PM
-  - 'meter "Your ChatGPT plan: 64% used, resets Nov 20. Read 5:38 PM."'
-  - paragraph: Routines run on these plans too, and use the same limits.
-  - region "What used your plans":
-    - heading "What used your plans" [level=4]:
-      - button "What used your plans"
+  - button "All providers"
+  - radiogroup "Usage range":
+    - radio "24h"
+    - radio "7d"
+    - radio "30d" [checked]
+    - radio "90d"
+  - group "Choose a metric to chart":
+    - button "Total tokens 33.45M" [pressed]
+    - button "API equivalent $48.94 Prices cover 93% of tokens"
+    - button "Cached input 20.74M"
+    - button "About how usage is calculated"
+  - button "Filter to Codex": Codex
+  - button "Filter to Claude Code": Claude Code
+  - radiogroup "Compare usage by":
+    - radio "Providers" [checked]
+    - radio "Bots"
+  - slider "Inspect daily total tokens. Use the arrow keys.": "29"
+  - text: Daily · Oct 18 – Nov 16
+  - button "View data"
+  - group "Plan limits":
+    - heading "Plan limits" [level=4]
+    - button "How resets work"
+    - text: Codex 36% in 3d 13h
+    - 'meter "Codex, Weekly: 36% left, resets in 3d 13h"'
+    - button "Open Codex"
+  - group "By bot":
+    - heading "By bot" [level=4]
+    - text: Total tokens
+    - button "Pip, Codex, 9.15M. Open its usage.": Pip Codex 9.15M
+    - button "Otto, Codex, 9.14M. Open its usage.": Otto Codex 9.14M
+    - button "Marlow, Claude Code, 8.13M. Open its usage.": Marlow Claude Code 8.13M
+    - button "Juniper, Claude Code, 6.15M. Open its usage.": Juniper Claude Code 6.15M
+    - button "Deleted bots, Codex, 876K. Open its usage.": Deleted bots Codex 876K
+  - paragraph: Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
   - status
 - status

@@ -1,0 +1,919 @@
+/* Settings › Usage on the engine (UsagePage.tsx). The app's tokens in every theme, and
+   one violet for the chart. */
+.u-page,
+.u-top {
+  --u-soft: color-mix(in srgb, var(--bg-raised) 65%, var(--bg));
+  --u-detail: var(--text-muted);
+  --u-violet: #ba9bff;
+  /* The lines' colours, and their dashes where colour alone isn't enough. 0 is "Others". */
+  --u-tone-0: var(--text-faint);
+  --u-tone-1: var(--accent);
+  --u-tone-2: var(--u-violet);
+  --u-tone-3: var(--chart-4);
+  --u-tone-4: var(--chart-1);
+  --u-tone-5: var(--chart-2);
+  --u-tone-6: var(--chart-6);
+  --u-dash-0: 1 5;
+  --u-dash-1: none;
+  --u-dash-2: 7 5;
+  --u-dash-3: 2 4;
+  --u-dash-4: 12 4 2 4;
+  --u-dash-5: 4 4;
+  --u-dash-6: 9 3 3 3;
+}
+:root[data-theme="light"] :is(.u-page, .u-top) {
+  --u-violet: #8050b8;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] :is(.u-page, .u-top) {
+    --u-violet: #8050b8;
+  }
+}
+.u-page {
+  container: u-page / inline-size;
+}
+.u-top {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 9px;
+}
+/* The range and the lines' grouping: the size of the picker beside them. */
+.seg.c-seg:is(.u-top > *, .u-controls > *, .u-page .sp-group-head > *) {
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  height: 33px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--bg-hover);
+}
+.seg.c-seg:is(.u-top > *, .u-controls > *, .u-page .sp-group-head > *) button {
+  flex: none;
+  height: 27px;
+  min-height: 27px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+}
+.seg.c-seg:is(.u-top > *, .u-controls > *, .u-page .sp-group-head > *) button[aria-checked="true"] {
+  background: var(--button-fill);
+}
+[data-input="touch"] .seg.c-seg:is(.u-top > *, .u-controls > *, .u-page .sp-group-head > *) {
+  height: 44px;
+}
+[data-input="touch"] .seg.c-seg:is(.u-top > *, .u-controls > *, .u-page .sp-group-head > *) button {
+  height: 38px;
+  min-height: 38px;
+}
+/* Its sections' headings, larger than a card's, with room between the sections. */
+.u-page :is(.u-report, .sp-group, .b-hint) + .sp-group {
+  margin-top: 38px;
+}
+.u-page .sp-group-head {
+  margin: 0 0 15px;
+}
+.u-page .sp-group-head h4 {
+  font-size: 17px;
+  font-weight: 580;
+  letter-spacing: -0.25px;
+  color: var(--text);
+}
+.u-hint {
+  margin: 20px 2px 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+.u-title-face {
+  width: 40px;
+  height: 40px;
+}
+.u-wait {
+  display: block;
+  width: 70%;
+  height: 0.8em;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.u-timeline > .u-wait {
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+}
+.u-head-note {
+  font-size: var(--text-sm);
+  color: var(--u-detail);
+}
+.u-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--u-detail);
+  cursor: pointer;
+}
+.u-quiet:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.u-quiet svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Which subscriptions. */
+.u-accounts {
+  position: relative;
+}
+.u-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 33px;
+  padding: 5px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--button-line);
+  background: var(--button-fill);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  max-width: 260px;
+}
+.u-scope:disabled {
+  cursor: default;
+}
+.u-scope > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.u-scope svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  transform: rotate(90deg);
+}
+.u-scope-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 5;
+  min-width: 240px;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+.u-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 4px 4px 8px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.u-scope-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.u-scope-list label:hover {
+  background: var(--bg-hover);
+}
+.u-scope-logo {
+  width: 20px;
+  height: 20px;
+}
+
+/* The report: the figures, the lines and the chart. */
+.u-report {
+  --pad: clamp(14px, 3cqw, 28px);
+  border-radius: 21px;
+  background: var(--u-soft);
+  box-shadow: 0 0 0 1px var(--border);
+  padding: 0 var(--pad) 6px;
+}
+.u-figures {
+  display: flex;
+  position: relative;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.u-figure {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 24px 0 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.u-figure::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  width: 0;
+  opacity: 0;
+  border-radius: 3px;
+  background: var(--text);
+  transition:
+    width var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
+}
+.u-figure:hover::after {
+  width: 32px;
+  opacity: 0.35;
+}
+.u-figure:is([aria-pressed="true"], [data-pressed])::after {
+  width: 68px;
+  opacity: 1;
+  background: var(--accent);
+}
+.u-figure span {
+  font-size: 14px;
+  color: var(--u-detail);
+  font-weight: var(--weight-medium);
+  line-height: 1.25;
+}
+.u-figure:is([aria-pressed="true"], [data-pressed]) span {
+  color: var(--text);
+}
+.u-figure b {
+  font-size: clamp(22px, 5.15cqw, 42px);
+  font-weight: 570;
+  letter-spacing: -0.047em;
+  line-height: 1.05;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.u-figure small {
+  font-size: var(--text-xs);
+  color: var(--u-detail);
+}
+.u-info {
+  position: absolute;
+  top: 22px;
+  right: 0;
+}
+.u-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 17px;
+  min-height: 43px;
+}
+.u-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 17px;
+  flex: 1;
+  min-width: 0;
+}
+.u-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 31px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.u-key:disabled {
+  cursor: default;
+  color: var(--text);
+}
+.u-swatch {
+  display: inline-flex;
+  flex: none;
+}
+.u-swatch i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.u-swatch svg {
+  display: none;
+  width: 22px;
+  height: 8px;
+}
+.u-swatch path {
+  stroke: var(--tone);
+  stroke-width: 2.25;
+  fill: none;
+}
+.u-measured {
+  display: grid;
+  gap: 10px;
+}
+.u-measured > * {
+  margin: 0;
+}
+.u-measured h5 {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+.u-measured dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 3px 0;
+}
+.u-measured dd {
+  margin: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.u-timeline {
+  --u-axis-start: 52px;
+  position: relative;
+  margin: 32px 0 11px;
+  height: clamp(200px, 29cqw, 257px);
+  color: var(--text-faint);
+  font-size: 12.3px;
+  line-height: 1.15;
+  animation: u-fade var(--dur-base) var(--ease-out);
+}
+@keyframes u-fade {
+  from {
+    opacity: 0;
+  }
+}
+.u-axis {
+  position: absolute;
+  inset: 0 14px 33px var(--u-axis-start);
+}
+.u-axis svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.u-ruler {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--text) 11%, transparent);
+}
+.u-ruler span {
+  position: absolute;
+  right: calc(100% + 14px);
+  top: 0;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+.u-stroke {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.u-point {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 2px var(--u-soft);
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  pointer-events: none;
+}
+.u-needle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--text) 36%, transparent);
+  pointer-events: none;
+}
+.u-xticks {
+  position: absolute;
+  top: calc(100% + 14px);
+  inset-inline: 0;
+}
+.u-xticks span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.u-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: crosshair;
+  z-index: 3;
+}
+.u-axis:has(.u-track:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 7px;
+  border-radius: 4px;
+}
+.u-tip {
+  position: absolute;
+  top: 0;
+  left: calc(var(--u-axis-start) + (100% - var(--u-axis-start) - 14px) * var(--at));
+  z-index: 4;
+  min-width: min(200px, 100%);
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+  transform: translateX(14px);
+}
+.u-tip[data-side="start"] {
+  transform: translateX(calc(-100% - 14px));
+}
+.u-tip strong {
+  color: var(--u-detail);
+  font-weight: var(--weight-medium);
+}
+.u-tip div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.u-tip b {
+  margin-left: auto;
+  padding-left: 9px;
+}
+.u-empty {
+  min-height: 217px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 7px;
+  color: var(--u-detail);
+}
+.u-empty b {
+  font-size: 16px;
+  color: var(--text);
+}
+.u-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  padding: 7px 0 1px;
+  min-height: 38px;
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+.u-table {
+  overflow: auto;
+  max-height: 53vh;
+  margin-bottom: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.u-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.u-table caption {
+  text-align: left;
+  padding: 10px 0;
+  color: var(--text-muted);
+}
+.u-table th,
+.u-table td {
+  padding: 10px 12px;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+}
+.u-table th {
+  font-weight: 570;
+}
+.u-table th:first-child {
+  text-align: left;
+}
+.u-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-raised);
+}
+
+/* Plan limits. */
+.u-resets {
+  display: grid;
+  gap: 8px;
+  margin: 0 2px 15px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--u-detail);
+}
+.u-resets p {
+  margin: 0;
+}
+.u-resets b {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.u-plans,
+.u-bots {
+  border-radius: 18px;
+  background: var(--u-soft);
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+.u-plan {
+  --u-first: 1.32fr;
+  --u-chevron: 16px;
+  display: grid;
+  grid-template-columns: var(--u-first) repeat(var(--u-columns), 1fr) var(--u-chevron);
+  gap: 13px clamp(12px, 4cqw, 41px);
+  align-items: center;
+  min-height: 75px;
+  padding: 13px 21px;
+}
+.u-plan + .u-plan {
+  border-top: 1px solid var(--border);
+}
+.u-plan[data-account] {
+  cursor: pointer;
+}
+.u-plan[data-account]:hover {
+  background: var(--bg-hover);
+}
+.u-plan-open {
+  display: grid;
+  place-items: center;
+  grid-column: -2 / -1;
+  grid-row: 1;
+  width: 28px;
+  height: 28px;
+  margin: 0 -6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--u-detail);
+  cursor: pointer;
+}
+.u-plan-extra {
+  display: grid;
+  grid-column: 2 / -2;
+  grid-template-columns: subgrid;
+  gap: inherit;
+}
+.u-quota-label {
+  margin-bottom: -6px;
+}
+.u-plan-titles {
+  min-height: 0;
+  padding-block: 10px;
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--u-detail);
+}
+.u-plan-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.u-plan-name > span {
+  display: grid;
+  min-width: 0;
+}
+.u-plan-name b,
+.u-bot-name b {
+  font-size: 15px;
+  font-weight: 570;
+  letter-spacing: -0.12px;
+  overflow-wrap: anywhere;
+}
+.u-plan-name small,
+.u-bot-name small {
+  font-size: 13px;
+  color: var(--u-detail);
+}
+.u-plan-line {
+  grid-column: 2 / -2;
+  color: var(--u-detail);
+  font-size: 13px;
+}
+.u-plan[data-testid="limits-none"] .u-plan-line,
+.u-plan[data-testid="limit-never"] .u-plan-line {
+  grid-column: 1 / -1;
+}
+.u-plan-none {
+  color: var(--u-detail);
+}
+.u-quota {
+  display: grid;
+  gap: 10px;
+}
+.u-quota > span:has(> b) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.u-quota b {
+  font-size: 15px;
+  font-weight: 570;
+  font-variant-numeric: tabular-nums;
+}
+.u-quota small {
+  font-size: 12.3px;
+  color: var(--u-detail);
+}
+.u-bar {
+  display: block;
+  height: 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.u-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tone);
+}
+.u-quota[data-tone="low"] .u-bar i {
+  background: var(--warn);
+}
+
+/* By bot. */
+.u-bot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 13px 20px 13px 22px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.u-bot + .u-bot {
+  border-top: 1px solid var(--border);
+}
+.u-bot:hover {
+  background: var(--bg-hover);
+}
+.u-bot:focus-visible {
+  outline-offset: -4px;
+}
+.u-bot-face {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+.u-bot-gone {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.u-bot-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.u-spark {
+  width: clamp(70px, 16cqw, 120px);
+  height: 21px;
+  overflow: visible;
+}
+.u-spark path {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 1.55;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.u-bot-total {
+  font-weight: 570;
+  min-width: 74px;
+  text-align: right;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.u-bot-total[data-none] {
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+  color: var(--u-detail);
+}
+.u-bot > svg:last-child {
+  width: 16px;
+  height: 16px;
+  color: var(--u-detail);
+}
+@container u-page (max-width: 630px) {
+  .u-report {
+    border-radius: 16px;
+  }
+  .u-figure {
+    padding: 20px 0;
+  }
+  .u-figure span {
+    font-size: 13px;
+  }
+  .u-plan {
+    --u-first: 1.45fr;
+    padding: 13px 15px;
+    gap: 13px;
+  }
+  .u-quota > span:has(> b) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  .u-quota {
+    gap: 6px;
+  }
+  .u-quota small {
+    font-size: 11.5px;
+  }
+  .u-bar {
+    height: 4px;
+  }
+  .u-plan .sp-icon[data-tile] {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .u-ruler span {
+    right: calc(100% + 9px);
+  }
+  .u-timeline {
+    --u-axis-start: 43px;
+    font-size: 11.5px;
+    margin-top: 23px;
+  }
+}
+@container u-page (max-width: 475px) {
+  .u-figures {
+    gap: 3px;
+  }
+  .u-figure {
+    gap: 4px;
+  }
+  .u-figure b {
+    font-size: clamp(18px, 5.9cqw, 25px);
+  }
+  .u-figure span {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .u-legend {
+    flex: 1 0 100%;
+    order: 2;
+  }
+  .u-controls {
+    padding-top: 12px;
+    gap: 8px;
+  }
+  .u-plan {
+    --u-first: minmax(90px, 1.45fr);
+    gap: 12px;
+    padding: 13px 12px;
+  }
+  .u-plan-titles {
+    font-size: 12px;
+  }
+  .u-plan .sp-icon[data-tile] {
+    width: 25px;
+    height: 28px;
+    background: none;
+    box-shadow: none;
+  }
+  .u-plan-name b,
+  .u-bot-name b {
+    font-size: 13.5px;
+  }
+  .u-plan-name small {
+    font-size: 11.5px;
+  }
+  .u-spark {
+    display: none;
+  }
+  .u-bot {
+    gap: 9px;
+    padding: 12px 10px 12px 12px;
+  }
+  .u-bot-total {
+    min-width: 0;
+  }
+  .u-foot {
+    font-size: 11.5px;
+    gap: 4px;
+  }
+}
+@container u-page (max-width: 340px) {
+  .u-plan {
+    gap: 7px;
+  }
+  .u-plan .sp-icon[data-tile] {
+    display: none;
+  }
+  .u-figure span {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .u-timeline {
+    animation: none;
+  }
+  .u-figure::after {
+    transition: none;
+  }
+}
+
+/* Dashes where the system asks that colour never stands alone: more contrast, its own colours, or
+   macOS's own setting for it, which the desktop app says on the root. */
+:root[data-differentiate-color] :is(.u-stroke, .u-swatch path) {
+  stroke-dasharray: var(--dash);
+}
+:root[data-differentiate-color] .u-swatch i {
+  display: none;
+}
+:root[data-differentiate-color] .u-swatch svg {
+  display: block;
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .u-stroke,
+  .u-swatch path {
+    stroke-dasharray: var(--dash);
+  }
+  .u-swatch i {
+    display: none;
+  }
+  .u-swatch svg {
+    display: block;
+  }
+}
+/* On a phone the choices take a row of their own, under the title. */
+@media (max-width: 687px) {
+  .sp-title-action:has(> .u-top) {
+    flex-basis: 100%;
+  }
+  .u-top {
+    flex: 1;
+    min-width: 0;
+    justify-content: space-between;
+  }
+  .u-accounts {
+    min-width: 0;
+  }
+  .u-scope {
+    max-width: 100%;
+  }
+  .u-scope-list {
+    right: auto;
+    left: 0;
+  }
+}

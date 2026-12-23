@@ -28,22 +28,18 @@
 - separator "Sidebar width"
 - region "Usage":
   - heading "Usage" [level=3]
-  - heading "Limits" [level=4]
-  - text: Your ChatGPT plan ChatGPT hasn't shared this plan's limits yet.
-  - paragraph: Routines run on these plans too, and use the same limits.
-  - region "What used your plans Last 7 days":
-    - heading "What used your plans Last 7 days" [level=4]:
-      - button "What used your plans" [expanded]
-      - text: Last 7 days
-    - radiogroup "Group runs by":
-      - radio "Bot" [checked]
-      - radio "Task"
-      - radio "Routine"
-      - radio "Source"
-    - heading "Your ChatGPT plan" [level=5]
-    - text: Pip 13 runs · 1 not reported 62% Otto 10 runs · 1 reported only part 38% Marlow 2 runs Not reported
-    - paragraph:
-      - text: Shares of what your bots used, not of your plan's limit.
-      - button "About What used your plans"
+  - group "Plan limits":
+    - heading "Plan limits" [level=4]
+    - button "How resets work"
+    - text: Codex ChatGPT Pro 79% in 2h 19m
+    - 'meter "Codex, 5 hours: 79% left, resets in 2h 19m"'
+    - text: 36% in 2d 20h
+    - 'meter "Codex, Weekly: 36% left, resets in 2d 20h"'
+    - button "Open Codex"
+    - text: Claude Code Claude Max 58% in 1h 14m
+    - 'meter "Claude Code, 5 hours: 58% left, resets in 1h 14m"'
+    - text: 72% in 5d 7h
+    - 'meter "Claude Code, Weekly: 72% left, resets in 5d 7h"'
+    - button "Open Claude Code"
   - status
 - status

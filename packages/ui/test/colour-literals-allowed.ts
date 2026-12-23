@@ -205,6 +205,16 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "settings/usage-page.css": {
+    paint: {
+      reason:
+        "The usage chart's second line, a violet the chart's own colors lack: one shade in the dark, one in the light.",
+      literals: {
+        "#8050b8": 2,
+        "#ba9bff": 1,
+      },
+    },
+  },
   "styles/app.css": {
     mask: {
       reason: "An alpha mask: only its opacity is used, and it is never painted.",

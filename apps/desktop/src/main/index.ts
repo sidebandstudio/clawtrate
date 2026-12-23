@@ -492,6 +492,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
+    followColorAlone(win);
   } else if (process.platform === "win32") {
     // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
     win.setMenuBarVisibility(false);
@@ -631,6 +632,25 @@ function followFullScreen(win: BrowserWindow): void {
   win.on("enter-full-screen", tell);
   win.on("leave-full-screen", tell);
   win.webContents.on("did-finish-load", tell);
+}
+
+/**
+ * Whether macOS asks that colour never stands alone (Accessibility's "Differentiate without
+ * colour"), which no media query says: a chart's lines get dashes then. Told to a page that has
+ * just loaded, when the system's look changes, and on the way back from System Settings.
+ */
+function followColorAlone(win: BrowserWindow): void {
+  const tell = () => {
+    if (!win.isDestroyed())
+      win.webContents.send(
+        "clawtrate:differentiate-color",
+        nativeTheme.shouldDifferentiateWithoutColor,
+      );
+  };
+  nativeTheme.on("updated", tell);
+  win.on("focus", tell);
+  win.webContents.on("did-finish-load", tell);
+  win.on("closed", () => nativeTheme.off("updated", tell));
 }
 
 /**
