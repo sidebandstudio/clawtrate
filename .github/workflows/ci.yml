@@ -496,18 +496,19 @@ jobs:
       # once and three times in a row, until the next start puts its own copy back and holds. Then
       # records from schemas 96, 74, 78 and 80 upgraded and opened twice, each run counted once;
       # the flushes of a migrating start through handles Windows lets write, and failures of each;
-      # and the copies and their clean-up. Each file runs whole. A run that skips a case passes, so
-      # the step reads each file's report: at least one case, every case passed, and all 4 of each
-      # Windows file's.
-      - name: Check a start that migrates an older record on Windows
+      # and the copies and their clean-up; and a start of one version on a migration another left
+      # uncommitted, with and without an update's switch. Each file runs whole. A run that skips a
+      # case passes, so the step reads each file's report: every case it declares ran and passed.
+      - name: Check starts that migrate an older record, and their copies, on Windows
         run: |
-          pnpm exec vitest run ./packages/engine/test/windows-upgrade-recovery.test.ts ./packages/engine/test/windows-older-records.test.ts ./packages/engine/test/migrating-start-flush.test.ts ./packages/engine/test/record-copy.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\upgrade-recovery.json"
+          pnpm exec vitest run ./packages/engine/test/windows-upgrade-recovery.test.ts ./packages/engine/test/windows-older-records.test.ts ./packages/engine/test/migrating-start-flush.test.ts ./packages/engine/test/record-copy.test.ts ./packages/engine/test/migration-across-versions.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\upgrade-recovery.json"
           $ran = Get-Content -Raw "$env:RUNNER_TEMP\upgrade-recovery.json" | ConvertFrom-Json
           $cases = [ordered]@{
             "packages/engine/test/windows-upgrade-recovery.test.ts" = 4
             "packages/engine/test/windows-older-records.test.ts" = 4
-            "packages/engine/test/migrating-start-flush.test.ts" = $null
-            "packages/engine/test/record-copy.test.ts" = $null
+            "packages/engine/test/migrating-start-flush.test.ts" = 4
+            "packages/engine/test/record-copy.test.ts" = 34
+            "packages/engine/test/migration-across-versions.test.ts" = 3
           }
           foreach ($file in $cases.Keys) {
             $found = @($ran.testResults | Where-Object { ($_.name -replace '\\', '/').EndsWith("/$file") })

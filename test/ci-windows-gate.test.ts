@@ -49,12 +49,12 @@ function casesIn(file: string): number {
     if (ts.isCallExpression(node)) {
       const { expression: called } = node;
       if (ts.isIdentifier(called) && called.text === "it") count += 1;
-      if (
-        ts.isCallExpression(called) &&
-        called.expression.getText(source) === "it.each" &&
-        ts.isArrayLiteralExpression(called.arguments[0]!)
-      ) {
-        count += called.arguments[0].elements.length;
+      if (ts.isCallExpression(called) && called.expression.getText(source) === "it.each") {
+        // The table, through an `as const` or parentheses around it.
+        let table = called.arguments[0]!;
+        while (ts.isAsExpression(table) || ts.isParenthesizedExpression(table))
+          table = table.expression;
+        if (ts.isArrayLiteralExpression(table)) count += table.elements.length;
       }
     }
     ts.forEachChild(node, visit);
@@ -202,8 +202,8 @@ describe("the windows job's gate", () => {
     expect(report).toBe(
       `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\upgrade-recovery.json" | ConvertFrom-Json`,
     );
-    // The report's cases for each file the run names, and no other: a Windows file's count is
-    // every case it declares, so one skipped or missing fails the step.
+    // The report's cases for each file the run names, and no other: each file's count is every
+    // case it declares, so one skipped, filtered out or missing fails the step.
     const counts = Object.fromEntries(
       [...step.run!.matchAll(/^ +"(\S+\.test\.ts)" = (\d+|\$null)$/gm)].map(([, file, count]) => [
         file!,
@@ -214,11 +214,11 @@ describe("the windows job's gate", () => {
     expect(counts).toEqual({
       "packages/engine/test/windows-upgrade-recovery.test.ts": 4,
       "packages/engine/test/windows-older-records.test.ts": 4,
-      "packages/engine/test/migrating-start-flush.test.ts": undefined,
-      "packages/engine/test/record-copy.test.ts": undefined,
+      "packages/engine/test/migrating-start-flush.test.ts": 4,
+      "packages/engine/test/record-copy.test.ts": 34,
+      "packages/engine/test/migration-across-versions.test.ts": 3,
     });
-    for (const [file, count] of Object.entries(counts))
-      if (count !== undefined) expect(casesIn(file), file).toBe(count);
+    for (const [file, count] of Object.entries(counts)) expect(casesIn(file), file).toBe(count);
     // Each file found once, run whole, with at least one case and every case passed.
     expect(step.run).toContain(
       `if ($found.Count -ne 1 -or $found[0].status -ne "passed" -or $all.Count -eq 0 -or $passed.Count -ne $all.Count -or ($null -ne $cases[$file] -and $all.Count -ne $cases[$file])) {`,

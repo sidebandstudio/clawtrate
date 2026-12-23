@@ -220,6 +220,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/windows-older-records.test.ts",
   "packages/engine/test/migrating-start-flush.test.ts",
   "packages/engine/test/record-copy.test.ts",
+  "packages/engine/test/migration-across-versions.test.ts",
   "packages/engine/test/files.test.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",

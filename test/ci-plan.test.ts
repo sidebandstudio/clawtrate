@@ -464,6 +464,7 @@ describe("the plan", () => {
       "packages/engine/test/windows-older-records.test.ts",
       "packages/engine/test/migrating-start-flush.test.ts",
       "packages/engine/test/record-copy.test.ts",
+      "packages/engine/test/migration-across-versions.test.ts",
       "packages/engine/test/fixtures/waited-handoff-74.json",
     ])
       expect(pr([file]).windows, file).toBe(true);
