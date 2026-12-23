@@ -147,6 +147,7 @@ const NOT_LET_IN = {
   declined: { state: "join-declined" },
   expired: { state: "join-expired" },
   closed: { state: "join-closed" },
+  nobody: { state: "join-nobody" },
   cancelled: { state: "join-cancelled" },
 } as const satisfies Record<string, MachineResult>;
 
@@ -1326,7 +1327,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (status === "connected") end(gatewayId === engineId ? "in" : "failed");
         else if (status === "error")
           end(
-            waited
+            waited || next.state.connection.join !== undefined
               ? (next.state.connection.join?.ended ?? "closed")
               : error?.code === DEVICE_SESSION_ENDED
                 ? "ended"
@@ -2018,7 +2019,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         : { kind: "added", name: shownName(machine), homeId: machine.id };
     const { state } = failed as MachineResult;
     if (state === "join-cancelled") return { kind: "cancelled" };
-    for (const ended of ["declined", "expired", "closed"] as const) {
+    for (const ended of ["declined", "expired", "closed", "nobody"] as const) {
       if (NOT_LET_IN[ended].state !== state) continue;
       // Its page says so too: the sheet may be closed by now.
       if (page !== null) {

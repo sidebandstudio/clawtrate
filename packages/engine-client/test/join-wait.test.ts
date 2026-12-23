@@ -269,6 +269,18 @@ describe("a wait for a yes", () => {
     expect(client.state.connection.error?.code).toBe(PAIR_CODE_REFUSED);
   });
 
+  it("#4124: told that nobody can let it in, it says so as a refused code, and dials no more by itself", async () => {
+    const { client, clock, sockets } = await standIn(PAIR, { here: false });
+    sockets[0]!.say({ t: "refused", reason: "credential", nobody: true });
+    expect(client.state.connection).toMatchObject({
+      status: "error",
+      error: { code: PAIR_CODE_REFUSED },
+      join: { ended: "nobody" },
+    });
+    clock.advance(30 * 60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
   it("#4124: a socket that closes while it waits is a failed join, and the used code goes nowhere", async () => {
     const { client, clock, sockets } = await standIn(PAIR, { here: false });
     sockets[0]!.say({ t: "join.waiting", expiresAt: 600_000 });

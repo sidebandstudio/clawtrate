@@ -171,12 +171,10 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   if (offer === undefined) return row(W.connectLine, { send: "look", label: W.connect });
   if (offer === "sharing-off" || engine.sharing === false)
     return row(W.sharingOff, { send: "connect", sharing: true, label: W.turnOnSharing });
+  const again: BackgroundButton = { send: "connect", sharing: false, label: W.connectAgain };
   const ended = engine.join?.ended;
-  return row(ended === undefined ? (CONNECTS[offer] ?? null) : JOIN_WORDS.ended[ended], {
-    send: "connect",
-    sharing: false,
-    label: W.connectAgain,
-  });
+  if (ended === "nobody") return { ...row(null, again), ...JOIN_WORDS.nobody.here };
+  return row(ended === undefined ? (CONNECTS[offer] ?? null) : JOIN_WORDS.ended[ended], again);
 }
 
 /**

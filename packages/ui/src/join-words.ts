@@ -19,6 +19,18 @@ export const JOIN_WORDS = {
     expired: "No one answered in time.",
     closed: "The connection closed before anyone answered.",
   },
+  /** No wait starts: no device may say yes there, and its account isn't an administrator. */
+  nobody: {
+    here: {
+      title: "This app can't be let back in yet",
+      line: "It needs a yes on another device, and there isn't one. An administrator of this Mac can make your account an administrator too. Then press Connect again. Your account can be changed back afterwards.",
+    },
+    /** On another computer; `then`: what to do once it is one. */
+    there: (computer: string, then: string) => ({
+      title: "This app can't be let in yet",
+      line: `It needs a yes on another device, and there isn't one. An administrator of ${computer} can make your account there an administrator too. Then ${then}. Your account can be changed back afterwards.`,
+    }),
+  },
   /** Under each on the setup code's sheet: the code was given, so it is used up. */
   codeUsed: "That code is used up. Make a new one on that computer.",
 } as const;

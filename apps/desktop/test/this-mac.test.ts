@@ -36,7 +36,15 @@ import { migrateTo } from "../../../packages/engine/src/schema.ts";
 import { manualClock } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
-import { answering, closesAfter, doorCode, heldWaits, tellsOfWait } from "./machines/engine-box.ts";
+import {
+  answering,
+  byAccount,
+  closesAfter,
+  doorCode,
+  hadDevice,
+  heldWaits,
+  tellsOfWait,
+} from "./machines/engine-box.ts";
 import { JOINS_THIS_MAC, joinsThisMac } from "../src/engine/mode.ts";
 import {
   idOf,
@@ -839,6 +847,75 @@ describe("a wait for a yes", () => {
     expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
     expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
   });
+
+  it("#4124: with nobody there to say yes, a setup code says so at once, and works once the account is an administrator's", async () => {
+    const at = mac();
+    const { administrator, start: account } = byAccount();
+    const there = await background(join(at.run, "o"), account);
+    await hadDevice(there.owner, there.port);
+    const opened = await start(at, { home: join(at.run, "none") });
+    const app = await withOwn(at, { ...opened, open: (url) => dial(url) });
+    const host = `127.0.0.1:${there.port}`;
+    const { code } = (await doorCode(join(at.run, "o"), host)) as unknown as { code: string };
+    const link = engineLink(host, code);
+    expect(await app.runtime.connect(link)).toEqual({ kind: "not-let-in", ended: "nobody" });
+    expect(app.runtime.setup).toMatchObject({ by: null, join: null });
+    administrator.now = true;
+    const answer = app.runtime.connect(link);
+    await vi.waitFor(() =>
+      expect(app.runtime.setup.join).toMatchObject({ command: account.administratorCommand }),
+    );
+    app.runtime.setup.cancel();
+    expect(await answer).toEqual({ kind: "cancelled" });
+  });
+
+  it.each(["on", "beside"])(
+    "#4124: this Mac's own engine, the app %s it: with nobody to say yes the card says so, and Connect again waits with the command once the account is an administrator's",
+    async (where) => {
+      const at = mac();
+      const { administrator, start: account } = byAccount();
+      const there = await background(at.home, account);
+      if (where === "beside") {
+        await hadDevice(there.owner, there.port);
+        await ownWithABot(at);
+      }
+      const opened = await start(at);
+      const { here } = opened;
+      // Open on it, the app is removed there: Connect again is the first to be told.
+      if (where === "on") {
+        await connected(opened.client!);
+        await there.owner.call("device.revoke", { deviceId: (await there.devices())[0]!.id });
+        await vi.waitFor(() => expect(here.shown()?.offer).toBe("device-removed"));
+      }
+      const beside = where === "beside" ? await withOwn(at, opened) : null;
+      here.attach({
+        restart: () => "restarting",
+        own: () => null,
+        add: async (link, _show, waits) =>
+          (await beside?.runtime.connect(link, undefined, undefined, waits)) ?? {
+            kind: "failed",
+            name: "This Mac",
+          },
+      });
+      const nobody = { app: where, offer: "unfinished", join: { ended: "nobody" } };
+      // Beside the app's own bots, its start was told already.
+      if (where === "beside") await vi.waitFor(() => expect(here.shown()).toMatchObject(nobody));
+      expect(await here.press.connect(drawn(here), false)).toEqual({ kind: "changed" });
+      expect(here.shown()).toMatchObject(nobody);
+      administrator.now = true;
+      const answer = here.press.connect(drawn(here), false);
+      await vi.waitFor(() =>
+        expect(here.shown()?.join).toEqual({
+          expiresAt: expect.any(Number),
+          command: account.administratorCommand,
+          way: "here",
+        }),
+      );
+      here.cancel();
+      await answer;
+      expect(await there.devices()).toEqual([]);
+    },
+  );
 
   /** The windows' runtime for an app open on this Mac's own engine, as the main process puts it. */
   async function openOn({ here, open }: Awaited<ReturnType<typeof start>>) {

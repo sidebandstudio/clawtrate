@@ -138,6 +138,49 @@ describe("a wait for a yes, in words", () => {
     });
   });
 
+  it("#4124: with nobody there to say yes, each place says what helps, with the button it has", () => {
+    const here = {
+      title: "This app can't be let back in yet",
+      line: "It needs a yes on another device, and there isn't one. An administrator of this Mac can make your account an administrator too. Then press Connect again. Your account can be changed back afterwards.",
+    };
+    const there = (name: string, then: string) =>
+      `It needs a yes on another device, and there isn't one. An administrator of ${name} can make your account there an administrator too. Then ${then}. Your account can be changed back afterwards.`;
+    for (const app of ["on", "beside"] as const)
+      expect(
+        backgroundRow(
+          { state: "open", app, offer: "unfinished", join: { expiresAt: 1, ended: "nobody" } },
+          { read: false, listed: true, app: "1.5.0" },
+        ),
+      ).toMatchObject({
+        ...here,
+        command: null,
+        main: { send: "connect", label: "Connect again" },
+        without: app === "on",
+      });
+    const nobody = { kind: "not-let-in", ended: "nobody" } as const;
+    // Never that the code is used up: it isn't.
+    expect(connectProblem(nobody, "this Mac", undefined, null, "127.0.0.1")).toEqual({
+      line: `${here.title}.`,
+      reason: here.line,
+    });
+    // This Mac's own page, whatever it is called there.
+    const own = { homeId: "background", name: "Studio", thisMac: true } as const;
+    expect(connectProblem(nobody, "this Mac", own)).toEqual({
+      line: `${here.title}.`,
+      reason: here.line,
+    });
+    expect(connectProblem(nobody, "this Mac", undefined, null, "studio.example.net")).toEqual({
+      line: "This app can't be let in yet.",
+      reason: there("studio.example.net", "connect again"),
+    });
+    const stopped = run({ status: "stopped", results: { connect: { state: "join-nobody" } } });
+    expect(stopWords(stopped, stoppedAt(stopped)!, "this Mac", false)).toEqual({
+      title: "This app can't be let in yet",
+      line: [there("studio", "press Try again")],
+      button: "tryAgain",
+    });
+  });
+
   it("#4124: Connect again shows its own wait, and never an add's", () => {
     const wait = (over: Partial<MachineRun>) =>
       againOf(

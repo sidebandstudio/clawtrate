@@ -210,6 +210,7 @@ export function stopWords(
   const ssh = { command: `ssh ${run.name}` };
   const tryAgain = { button: "tryAgain" } as const;
   const notRunning = W.notRunningTitle(name);
+  const nobody = JOIN_WORDS.nobody.there(name, `press ${W.tryAgain}`);
   switch (result.state) {
     case "bad-name":
       return { title: W.badName, field: "refused" };
@@ -301,6 +302,8 @@ export function stopWords(
       };
     case "connect-failed":
       return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
+    case "join-nobody":
+      return { title: nobody.title, line: [nobody.line], ...tryAgain };
     // How its wait for a yes there ended.
     case "join-declined":
     case "join-expired":

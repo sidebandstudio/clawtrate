@@ -73,7 +73,7 @@ export function otherComputerAnswer(
         });
         return { value: cancelled };
       }
-      const ended = (["declined", "expired", "closed"] as const).find(
+      const ended = (["declined", "expired", "closed", "nobody"] as const).find(
         (each) => other === `not-let-in-${each}`,
       );
       const answer: OtherComputerAnswer = ended
