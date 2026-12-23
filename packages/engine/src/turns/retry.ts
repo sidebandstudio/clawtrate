@@ -18,7 +18,13 @@ import type {
 } from "../types.ts";
 import type { EffectHandler } from "../worker.ts";
 import type { RetryWhy, TurnRetry } from "../wire/frames.ts";
-import { ALREADY_READ, handedRetryOver, queueTurn, whyTaskNotRunnable } from "./commands.ts";
+import {
+  ALREADY_READ,
+  askedInTeam,
+  handedRetryOver,
+  queueTurn,
+  whyTaskNotRunnable,
+} from "./commands.ts";
 
 /** A failed turn's retry, as the record keeps it. */
 export interface Retry {
@@ -61,18 +67,16 @@ const NOTHING: Decided = { events: [], effects: [] };
 
 /**
  * Why `turn` can never be retried, whatever else changes, or undefined while it may be: a
- * usage-limit failure of the person's own message, with the subscription it ran on recorded, still
- * its task's latest work.
+ * usage-limit failure of the person's own message, or of what a bot was asked in a bot team's
+ * chat, with the subscription it ran on recorded, still its task's latest work.
  */
-export function whyNeverRetried(
-  state: Pick<StateView, "sentByClient" | "lastTurn">,
-  turn: Turn,
-): string | undefined {
+export function whyNeverRetried(state: StateView, turn: Turn): string | undefined {
   if (turn.status !== "failed" || turn.failureKind !== "usage-limit") {
     return "That turn did not stop on a usage limit.";
   }
   if (turn.subscriptionId === undefined) return "Which subscription that turn ran on is not known.";
-  if (!state.sentByClient(turn.messageId)) return "Only your own message is tried again.";
+  if (!state.sentByClient(turn.messageId) && askedInTeam(state, turn) === undefined)
+    return "Only your own message is tried again.";
   if (state.lastTurn(turn.taskId)?.id !== turn.id)
     return "That turn is no longer its task's latest.";
   return undefined;
@@ -88,11 +92,7 @@ const resetToCome = (turn: Turn, at: number): turn is Turn & { resetsAt: number 
  * and its limit's reset is still to come. A bot or subscription that can't run now stops a retry
  * only when its time comes, so it doesn't end one here.
  */
-export function retryMayCome(
-  state: Pick<StateView, "retryOf" | "sentByClient" | "lastTurn">,
-  turn: Turn,
-  at: number,
-): boolean {
+export function retryMayCome(state: StateView, turn: Turn, at: number): boolean {
   const retry = state.retryOf(turn.id);
   if (retry !== undefined) return retry.state !== "cancelled";
   return whyNeverRetried(state, turn) === undefined && resetToCome(turn, at);

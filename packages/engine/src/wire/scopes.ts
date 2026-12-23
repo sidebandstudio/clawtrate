@@ -50,6 +50,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "botTeam.update": "manage",
   "botTeam.remove": "manage",
   "botTeam.restore": "manage",
+  // Its chat is a task of its lead's, opened and stopped as any task is.
+  "botTeam.chat": "operate",
+  "botTeam.stop": "operate",
   "import.start": "manage",
   "import.stop": "manage",
   "import.undo.task": "manage",
