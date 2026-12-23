@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { TURN_MEMORY_MAX_BYTES, TURN_PROFILE_MAX_BYTES } from "../src/bots/index.ts";
+import { taskNotesFile, TURN_MEMORY_MAX_BYTES, TURN_PROFILE_MAX_BYTES } from "../src/bots/index.ts";
 import {
   botEffectHandlers,
   CONTEXT_PART_MAX_CHARS,
@@ -398,6 +398,7 @@ describe("previewing a task's next turn", () => {
       const folder = join(home, "bots", botId);
       return {
         folder,
+        taskId,
         write: (file: string, text: string) => writeFileSync(join(folder, file), text),
         update: (payload: Frame) => command(on.peer, "bot.update", { botId, ...payload }),
         restart: async () => {
@@ -468,6 +469,24 @@ describe("previewing a task's next turn", () => {
         expect(await bot.next()).not.toMatch(TOLD);
       },
     );
+
+    it("#4728: a conversation on Codex is told its changed memory while another part of it can't be read, which stands as it had it", async () => {
+      const bot = await begun();
+      const notes = taskNotesFile(bot.taskId);
+      mkdirSync(join(bot.folder, "memory", "tasks"), { recursive: true });
+      bot.write(notes, "- Asked for a summary.\n");
+      expect(await bot.next()).toContain("- Asked for a summary.");
+      bot.write("elsewhere.md", "- Asked for a summary.\n");
+      rmSync(join(bot.folder, notes));
+      symlinkSync(join("..", "..", "elsewhere.md"), join(bot.folder, notes));
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      const note = await bot.next();
+      expect(note).toContain("- Likes tea.");
+      expect(note).toContain("\n[Not read this time, so as you had it: this task's notes.]\n");
+      rmSync(join(bot.folder, notes));
+      bot.write(notes, "- Asked for a summary.\n");
+      expect(await bot.next()).not.toMatch(TOLD);
+    });
 
     it("#4728: a conversation on Codex is told nothing of the AGENTS.md its program loads from a folder not known to be the bot's", async () => {
       const bot = await begun();
@@ -567,14 +586,20 @@ describe("previewing a task's next turn", () => {
       expect(theirs).not.toContain("Lisbon");
     });
 
-    it("#4728: shows one who may not see the person's profile no change of memory when only the profile changed", async () => {
-      const { mine, theirs } = await seenAfter((home) => {
-        writeFileSync(join(home, "profile", "USER.md"), "- Lives in Lisbon.\n");
-      });
-      expect(mine).toContain("Your memory has changed.");
-      expect(mine).toContain("- Lives in Lisbon.");
-      expect(theirs).not.toMatch(/Your memory/);
-    });
+    it.each([
+      ["", "- Lives in Lisbon.\n"],
+      [", past what fits of it", "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16)],
+    ])(
+      "#4728: shows one who may not see the person's profile no change of memory when only the profile changed%s",
+      async (_past, profile) => {
+        const { mine, theirs } = await seenAfter((home) => {
+          writeFileSync(join(home, "profile", "USER.md"), profile);
+        });
+        expect(mine).toContain("Your memory has changed.");
+        expect(mine).toContain("- Lives in Lisbon.");
+        expect(theirs).not.toMatch(/Your memory|profile/);
+      },
+    );
 
     it("#4728: a Claude bot's session opens again with the changed text, and its note tells none of it", async () => {
       const bot = await begun("claude");

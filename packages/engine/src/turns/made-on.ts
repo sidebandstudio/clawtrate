@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { ownSettingsOnly } from "@clawtrate/agents";
 import type { ChangedText, GivenKind } from "../situation.ts";
-import type { ContextPart } from "../wire/frames.ts";
+import type { ContextPart, MemoryScope } from "../wire/frames.ts";
 import type { BotSetup } from "./runner.ts";
 
 /**
@@ -16,37 +16,44 @@ export const madeOn = (subscription: string, machine: string | undefined): strin
 /** In the order the start text has them. */
 const KINDS: readonly GivenKind[] = ["instructions", "job", "memory"];
 
+/** Each part of the bot's memory hashed apart, named as a line names one that could not be read. */
+const MEMORY: Readonly<Record<string, string>> = {
+  personal: "the person's profile",
+  "USER.md": "USER.md",
+  "MEMORY.md": "MEMORY.md",
+  task: "this task's notes",
+};
+
+/** The parts of the bot's own text hashed apart, in the order their hashes are kept. */
+const PARTS = ["instructions", "job", ...Object.keys(MEMORY)];
+
+/** Which of `MEMORY` a memory file is, by its name and scope. */
+export const memoryPart = (file: string, scope: MemoryScope): string =>
+  scope === "bot" ? file : scope;
+
 /** Stands first in the hashes of a conversation whose program loads the bot's `AGENTS.md` itself. */
 const LOADS = "loads";
 
 const hashOf = (text: string): string =>
   createHash("sha256").update(text).digest("hex").slice(0, 16);
 
-/** The bot's own text as a conversation on Codex has it, each kind "" for none (`givenText`). */
+/** The bot's own text as a conversation on Codex has it (`givenText`). */
 export interface GivenText {
-  /** Undefined for one not known now, which a file that could not be read left out. */
-  readonly texts: Readonly<Record<GivenKind, string | undefined>>;
-  /** The memory without the person's profile, and the profile's part of it: each is hashed apart. */
-  readonly shared: string | undefined;
-  readonly profile: string | undefined;
+  /** Each of `PARTS`, "" for none; undefined for one not known now, which could not be read. */
+  readonly parts: Readonly<Record<string, string | undefined>>;
+  /** What it is told of each kind that changed, and of its memory without the person's profile. */
+  readonly texts: Readonly<Record<GivenKind, string>>;
+  readonly shared: string;
   /** The engine gives the bot's `AGENTS.md` in the start text, rather than its program loading it. */
   readonly gives: boolean;
-  /** Their hashes as a new conversation has them, from a start text without those not known. */
+  /** The hashes of `parts` as a new conversation has them, from a start text without those not known. */
   readonly hash: string;
 }
-
-/** The texts hashed, in the order their hashes are kept. */
-const hashed = (now: Pick<GivenText, "texts" | "shared" | "profile">) => [
-  now.texts.instructions,
-  now.texts.job,
-  now.shared,
-  now.profile,
-];
 
 const kept = (gives: boolean, hashes: readonly string[]): string =>
   (gives ? hashes : [LOADS, ...hashes]).join(".");
 
-/** The hash of each text a conversation has by `given`, in `hashed`'s order; "" for one not known. */
+/** The hash of each part a conversation has by `given`, in `PARTS`' order; "" for one not known. */
 const hashesOf = (given: string | undefined): string[] =>
   // Kept before a job and memory were (#4728), it is the hash of the instructions alone.
   (given?.split(".") ?? []).filter((hash) => hash !== LOADS);
@@ -64,29 +71,48 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
   const own: readonly ContextPart[] = bot.parts ?? [
     { kind: "instructions", text: bot.instructions },
   ];
-  const joined = (keep: (part: ContextPart) => boolean) =>
+  const unread = new Set(bot.unread);
+  // The line that says what was left out to fit can name the person's profile, so goes with it.
+  const partOf = ({ kind, scope, file }: ContextPart): string =>
+    kind === "left-out"
+      ? "personal"
+      : scope === undefined || file === undefined
+        ? kind
+        : memoryPart(file, scope);
+  const joined = (keep: (name: string) => boolean) =>
     own
-      .filter(keep)
+      .filter((part) => keep(partOf(part)))
       .map((part) => part.text)
       .join("")
       .trim();
-  const known = (kind: GivenKind, text: () => string) =>
-    bot.unread?.includes(kind) === true ? undefined : text();
-  const memory = (part: ContextPart) => part.kind === "memory" || part.kind === "left-out";
-  const personal = (part: ContextPart) => memory(part) && part.scope === "personal";
-  const texts = {
-    instructions: known(
-      "instructions",
-      () => bot.loadedInstructions ?? joined((part) => part.kind === "instructions"),
-    ),
-    job: known("job", () => joined((part) => part.kind === "job")),
-    memory: known("memory", () => joined(memory)),
+  const parts = Object.fromEntries(
+    PARTS.map((name) => [
+      name,
+      unread.has(name)
+        ? undefined
+        : name === "instructions" && bot.loadedInstructions !== undefined
+          ? bot.loadedInstructions
+          : joined((part) => part === name),
+    ]),
+  );
+  // One that could not be read is said to stand, not taken for removed.
+  const memory = (keep: (name: string) => boolean) => {
+    const names = Object.keys(MEMORY).filter(keep);
+    const stands = names.filter((name) => unread.has(name)).map((name) => MEMORY[name]);
+    const text = joined((name) => names.includes(name));
+    return stands.length === 0
+      ? text
+      : `${text}\n\n[Not read this time, so as you had it: ${stands.join("; ")}.]`.trim();
   };
-  const shared = known("memory", () => joined((part) => memory(part) && !personal(part)));
-  const profile = known("memory", () => joined(personal));
+  const texts = {
+    instructions: parts.instructions ?? "",
+    job: parts.job ?? "",
+    memory: memory(() => true),
+  };
+  const shared = memory((name) => name !== "personal");
   const gives = machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules);
-  const hashes = hashed({ texts, shared, profile }).map((text) => hashOf(text ?? ""));
-  return { texts, shared, profile, gives, hash: kept(gives, hashes) };
+  const hashes = PARTS.map((name) => hashOf(parts[name] ?? ""));
+  return { parts, texts, shared, gives, hash: kept(gives, hashes) };
 }
 
 /** Whether the conversation kept with `given` was given the bot's `AGENTS.md` by the engine. */
@@ -98,13 +124,16 @@ export function givenAfter(given: string | undefined, now: GivenText): string {
   const had = hashesOf(given);
   return kept(
     now.gives,
-    hashed(now).map((text, at) => (text === undefined ? (had[at] ?? "") : hashOf(text))),
+    PARTS.map((name, at) => {
+      const text = now.parts[name];
+      return text === undefined ? (had[at] ?? "") : hashOf(text);
+    }),
   );
 }
 
 /**
  * What changed of the bot's own text since its conversation was given what `given` hashes: each
- * kind as it is now. A text it has no hash of counts as changed unless it is "" now; one not known
+ * kind as it is now. A part it has no hash of counts as changed unless it is "" now; one not known
  * now is told nothing, and its hash is kept. Undefined when there is nothing to tell or keep.
  * `profile` false: as one who may not see the person's profile is shown it, its memory decided
  * and told without the profile.
@@ -116,16 +145,17 @@ export function changedText(
 ): ChangedText | undefined {
   if (now === undefined || given === givenAfter(given, now)) return undefined;
   const had = hashesOf(given);
-  const differs = hashed(now).map((text, at) =>
-    text === undefined ? false : had[at] ? had[at] !== hashOf(text) : text !== "",
-  );
-  const told = {
-    instructions: differs[0],
-    job: differs[1],
-    memory: differs[2] || (profile && differs[3]),
+  const differs = (name: string) => {
+    const text = now.parts[name];
+    const hash = had[PARTS.indexOf(name)];
+    return text === undefined ? false : hash ? hash !== hashOf(text) : text !== "";
   };
-  const text = (kind: GivenKind) =>
-    (kind === "memory" && !profile ? now.shared : now.texts[kind]) ?? "";
+  const told = {
+    instructions: differs("instructions"),
+    job: differs("job"),
+    memory: Object.keys(MEMORY).some((name) => (profile || name !== "personal") && differs(name)),
+  };
+  const text = (kind: GivenKind) => (kind === "memory" && !profile ? now.shared : now.texts[kind]);
   return Object.fromEntries(KINDS.filter((kind) => told[kind]).map((kind) => [kind, text(kind)]));
 }
 

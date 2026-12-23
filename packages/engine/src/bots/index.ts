@@ -1453,18 +1453,26 @@ export function turnParts(
      * was ever given one; none named without them.
      */
     references?: { files: readonly ReferenceFile[]; ever: boolean };
-    /** Told the name of each file that is there but could not be read, which is left out. */
-    unread?: (name: string) => void;
+    /**
+     * Told the name of each file that is there but could not be read, which is left out, and the
+     * scope of one of its memory.
+     */
+    unread?: (name: string, scope?: MemoryScope) => void;
   } = {},
 ): ContextPart[] {
   return guard(label(id), () => {
     // The resolver already checked the folder's identity. Settings come from the record.
     const { folder } = botFolder(root, id);
-    const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
+    const read = (
+      name: string,
+      max: number,
+      cut: boolean,
+      scope?: MemoryScope,
+    ): ReadResult | undefined => {
       try {
         return readOwn(folder, name, max, cut);
       } catch {
-        options.unread?.(name);
+        options.unread?.(name, scope);
         return undefined;
       }
     };
@@ -1501,7 +1509,7 @@ export function turnParts(
                 } catch (error) {
                   // No profile folder is no profile.
                   if (!(error instanceof BotError && error.code === "not-found"))
-                    options.unread?.(PROFILE_FILE);
+                    options.unread?.(PROFILE_FILE, "personal");
                   return undefined;
                 }
               },
@@ -1513,14 +1521,14 @@ export function turnParts(
         name: "USER.md",
         scope: "bot",
         file: "USER.md",
-        read: (max) => read("USER.md", max, true),
+        read: (max) => read("USER.md", max, true, "bot"),
       },
       {
         heading: "From MEMORY.md (this bot):",
         name: "MEMORY.md",
         scope: "bot",
         file: "MEMORY.md",
-        read: (max) => read("MEMORY.md", max, true),
+        read: (max) => read("MEMORY.md", max, true, "bot"),
       },
       ...(taskId === undefined || !PLAIN_NAME.test(taskId)
         ? []
@@ -1530,7 +1538,7 @@ export function turnParts(
               name: "this task's notes",
               scope: "task" as const,
               file: taskNotesFile(taskId),
-              read: (max: number) => read(taskNotesFile(taskId), max, true),
+              read: (max: number) => read(taskNotesFile(taskId), max, true, "task"),
             },
           ]),
     ];

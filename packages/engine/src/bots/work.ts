@@ -8,8 +8,8 @@ import { ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
-import type { GivenKind } from "../situation.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
+import { memoryPart } from "../turns/made-on.ts";
 import { chatMayUseProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, StateView } from "../types.ts";
@@ -440,7 +440,7 @@ export function createBotResolver(options: {
     let parts: ContextPart[];
     let loaded: string | undefined;
     // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
-    const unread = new Set<GivenKind>();
+    const unread = new Set<string>();
     try {
       // What changed in its memory since the engine last looked is not this turn's.
       if (look) {
@@ -453,8 +453,14 @@ export function createBotResolver(options: {
       parts = turnParts(botsRoot, botId, {
         agentsMd,
         references: { files, ever: record.everGivenReferences(botId) },
-        unread: (name) =>
-          unread.add(name === "AGENTS.md" ? "instructions" : name === "SOUL.md" ? "job" : "memory"),
+        unread: (name, scope) =>
+          unread.add(
+            scope !== undefined
+              ? memoryPart(name, scope)
+              : name === "AGENTS.md"
+                ? "instructions"
+                : "job",
+          ),
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
       });

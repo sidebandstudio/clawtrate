@@ -44,7 +44,6 @@ import {
   ROUTINE_REPLY_NOTE,
   SPOKEN_NOTE,
   usableTimeZone,
-  type GivenKind,
   type Situation,
   type Told,
 } from "../situation.ts";
@@ -291,8 +290,8 @@ export interface BotSetup {
    * so only as a conversation begins, so the engine reads it too, to tell one of a change.
    */
   readonly loadedInstructions?: string;
-  /** Those of its instructions, job and memory not known now: a file there could not be read. */
-  readonly unread?: readonly GivenKind[];
+  /** The parts of its own text not known now (`givenText`): a file there could not be read. */
+  readonly unread?: readonly string[];
   /** The engine's rules, which follow it. */
   readonly rules?: string;
   /** Values no event may show. */
