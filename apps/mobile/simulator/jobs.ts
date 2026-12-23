@@ -46,7 +46,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-618:", // 3
   ],
   [
-    "on the engine: F-003 F-009:", // 24, connecting, can't reach and Machines
+    "on the engine: F-003 F-009:", // 21, connecting, can't reach and Machines
     "on the engine: on iPhone, long names:", // 23
     "on the engine: F-043: on iPhone", // 15
     "on the engine: sends a file:", // 14
@@ -54,6 +54,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-427:", // 3
   ],
   [
+    "on the engine: #4771:", // 29, F-003 F-009's check at the largest text size
     "on the engine: F-673:", // 10
     "on the engine: on iPhone at the largest text size", // 9
     "on the engine: New bot's set-up ask:", // 8
