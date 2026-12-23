@@ -260,20 +260,22 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     expect(archived()).toEqual({});
   });
 
-  it("#4321: stopped after any step, the folder holds the old skill, the new one or none, never half, and the next run finishes it", async () => {
-    type At = ReturnType<typeof setUp>;
-    const scenes: [string, (at: At) => void, Record<string, string>, string[]][] = [
-      ["an edit", (at) => at.edit("Two."), copy("Two."), []],
-      ["a rename", (at) => at.rename("tides"), copy("One.", "tides"), []],
-      ["off", (at) => at.off(), {}, []],
-      [
-        "off, with a changed copy",
-        (at) => (at.put("skills/tide/SKILL.md", "Mine.\n"), at.off()),
-        {},
-        ["Mine.\n"],
-      ],
-    ];
-    for (const [what, change, after, kept] of scenes) {
+  type At = ReturnType<typeof setUp>;
+  const scenes: [string, (at: At) => void, Record<string, string>, string[]][] = [
+    ["an edit", (at) => at.edit("Two."), copy("Two."), []],
+    ["a rename", (at) => at.rename("tides"), copy("One.", "tides"), []],
+    ["off", (at) => at.off(), {}, []],
+    [
+      "off, with a changed copy",
+      (at) => (at.put("skills/tide/SKILL.md", "Mine.\n"), at.off()),
+      {},
+      ["Mine.\n"],
+    ],
+  ];
+  // A test for each: every stop copies the whole home and runs again, and all of them in one test
+  // passed a test's time on a busy machine.
+  for (const [what, change, after, kept] of scenes)
+    it(`#4321: stopped after any step, the folder holds the old skill, the new one or none, never half, and the next run finishes it (${what})`, async () => {
       const at = setUp();
       await at.run();
       change(at);
@@ -306,8 +308,7 @@ describe("a shared skill in the folder of each bot it is on for", () => {
           expect(row, where).toMatchObject({ version_id: at.tide.version, placing_id: null });
         } else expect(row?.version_id ?? null, where).toBeNull();
       }
-    }
-  });
+    });
 
   it("#4321: a copy that can't be placed leaves the old one whole and the run going, and the record says why until it can", async () => {
     const at = setUp();
@@ -748,9 +749,11 @@ describe("a bot's own skill of a shared one's name", () => {
     expect(at.skills()).toEqual({ "tide/SKILL.md": MINE });
   });
 
-  it("#4321: stopped after any step, the bot has its own or the shared one, neither is lost, and the next run finishes it", async () => {
-    for (const kind of ["its own", "the very same one", "its changed copy"]) {
-      for (const what of ["gives way", "comes back"]) {
+  // A test for each: every stop copies the whole home and runs twice, and all of them in one test
+  // passed a test's time on a busy machine.
+  for (const kind of ["its own", "the very same one", "its changed copy"])
+    for (const what of ["gives way", "comes back"])
+      it(`#4321: stopped after any step, the bot has its own or the shared one, neither is lost, and the next run finishes it (${kind} ${what})`, async () => {
         const at = kind === "its changed copy" ? setUp() : await withOwn();
         if (kind === "its changed copy") await at.run();
         const text = kind === "the very same one" ? main("One.") : MINE;
@@ -790,9 +793,7 @@ describe("a bot's own skill of a shared one's name", () => {
                 : { botId: "bot-1" },
           );
         }
-      }
-    }
-  });
+      });
 
   it("#4321: whatever takes the shared one away, before or after the bot's run, its own skill is there again, listed, and gone from the archive", async () => {
     for (const how of ["off", "delete", "rename", "undo"] as const) {
