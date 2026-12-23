@@ -3,6 +3,7 @@
 // alone, and the line above fades in; under reduced motion both are still.
 import type { SpeechAccess, SpeechSource } from "@clawtrate/core";
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -20,6 +21,7 @@ import {
   type DictationView,
 } from "./dictation.ts";
 import { stillMotion } from "./rail-motion.ts";
+import { OpenSettings } from "./settings-close.ts";
 
 const noChoice = () => () => {};
 
@@ -32,6 +34,24 @@ export function useSpeechOn(speech: SpeechSource | undefined): boolean {
   const on = () => choice?.on() ?? true;
   return useSyncExternalStore(choice?.subscribe ?? noChoice, on, on);
 }
+
+let dictatingNow = false;
+const dictatingHeard = new Set<() => void>();
+const onDictating = (listener: () => void) => {
+  dictatingHeard.add(listener);
+  return () => void dictatingHeard.delete(listener);
+};
+const isDictating = () => dictatingNow;
+
+/** The composer says as its dictation begins and ends. */
+export function setDictatingNow(on: boolean): void {
+  if (on === dictatingNow) return;
+  dictatingNow = on;
+  for (const listener of [...dictatingHeard]) listener();
+}
+
+/** Whether the person is dictating in this window, also into a composer Settings covers. */
+export const useDictatingNow = () => useSyncExternalStore(onDictating, isDictating, isDictating);
 
 /** A bar with no voice yet: a dot. */
 const REST = 0.1;
@@ -160,6 +180,24 @@ export function DictationBar({
   );
 }
 
+/** After a line about a chosen language this device no longer recognizes: the way to the choice. */
+export function ChangeLanguage() {
+  const openSettings = useContext(OpenSettings);
+  if (!openSettings) return null;
+  return (
+    <>
+      {" "}
+      <button
+        type="button"
+        className="link-button"
+        onClick={() => openSettings("voice", false, "voice-language")}
+      >
+        {DICTATION_WORDS.changeLanguage}
+      </button>
+    </>
+  );
+}
+
 /** The one line under the composer after a refusal or a stop, with the way to settings. */
 export function DictationNote({
   line,
@@ -184,7 +222,10 @@ export function DictationNote({
           )}
         </>
       ) : (
-        DICTATION_WORDS.failed(line.message, line.started)
+        <>
+          {DICTATION_WORDS.failed(line.message, line.started)}
+          {line.language && <ChangeLanguage />}
+        </>
       )}
     </p>
   );

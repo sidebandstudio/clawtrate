@@ -569,6 +569,42 @@ export const WaveIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Read aloud: a speaker. */
+export const SpeakerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.25 6.25v3.5H4.5L8 12.75v-9.5L4.5 6.25zM10.5 6a2.75 2.75 0 0 1 0 4M12.25 4.25a5.25 5.25 0 0 1 0 7.5" />
+  </Icon>
+);
+
+/** A language. */
+export const GlobeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M2 8h12M8 2c2.25 1.75 2.5 4 2.5 6S10.25 12.25 8 14C5.75 12.25 5.5 10 5.5 8S5.75 3.75 8 2z" />
+  </Icon>
+);
+
+/** How fast: a stopwatch. */
+export const SpeedIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="9" r="5.25" />
+    <path d="M6.5 1.75h3M8 9l2-2.25" />
+  </Icon>
+);
+
+/** Play a sound, and stop it. */
+export const PlayIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 3.25v9.5L12.5 8z" fill="currentColor" />
+  </Icon>
+);
+
+export const StopIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor" />
+  </Icon>
+);
+
 /** Call: a handset, held to talk. */
 export const CallIcon = (props: IconProps) => (
   <Icon {...props}>

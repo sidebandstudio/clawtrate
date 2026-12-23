@@ -65,6 +65,10 @@ For one reply, the app starts `ClawtrateSpeech --speak` and writes one line of J
 
 Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac to check both architectures and the conversation with a stand-in voice. The check records and plays no audio.
 
+### Checking the languages
+
+`ClawtrateSpeech --languages` prints the languages this Mac recognizes on the device and, as `own`, the one the person's first language is heard as. It asks for nothing. `--probe`, `--listen`, `--call-probe` and `--call-listen` take one of them as a second argument, as in `ClawtrateSpeech --probe de-DE`.
+
 ### Checking call listening
 
 `ClawtrateSpeech --call-probe` makes the same permission-free check as `--probe`. A helper without call support refuses the new mode.

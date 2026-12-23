@@ -3,10 +3,12 @@
 //   &calls=history   an engine that keeps calls, with four ended calls in the task, and a message
 //                    from a call the task no longer keeps, drawn as any message
 //   &calls=on        the same, and a fifth call on now, started on another device
+//   &calls=none      an engine that offers no calls
 import type { ClawtrateState, TranscriptItem } from "@clawtrate/core";
 import { withCalls } from "./calls.ts";
 
 export function callScene(scene: string | null, state: ClawtrateState, key: string, now: number) {
+  if (scene === "none") return { ...state, connection: { ...state.connection, calls: false } };
   const engine: ClawtrateState = {
     ...state,
     connection: { ...state.connection, engine: true, calls: true, computer: "this Mac" },

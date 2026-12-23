@@ -266,8 +266,8 @@ function members(file: string, name: string, within?: string): string[] {
 }
 
 // What Settings changes on the device itself sends no bridge command: the app's own updates, the
-// device's notifications, Dictate's switch and the appearance, each read from its host's or store's
-// own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
+// device's notifications, Dictate's switch, the language it and calls listen for, how replies are
+// read and the appearance, each read from its host's or store's own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
 // list's `device`, so a new one shows up here as a screen's new command does. `bridge`: the part
 // of the host on the bridge it is.
 const DEVICE = [
@@ -289,6 +289,17 @@ const DEVICE = [
     type: "SpeechSource",
     within: "choice",
     bridge: "speech",
+  },
+  {
+    name: "speechLanguage",
+    file: "packages/core/src/speech.ts",
+    type: "SpeechSource",
+    within: "languages",
+  },
+  {
+    name: "spokenReplies",
+    file: "packages/ui/src/voice-settings.ts",
+    type: "voiceSettings",
   },
   {
     name: "appearance",

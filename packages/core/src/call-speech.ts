@@ -72,12 +72,21 @@ export type VoiceSettings = { voice: string | null; pace: number };
 export type VoiceSource = {
   /** Read `text` aloud. Everything comes to `report`, which may be called before this returns. */
   speak(text: string, settings: VoiceSettings, report: (event: VoiceEvent) => void): VoicePlayback;
+  /**
+   * The names of the device's voices a person can choose from, read anew each time. Absent where
+   * there is no choice. Rejects when they can't be read.
+   */
+  voices?(): Promise<readonly string[]>;
+  /** Read a sample aloud for Settings. It fails while a call is on or the person dictates. */
+  sample?: VoiceSource["speak"];
 };
 
 /** A scripted voice, with what a check reads back from it. */
 export type ScriptedVoice = VoiceSource & {
   /** The texts it was asked to read, in order. */
   readonly spoken: readonly string[];
+  /** The voice and the pace it was given for each. */
+  readonly given: readonly VoiceSettings[];
   /** How many readings were stopped before their end. */
   readonly stops: number;
   /** Whether it is reading now. */
@@ -95,12 +104,14 @@ export const SCRIPTED_CHARS_PER_SECOND = 15;
  */
 export function scriptedVoice({ fail }: { fail?: string } = {}): ScriptedVoice {
   const spoken: string[] = [];
+  const given: VoiceSettings[] = [];
   let stops = 0;
   type Reading = { timer: ReturnType<typeof setTimeout> | null };
   let current: Reading | null = null;
   return {
     speak(text, settings, report) {
       spoken.push(text);
+      given.push({ ...settings });
       if (current?.timer != null) clearTimeout(current.timer);
       const mine: Reading = { timer: null };
       current = mine;
@@ -160,6 +171,9 @@ export function scriptedVoice({ fail }: { fail?: string } = {}): ScriptedVoice {
     get spoken() {
       return spoken;
     },
+    get given() {
+      return given;
+    },
     get stops() {
       return stops;
     },
@@ -215,7 +229,7 @@ export function scriptedCallSpeech({
   readyAfterMs?: number;
   firstWords?: string;
   onCancel?: readonly SpeechEvent[];
-  failAfter?: { ms: number; message: string };
+  failAfter?: { ms: number; message: string; language?: true };
   pausedAfterMs?: number;
 } = {}): ScriptedCallSpeech {
   let listens = 0;
@@ -303,7 +317,7 @@ export function scriptedCallSpeech({
         if (failAfter)
           after(mine, failAfter.ms, () => {
             close();
-            report({ kind: "failed", message: failAfter.message });
+            report({ kind: "failed", message: failAfter.message, language: failAfter.language });
           });
       };
       if (readyAfterMs === 0) start();
