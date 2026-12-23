@@ -340,6 +340,43 @@ describe("F-046: on iPhone, a bot's profile", () => {
     );
     expect(found("move-bot")).toHaveLength(1);
   });
+
+  it("#5004: on iPhone, before a move to a program that can't ask first about a tool on the bot's list, the sheet says what would stop the bot", async () => {
+    const asking = {
+      tools: ["message_bot"],
+      on: { claude: ["own", "connected"], codex: ["own"] },
+    };
+    const state = (askFirst?: typeof asking) =>
+      stateWith({
+        connection: { ...stateWith().connection, ...(askFirst && { askFirst }) },
+        bots: [{ ...stateWith().bots[0]!, askFirst: ["mcp__mail__send"] }],
+        accounts: { ...stateWith().accounts, bindings: [bound("claude", "claude:work")] },
+      });
+    await draw(
+      createElement(MoveSheet, {
+        bot: state(asking).bots[0]!,
+        to: null,
+        state: state(asking),
+        onClose: vi.fn(),
+      }),
+    );
+    const line =
+      "Codex can't ask before mail's send. Pip won't run until you change that in Rules.";
+    expect(found("move-bot-cant-ask").map(textOf)).toEqual([line]);
+    expect(labelOf(byId("move-bot-choice-codex"))).toBe(
+      `Your ChatGPT plan, ${W.signedInOn("Garden Mac")}, ${line}`,
+    );
+    // An engine that doesn't say what each program can ask about says nothing.
+    await draw(
+      createElement(MoveSheet, {
+        bot: state().bots[0]!,
+        to: null,
+        state: state(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(found("move-bot-cant-ask")).toEqual([]);
+  });
 });
 
 describe("F-046: on iPhone, a chat", () => {

@@ -17,7 +17,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
-import { alwaysAllowedLine } from "../../../../packages/ui/src/bots/rule-words.ts";
+import { alwaysAllowedLine, askedByRule } from "../../../../packages/ui/src/bots/rule-words.ts";
 import {
   accountsLine,
   allowLabel,
@@ -247,6 +247,11 @@ export function ApprovalCard({
       {reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
           {redact(reason)}
+        </Txt>
+      )}
+      {card.ruleAsked && (
+        <Txt testID="approval-rule" size={S["text-sm"]} color="text-muted">
+          {redact(askedByRule(bot.name))}
         </Txt>
       )}
       {/* What runs, as the agent asked for it, one step down. */}
