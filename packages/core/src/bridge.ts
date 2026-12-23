@@ -41,6 +41,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
   type AttachmentStore,
+  validateAttachmentMeta,
 } from "./attachments.ts";
 import { MAX_MESSAGE_CHARS } from "./send-size.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
@@ -120,6 +121,7 @@ import {
   BOT_TEAM_MAX_BOTS,
   BOT_TEAM_NAME_MAX_CHARS,
   BOT_TEAM_ROLE_MAX_CHARS,
+  type BotTeamPress,
   type BotTeamSettings,
 } from "./bot-teams.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
@@ -153,6 +155,8 @@ import type {
   AskableSubscriptions,
   BotClosedTo,
   BotRuns,
+  BotWeek,
+  WeekLimitAsked,
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
@@ -179,7 +183,7 @@ import type {
   GoogleSignInCancel,
   ServiceLinkChannel,
 } from "./types.ts";
-import { GOOGLE_ABILITIES, GOOGLE_GROUPS } from "./types.ts";
+import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type SetupCodeAnswer,
@@ -465,6 +469,12 @@ export type BridgeCommand =
       text: string;
       mode: "auto" | "queue";
       attachmentIds: string[];
+      /**
+       * On an engine, from a composer that keeps files with its draft: those of `attachmentIds` the
+       * engine holds, by its ids, and what each is. With it, none included, a refusal says what
+       * became of the files (`refusedFiles`).
+       */
+      engineFiles?: AttachmentInfo[];
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
       quotes?: ReplyQuote[];
@@ -1265,6 +1275,10 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
+  /** On the engine: how many tokens the bot may use in a week; null for no limit. */
+  | { type: "setBotWeekLimit"; botId: string; limit: WeekLimitAsked | null; stamp: GatewayStamp }
+  /** On the engine: the bot's tokens this week, counted now. */
+  | { type: "readBotWeek"; botId: string; stamp: GatewayStamp }
   /**
    * On the engine: which other bots may not message the bot; null opens it to every bot. `seen` is
    * what the screen showed, as `setBotRules` has it.
@@ -1671,10 +1685,18 @@ export type BridgeCommand =
     }
   /** The person's answer to that question, once, from the page that asked it. */
   | { type: "googleRemovalAnswer"; id: string; yes: boolean }
-  /** An account's attempts since `since`, newest first, without its attempts to send email. */
-  | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
-  /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
-  | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
+  /**
+   * An account's attempts since `since`, newest first, without its attempts to send email. With
+   * null for the account, those on one that isn't connected.
+   */
+  | { type: "readGoogleActivity"; connectionId: string | null; since: number; stamp: HelloStamp }
+  /** Each attempt to send email since `since`, with its outcome, newest first; the account as above. */
+  | {
+      type: "readGoogleSendActivity";
+      connectionId: string | null;
+      since: number;
+      stamp: HelloStamp;
+    }
   /**
    * An Owner starts linking a bot to Slack or Discord: the service opens in the browser. One at a
    * time: what comes back is read from `serviceLinks.linking`.
@@ -1738,14 +1760,23 @@ export type BridgeCommand =
   /** The person who made a link ends it: new messages and replies that wait stop. */
   | { type: "unlinkService"; linkId: string; reviewed: number; stamp: HelloStamp }
   // The bot teams of an engine that keeps them (`ConnectionState.botTeams`), read from the state.
-  /** Makes a bot team, and answers with its id. */
-  | { type: "createBotTeam"; team: BotTeamSettings; stamp: GatewayStamp }
+  /**
+   * Makes a bot team, and answers with its id. `proposal`: the card it was reviewed on, which keeps
+   * its receipt and is saved once; so for `updateBotTeam`.
+   */
+  | {
+      type: "createBotTeam";
+      team: BotTeamSettings;
+      proposal?: BotTeamPress;
+      stamp: GatewayStamp;
+    }
   /** Changes one as it was read at `revision`: refused after any other change to it. */
   | {
       type: "updateBotTeam";
       teamId: string;
       revision: number;
       team: BotTeamSettings;
+      proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
@@ -1753,6 +1784,8 @@ export type BridgeCommand =
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
   /** The chat to go on with, a task of its lead's: made when the team has none. */
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
+  /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
+  | { type: "stopBotTeam"; key: string }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -2156,6 +2189,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotPermissions: void;
   setBotRunLimit: void;
   readBotRuns: BotRuns;
+  setBotWeekLimit: void;
+  readBotWeek: BotWeek;
   setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
@@ -2270,7 +2305,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   updateBotTeam: void;
   removeBotTeam: void;
   restoreBotTeam: void;
-  openBotTeamChat: { key: string };
+  /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
+  openBotTeamChat: { key: string; botId: string };
+  stopBotTeam: void;
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   /** Null from an engine that doesn't keep it. */
@@ -2462,7 +2499,8 @@ export type ClawtrateBridge = {
     open(permission: MacPermission): void;
   };
   /**
-   * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
+   * Speech turned into text for the composer's Dictate (`speech.ts`), on this device or by the
+   * speech service the person added a key for. Absent where
    * the host has no on-device recognition: the composer then shows no microphone.
    */
   speech?: SpeechSource;
@@ -2588,6 +2626,8 @@ export type BridgeServerMessage =
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
       taskMade?: true;
+      /** What became of a refused message's files (`refusedFiles`). */
+      files?: RefusedFiles;
     };
 
 /**
@@ -2687,10 +2727,44 @@ export function newTaskMade(error: unknown): boolean {
   return unansweredSend(error) && (error as { taskMade?: unknown }).taskMade === true;
 }
 
+/** What became of a refused message's files, for the draft they go back to. */
+export type RefusedFiles = {
+  /** The files the engine keeps with the draft now: the id the send named, and the file there. */
+  kept: { id: string; file: AttachmentInfo }[];
+  /** The files nothing is left of: `sent` when another message of the task took it. */
+  missing: { id: string; why: "gone" | "sent" }[];
+};
+
+/**
+ * What became of the files of a message that was refused, when the host says so (on an engine, for
+ * a composer that keeps files with its draft); null for any other error.
+ */
+export function refusedFiles(error: unknown): RefusedFiles | null {
+  const files =
+    typeof error === "object" && error !== null ? (error as { files?: unknown }).files : null;
+  if (typeof files !== "object" || files === null) return null;
+  const { kept, missing } = files as Partial<RefusedFiles>;
+  try {
+    return {
+      kept: attachmentList(kept, ({ id: named, file }) => ({
+        id: id(named, "attachment id"),
+        file: attachmentInfoOf(file),
+      })),
+      missing: attachmentList(missing, ({ id: named, why }) => ({
+        id: id(named, "attachment id"),
+        why: why === "sent" ? "sent" : "gone",
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A refusal's task and, with it, its link state, whether it is an archive refused for a working
- * task, an Undo something is in the way of or one that may work next time, and whether it is an
- * unanswered send (and of a task made), as fields to copy onto what crosses a host.
+ * task, an Undo something is in the way of or one that may work next time, whether it is an
+ * unanswered send (and of a task made), and what became of a refused message's files, as fields to
+ * copy onto what crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
@@ -2698,6 +2772,7 @@ export function refusalFields(error: unknown): {
   kind?: RefusedKind;
   unanswered?: true;
   taskMade?: true;
+  files?: RefusedFiles;
 } {
   const unanswered = !unansweredSend(error)
     ? {}
@@ -2713,7 +2788,12 @@ export function refusalFields(error: unknown): {
         : refusedOwnSkill(error)
           ? "own-skill"
           : null;
-  const others = kind === null ? unanswered : { kind, ...unanswered };
+  const files = refusedFiles(error);
+  const others = {
+    ...(kind !== null && { kind }),
+    ...unanswered,
+    ...(files !== null && { files }),
+  };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
   const linkState = refusedLinkState(error);
@@ -2733,12 +2813,14 @@ export type CrossedRefusal = {
     kind?: RefusedKind;
     unanswered?: true;
     taskMade?: true;
+    files?: RefusedFiles;
   };
 };
 
 /**
- * On such a host: a refusal that names its task, an archive refused for a working task, or an
- * unanswered send, as a value; any other error thrown as it is.
+ * On such a host: a refusal that names its task, an archive refused for a working task, an
+ * unanswered send, or one that says what became of its files, as a value; any other error thrown
+ * as it is.
  */
 export function crossedRefusal(error: unknown): CrossedRefusal {
   const fields = refusalFields(error);
@@ -2748,7 +2830,8 @@ export function crossedRefusal(error: unknown): CrossedRefusal {
 
 /**
  * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
- * it is an unanswered send (and of a task made), and what its refusal is about (`RefusedKind`).
+ * it is an unanswered send (and of a task made), what its refusal is about (`RefusedKind`), and
+ * what became of a message's files (`refusedFiles`).
  */
 export function bridgeError(
   error: string,
@@ -2757,8 +2840,9 @@ export function bridgeError(
   unanswered?: unknown,
   taskMade?: unknown,
   kind?: unknown,
+  files?: unknown,
 ): Error {
-  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind });
+  const fields = refusalFields({ taskId, linkState, unanswered, taskMade, kind, files });
   return Object.keys(fields).length === 0
     ? new Error(error)
     : Object.assign(new Error(error), fields);
@@ -3155,10 +3239,36 @@ function botTeamSettings(value: unknown): BotTeamSettings {
   };
 }
 
+/** The card a bot team was reviewed on, for a command that names one. */
+function botTeamPress(value: unknown): { proposal?: BotTeamPress } {
+  if (value === undefined) return {};
+  const { messageId, proposalId, ...rest } = record(value, "proposal");
+  if (Object.keys(rest).length > 0) throw new Error("invalid proposal");
+  return {
+    proposal: {
+      messageId: id(messageId, "proposal message"),
+      proposalId: id(proposalId, "proposal"),
+    },
+  };
+}
+
 /** The most runs a day a bot's limit can be, as the engine holds it. */
 export const MAX_RUNS_A_DAY = 1000;
 export const isRunsADay = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_RUNS_A_DAY;
+
+/** A number of tokens a bot's weekly limit can be, as the engine takes it. */
+export const isWeekTokens = (value: unknown): value is number =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= WEEK_TOKENS_MIN &&
+  (value as number) <= WEEK_TOKENS_MAX;
+
+function weekLimitOf(value: unknown): WeekLimitAsked {
+  const { tokens, pause, once } = (value ?? {}) as Partial<WeekLimitAsked>;
+  if (!isWeekTokens(tokens) || typeof pause !== "boolean" || typeof once !== "boolean")
+    throw new Error("invalid weekly limit");
+  return { tokens, pause, once };
+}
 
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
@@ -3393,6 +3503,23 @@ function sidebarChange(value: unknown): SidebarChange {
     default:
       throw new Error("invalid change");
   }
+}
+
+/** What a file is, as a window or a kept draft names it. Throws on anything else. */
+export function attachmentInfoOf(value: unknown): AttachmentInfo {
+  const file = record(value, "attachment");
+  return {
+    id: id(file.id, "attachment id"),
+    ...validateAttachmentMeta(file.fileName, file.mimeType),
+    sizeBytes: count(file.sizeBytes, Number.MAX_SAFE_INTEGER, "file size"),
+  };
+}
+
+/** Each of a message's files, as many as it may carry. */
+function attachmentList<T>(value: unknown, each: (file: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS_PER_MESSAGE)
+    throw new Error("invalid attachments");
+  return value.map((file: unknown) => each(record(file, "attachment")));
 }
 
 function replyQuotes(value: unknown): ReplyQuote[] {
@@ -4395,6 +4522,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotWeekLimit":
+      return {
+        type: "setBotWeekLimit",
+        botId: botId(command.botId),
+        limit: command.limit === null ? null : weekLimitOf(command.limit),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readBotWeek":
+      return {
+        type: "readBotWeek",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotClosedTo":
       return {
         type: "setBotClosedTo",
@@ -5073,6 +5213,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text: messageText(command.text),
         mode: command.mode === "queue" ? "queue" : "auto",
         attachmentIds: ids as string[],
+        ...(command.engineFiles !== undefined && {
+          engineFiles: attachmentList(command.engineFiles, attachmentInfoOf),
+        }),
         ...(command.replyToId !== undefined
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
@@ -5868,6 +6011,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
     case "updateBotTeam":
@@ -5876,8 +6020,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         teamId: id(command.teamId, "team"),
         revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
         team: botTeamSettings(command.team),
+        ...botTeamPress(command.proposal),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "stopBotTeam":
+      return { type: command.type, key: sessionKey(command.key) };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":
@@ -5929,7 +6076,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readGoogleSendActivity":
       return {
         type: command.type,
-        connectionId: id(command.connectionId, "account"),
+        connectionId: command.connectionId === null ? null : id(command.connectionId, "account"),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "since"),
         stamp: phoneStampOf(command.stamp),
       };

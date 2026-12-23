@@ -1,9 +1,12 @@
 // A bot asks to send an email from a Google account (#4108), through the app on an engine of its
 // own (accounts-engine.ts) with a stand-in Google: its sign-in and its Gmail are the engine's test
 // server (packages/engine/test/google-server.ts), and every address is at example.com. The bot is
-// scripted: "#send" has it call the engine's send_gmail tool. What happened is read from the app,
+// scripted: "#send" has it call the engine's send_gmail tool, and "#send-files" the same with a
+// file of its folder. What happened is read from the app,
 // from what the stand-in Gmail took, and from the engine's record once it has stopped.
 
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { googleHost } from "../apps/desktop/src/host/google.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
@@ -13,7 +16,9 @@ type AccountsEngine = Awaited<ReturnType<typeof startAccountsEngine>>;
 
 const DESK = "desk@example.com";
 const SEND = "#send";
+const SEND_FILES = "#send-files";
 const ASKED = "I asked to send it.";
+const CSV = Buffer.from("rack,used\nOne,61%\nTwo,48%\n");
 const EMAIL = {
   account: DESK,
   to: ["ferry@example.com"],
@@ -43,9 +48,14 @@ async function withAccount() {
   // "#send": the bot asks to send `EMAIL`, then says so.
   let asks = 0;
   engine.plays.push((text) =>
-    text === SEND
+    text === SEND || text === SEND_FILES
       ? [
-          { type: "tool", id: `send-${++asks}`, tool: "send_gmail", input: EMAIL },
+          {
+            type: "tool",
+            id: `send-${++asks}`,
+            tool: "send_gmail",
+            input: text === SEND ? EMAIL : { ...EMAIL, files: ["Disk use.csv"] },
+          },
           { type: "say", pieces: [ASKED] },
         ]
       : undefined,
@@ -83,7 +93,10 @@ async function withAccount() {
       mode,
       reviewed: engine.shellSequence(),
     });
-  return { google, engine, rename, send };
+  /** Writes `bytes` at `name` in Wren's folder. */
+  const write = (name: string, bytes: Buffer) =>
+    writeFileSync(join(engine.home, "bots", botId, name), bytes);
+  return { google, engine, rename, send, write };
 }
 
 /** The email states the engine recorded, oldest first. */
@@ -355,6 +368,53 @@ test("#4108: an engine that stops while Gmail holds the email reads Not confirme
     expect(recorded(engine)).toEqual(["unconfirmed"]);
     expect(google.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(1);
     expect(google.fake.sent).toHaveLength(1);
+  } finally {
+    await engine.remove();
+    await google.close();
+  }
+});
+
+test("#4176: an email's file opens from its card beside the chat, and Send sends it with the same bytes, once", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { google, engine, send, write } = await withAccount();
+  try {
+    await send("ask");
+    write("Disk use.csv", CSV);
+    await engine.openAsOwner(page);
+    await botRow(page, "Wren").click();
+    await say(page, SEND_FILES);
+
+    const card = transcript(page).getByTestId("mail-card");
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Send this email?");
+    const files = card
+      .getByRole("article", { name: "The email" })
+      .getByRole("group", { name: "Files" });
+    await files
+      .getByRole("button", { name: /^Disk use\.csv, CSV, .*Open in the Work pane\.$/ })
+      .click();
+    // The engine's copy, read through the app: the bot's bytes, drawn as a table.
+    const work = page.getByRole("complementary", { name: "Work" });
+    await expect(work.getByRole("heading", { level: 3 })).toHaveText("Disk use.csv");
+    for (const words of ["rack", "One", "61%", "48%"]) await expect(work).toContainText(words);
+    expect(google.fake.sent).toEqual([]);
+
+    await card.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Sent");
+    await expect(transcript(page).getByText(ASKED, { exact: true })).toBeVisible();
+    // Once, to the upload address, with the file's own bytes; and its file still opens.
+    expect(google.fake.api.filter((each) => each.endsWith("/messages/send"))).toEqual([
+      "POST /upload/gmail/v1/users/me/messages/send",
+    ]);
+    const message = raw(google.fake.sent[0]!);
+    expect(message).toContain('filename="Disk use.csv"');
+    const part = message.split('filename="Disk use.csv"\r\n\r\n')[1]!.split("\r\n--")[0]!;
+    expect(Buffer.from(part.replaceAll("\r\n", ""), "base64")).toEqual(CSV);
+    await expect(files.getByRole("button", { name: /^Disk use\.csv, CSV/ })).toBeVisible();
+
+    await engine.close();
+    expect(recorded(engine)).toEqual(["sent"]);
   } finally {
     await engine.remove();
     await google.close();

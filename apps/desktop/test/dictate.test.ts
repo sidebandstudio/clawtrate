@@ -406,6 +406,8 @@ function windowCheck({
     choice,
     language,
     began,
+    { dictation: () => "device", has: () => false },
+    async () => ({ problem: "failed" }),
   );
   const pressed = vi.fn(() => true);
   const switched = vi.fn(() => true);

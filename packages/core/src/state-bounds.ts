@@ -313,6 +313,7 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  WeekLimit,
 } from "./types.ts";
 import {
   BOT_TEAM_GOAL_MAX_CHARS,
@@ -322,6 +323,9 @@ import {
   MAX_BOT_TEAMS,
   type BotTeam,
   type BotTeamMember,
+  type BotTeamReceipt,
+  type ProposedBotTeam,
+  type TeamChat,
 } from "./bot-teams.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
@@ -1144,6 +1148,32 @@ const engineLine = union<EngineLine, "kind">("kind")({
       timeZone: PROPOSED_ZONE,
     }),
   }),
+  "bot-team-proposed": object<Extract<EngineLine, { kind: "bot-team-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    teamId: BRIEF_ID,
+    revision: NUMBER,
+    team: object<ProposedBotTeam>()({
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      example: text(BOT_TEAM_GOAL_MAX_CHARS * 2 + 2),
+      leadBotId: BRIEF_ID,
+      members: list(
+        BOT_TEAM_MAX_BOTS,
+        object<ProposedBotTeam["members"][number]>()({
+          botId: BRIEF_ID,
+          name: LINE_NAME,
+          role: text(BOT_TEAM_ROLE_MAX_CHARS * 2 + 2),
+        }),
+      ),
+    }),
+    receipt: object<BotTeamReceipt>()({
+      did: ENUM,
+      teamId: BRIEF_ID,
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+    }),
+  }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
     kind: ENUM,
     botId: ID,
@@ -1478,6 +1508,7 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   pushKinds: FLAG,
   botTeams: FLAG,
+  botTeamProposals: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,
@@ -1490,6 +1521,7 @@ const connection = object<ConnectionState>()({
   briefRoutines: FLAG,
   proposalReceipts: FLAG,
   google: object<GoogleOffer>()({ groups: list(2, ENUM), disconnect: FLAG }),
+  unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
   queueSends: FLAG,
@@ -1626,6 +1658,7 @@ const bot = flagged<Bot>()({
   keptAlways: list(8, ENUM),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   runsADay: NUMBER,
+  weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
@@ -1791,6 +1824,12 @@ const task = flagged<Task>()({
   cutOff: FLAG,
   waitsFor: ID,
   activityAt: NUMBER,
+  teamChat: object<TeamChat>()({
+    teamId: ID,
+    route: ENUM,
+    botIds: list(BOT_TEAM_MAX_BOTS, ID),
+    atWork: FLAG,
+  }),
   routine: object<TaskRoutine>()({
     id: ID,
     name: text(MAX_TASK_LINE_CHARS),
@@ -1798,6 +1837,7 @@ const task = flagged<Task>()({
     deleted: FLAG,
     named: FLAG,
   }),
+  personAtMac: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2582,6 +2622,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           }),
         ),
         revokePending: FLAG,
+        readsAsk: FLAG,
         scopeLoss: list(
           3,
           object<NonNullable<GoogleAccount["scopeLoss"]>[number]>()({
@@ -2651,17 +2692,18 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     MAX_BOT_TEAMS,
     object<BotTeam>()({
       id: ID,
-      name: text(BOT_TEAM_NAME_MAX_CHARS),
-      goal: text(BOT_TEAM_GOAL_MAX_CHARS),
+      // As JSON, where each character may take six, with its quotes: what the engine takes stays whole.
+      name: text(BOT_TEAM_NAME_MAX_CHARS * 6 + 2),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS * 6 + 2),
       leadBotId: ID,
-      example: text(BOT_TEAM_GOAL_MAX_CHARS),
+      example: text(BOT_TEAM_GOAL_MAX_CHARS * 6 + 2),
       revision: NUMBER,
       chatKey: ID,
       members: list(
         BOT_TEAM_MAX_BOTS,
         object<BotTeamMember>()({
           botId: ID,
-          role: text(BOT_TEAM_ROLE_MAX_CHARS),
+          role: text(BOT_TEAM_ROLE_MAX_CHARS * 6 + 2),
           removed: NAME,
           unreachable: ENUM,
         }),

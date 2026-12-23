@@ -1564,6 +1564,11 @@ export function Shell({
     // field, as after first-run setup, once Settings is closed and the conversation is shown. Or
     // one of its tasks, with words for its message box: nothing is sent.
     botLinkRef.current = (botId, task) => {
+      // As a drawer Work closes, so the chat asked for shows and takes focus. Beside it, Work stays.
+      if (panelOpen && overlay) {
+        keepFocus.current = true;
+        setPanel(false);
+      }
       setRoutines(null);
       focusCreatedComposer.current = { botId, target: firstTarget };
       setComposerAsks((n) => n + 1);

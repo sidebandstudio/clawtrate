@@ -14,14 +14,15 @@ export type Helper = {
 };
 /** `language`: the one to check or listen for, instead of the Mac's own. */
 export type StartHelper = (
-  mode: "--probe" | "--listen" | "--languages",
+  mode: "--probe" | "--listen" | "--record" | "--languages",
   language?: string,
 ) => Helper;
-/** Every mode of the Mac's speech helper: Dictate's two, and a call's listening and voice. */
+/** Every mode of the Mac's speech helper: Dictate's, and a call's listening and voice. */
 export type StartSpeech = (
   mode:
     | "--probe"
     | "--listen"
+    | "--record"
     | "--call-probe"
     | "--call-listen"
     | "--voice"
@@ -63,9 +64,10 @@ function answer(value: unknown) {
 /**
  * Why this Mac can't dictate, from the one line `--probe` prints, or null when it can. A refusal
  * is no reason: the composer's line after the press makes it actionable. `chosen`: the language is
- * the person's choice, so the reason leads to it.
+ * the person's choice, so the reason leads to it. `records`: nothing is recognized here, so only a
+ * microphone is needed.
  */
-function unavailable(data: Buffer, chosen: boolean): SpeechEvent | null {
+function unavailable(data: Buffer, chosen: boolean, records: boolean): SpeechEvent | null {
   try {
     const line = new TextDecoder("utf-8", { fatal: true }).decode(data);
     if (line.indexOf("\n") !== line.length - 1) return problem();
@@ -81,7 +83,7 @@ function unavailable(data: Buffer, chosen: boolean): SpeechEvent | null {
       Object.keys(extra).length
     )
       return problem();
-    if (!onDevice) {
+    if (!onDevice && !records) {
       // The helper's own sentence for a language with no recognizer on this Mac.
       const names = new Intl.DisplayNames(["en"], {
         type: "language",
@@ -130,10 +132,11 @@ export const writeDictateSwitch = (file: string, on: boolean): boolean =>
   keep(file, on ? "on" : null);
 
 /** Keep `text` in `file`, or nothing; false when it couldn't be kept, and the file is as it was. */
-export function keep(file: string, text: string | null): boolean {
+export function keep(file: string, text: string | Uint8Array | null): boolean {
   const next = `${file}.new`;
   try {
-    if (text === null) rmSync(file, { force: true });
+    // Also what a crash part-way through writing it left behind.
+    if (text === null) for (const each of [file, next]) rmSync(each, { force: true });
     else {
       writeFileSync(next, text, { mode: 0o600 });
       renameSync(next, file);
@@ -262,12 +265,13 @@ export type Granted = { microphone: string; speech: string };
 /**
  * The check before a listening, which asks the system for nothing. `done` gets why this Mac can't
  * listen, or null, and what the system has answered. `chosen`: it is for a language the person
- * chose. The function it returns ends the check.
+ * chose. `records`: it is for a recording. The function it returns ends the check.
  */
 export function check(
   start: () => Helper,
   done: (why: SpeechEvent | null, granted?: Granted) => void,
   chosen = false,
+  records = false,
 ): () => void {
   let child: Helper | undefined;
   let over = false;
@@ -298,7 +302,7 @@ export function check(
     });
     child.once("close", (code) => {
       if (over) return;
-      const why = code === 0 ? unavailable(line, chosen) : problem();
+      const why = code === 0 ? unavailable(line, chosen, records) : problem();
       if (why) return fail(why);
       over = true;
       clearTimeout(timer);
@@ -312,7 +316,14 @@ export function check(
 }
 
 export type Report = SpeechEvent | { kind: "hidden" };
-export type Dictate = { finish(): void; cancel(): void; hide(): void; received(): void };
+/** `keep` ends it as the person leaves: a recording is held for them, and nothing is sent. */
+export type Dictate = {
+  finish(): void;
+  cancel(): void;
+  keep(): void;
+  hide(): void;
+  received(): void;
+};
 
 /**
  * One press. First a short check that asks the system for nothing, so a Mac that can't recognize
@@ -416,6 +427,7 @@ export function listen(
       }
     },
     cancel: () => end(),
+    keep: () => end(),
     hide: () => end({ kind: "hidden" }),
   };
 }

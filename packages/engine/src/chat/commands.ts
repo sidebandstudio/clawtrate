@@ -6,6 +6,7 @@ import { cancelRetriesForMessage } from "../turns/retry.ts";
 import { namedBy, queueTurn, sendToTask } from "../turns/commands.ts";
 import { messageFiles } from "../tools/put.ts";
 import { carriedRoutine, chatOfRoutine, SERVICE_NAMES, waitsForStart } from "../turns/speaker.ts";
+import { pausedBy, reachedText } from "../turns/week-limit.ts";
 import type { ChatService } from "../wire/frames.ts";
 
 /** Removes a message that has no turn. */
@@ -30,7 +31,7 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
    * archived. It is from the person who linked the place, with `operate` at most, and starts its
    * turn, or with `waits` none until it is started.
    */
-  "chat.message"(state, { payload }, newId) {
+  "chat.message"(state, { payload, at }, newId) {
     const { botId, person, text, via, waits } = payload as {
       botId: string;
       person: string;
@@ -38,7 +39,11 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
       via: ChatService;
       waits: boolean;
     };
-    if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    const bot = state.bot(botId);
+    if (bot?.status !== "ready") return { refused: "That bot is not ready." };
+    // New work, as a message sent in the app is. One taken before the limit was reached still runs.
+    const limit = pausedBy(state, bot, at);
+    if (limit !== undefined) return { refused: reachedText(bot, limit.tokens) };
     const known = typeof payload.taskId === "string" ? state.task(payload.taskId) : undefined;
     const open = known?.botId === botId && known.archivedAt === null ? known : undefined;
     const taskId = open?.id ?? newId();

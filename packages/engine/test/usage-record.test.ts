@@ -507,6 +507,7 @@ describe("what a run used", () => {
         mail: reads,
         files: reads,
         progress: reads,
+        mailFiles: reads,
       };
       expect(viewEvent(end, view)).toEqual({ ...end, payload: rest });
     }

@@ -41,6 +41,7 @@ import { useSpokenReplies } from "../call-offered.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
+import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
@@ -289,12 +290,35 @@ const REPLIES_AT: typeof FOUND_AT = [
 /** Voice's Language row, found where the page has it. */
 const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];
 
-/** The row a section opens at for the words searched, when they are a row's words. */
-export function settingRow(engine: boolean, section: SettingsSection, query: string) {
+/** Voice's rows of the speech services a person can use with their own key, found where it has them. */
+const SERVICES_AT: typeof FOUND_AT = [
+  ["transcribe with", "voice", "voice-transcribe"],
+  ["privacy and billing", "voice", null],
+  ["use your own API", "voice", "voice-own-api"],
+  ["API key", "voice", "voice-own-api"],
+  ["OpenAI speech", "voice", "voice-own-api"],
+  ["ElevenLabs", "voice", "voice-own-api"],
+];
+
+/**
+ * The row a section opens at for the words searched, when they are a row's words. With Dictation
+ * Off its switch isn't there: what would turn it on again is.
+ */
+export function settingRow(
+  engine: boolean,
+  section: SettingsSection,
+  query: string,
+  dictationOff = false,
+) {
   if (!engine && section === "gateway") return null;
-  return [...FOUND_AT, ...(engine ? PAGE_AT : []), ...REPLIES_AT, ...LANGUAGE_AT].find(
-    ([word, at, row]) => at === section && row && findIn(word, query),
-  )?.[2];
+  const row = [
+    ...FOUND_AT,
+    ...(engine ? PAGE_AT : []),
+    ...REPLIES_AT,
+    ...LANGUAGE_AT,
+    ...SERVICES_AT,
+  ].find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  return dictationOff && row === "dictate-switch" ? "voice-transcribe" : row;
 }
 
 const NONE_SHOWN: SettingsShown = {
@@ -322,6 +346,7 @@ export function settingEntries(
       ...(engine ? PAGE_AT : []),
       ...(shown.replies ? REPLIES_AT : []),
       ...(shown.languages ? LANGUAGE_AT : []),
+      ...(shown.services ? SERVICES_AT : []),
     ]
       .filter(([, at]) => at === section && (engine || at !== "gateway"))
       .map(([word]) => word);
@@ -398,7 +423,12 @@ export function SearchPalette({
 }) {
   const bridge = useBridge();
   const replies = useSpokenReplies(state.connection);
-  const languages = offersLanguage(useLanguages(bridge.speech?.languages));
+  const services = useSpeechServices(bridge.speech?.services);
+  const speechServices = !!services?.offered.length;
+  const dictationOff = services?.dictation === "off";
+  const languages =
+    offersLanguage(useLanguages(bridge.speech?.languages)) &&
+    (!dictationOff || (state.connection.calls === true && bridge.callSpeech !== undefined));
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -1251,6 +1281,7 @@ export function SearchPalette({
         voice: bridge.speech?.choice !== undefined || replies,
         replies,
         languages,
+        services: speechServices,
       },
       aboutYou,
     )
@@ -1273,7 +1304,7 @@ export function SearchPalette({
         ...(line === null ? {} : { second: line }),
         hint: "Open",
         open: () => {
-          const row = settingRow(engineHere, section, query);
+          const row = settingRow(engineHere, section, query, dictationOff);
           onOpen({ kind: "setting", section, ...(row ? { row } : {}) });
         },
       }));
@@ -1561,6 +1592,8 @@ export function SearchPalette({
     bridge.speech?.choice,
     replies,
     languages,
+    dictationOff,
+    speechServices,
     where,
     routinesAsked,
     tasks,

@@ -16,7 +16,7 @@ import type {
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
-import { botTeamsOf } from "./bot-teams.ts";
+import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf } from "./service-links.ts";
 import {
@@ -77,6 +77,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
+    ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
@@ -246,7 +247,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
+    ...(task.personAtMac === true && { personAtMac: true as const }),
   };
 }
 

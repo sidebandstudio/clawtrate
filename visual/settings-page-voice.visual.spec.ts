@@ -1,7 +1,8 @@
 // Settings › Voice in the fixture mode: the switch that shows Dictate's microphone, on a host where
 // Dictate is the person's choice (`speechchoice=`), the voice and speed of a call's replies
-// (`callspeech=`), and where speech goes, on the scripted sources. No microphone, recognizer or
-// voice is used, and nothing asks the system for anything.
+// (`callspeech=`), the speech services with a key of the person's own (`services=`), and where
+// speech goes, on the scripted sources. No microphone, recognizer, voice or service is used, and
+// nothing asks the system for anything.
 import { test, type Page } from "@playwright/test";
 import type { ScriptedVoice } from "../packages/core/src/index.ts";
 import {
@@ -192,6 +193,133 @@ test.describe("Settings › Voice", () => {
     await settings.getByRole("button", { name: "Voice", exact: true }).click();
     await expect(settings.getByRole("switch", { name: "Show microphone" })).toBeVisible();
     await expect(language).toHaveCount(0);
+  });
+
+  test("#4658: a speech service is used once its key is in and the person has said yes, and the page says where speech goes", async ({
+    page,
+  }) => {
+    const settings = await openVoice(page, "on", "dark", "&languages=several&services=none");
+    const shown = settings.getByTestId("voice-page");
+    const row = shown.getByTestId("voice-transcribe");
+    const own = shown.getByTestId("voice-own-api");
+    const goes = shown.getByTestId("voice-goes");
+    const sheet = page.getByTestId("speech-sheet");
+    await expect(row).toHaveAccessibleName("Transcribe with On this Mac");
+    await expect(own).toHaveAccessibleName("Use your own API Off");
+    await expect(goes).toHaveAccessibleDescription("Speech stays on this device.");
+
+    await row.click();
+    await expect(sheet.getByRole("heading", { name: "Dictation" })).toBeFocused();
+    await expect(sheet.getByRole("button", { name: "On this Mac" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    await expect(sheet.getByRole("heading", { name: "Use OpenAI for dictation?" })).toBeFocused();
+    await expect(sheet.locator(".sp-row")).toHaveText([
+      "Sent to OpenAIAudio recorded for dictation.",
+      "Paid by youYour OpenAI API account is billed separately.",
+      "Key on this deviceKept encrypted on this Mac. Bots and the engine never get it.",
+    ]);
+    const use = sheet.getByRole("button", { name: "Use OpenAI" });
+    await expect(use).toBeDisabled();
+    // Going back is no yes.
+    await sheet.getByRole("button", { name: "Back" }).click();
+    await expect(sheet.getByRole("button", { name: "OpenAI" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    await sheet.getByLabel("OpenAI API key").fill("made-up-key-0123456789");
+    await use.click();
+    await expect(sheet).toHaveCount(0);
+    await expect(row).toBeFocused();
+    await expect(settings.getByTestId("b-announcer")).toHaveText("Dictation · OpenAI");
+    await expect(row).toHaveAccessibleName("Transcribe with OpenAI");
+    await expect(row).toHaveAccessibleDescription("Dictated audio goes to OpenAI.");
+    await expect(own).toHaveAccessibleName("Use your own API OpenAI");
+    await expect(goes).toHaveAccessibleDescription("Dictated audio goes to OpenAI.");
+    const language = settings.getByRole("combobox", { name: "Language" });
+    await expect(language.locator("option:checked")).toHaveText("Detect automatically");
+    await goes.click();
+    const receipt = page.getByTestId("where-speech-goes");
+    await expect(receipt.locator(".sp-row")).toHaveText([
+      "DictationAudio → OpenAI API",
+      "Your botOnly text goes to the bot.",
+    ]);
+    expect(await page.content()).not.toContain("made-up-key");
+  });
+
+  test("#4658: a key that couldn't be kept says so, empties the field and changes nothing", async ({
+    page,
+  }) => {
+    const settings = await openVoice(page, "on", "dark", "&services=unkept");
+    await settings.getByTestId("voice-transcribe").click();
+    const sheet = page.getByTestId("speech-sheet");
+    await sheet.getByRole("button", { name: "ElevenLabs" }).click();
+    const field = sheet.getByLabel("ElevenLabs API key");
+    await field.fill("made-up-key-0123456789");
+    await field.press("Enter");
+    await expect(sheet.getByRole("alert")).toHaveText("Couldn’t keep the key on this Mac.");
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(settings.getByTestId("voice-transcribe")).toHaveAccessibleName(
+      "Transcribe with On this Mac",
+    );
+  });
+
+  test("#4658: Off hides Dictate's rows, and Disconnect goes back to this Mac", async ({
+    page,
+  }) => {
+    const settings = await openVoice(page, "on", "dark", "&languages=several&services=elevenlabs");
+    const row = settings.getByTestId("voice-transcribe");
+    const sheet = page.getByTestId("speech-sheet");
+    await row.click();
+    await sheet.getByRole("button", { name: "Off" }).click();
+    await expect(row).toHaveAccessibleName("Transcribe with Off");
+    await expect(settings.getByRole("switch", { name: "Show microphone" })).toHaveCount(0);
+    await expect(settings.getByRole("combobox", { name: "Language" })).toHaveCount(0);
+    await settings.getByTestId("voice-own-api").click();
+    await sheet.getByRole("button", { name: "Disconnect all speech APIs" }).click();
+    const asked = page.getByTestId("confirm");
+    await expect(asked).toContainText(
+      "This removes the keys from this Mac. Dictation goes back to “On this Mac”.",
+    );
+    await asked.getByRole("button", { name: "Disconnect" }).click();
+    await expect(row).toHaveAccessibleName("Transcribe with On this Mac");
+    await settings.getByTestId("voice-own-api").click();
+    await expect(sheet.getByRole("button", { name: "Disconnect all speech APIs" })).toHaveCount(0);
+  });
+
+  test("#4658: where calls are offered the Language row stays with Dictation Off, and says whose language it is", async ({
+    page,
+  }) => {
+    const settings = await openVoice(
+      page,
+      "on",
+      "dark",
+      `${CALLS}&languages=several&services=openai`,
+    );
+    const language = settings.getByRole("combobox", { name: "Language" });
+    const row = settings.locator(".sp-row", { has: page.getByTestId("voice-language") });
+    await expect(language.locator("option:checked")).toHaveText("This Mac’s language");
+    await expect(row).toContainText("For calls. OpenAI detects the language you dictate in.");
+    await language.selectOption("de-DE");
+    await expect(row).toContainText("For Dictate and calls.");
+    await settings.getByTestId("voice-transcribe").click();
+    await page.getByTestId("speech-sheet").getByRole("button", { name: "Off" }).click();
+    await expect(settings.getByRole("switch", { name: "Show microphone" })).toHaveCount(0);
+    await expect(row).toContainText("For calls.");
+    await expect(language).toHaveValue("de-DE");
+  });
+
+  test("#4658: where no key can be kept, no service is offered", async ({ page }) => {
+    const settings = await openVoice(page, "on", "dark", "&services=unoffered");
+    await expect(settings.getByTestId("voice-own-api")).toHaveCount(0);
+    await settings.getByTestId("voice-transcribe").click();
+    const sheet = page.getByTestId("speech-sheet");
+    await expect(sheet.locator("button.sp-row")).toHaveText(["On this Mac", "Off"]);
   });
 
   for (const [what, from, line, scene] of [
@@ -387,6 +515,17 @@ for (const size of [{ ...WIDE, height: 1300 }, PHONE])
         await pictureOnly(page).toHaveScreenshot(
           `settings-page-voice-chosen-${theme}-${size.name}.png`,
         );
+        const serviced = await openVoice(page, "on", theme, "&languages=several&services=openai");
+        await serviced.getByRole("heading", { name: "Dictation" }).scrollIntoViewIfNeeded();
+        await picture(page, `settings-page-voice-service-${theme}-${size.name}.png`);
+        const sheet = page.getByTestId("speech-sheet");
+        await serviced.getByTestId("voice-transcribe").click();
+        await picture(page, `settings-page-voice-list-${theme}-${size.name}.png`);
+        await sheet.getByRole("button", { name: "ElevenLabs" }).click();
+        await picture(page, `settings-page-voice-consent-${theme}-${size.name}.png`);
+        await page.keyboard.press("Escape");
+        await serviced.getByTestId("voice-own-api").click();
+        await picture(page, `settings-page-voice-own-${theme}-${size.name}.png`);
         for (const what of ["gone", "late", "unread"]) {
           await openVoice(page, "off", theme, `${CALLS}&languages=${what}`);
           await settings.getByRole("heading", { name: "Dictation" }).scrollIntoViewIfNeeded();

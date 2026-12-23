@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  DUO_CHECKS,
+  DUO_JOBS,
   ENGINE_JOBS,
   PR_CHECKS,
   SUITE,
@@ -68,7 +70,7 @@ describe("the iOS job lists", () => {
   });
 
   it(
-    "runs the folded checks only on Duo and lists the open checks on both kinds of job",
+    "#4821: runs each folded check in one of the Duo's jobs, and lists the open checks on both kinds of job",
     async () => {
       const { stdout } = await promisify(execFile)(
         join(ROOT, "node_modules/.bin/vitest"),
@@ -109,7 +111,22 @@ describe("the iOS job lists", () => {
         settingsWidth,
         choices,
       ]);
+      // Each Duo job's checks, and none in two or in no job, on either kind of device.
       const phoneTitles = (await listChecks()).map((path) => path[1]!);
+      for (const each of [titles, phoneTitles]) {
+        const jobs = DUO_JOBS.map((_, i) => selected(duoPattern(i + 1), each));
+        for (const job of jobs) expect(job.length).toBeGreaterThan(0);
+        expect(jobs.flat().sort()).toEqual(selected(duoPattern(), each).sort());
+        expect(new Set(jobs.flat()).size).toBe(jobs.flat().length);
+      }
+      // Each entry names one check of the Duo's, so none is a leftover.
+      for (const entry of DUO_CHECKS)
+        expect(
+          titles.filter((title) => title.startsWith(entry)),
+          entry,
+        ).toHaveLength(1);
+      expect(() => duoPattern(0)).toThrow();
+      expect(() => duoPattern(DUO_JOBS.length + 1)).toThrow();
       expect(selected(duoPattern(), phoneTitles)).toEqual([
         expect.stringMatching(/^#3369: on the engine: open Duo/),
         sample,
@@ -135,8 +152,9 @@ describe("the iOS job lists", () => {
     const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
     const all = ENGINE_JOBS.map((_, i) => '"engine-' + (i + 1) + '"');
+    const duo = DUO_JOBS.map((_, i) => '"duo-' + (i + 1) + '"');
     expect(job).toContain(
-      `(github.event_name == 'pull_request' && '["pr"]' || '[${[...all, '"duo"'].join(", ")}]')`,
+      `(github.event_name == 'pull_request' && '["pr"]' || '[${[...all, ...duo].join(", ")}]')`,
     );
     expect(job).toContain("timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}");
     expect(job).toContain("CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo");

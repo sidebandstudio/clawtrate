@@ -17,7 +17,7 @@ import {
   BOT_TEAM_NAME_REFUSED,
   BOT_TEAM_NAME_TAKEN,
   BOT_TEAM_NOT_KEPT,
-  BOT_TEAM_OPEN_REFUSED,
+  BOT_TEAM_ROUTE_REFUSED,
   BOT_TEAM_ROLE_REFUSED,
   BOT_TEAM_TOO_FEW,
   BOT_TEAM_TOO_MANY,
@@ -159,7 +159,7 @@ describe("a bot team", () => {
     ).toBe(BOT_TEAM_ROLE_REFUSED);
     expect(refused({ leadBotId: "otto" })).toBe(BOT_TEAM_LEAD_REFUSED);
     expect(refused({ leadBotId: undefined })).toBe(BOT_TEAM_LEAD_REFUSED);
-    expect(refused({ route: "open" })).toBe(BOT_TEAM_OPEN_REFUSED);
+    expect(refused({ route: "all" })).toBe(BOT_TEAM_ROUTE_REFUSED);
     expect(s.teams()).toEqual([]);
     expect(refused({ members: members(...all.slice(0, 6)) })).toBeNull();
     expect(refused({ name: "HOMES" })).toBe(BOT_TEAM_NAME_TAKEN);
@@ -491,6 +491,14 @@ describe("the bot teams on the wire", () => {
       (frame) => frame.t === "shell",
     )!;
     expect(shell.botTeams).toEqual([{ ...s.teams()[0], chatId: chat }]);
+    const chatIn = (frame: Frame) => (frame.tasks as Frame[]).find(({ id }) => id === chat)!;
+    const { teamChat, ...task } = chatIn(shell);
+    expect(teamChat).toEqual({ teamId, route: "lead", botIds: ["pip", "june"], atWork: false });
+    // To an app that didn't ask, the chat is a task like any other.
+    const older = await owner(port, null);
+    older.send({ t: "follow", stream: "shell" });
+    const seen = (await until(older, { t: "ping" }, "pong")).find(({ t }) => t === "shell")!;
+    expect(chatIn(seen)).toEqual(task);
 
     // The shell lists no removed bot, so the team says who it was.
     await s.settled("bot.remove", { botId: "june" });

@@ -264,6 +264,13 @@ describe("progress notes", () => {
     expect(part.repeated({ phase: "partial_answer" })).toEqual(["a"]);
     part.add("b", said("b", "Last section.", { phase: "final_answer" }));
     expect(part.ids).toEqual(["a", "b"]);
+
+    // The same, first said with no mark at all: Codex doesn't always give one.
+    const unmarked = new TaskAnswer();
+    unmarked.add("a", said("a", "First section."));
+    expect(unmarked.repeated({ phase: "partial_answer" })).toEqual([]);
+    unmarked.add("b", said("b", "Last section."));
+    expect(unmarked.ids).toEqual(["a", "b"]);
   });
 
   it("#4745: the same words after the person answered a question are said again", async () => {

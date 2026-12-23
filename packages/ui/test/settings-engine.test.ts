@@ -94,8 +94,9 @@ function draw(
   host = info,
   limits?: ProviderLimits,
   device: Partial<ClawtrateBridge> = {},
+  keeps: { botTeams?: boolean } = {},
 ): string {
-  const connection = connectionOf(engine);
+  const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
   const state: ClawtrateState = {
     ...initialState,
@@ -610,6 +611,33 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(found(true, "voice")).toEqual([["voice", null]]);
   });
 
+  it("#4658: a speech key and its services find Voice only where it offers them", () => {
+    const at = (query: string, services: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, services })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => [section, settingRow(true, section, query) ?? null]);
+    for (const [query, row] of [
+      ["transcribe", "voice-transcribe"],
+      ["Transcribe with", "voice-transcribe"],
+      ["Privacy and billing", null],
+      ["Use your own API", "voice-own-api"],
+      ["API key", "voice-own-api"],
+      ["ElevenLabs", "voice-own-api"],
+    ] as const) {
+      expect(at(query, true), query).toEqual([["voice", row]]);
+      expect(at(query, false), query).toEqual([]);
+    }
+  });
+
+  it("#4658: with Dictation Off, Dictate's words lead to what turns it on again, whose switch isn't there", () => {
+    for (const query of ["dictate", "dictation", "microphone"]) {
+      expect(settingRow(true, "voice", query, true), query).toBe("voice-transcribe");
+      expect(settingRow(true, "voice", query, false), query).toBe("dictate-switch");
+    }
+    expect(settingRow(true, "voice", "language", true)).toBe("voice-language");
+    expect(settingRow(true, "notifications", "quiet hours", true)).toBe("quiet-hours-switch");
+  });
+
   it("#4658: language finds Voice only where there is another one to pick", () => {
     const at = (languages: boolean) =>
       settingEntries(true, { ...ALL_SHOWN, languages })
@@ -728,6 +756,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
   const PAGES: Array<[SettingsSection, string]> = [
     ["accounts", "Providers"],
     ["usage", "Usage"],
+    ["teams", "Bot teams"],
     ["gateway", "Computers"],
     ["general", "General"],
     ["appearance", "Appearance"],
@@ -739,8 +768,9 @@ describe("#4654: every way into Settings still lands on its page", () => {
   ];
 
   it.each(PAGES)("#4654: opening Settings at %s shows %s", (section, title) => {
-    // Voice is a page only on a host that has it, as is what leads there.
-    const html = draw(section, true, [CODEX], info, undefined, macWith());
+    // Voice is a page only on a host that has it, as is what leads there; Bot teams only on an
+    // engine that keeps them.
+    const html = draw(section, true, [CODEX], info, undefined, macWith(), { botTeams: true });
     expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
   });
 
@@ -759,7 +789,14 @@ describe("#4654: every way into Settings still lands on its page", () => {
     };
     walk(new URL("../src/", import.meta.url));
     walk(new URL("../../../apps/desktop/src/", import.meta.url));
-    expect([...opened].sort()).toEqual(["accounts", "appearance", "gateway", "updates", "voice"]);
+    expect([...opened].sort()).toEqual([
+      "accounts",
+      "appearance",
+      "gateway",
+      "teams",
+      "updates",
+      "voice",
+    ]);
     for (const section of opened) expect(PAGES.map(([id]) => id)).toContain(section);
   });
 });

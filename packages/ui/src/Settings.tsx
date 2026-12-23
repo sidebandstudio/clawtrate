@@ -636,6 +636,7 @@ export function Settings({
     shown: sectionShown,
     away: fromUsage !== null,
     toNav,
+    announce,
     onOpenAccount: (account) => setSection("accounts", false, account),
   });
   const connections = useConnectionsSection({
@@ -774,7 +775,14 @@ export function Settings({
         return {
           title: TEAMS_NAME,
           back: toNav,
-          body: <BotTeamsSection announce={announce} onOpenTask={onOpenTask} />,
+          body: (
+            <BotTeamsSection
+              announce={announce}
+              openedAtRef={openedAtRef}
+              onOpenBot={onOpenBot}
+              onOpenTask={onOpenTask}
+            />
+          ),
           foot: null,
         };
       case "skills":

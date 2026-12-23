@@ -2,7 +2,7 @@
 // Worked out as it is sent, never kept with the card.
 import { mailNotYours } from "../connections/record.ts";
 import type { AgentRequest } from "../types.ts";
-import type { PersonShown, Scope } from "../wire/frames.ts";
+import type { MailSend, PersonShown, Scope } from "../wire/frames.ts";
 
 /** Whose the device a card is sent to is. */
 export interface Viewer {
@@ -12,7 +12,13 @@ export interface Viewer {
   person: string | null;
   /** Its app said it shows emails (`connection.understands`), so it is sent them whole. */
   mail: boolean;
+  /** Its app said it shows an email's files too (`mailFiles`), so it is sent such an email whole. */
+  mailFiles: boolean;
 }
+
+/** Whether `viewer` is sent `mail` whole, with its files: only then may it send it. */
+export const seesMail = (viewer: Viewer, mail: Pick<MailSend, "files">): boolean =>
+  viewer.mail && (viewer.mailFiles || mail.files === undefined);
 
 /** Whether the device is known to be someone's: the owner's, or a person's of the team. */
 const claimed = (viewer: Viewer) => viewer.owner || viewer.person !== null;

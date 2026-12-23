@@ -16,8 +16,8 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "fixture:build": "vite build --config vite.fixture.config.ts",
     "fixture": "vite build --config vite.fixture.config.ts && vite preview --config vite.fixture.config.ts",
-    "package:mac": "electron-vite build && node packaging/build.ts mac",
-    "package:win": "electron-vite build && node packaging/build.ts win"
+    "package:mac": "node packaging/bundle.ts && node packaging/build.ts mac",
+    "package:win": "node packaging/bundle.ts && node packaging/build.ts win"
   },
   "dependencies": {
     "@clawtrate/agents": "workspace:*",

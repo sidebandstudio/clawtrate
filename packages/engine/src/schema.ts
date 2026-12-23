@@ -11,6 +11,18 @@ export const BOT_TEAMS_MIGRATION = 100;
 export const CHAT_MIGRATION = 101;
 /** That of the channel service's own rows (`chat/service.ts`). */
 export const CHAT_SERVICE_MIGRATION = CHAT_MIGRATION + 1;
+/** The email card a file is kept for (`tools/put.ts`). */
+export const CARD_FILES_MIGRATION = 103;
+/** A bot's weekly limit in tokens (`turns/week-limit.ts`). */
+export const WEEK_LIMIT_MIGRATION = 104;
+/**
+ * Bots' tries on an account that isn't connected and which refusals came at once
+ * (`connections/log.ts`), and which carried words aren't known to be one person's. Its number is
+ * here alone.
+ */
+export const UNKNOWN_ACCOUNT_MIGRATION = 105;
+/** The migration that keeps a taken-back or refused message's files with it (`tools/put.ts`). */
+export const KEPT_FILES_MIGRATION = 106;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1995,6 +2007,87 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         gone INTEGER NOT NULL DEFAULT 0,
         until INTEGER
       );
+    `,
+  },
+  {
+    version: CARD_FILES_MIGRATION,
+    // The email card a file is kept for (`tools/put.ts`): the engine's own copy, with no message.
+    // Null for every other file, as for each one from before.
+    sql: "ALTER TABLE files ADD COLUMN request_id TEXT;",
+  },
+  {
+    version: WEEK_LIMIT_MIGRATION,
+    // A bot's weekly limit in tokens (`turns/week-limit.ts`): null for none; whether it pauses new
+    // work or only warns; for one week only, when that week ends. When its main chat was last told
+    // it reached the limit, and at what number, the same for a repeating routine skipped there, and
+    // when a run of it was last not counted, so each is said once a week. The time of a one-time
+    // routine that came at the limit and so didn't run. What a refusal a client acts on carries
+    // beside its words. The runs of a bot are read by bot and end, so a week's are read alone.
+    sql: `
+      ALTER TABLE bots ADD COLUMN week_tokens INTEGER
+        CHECK (week_tokens IS NULL OR week_tokens BETWEEN 1000 AND 1000000000000);
+      ALTER TABLE bots ADD COLUMN week_pause INTEGER NOT NULL DEFAULT 1 CHECK (week_pause IN (0, 1));
+      ALTER TABLE bots ADD COLUMN week_until INTEGER;
+      ALTER TABLE bots ADD COLUMN week_told_at INTEGER;
+      ALTER TABLE bots ADD COLUMN week_told_tokens INTEGER;
+      ALTER TABLE bots ADD COLUMN week_skipped_at INTEGER;
+      ALTER TABLE bots ADD COLUMN week_skipped_tokens INTEGER;
+      ALTER TABLE bots ADD COLUMN week_uncounted_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN week_skipped_slot INTEGER;
+      ALTER TABLE receipts ADD COLUMN refused_detail_json TEXT;
+      CREATE INDEX run_use_by_bot ON run_use (bot_id, ended_at) WHERE bot_id IS NOT NULL;
+    `,
+  },
+  {
+    version: UNKNOWN_ACCOUNT_MIGRATION,
+    // A bot's tries on an account that isn't connected, each refused (`connections/log.ts`). What
+    // the bot called the account isn't kept: it may be anything. And `unproven`: words the engine
+    // carried for a person hold others not known to be that person's, 1, or none, 0; NULL is from
+    // before it was kept. A turn's `read_unproven` says it was given such words of another chat
+    // (`turns/speaker.ts`). A routine the owner's own app made or worded last is theirs alone. A
+    // task's `title_person` is who gave it its name, `several` for nobody known; NULL for a name
+    // from before it was kept, and for one the engine made of the task's own words.
+    // A run from before that read other chats of the record, or was handed a brief, counts as given
+    // such words. A call with no `engine_tool` is known by the tool its title names. One of an agent
+    // that titles its calls in its own words (`toolItemId`) counts too, unless its title names
+    // another tool of the engine's or it read a file.
+    sql: `
+      ALTER TABLE messages ADD COLUMN unproven INTEGER;
+      ALTER TABLE handoffs ADD COLUMN unproven INTEGER;
+      ALTER TABLE check_ins ADD COLUMN unproven INTEGER;
+      ALTER TABLE turns ADD COLUMN read_unproven INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN title_person TEXT;
+      UPDATE check_ins SET unproven = 0 WHERE allowed = 'owner';
+      UPDATE turns SET read_unproven = 1 WHERE id IN (SELECT turn_id FROM brief_handoffs
+        UNION SELECT turn_id FROM items WHERE CASE
+          WHEN engine_tool IS NOT NULL
+            THEN engine_tool IN ('read_task', 'start_brief', 'list_tasks', 'list_routines')
+          ELSE kind = 'tool_call' AND (instr(title, 'read_task') OR instr(title, 'start_brief')
+            OR instr(title, 'list_tasks') OR instr(title, 'list_routines')
+            OR (instr(id, turn_id || ':tool:') = 1 AND NOT instr(title, 'clawtrate')
+              AND NOT (title = 'Read' AND detail_json <> 'null'))) END);
+      ALTER TABLE connection_log ADD COLUMN at_once INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE unknown_account_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        occurred_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: KEPT_FILES_MIGRATION,
+    // Since when a file not sent is kept for its message, which was taken back or refused
+    // (`tools/put.ts`); null for one only put, and for one a message carries. One taken back
+    // before this has the time of its event, which its row was given then.
+    sql: `
+      ALTER TABLE files ADD COLUMN kept_at INTEGER;
+      UPDATE files SET kept_at = created_at WHERE message_id IS NULL AND EXISTS (
+        SELECT 1 FROM events WHERE events.task_id = files.task_id
+          AND kind = 'files.returned' AND occurred_at = files.created_at);
     `,
   },
 ];

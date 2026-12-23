@@ -9,8 +9,29 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No file was kept for a taken-back message before its migration (`KEPT_FILES_MIGRATION`). */
+export const BEFORE_KEPT_FILES = "ALTER TABLE files DROP COLUMN kept_at;";
+/**
+ * No try on an account that isn't connected was kept before `UNKNOWN_ACCOUNT_MIGRATION`, nor which
+ * carried words aren't known to be one person's, who named a task or which refusals came at once.
+ */
+export const BEFORE_UNKNOWN_ACCOUNTS = `${BEFORE_KEPT_FILES} DROP TABLE unknown_account_log;
+  ALTER TABLE messages DROP COLUMN unproven; ALTER TABLE handoffs DROP COLUMN unproven;
+  ALTER TABLE check_ins DROP COLUMN unproven; ALTER TABLE turns DROP COLUMN read_unproven;
+  ALTER TABLE tasks DROP COLUMN title_person;
+  ALTER TABLE connection_log DROP COLUMN at_once;`;
+/** No bot had a weekly limit before its migration (`WEEK_LIMIT_MIGRATION`). */
+export const BEFORE_WEEK_LIMIT = `${BEFORE_UNKNOWN_ACCOUNTS}
+  DROP INDEX run_use_by_bot; ALTER TABLE receipts DROP COLUMN refused_detail_json;
+  ALTER TABLE bots DROP COLUMN week_tokens; ALTER TABLE bots DROP COLUMN week_pause;
+  ALTER TABLE bots DROP COLUMN week_until; ALTER TABLE bots DROP COLUMN week_told_at;
+  ALTER TABLE bots DROP COLUMN week_told_tokens; ALTER TABLE bots DROP COLUMN week_uncounted_at;
+  ALTER TABLE bots DROP COLUMN week_skipped_at; ALTER TABLE bots DROP COLUMN week_skipped_tokens;
+  ALTER TABLE check_ins DROP COLUMN week_skipped_slot;`;
+/** No file was kept for an email's card before its migration (`CARD_FILES_MIGRATION`). */
+export const BEFORE_CARD_FILES = `${BEFORE_WEEK_LIMIT} ALTER TABLE files DROP COLUMN request_id;`;
 /** Before theirs (`CHAT_SERVICE_MIGRATION`), no record kept the channel service's rows. */
-export const BEFORE_CHAT_SERVICE = `DROP TABLE chat_cards; DROP TABLE chat_posts;
+export const BEFORE_CHAT_SERVICE = `${BEFORE_CARD_FILES} DROP TABLE chat_cards; DROP TABLE chat_posts;
   DROP TABLE chat_offers; DROP TABLE chat_files; DROP TABLE chat_service_links;
   ALTER TABLE chat_events DROP COLUMN others; ALTER TABLE chat_events DROP COLUMN audience;`;
 /** Before their migration (`CHAT_MIGRATION`), no record kept Slack or Discord chats. */
@@ -171,7 +192,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_CHAT_SERVICE;
+export const BEFORE_LAST_MIGRATION = BEFORE_KEPT_FILES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -416,6 +437,15 @@ function migratedSchema(): Buffer {
 
 /** Tables their own migration fills from rows an older record has too: none of it is lost. */
 const MADE_AGAIN: ReadonlySet<string> = new Set(["run_use"]);
+/**
+ * Columns an engine always writes, with what says there is nothing to tell: NULL there means the
+ * row is from before the column was kept, as a record taken back and brought up again reads it.
+ */
+const NOTHING_TOLD: Readonly<Record<string, string>> = {
+  "messages.unproven": "0",
+  "handoffs.unproven": "0",
+  "check_ins.unproven": "0",
+};
 
 /**
  * The record `raw` holds, made again as an engine whose last migration is `version` keeps it: its
@@ -424,7 +454,7 @@ const MADE_AGAIN: ReadonlySet<string> = new Set(["run_use"]);
  * added after `version` can't break it. Nothing a newer engine wrote is lost unseen: it throws
  * when a column or a table that schema doesn't have holds any value, so a check that imitates an
  * older engine sets every value that engine wrote itself. A column at its own default holds none:
- * nothing wrote it. `raw` is the closed record, opened alone.
+ * nothing wrote it; nor does one of `NOTHING_TOLD` that says so. `raw` is the closed record, opened alone.
  */
 export function recordAt(raw: DatabaseSync, version: number): void {
   const target = new DatabaseSync(":memory:");
@@ -463,7 +493,7 @@ export function recordAt(raw: DatabaseSync, version: number): void {
           raw
             .prepare(
               `SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL
-                AND "${column}" IS NOT ${unset ?? "NULL"} LIMIT 1`,
+                AND "${column}" IS NOT ${unset ?? NOTHING_TOLD[`${table}.${column}`] ?? "NULL"} LIMIT 1`,
             )
             .get()
         )

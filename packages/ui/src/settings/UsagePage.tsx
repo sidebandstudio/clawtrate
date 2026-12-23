@@ -10,6 +10,7 @@ import {
   gatewayStamp,
   limitName,
   type Bot,
+  type BotWeek,
   type GatewayAccount,
   type LimitWindow,
   type UsageGrouping,
@@ -32,6 +33,7 @@ import { engineAgentLogo } from "../agent-logos.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
+import { canChangeBots } from "../bots/line-words.ts";
 import { LOW_LEFT, providerName, providerPlan, subscriptionGroups } from "../bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { fullDate, machineName } from "../format.ts";
@@ -51,6 +53,8 @@ import {
 import { Choice, useLimitsRead, useNow, useWindowShown } from "../usage/parts.tsx";
 import { planCards, type UseGrouping } from "../usage/plan-use.ts";
 import { PRICE_SOURCES } from "../usage/prices.ts";
+import { BotLimits, useBotWeeks, useWeekLimit, WeekLimitButton } from "../usage/WeekLimit.tsx";
+import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import {
   deviceTimeZone,
   LIMITS_LOADING,
@@ -1132,9 +1136,16 @@ function accountsOf(history: UsageHistory, bot: string, accounts: readonly strin
   return [...kept.values()];
 }
 
-/** Each bot with use, its own small line and total, opening its own trend. */
+/**
+ * Each bot with use, its own small line and total, opening its own trend; and, on an engine that
+ * can hold one, its weekly limit. There a bot that used nothing in the range is listed too, after
+ * the others, so a limit can be set before its first run.
+ */
 function ByBot({
   lines,
+  idle,
+  weeks,
+  onLimit,
   history,
   figure,
   accounts,
@@ -1144,6 +1155,10 @@ function ByBot({
   onOpen,
 }: {
   lines: readonly ChartLine[];
+  /** Those with no use, and the account each is on. */
+  idle: readonly { bot: Bot; account: string | null }[];
+  weeks: ReadonlyMap<string, BotWeek>;
+  onLimit: (botId: string) => void;
   history: UsageHistory;
   figure: UsageFigureKind;
   accounts: readonly string[] | null;
@@ -1152,13 +1167,23 @@ function ByBot({
   tone: (bot: string) => number;
   onOpen: (key: string) => void;
 }) {
-  if (lines.length === 0) return null;
+  const { connection } = useClawtrateState();
+  if (lines.length === 0 && idle.length === 0) return null;
+  const limits = [...lines.map((line) => line.key), ...idle.map(({ bot }) => bot.id)].some(
+    (key) => bots.find((each) => each.id === key)?.weekLimit !== undefined,
+  );
+  const limitOf = (bot: Bot | undefined) =>
+    bot?.weekLimit !== undefined && (
+      <WeekLimitButton bot={bot} week={weeks.get(bot.id) ?? null} row onOpen={onLimit} />
+    );
+  const may = canChangeBots(connection);
   return (
     <SettingsGroup
       heading="By bot"
       action={<span className="u-head-note">{FIGURE_NAMES[figure]}</span>}
+      foot={limits && !may ? WEEK_LIMIT_WORDS.managers : undefined}
     >
-      <div className="u-bots" data-testid="usage-bots">
+      <div className="u-bots" data-testid="usage-bots" data-limits={(limits && may) || undefined}>
         {lines.map((line) => {
           const name = names.bot(line.key);
           const on = accountsOf(history, line.key, accounts);
@@ -1166,35 +1191,68 @@ function ByBot({
             on.length === 1 ? names.account(on[0]!.key, on[0]) : `${on.length} accounts`;
           const total =
             line.none === "unreported" ? MISSING_WORDS.unreported : valueText(figure, line.total);
+          const bot = bots.find((each) => each.id === line.key);
           return (
-            <button
-              type="button"
-              key={line.key}
-              className="u-bot"
-              data-bot={line.key}
-              data-testid="usage-bot"
-              aria-label={`${name}, ${where}, ${line.none ? MISSING_WORDS[line.none] : total}. Open its usage.`}
-              onClick={() => onOpen(line.key)}
-            >
-              <Face bot={bots.find((each) => each.id === line.key)} className="u-bot-face" />
-              <span className="u-bot-name">
-                <b>
-                  <bdi>{name}</bdi>
-                </b>
-                <small>
-                  <bdi>{where}</bdi>
-                </small>
-              </span>
-              <Spark values={line.values} tone={tone(line.key)} />
-              <b
-                className="u-bot-total"
-                data-none={line.none ?? undefined}
-                title={line.none === "unpriced" ? MISSING_WORDS.unpriced : undefined}
+            <div key={line.key} className="u-bot-row">
+              <button
+                type="button"
+                className="u-bot"
+                data-bot={line.key}
+                data-testid="usage-bot"
+                aria-label={`${name}, ${where}, ${line.none ? MISSING_WORDS[line.none] : total}. Open its usage.`}
+                onClick={() => onOpen(line.key)}
               >
-                {total}
-              </b>
-              <ChevronIcon />
-            </button>
+                <Face bot={bot} className="u-bot-face" />
+                <span className="u-bot-name">
+                  <b>
+                    <bdi>{name}</bdi>
+                  </b>
+                  <small>
+                    <bdi>{where}</bdi>
+                  </small>
+                </span>
+                <Spark values={line.values} tone={tone(line.key)} />
+                <b
+                  className="u-bot-total"
+                  data-none={line.none ?? undefined}
+                  title={line.none === "unpriced" ? MISSING_WORDS.unpriced : undefined}
+                >
+                  {total}
+                </b>
+                <ChevronIcon />
+              </button>
+              {limitOf(bot)}
+            </div>
+          );
+        })}
+        {idle.map(({ bot, account }) => {
+          const where = account === null ? null : names.account(account);
+          return (
+            <div key={bot.id} className="u-bot-row">
+              <button
+                type="button"
+                className="u-bot"
+                data-bot={bot.id}
+                data-testid="usage-bot"
+                aria-label={`${[bot.name, where, valueText(figure, 0)].filter(Boolean).join(", ")}. Open its usage.`}
+                onClick={() => onOpen(bot.id)}
+              >
+                <Face bot={bot} className="u-bot-face" />
+                <span className="u-bot-name">
+                  <b>
+                    <bdi>{bot.name}</bdi>
+                  </b>
+                  {where && (
+                    <small>
+                      <bdi>{where}</bdi>
+                    </small>
+                  )}
+                </span>
+                <b className="u-bot-total">{valueText(figure, 0)}</b>
+                <ChevronIcon />
+              </button>
+              {limitOf(bot)}
+            </div>
           );
         })}
       </div>
@@ -1335,6 +1393,7 @@ export function useUsagePage({
   shown,
   away,
   toNav,
+  announce,
   onOpenAccount,
 }: {
   title: ReactNode;
@@ -1346,6 +1405,7 @@ export function useUsagePage({
   /** A subscription's page, opened from here, is shown: its way back is to what was left. */
   away: boolean;
   toNav: ReactNode;
+  announce: (text: string) => void;
   /** Opens a subscription's page in Providers. */
   onOpenAccount: (account: string) => void;
 }): SectionView {
@@ -1358,6 +1418,8 @@ export function useUsagePage({
   if (!active && !away && bot !== null) setBot(null);
   const read = useHistory(range, active, shown);
   useLimitsRead(active && shown);
+  const weeks = useBotWeeks(bots, active && shown);
+  const weekLimit = useWeekLimit(announce);
   const { history } = read;
   const zone = deviceTimeZone();
   const known = subscriptionGroups(state.accounts.accounts).flatMap((group) => group.accounts);
@@ -1473,6 +1535,8 @@ export function useUsagePage({
             Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
           </p>
         )}
+        {weekLimit.notice}
+        {weekLimit.dialog}
       </div>
     </SettingsPage>
   );
@@ -1497,6 +1561,14 @@ export function useUsagePage({
       ),
       body: page(
         <>
+          {read.online && own?.weekLimit !== undefined && (
+            <BotLimits
+              bot={own}
+              week={weeks.get(own.id) ?? null}
+              onOpen={weekLimit.open}
+              onRemove={weekLimit.remove}
+            />
+          )}
           {history && own && on.length > 0 && (
             <WhatUsed
               bot={own}
@@ -1536,9 +1608,23 @@ export function useUsagePage({
     };
   }
 
+  // Listed for its limit, though it used nothing here: every bot of the subscriptions chosen.
+  const idle = bots
+    .filter(
+      (each) => each.weekLimit !== undefined && !report?.bots.some((line) => line.key === each.id),
+    )
+    .map((each) => ({
+      bot: each,
+      account:
+        state.accounts.bindings.find((binding) => binding.botId === each.id)?.account ?? null,
+    }))
+    .filter(({ account }) => accounts === null || (account && accounts.includes(account)));
   const byBot = report && history && (
     <ByBot
       lines={report.bots}
+      idle={idle}
+      weeks={weeks}
+      onLimit={weekLimit.open}
       history={history}
       figure={figure}
       accounts={accounts}

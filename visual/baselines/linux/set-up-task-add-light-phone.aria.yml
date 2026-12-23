@@ -19,7 +19,7 @@
     - heading "Review access" [level=2]
     - button "Close"
     - paragraph: Otto · desk@example.com
-    - text: Read Gmail Find and read messages. Save drafts This account doesn't give this permission.
+    - text: Read Gmail Reads messages without asking each time. Save drafts This account doesn't give this permission.
     - button "Add permission, Save drafts": Add permission
     - paragraph: Sending permissions won't change.
     - button "Back"

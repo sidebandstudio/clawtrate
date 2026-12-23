@@ -45,6 +45,7 @@ import { SendRow, SendUnavailable } from "./SendRow.tsx";
 import {
   ABILITY_ORDER,
   ABILITY_WORDS,
+  abilityLine,
   ACCESS_WORDS,
   accountState,
   allowedFor,
@@ -53,6 +54,7 @@ import {
   holds,
   renewFor,
   mayAsk,
+  renewLine,
   sendOf,
 } from "./words.ts";
 
@@ -297,9 +299,9 @@ export function AbilityRows({
                   !offered ? (
                     ACCESS_WORDS.notHeld
                   ) : !off && renew.includes(ability) ? (
-                    <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
+                    <span className="cx-renew">{renewLine(account, bot, ability)}</span>
                   ) : (
-                    words.line
+                    abilityLine(account, ability)
                   )
                 }
                 testId={`access-${ability}`}

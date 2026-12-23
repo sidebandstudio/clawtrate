@@ -14,7 +14,7 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
-import { MAIL_UNSEEN, mailFor, mailRefused, type Viewer } from "./devices/people.ts";
+import { MAIL_UNSEEN, mailFor, mailRefused, seesMail, type Viewer } from "./devices/people.ts";
 import {
   answerableApproval,
   createPushNotifier,
@@ -28,6 +28,7 @@ import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
+import { NOT_IN_TASK } from "./tools/files.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { KeptWork } from "./keep-work.ts";
@@ -65,6 +66,9 @@ import {
   type ClientFrame,
   type RefusedReason,
   type RequestAction,
+  type BotTeamAskedList,
+  type BotTeamEntries,
+  type WeekLimitRefused,
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
@@ -369,6 +373,13 @@ interface Connection {
    * (`older-view.ts`). Fixed as `retries` is.
    */
   progress: boolean;
+  /**
+   * It said it understands the files that go with an email (`connection.understands` with
+   * `mailFiles`), before anything of a task was sent to it; otherwise an email with files is sent
+   * to it as to an app that doesn't read emails (`older-view.ts`), and no Send of one is taken
+   * from it. Fixed as `retries` is.
+   */
+  mailFiles: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -534,6 +545,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
+    "bot.week": (payload: Payload) => recordReads["bot.week"]!({ ...payload, now: clock.now() }),
     ...readers,
   };
   const startId = randomUUID();
@@ -588,13 +600,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const managing = seesMachines(connection);
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
+    const personAt = tools?.personAtMac?.task();
+    const rows =
+      personAt === undefined
+        ? tasks
+        : tasks.map((task) =>
+            task.id === personAt ? { ...task, personAtMac: true as const } : task,
+          );
     return shellForKinds(
       {
         t: "shell" as const,
         ...shared,
         // Which machine a bot works on, or a run waits for, goes with the machines alone.
         bots: managing ? bots : bots.map(({ worksOn: _, ...bot }) => bot),
-        tasks: managing ? tasks : tasks.map(({ waitsFor: _, ...task }) => task),
+        tasks: rows.map(({ waitsFor, teamChat, ...task }) => ({
+          ...task,
+          ...(managing && waitsFor !== undefined && { waitsFor }),
+          ...(connection.botTeams && teamChat && { teamChat }),
+        })),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.botTeams && { botTeams }),
         // Each subscription with its own sign-in, from the looks of it alone.
@@ -684,11 +707,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const isYours = (connection: Connection, startedBy: string | null | undefined): boolean =>
     isTheirCall(startedBy ?? null, connection.scopes ?? [], connection.deviceId);
   /** Who an email's card is for (`devices/people.ts`). */
-  const viewerOf = ({ scopes = [], deviceId, mail }: Connection): Viewer => ({
+  const viewerOf = ({ scopes = [], deviceId, mail, mailFiles }: Connection): Viewer => ({
     scopes,
     owner: isOwners(scopes, deviceId),
     person: deviceId === undefined ? null : devices.person(deviceId),
     mail,
+    mailFiles,
   });
   /** The send waiting on the request, for the email it shows. */
   const pendingOf = ({ id, turnId, action }: AgentRequest) => {
@@ -701,12 +725,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * when its app is sent the whole email. Declining sends nothing.
    */
   const mailSays = (state: StateView, request: AgentRequest, viewer: Viewer) => {
-    const { scopes, owner, mail } = viewer;
+    const { scopes, owner } = viewer;
     const pending = pendingOf(request);
     const theirs = pending !== undefined && state.connectedHere(pending.connectionId);
     const decline = scopes.includes("operate");
+    const whole = request.action?.mail !== undefined && seesMail(viewer, request.action.mail);
     return mailFor(viewer, {
-      answer: decline && mail && (scopes.includes("owner") || (owner && theirs)),
+      answer: decline && whole && (scopes.includes("owner") || (owner && theirs)),
       decline,
     });
   };
@@ -737,6 +762,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       })),
     );
     return { ...seen, calls };
+  };
+  /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
+  type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
+  const teamChatFor = (value: TeamChat, connection: Connection): TeamChat => {
+    const { entries, asked } = value;
+    const seen = (turns: Turn[], requests: AgentRequest[]) =>
+      heldFor({ turns, messages: [], requests }, connection);
+    return {
+      ...value,
+      ...(entries && {
+        entries: entries.map((entry) =>
+          entry.kind === "request"
+            ? { ...entry, request: seen([], [entry.request]).requests[0]! }
+            : entry,
+        ),
+      }),
+      ...(asked && {
+        asked: asked.map((each) => ({
+          ...each,
+          run: each.run && seen([each.run], []).turns[0]!,
+        })),
+      }),
+    };
   };
   /** An event that opens an email's card. */
   const opensCard = ({ kind, payload }: StoredEvent): boolean =>
@@ -887,8 +935,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               reason: mailRefused(viewer, mail.from, names.own()),
             };
           }
-          // Nobody approves an email their app wasn't sent whole, whatever the command names.
-          if (chosen === MAIL_SEND && !viewer.mail) {
+          // Nobody approves an email, or its files, their app wasn't sent whole, whatever the command
+          // names.
+          if (chosen === MAIL_SEND && !seesMail(viewer, mail)) {
             refusedSend(request, deviceId);
             return { t: "result", id, ok: false, reason: MAIL_UNSEEN };
           }
@@ -971,7 +1020,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
       }
       if (receipt.status === "refused") {
-        const { refusedFor, refusedKind } = receipt;
+        const { refusedFor, refusedKind, refusedDetail } = receipt;
         const reason = receipt.error ?? "refused";
         return {
           t: "result",
@@ -980,6 +1029,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           reason,
           ...(refusedFor !== null && { taskId: refusedFor }),
           ...(refusedKind !== null && { kind: refusedKind }),
+          ...(refusedKind === "week-limit" &&
+            refusedDetail !== null && { weekLimit: refusedDetail as unknown as WeekLimitRefused }),
         };
       }
       const { resultSequence: sequence, made, acceptedAt: at } = receipt;
@@ -1005,6 +1056,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
+    // A copy kept for an email's card opens only for an app that is sent the email whole.
+    if (frame.t === "read" && kind === "task.file" && !(connection.mail && connection.mailFiles)) {
+      const { fileId } = payload;
+      const card = record.view(
+        (state) =>
+          typeof fileId === "string" && (state.storedFile(fileId)?.requestId ?? null) !== null,
+      );
+      if (card) return { t: "answer", id, ok: false, reason: NOT_IN_TASK };
+    }
     const inventory = record.inventory;
     const answer =
       frame.t === "read" && kind === "skills.inventory" && inventory
@@ -1157,6 +1217,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.progress !== undefined && typeof payload.progress !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.mailFiles !== undefined && typeof payload.mailFiles !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -1189,6 +1252,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.progress !== undefined) {
       connection.progress = payload.progress;
     }
+    if (!connection.delivered && payload.mailFiles !== undefined) {
+      connection.mailFiles = payload.mailFiles;
+    }
     if (payload.computers === true) carries(connection);
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
@@ -1210,6 +1276,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.mail === undefined ? {} : { mail: connection.mail }),
         ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(payload.progress === undefined ? {} : { progress: connection.progress }),
+        ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -1538,7 +1605,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const key = options.key?.now();
     send(connection, {
       t: "welcome",
-      ...(scopes.includes("owner") && { connections: true as const }),
+      ...(scopes.includes("owner") && {
+        connections: true as const,
+        unknownAccounts: true as const,
+      }),
       // What a new Google sign-in offers here and whether Disconnect works: the owner on this
       // computer alone is told, and nothing of any account.
       ...(options.google &&
@@ -1557,9 +1627,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       queueSends: true,
       ...(scopes.includes("operate") && { handTo: {} }),
-      botTeams: {},
+      botTeams: { proposals: true, open: true },
       // A machine's own bots may be moved here on its link (`move.ts`).
-      ...(scopes.includes("work") && { moves: true as const }),
+      // One moved here keeps its weekly limit.
+      ...(scopes.includes("work") && { moves: true as const, movesWeekLimit: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(Object.hasOwn(readTable, "library.own") &&
         scopes.includes("read") && { library: true as const, libraryOwn: true as const }),
@@ -1690,7 +1761,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
-        if (history) connection.delivered = true;
+        // So is what a bot team's chat reads of its bots' tasks.
+        const teamChat =
+          frame.t === "read" && ["botTeam.entries", "botTeam.asked"].includes(frame.kind);
+        if (history || teamChat) connection.delivered = true;
         // An app that reads every kind this engine knows is sent each answer as it is.
         const listed =
           listsByKind(frame.kind) && !KNOWN_AGENTS.every((kind) => connection.kinds.has(kind));
@@ -1707,18 +1781,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           new Map(
             record.shell(clock.now(), false).subscriptions.map((each) => [each.id, each.agent]),
           );
-        const viewed = (answer: ServerFrame): ServerFrame =>
-          history && answer.t === "answer" && answer.ok
-            ? {
-                ...answer,
-                value: heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection),
-              }
-            : listed && answer.t === "answer" && answer.ok
-              ? {
-                  ...answer,
-                  value: answerForKinds(frame.kind, answer.value, connection.kinds, left, agentOf),
-                }
-              : answer;
+        const viewed = (answer: ServerFrame): ServerFrame => {
+          if (answer.t !== "answer" || !answer.ok) return answer;
+          const value = history
+            ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
+            : teamChat
+              ? teamChatFor(answer.value as TeamChat, connection)
+              : answer.value;
+          return {
+            ...answer,
+            value: listed
+              ? answerForKinds(frame.kind, value, connection.kinds, left, agentOf)
+              : value,
+          };
+        };
         const reply = (answer: ServerFrame): void => {
           const text = JSON.stringify(viewed(answer));
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
@@ -1797,6 +1873,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       mail: false,
       files: false,
       progress: false,
+      mailFiles: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -2145,7 +2222,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.tasks.set(event.taskId, event.sequence);
       if (!sentTo(event, connection)) continue;
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}`;
       // A call's start says whether it is each person's own, and an email whether they may send it.
       let text = event.kind === "call.started" || opensCard(event) ? undefined : texts.get(key);
       if (text === undefined) {
@@ -2165,6 +2242,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribeUpdates = updates?.subscribe(queueShell);
+  const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -2180,6 +2258,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeLinks?.();
     unsubscribeMachines?.();
     unsubscribeUpdates?.();
+    unsubscribePerson?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();

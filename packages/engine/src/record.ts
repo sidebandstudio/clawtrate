@@ -9,13 +9,16 @@ import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
+import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
+import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { shellImport } from "./import/record.ts";
+import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { withCheckIns } from "./checkins/state.ts";
@@ -87,15 +90,23 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "undo-blocked" ||
-    row.refused_kind === "group-unavailable"
+    row.refused_kind === "group-unavailable" ||
+    row.refused_kind === "week-limit"
       ? row.refused_kind
       : null,
+  refusedDetail:
+    row.refused_detail_json == null
+      ? null
+      : (JSON.parse(String(row.refused_detail_json)) as Payload),
 });
 
-/** Keeps on a turn that it was given words from Slack or Discord, or used an account; or takes it back. */
+/**
+ * Keeps on a turn that it was given words from Slack or Discord, or ones not known to be the
+ * owner's, or used an account; or takes it back.
+ */
 export type MarkTurn = (
   turnId: string,
-  what: "read_service" | "used_account",
+  what: "read_service" | "read_unproven" | "used_account",
   on?: boolean,
 ) => void;
 
@@ -249,7 +260,11 @@ export class EngineRecord {
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: shellTasks(this.#db),
+        tasks: withTeamChats(
+          this.#db,
+          stateView(this.#db, this.#botsRoot, this.pendingMail),
+          shellTasks(this.#db),
+        ),
         bots: withArchivedTasks(
           this.#db,
           withCheckIns(
@@ -285,6 +300,12 @@ export class EngineRecord {
     const finish = transaction(this.#db, () => access.beginAccess(this.#db, target));
     this.#accessExpiry.schedule();
     return finish;
+  }
+
+  /** A bot's refused try on an account that isn't connected (`connections/log.ts`). */
+  logUnknownAccount(botId: string, capability: ConnectionCapability): void {
+    transaction(this.#db, () => access.logUnknown(this.#db, botId, capability));
+    this.#accessExpiry.schedule();
   }
 
   /** The device sessions and the sharing switch, which no command or event touches. */
@@ -646,6 +667,7 @@ export class EngineRecord {
           made: [],
           refusedFor: null,
           refusedKind: null,
+          refusedDetail: null,
         };
         return { result: { committed: false, receipt, events: [] }, queued: false };
       }
@@ -665,12 +687,13 @@ export class EngineRecord {
     });
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
-         refused_for = ?, refused_kind = ? WHERE command_id = ?`,
+         refused_for = ?, refused_kind = ?, refused_detail_json = ? WHERE command_id = ?`,
     );
     if ("refused" in decision) {
-      const { refused, refusedFor = null, refusedKind = null } = decision;
+      const { refused, refusedFor = null, refusedKind = null, refusedDetail } = decision;
       const head = log.headSequence(db);
-      settle.run("refused", refused, head, "[]", refusedFor, refusedKind, command.id);
+      const detail = refusedDetail === undefined ? null : JSON.stringify(refusedDetail);
+      settle.run("refused", refused, head, "[]", refusedFor, refusedKind, detail, command.id);
       return {
         result: { committed: true, receipt: this.#receipt(command.id), events: [] },
         queued: false,
@@ -714,6 +737,8 @@ export class EngineRecord {
       const said = { messageId: this.#newId(), role: "system", status: "whole", ordinal, ...ended };
       events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
     }
+    // An email's card that ended without its email going keeps no files, in the same commit.
+    events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {
@@ -725,6 +750,7 @@ export class EngineRecord {
       null,
       log.headSequence(db),
       JSON.stringify(made),
+      null,
       null,
       null,
       command.id,

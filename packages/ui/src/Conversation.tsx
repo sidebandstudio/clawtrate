@@ -96,6 +96,7 @@ import {
   sendRequestWords,
   type UnsentDraft,
 } from "./bots/first-request.ts";
+import { TeamHeading } from "./TeamChat.tsx";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
@@ -748,23 +749,33 @@ const TranscriptView = memo(function TranscriptView({
     currentRun(transcript),
     transcript,
   );
+  // The run whose status line was drawn here last: only that line leaves with a fade. A run that
+  // ended before the chat was opened has none here, and drawing one just to take it away would
+  // move the messages above it under a press (#4789).
+  const activeId = currentRun(transcript)?.id;
+  const [watched, setWatched] = useState(activeId);
+  if (activeId !== undefined && activeId !== watched) setWatched(activeId);
+  const leaving = liveOptions.leaving?.run.id === watched ? liveOptions.leaving : null;
   // Drawing another batch of history or moving the scroll controls does not
   // change any runs. Keep their feeds and the messages that read them intact.
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
         ...liveOptions,
+        leaving,
         engine: connection.engine === true,
         reading,
         quiet: !commandsShown,
         thinking: thinkingShown,
         nothingNewFor,
+        personAtMac: task.personAtMac,
       }),
     [
       bot,
       task,
       transcript,
       liveOptions,
+      leaving,
       connection.engine,
       reading,
       commandsShown,
@@ -1735,6 +1746,8 @@ type LiveOptions = {
   thinking?: boolean;
   /** Whole minutes the open run has sent nothing, once that is long enough to say (F-642). */
   nothingNewFor?: number | null;
+  /** The bot waits while someone uses its Mac. */
+  personAtMac?: boolean | undefined;
   connected: boolean;
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
@@ -2496,6 +2509,9 @@ export function Conversation({
   const homeName = useClawtrateSelector(
     (state) => state.botHomes?.find((home) => home.current)?.name,
   );
+  // The team of a team's chat: absent for any other task, and once the team is removed.
+  const botTeams = useClawtrateSelector((state) => state.botTeams);
+  const team = botTeams?.find((each) => each.id === task?.teamChat?.teamId);
   const [measureName, nameClipped] = useClippedText(bot?.name);
   const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
   const pillName = bot
@@ -3081,6 +3097,15 @@ export function Conversation({
         </div>
         {finding && canFind ? (
           <FindBar scope={sectionRef} onClose={closeFind} />
+        ) : bot && team && !firstRun ? (
+          <TeamHeading
+            key={task!.key}
+            team={team}
+            chat={task!.teamChat!}
+            lead={bot}
+            machine={homeName}
+            savedAt={saved?.at ?? null}
+          />
         ) : bot ? (
           <button
             type="button"
@@ -3195,6 +3220,7 @@ export function Conversation({
               // offline too, and the held Send says why itself (`holding`).
               connected={online && held === null}
               canAnswer={connection.canAnswer}
+              team={team ? { name: team.name, atWork: task.teamChat!.atWork } : null}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({

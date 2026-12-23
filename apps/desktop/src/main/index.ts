@@ -76,6 +76,8 @@ import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { speechLanguage, type SpeechLanguage } from "./speech-language.ts";
+import { requestsWith } from "./speech-request.ts";
+import { bindSpeechServices, speechServices, type SpeechServiceStore } from "./speech-services.ts";
 import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
 import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
@@ -300,12 +302,20 @@ app.on("ready", (_event, launch) => {
 });
 /**
  * Dictate's helper, the person's switch for it, read once at launch and off until they turn it on,
- * and the language it and calls listen for.
+ * the language it and calls listen for, and the speech services of the person's own.
  */
 let speech:
-  | { start: StartHelper; choice: ReturnType<typeof dictateSwitch>; language: SpeechLanguage }
+  | {
+      start: StartHelper;
+      choice: ReturnType<typeof dictateSwitch>;
+      language: SpeechLanguage;
+      services: SpeechServiceStore;
+    }
   | undefined;
+/** This launch's secure storage, once the engine's start has settled it; null while it uses none. */
+let secureBox: ReturnType<typeof safeStorageBox> | null = null;
 let dictation: ReturnType<typeof bindDictate> | undefined;
+let serviceSettings: ReturnType<typeof bindSpeechServices> | undefined;
 /** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
 let calls: CallCheck | undefined;
 let calling: ReturnType<typeof bindCall> | undefined;
@@ -491,6 +501,8 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
   });
   if (speech) {
+    const { services } = speech;
+    serviceSettings = bindSpeechServices(win, services, stillAppPage);
     dictation = bindDictate(
       win,
       speech.start,
@@ -501,6 +513,12 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.choice,
       speech.language,
       () => calling?.stopSample(),
+      services,
+      // Chromium's network, for the system's proxy and the certificates the Mac trusts. A session
+      // of its own, in memory: the page's (`lockDownSession`) reaches no address.
+      requestsWith(services.key, (url, init) =>
+        session.fromPartition("speech-services", { cache: false }).fetch(url, init),
+      ),
     );
   }
   if (calls) {
@@ -552,6 +570,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     window = null;
     putAway = false;
     dictation = undefined;
+    serviceSettings = undefined;
     calling = undefined;
     menuItem.windowChanged();
     google.check();
@@ -985,6 +1004,7 @@ async function startOnEngine(): Promise<boolean> {
         process.platform,
       )
     : null;
+  secureBox = box;
   if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
   const computers = sealedComputerStore(join(app.getPath("userData"), "other-computer"), box);
   // An automated launch's own data folder, never a person's (`engineHome`).
@@ -1213,9 +1233,16 @@ async function startInterface(): Promise<void> {
     sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ?? macHelper;
   if (helper) {
     const kept = (name: string) => join(app.getPath("userData"), name);
+    const services = speechServices(
+      app.getPath("userData"),
+      () => secureBox,
+      () => dictation?.sourceChanged(),
+    );
+    const shown = dictateSwitch(kept("dictate"));
     speech = {
       start: helper,
-      choice: dictateSwitch(kept("dictate")),
+      choice: { on: () => shown.on() && services.dictation() !== "off", set: shown.set },
+      services,
       language: speechLanguage(helper, kept("speech-language"), () => calling?.recheck()),
     };
     hideWhenAway(powerMonitor, () => dictation?.hide());
@@ -1770,6 +1797,7 @@ async function startInterface(): Promise<void> {
   started = true;
   window = firstWindow;
   dictation?.tell();
+  serviceSettings?.tell();
   ready.resolve();
   // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
   // working here, it goes. After an update, an app that was in the Dock stays there.
@@ -1855,7 +1883,8 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
+            (stop, waits) =>
+              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
             menuItem.activity,
             ended,
           ),

@@ -1068,7 +1068,14 @@ for (const team of [false, true]) {
       [handed] = e.commit("brief.hand", given).events;
     });
     // It is the engine's own to know: no app is sent it.
-    const view = { retries: true, recovery: true, quotes: true, mail: true, files: true };
+    const view = {
+      retries: true,
+      recovery: true,
+      quotes: true,
+      mail: true,
+      files: true,
+      mailFiles: true,
+    };
     expect(handed!.payload.readService).toBe(true);
     expect(viewEvent(handed!, { ...view, progress: true }).payload).not.toHaveProperty(
       "readService",
@@ -1274,7 +1281,8 @@ for (const team of [false, true]) {
       for (const heard of [false, true]) {
         if (heard) e.linked();
         expect(await lead.read(e.wrote(SAMS))).toMatchObject(OK);
-        expect(hands()).toEqual(before);
+        // From the same person, with the same rights: it only says that others' words are behind it.
+        expect(hands()).toEqual({ ...before, unproven: true });
         expect(e.may(e.ask(lead))).toEqual(OWNS);
       }
     });

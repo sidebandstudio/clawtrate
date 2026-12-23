@@ -159,12 +159,14 @@ export const TASK_COMMANDS = {
   },
 
   // Followed before its first message, so nothing of the reply is missed. A message that links
-  // threads is made with its task in one write instead, so a link refused makes nothing; one that
-  // went and whose answer was lost is never given back, as any send's isn't: it may be in its task.
+  // threads, or is to a bot with a weekly limit, is made with its task in one write instead, so a
+  // link or a limit that refuses it makes nothing; one that went and whose answer was lost is never
+  // given back, as any send's isn't: it may be in its task.
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
     const links = await checkedLinks(client, botId, command.linkKeys);
-    if (text !== "" && links.links !== undefined) {
+    const limited = Boolean(client.bot(botId)?.weekLimit);
+    if (text !== "" && (limited || links.links !== undefined)) {
       return created(async () => {
         const payload = { botId, title: label ?? "", text, ...links };
         return (await client.sendingNew("task.create", payload)).made[0]!;
@@ -222,6 +224,7 @@ export const TASK_COMMANDS = {
         replyToId,
         command.quotes,
         queue,
+        command.engineFiles,
       ),
     };
   },
@@ -268,7 +271,8 @@ export const TASK_COMMANDS = {
       ...(command.replyQuotes && { replyQuotes: true }),
     });
     for (const file of message.files) {
-      taken.set(file.id, { fileName: file.name, mimeType: file.type, sizeBytes: file.size });
+      const info = { fileName: file.name, mimeType: file.type, sizeBytes: file.size };
+      taken.set(file.id, { info, from: message.id });
     }
     return {
       text: wordsOf(message),

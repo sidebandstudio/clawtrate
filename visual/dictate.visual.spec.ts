@@ -416,6 +416,130 @@ test("#3471: a dictation that stops on its own puts the words heard in once and 
   expect(await scripted(page)).toMatchObject({ finishes: 0, cancels: 1, listening: false });
 });
 
+const OWN = "&services=openai";
+/** Dictate for two seconds with a service of the person's own, then Done. */
+async function recorded(page: Page) {
+  await mic(page).click();
+  await run(page, 120 + 2_000);
+  await done(page).click();
+}
+
+test("#4658: with a speech service the bar says where the recording goes, and its words come after Done", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", OWN);
+  await pressAt(page, "Draft", 5);
+  await expect(page.getByTestId("dictation-local")).toHaveText(
+    "Your recording goes to OpenAI when you press Done. The text stays here until you send it.",
+  );
+  await run(page, 2_000);
+  await expect(words(page)).toHaveText("");
+  await done(page).click();
+  await run(page, 100);
+  await expect(bar(page)).toContainText("Transcribing…");
+  await run(page, 300);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(`Draft ${SAID}`);
+  expect(await sentMessages(page)).toEqual([]);
+});
+
+test("#4658: in the last minute the bar says the recording is about to stop and where it then goes, once", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", OWN);
+  await mic(page).click();
+  await run(page, 200);
+  const local = page.getByTestId("dictation-local");
+  await page.clock.fastForward(538_000);
+  await run(page, 500);
+  await expect(local).toContainText("when you press Done");
+  await page.clock.fastForward(2_000);
+  await run(page, 500);
+  const near = "Less than a minute left. At 10 minutes the recording stops and goes to OpenAI.";
+  await expect(local).toHaveText(near);
+  await expect(local).toHaveAttribute("role", "status");
+  // The words stand still while the time goes on, so a screen reader says them once.
+  await page.clock.fastForward(30_000);
+  await run(page, 500);
+  await expect(local).toHaveText(near);
+  await expect(time(page)).toHaveText("9:31");
+});
+
+test("#4658: a refused key says so, leads to the key, and Try again brings the words where the caret was", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", `${OWN}&sent=refused`);
+  await field(page).fill("Draft");
+  await recorded(page);
+  await run(page, 400);
+  await expect(line(page)).toHaveText(
+    "Dictation stopped. OpenAI refused the key. Check it in Settings › Voice. Your recording is still here until you quit Clawtrate. Change key Try again Discard",
+  );
+  await expect(field(page)).toHaveValue("Draft");
+  await line(page).getByRole("button", { name: "Try again" }).click();
+  await run(page, 400);
+  await expect(line(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(`Draft ${SAID}`);
+});
+
+test("#4658: with the account out of credit the line says so and leads to the service, and a second press of Dictate keeps the recording", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", `${OWN}&sent=nocredit`);
+  await recorded(page);
+  await run(page, 400);
+  const said =
+    "Dictation stopped. Your OpenAI account is out of credit or over its limit. Check it with OpenAI. Your recording is still here until you quit Clawtrate. Try again Discard";
+  await expect(line(page)).toHaveText(said);
+  await mic(page).click();
+  await run(page, 400);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(line(page)).toHaveText(said);
+  await expect(line(page).getByRole("button", { name: "Try again" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await run(page, 400);
+  await expect(line(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(SAID);
+});
+
+test("#4658: a recording left for another task waits in its own, unsent, until it is asked for", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", OWN);
+  await mic(page).click();
+  await run(page, 2_000);
+  await toBackup(page);
+  await expect(line(page)).toHaveCount(0);
+  await toDisk(page);
+  await expect(line(page)).toHaveText(
+    "Dictation stopped. Your recording is still here until you quit Clawtrate. Transcribe Discard",
+  );
+  await expect(field(page)).toHaveValue("");
+  await line(page).getByRole("button", { name: "Transcribe" }).click();
+  await run(page, 400);
+  await expect(field(page)).toHaveValue(SAID);
+});
+
+test("#4658: Discard gives up words still on their way, and the draft stays as it was", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", `${OWN}&sent=late`);
+  const step = () =>
+    page.evaluate(() =>
+      (window as unknown as { clawtrateSpeech: { step(): boolean } }).clawtrateSpeech.step(),
+    );
+  await field(page).fill("Draft");
+  await mic(page).click();
+  await step();
+  await done(page).click();
+  await step();
+  await expect(bar(page)).toContainText("Transcribing…");
+  await discard(page).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(line(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Draft");
+});
+
 /** The messages the fixture was asked to send, by their words. */
 const sentMessages = (page: Page) =>
   page.evaluate(() =>
@@ -704,6 +828,31 @@ for (const theme of THEMES)
         await page.mouse.move(0, 0);
         await settle(page);
         await expect(composer(page)).toHaveScreenshot(name("done"));
+      });
+
+      test(`#4658: dictating with a speech service, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, theme, "words", OWN);
+        await mic(page).click();
+        await run(page, 120 + 2_000);
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(composer(page)).toHaveScreenshot(name("service"));
+      });
+
+      test(`#4658: an account out of credit, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, theme, "words", `${OWN}&sent=nocredit`);
+        await recorded(page);
+        await run(page, 400);
+        await expect(line(page)).toBeVisible();
+        // The two read as two: apart on one line, or each on its own.
+        const again = (await line(page).getByRole("button", { name: "Try again" }).boundingBox())!;
+        const drop = (await line(page).getByRole("button", { name: "Discard" }).boundingBox())!;
+        expect(drop.x - (again.x + again.width) >= 12 || drop.y >= again.y + again.height).toBe(
+          true,
+        );
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(composer(page)).toHaveScreenshot(name("service-credit"));
       });
 
       test(`#3471: a refused microphone, ${theme}, ${size.name}`, async ({ page }) => {

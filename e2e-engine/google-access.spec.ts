@@ -257,7 +257,9 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
     await owner.command("bot.update", { botId: moss, agent: "claude" });
     await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "false");
     await expect(
-      access.getByText("Turned off when Moss's setup changed. Turn it on to allow it again."),
+      access.getByText(
+        "Turned off when Moss's setup changed. Once it's on, Moss reads without asking each time.",
+      ),
     ).toBeVisible();
     const grant = () => owner.state.connections!.accounts.find((each) => each.id === desk)!;
     const mossOf = () => grant().bots.find((each) => each.botId === moss);
@@ -648,7 +650,8 @@ test.describe("#3881 review: Activity's today across a clock change", () => {
   }) => {
     const { desk, today } = await todayAt(
       page,
-      ["2027-03-13T23:45:00-05:00", "2027-03-14T00:15:00-05:00"],
+      // More than an hour apart, so the second is a line of its own.
+      ["2027-03-13T23:05:00-05:00", "2027-03-14T00:15:00-05:00"],
       "2027-03-14T23:30:00-04:00",
     );
     try {

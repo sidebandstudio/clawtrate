@@ -290,9 +290,11 @@ export function computerMenuTemplate(
   if (!current) return usual;
   const name = noticeName(current.name ?? "");
   const label =
-    current.kind === "bot"
-      ? `${name ?? "A bot"} is using this Mac`
-      : `${name ?? "A paired device"} is ${current.kind} this Mac`;
+    current.kind === "bot" && current.waiting
+      ? "Waiting while you use the Mac"
+      : current.kind === "bot"
+        ? `${name ?? "A bot"} is using this Mac`
+        : `${name ?? "A paired device"} is ${current.kind} this Mac`;
   return [
     { label, enabled: false },
     { label: "Stop computer use", click: current.stop },

@@ -521,6 +521,23 @@ export const CalendarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** New work paused: two bars. */
+export const PauseIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4" y="3" width="2.75" height="10" rx="1" />
+    <rect x="9.25" y="3" width="2.75" height="10" rx="1" />
+  </Icon>
+);
+
+/** A limit a person sets: two sliders. */
+export const SlidersIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.25 5h5.5M11.25 5h2.5M2.25 11h2.5M8.25 11h5.5" />
+    <circle cx="9.5" cy="5" r="1.75" />
+    <circle cx="6.5" cy="11" r="1.75" />
+  </Icon>
+);
+
 /** Sending mail: a paper plane. */
 export const SendIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -722,6 +739,38 @@ export const AudioLinesIcon = (props: IconProps) => (
   </Icon24>
 );
 
+/** Lucide key-round: a key of the person's own. */
+export const KeyIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+    <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+  </Icon24>
+);
+
+/** Lucide cloud: a service somewhere else. */
+export const CloudIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9" />
+  </Icon24>
+);
+
+/** Lucide wallet: what the person pays for. */
+export const WalletIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+    <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+  </Icon24>
+);
+
+/** Lucide volume-x: speech off. */
+export const MutedIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" />
+    <path d="m16.5 14.5 5-5" />
+    <path d="m16.5 9.5 5 5" />
+  </Icon24>
+);
+
 /** Lucide refresh-ccw, two arrows in a circle: updates. */
 export const UpdatesIcon = (props: IconProps) => (
   <Icon24 {...props}>
@@ -752,6 +801,13 @@ export const ChatsIcon = (props: IconProps) => (
 export const MessageIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M5.25 13.1A5.75 5.75 0 1 0 2.9 10.75L2 14ZM5.4 8h.01M8 8h.01M10.6 8h.01" />
+  </Icon>
+);
+
+/** One speech bubble with nothing in it: a chat to begin. */
+export const ChatIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 13.1A5.75 5.75 0 1 0 2.9 10.75L2 14Z" />
   </Icon>
 );
 

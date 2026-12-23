@@ -131,8 +131,12 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "usage.buckets": "read",
   // A bot's runs today, against its limit.
   "bot.runs": "read",
+  // A bot's tokens this week, against its weekly limit.
+  "bot.week": "read",
   // The bot teams, and what deleting one bot for good would take from them.
   "botTeams.list": "read",
+  "botTeam.entries": "read",
+  "botTeam.asked": "read",
   "bot.teams": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",
@@ -242,10 +246,12 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "agent.ask": "operate",
   "agent.ask.stop": "operate",
   "agent.ask.subscriptions": "operate",
-  // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
+  // A person's file, a piece at a time, for a message to carry; and one put and not sent, kept for
+  // its message or removed.
   "file.put.begin": "operate",
   "file.put.piece": "operate",
   "file.put.end": "operate",
+  "file.keep": "operate",
   "file.drop": "operate",
   "agents.look": "read",
   // Usage opened: each signed-in program whose plan's limits were last read a while ago is asked.

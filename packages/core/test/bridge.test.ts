@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_OPAQUE_ID_CHARS, parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
+import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
   it("#3889: the bridge rejects retired gateway setup commands", () => {
@@ -376,6 +377,26 @@ describe("parseBridgeCommand for a bot's daily run limit", () => {
         parseBridgeCommand({ type: "setBotRunLimit", botId: "otto", runsADay, stamp }),
       ).toThrow("invalid runs a day");
     const read = { type: "readBotRuns", botId: "otto", stamp };
+    expect(parseBridgeCommand(read)).toEqual(read);
+  });
+});
+
+describe("parseBridgeCommand for a bot's weekly limit", () => {
+  const stamp = { gatewayId: "gw", target: 1 };
+  const ask = (limit: unknown) => ({ type: "setBotWeekLimit", botId: "otto", limit, stamp });
+  it("#4659: takes whole tokens within the engine's bounds, or none, and nothing else with it", () => {
+    for (const tokens of [WEEK_TOKENS_MIN, 2_000_000, WEEK_TOKENS_MAX]) {
+      const limit = { tokens, pause: true, once: false };
+      expect(parseBridgeCommand(ask({ ...limit, more: 1 }))).toEqual(ask(limit));
+    }
+    expect(parseBridgeCommand(ask(null))).toEqual(ask(null));
+    for (const tokens of [WEEK_TOKENS_MIN - 1, WEEK_TOKENS_MAX + 1, 2000.5, "2000", undefined, NaN])
+      expect(() => parseBridgeCommand(ask({ tokens, pause: true, once: false }))).toThrow(
+        "invalid weekly limit",
+      );
+    for (const limit of [undefined, 5, { tokens: 2000, pause: 1, once: false }, { tokens: 2000 }])
+      expect(() => parseBridgeCommand(ask(limit))).toThrow("invalid weekly limit");
+    const read = { type: "readBotWeek", botId: "otto", stamp };
     expect(parseBridgeCommand(read)).toEqual(read);
   });
 });

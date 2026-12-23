@@ -337,6 +337,7 @@ describe("a Clawtrate tool row's title", () => {
     ["start_brief", "Gathered your brief", "Already gathered your brief"],
     ["publish_brief", "Wrote your brief", "Already wrote your brief"],
     ["propose_brief", "Proposed a brief", "Already proposed a brief"],
+    ["propose_bot_team", "Proposed a bot team", "Already proposed a bot team"],
   ])(
     "#4233: a retry's %s that found what the first run made says it was there",
     (tool, made, found) => {

@@ -16,6 +16,9 @@
 //                                                             in the range, no run ever
 //   &usage=historygaps|historywait                            the same, with work that reported nothing
 //                                                             or has no price, or 7d never answered
+//   &week=uncounted|unreported                                on the engine, this week for a bot's
+//                                                             limit: some runs said nothing of
+//                                                             what they used, or none ever do
 //   &budget=none|warn|reached|daily|invalid                   Otto's budget
 //   &budget=elsewhere                                         Otto's budget was saved in another time zone
 //   &budget=recountfailed                                     Otto's budget's recount failed; its earlier count is kept
@@ -27,6 +30,7 @@
 import {
   initialUsage,
   rangeFor,
+  type BotWeek,
   type BridgeCommand,
   type Budget,
   type BudgetCount,
@@ -67,9 +71,10 @@ export type UsageParams = {
     | null;
   budget: "none" | "warn" | "reached" | "daily" | "invalid" | "elsewhere" | "recountfailed" | null;
   plimit: "near" | "reached" | "words" | null;
+  week: "uncounted" | "unreported" | null;
 };
 
-export const NO_USAGE_PARAMS: UsageParams = { usage: null, budget: null, plimit: null };
+export const NO_USAGE_PARAMS: UsageParams = { usage: null, budget: null, plimit: null, week: null };
 
 export function usageParams(params: URLSearchParams): UsageParams {
   const pick = <T extends string>(name: string, values: readonly T[]): T | null => {
@@ -109,6 +114,7 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "recountfailed",
     ]),
     plimit: pick("plimit", ["near", "reached", "words"]),
+    week: pick("week", ["uncounted", "unreported"]),
   };
 }
 
@@ -405,6 +411,38 @@ function workCounts(since: number, params: UsageParams, now: number): WorkCounts
   };
 }
 
+/** What each bot used since Monday, as the engine counts it for a weekly limit. */
+const THIS_WEEK: Record<string, number> = {
+  otto: 1_640_000,
+  "clawtrate-main-bot": 2_239_000,
+  marlow: 562_000,
+};
+
+function botWeek(botId: string, state: ClawtrateState, params: UsageParams, now: number): BotWeek {
+  const monday = (weeks: number) => {
+    const at = new Date(now);
+    at.setHours(0, 0, 0, 0);
+    at.setDate(at.getDate() - ((at.getDay() + 6) % 7) + 7 * weeks);
+    return +at;
+  };
+  const limit = state.bots.find((bot) => bot.id === botId)?.weekLimit ?? null;
+  const reports = params.week !== "unreported";
+  const used = reports ? (THIS_WEEK[botId] ?? 0) : 0;
+  return {
+    limit,
+    used,
+    reached: limit !== null && used >= limit.tokens,
+    counted: used === 0 ? 0 : 14,
+    unreported: params.week === "uncounted" ? 2 : 0,
+    partly: 0,
+    going: 0,
+    from: monday(0),
+    resetsAt: monday(1),
+    countedFrom: null,
+    reports,
+  };
+}
+
 /**
  * The usage commands, answered on the fixture's state. Returns undefined for
  * a command that is not one of them.
@@ -451,6 +489,25 @@ export function usageCommand(
         return Promise.reject(new Error("usage.buckets timed out after 60 seconds."));
       if (params.usage === "historywait" && command.range === "7d") return new Promise(() => {});
       return Promise.resolve(usageHistory(command.range, params, now));
+    // On an engine that holds a weekly limit, what the bot used this week, and the limit itself.
+    case "readBotWeek":
+      return Promise.resolve(botWeek(command.botId, get(), params, now));
+    case "setBotWeekLimit": {
+      const { botId, limit } = command;
+      const until = botWeek(botId, get(), params, now).resetsAt;
+      const weekLimit = limit && {
+        tokens: limit.tokens,
+        pause: limit.pause,
+        ...(limit.once && { until }),
+        held: true,
+      };
+      const state = get();
+      set({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, weekLimit } : bot)),
+      });
+      return Promise.resolve();
+    }
     case "listRoutines":
       routineReads += 1;
       if (params.usage === "routinesfail" && routineReads === 1)

@@ -22,6 +22,7 @@ import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
 import { carried, waitsForStart } from "./speaker.ts";
+import { personPastWeek } from "./week-limit.ts";
 import {
   cancelRetriesForMessage,
   deleteAttempts,
@@ -40,7 +41,7 @@ import {
 } from "../tasks/commands.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
-import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
+import { mailFiles, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   AGENT_NAMES,
   AGENTS,
@@ -68,7 +69,7 @@ import {
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
   RULES_CHOICE,
-  TOO_MUCH_WAITING,
+  type RequestAction,
   isReaction,
   type TaskLine,
   toolsShadowedText,
@@ -1332,6 +1333,10 @@ const PERSON: Record<string, Decider> = {
       running.stopRequested ||
       !mayJoin(state, running, command, { spoken: call !== undefined })
     ) {
+      // New work: refused at the bot's weekly limit, last, before anything is kept.
+      const bot = state.bot(task.botId);
+      const pastWeek = bot && personPastWeek(state, bot, command);
+      if (pastWeek !== undefined) return pastWeek;
       return sendToTask(state, taskId, body, newId, carries);
     }
     const messageId = newId();
@@ -1435,10 +1440,6 @@ const PERSON: Record<string, Decider> = {
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
     if (message.quotes?.length && command.payload.replyQuotes !== true)
       return { refused: "Edit this message on a device that supports reply quotes." };
-    const bytes = message.files.reduce((sum, file) => sum + file.size, 0);
-    if (bytes > 0 && state.unsentFileBytes() + bytes > MAX_UNSENT_FILE_BYTES) {
-      return { refused: TOO_MUCH_WAITING };
-    }
     const returned = {
       kind: "files.returned",
       taskId: turn.taskId,
@@ -2080,7 +2081,7 @@ const RUNNER: Record<string, Decider> = {
     return { events: [...resumedBy(state, turn, command.at), item, ...rest], effects: [] };
   },
 
-  "turn.request"(state, command) {
+  "turn.request"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
@@ -2090,6 +2091,22 @@ const RUNNER: Record<string, Decider> = {
       if (why !== undefined) return { refused: why };
     }
     const standing = standingAnswer(state, turn.taskId, command.payload);
+    // An email's files are the engine's own copies, in the record before its card opens.
+    const asked = action as RequestAction | undefined;
+    let kept: NewEvent[] = [];
+    let shown = asked;
+    const had = state.request(turn.id, String(requestId))?.action?.mail?.files;
+    if (had !== undefined && asked?.mail !== undefined) {
+      // Asked before: the card, as its call ends, keeps the files it opened with.
+      shown = { ...asked, mail: { ...asked.mail, files: had } };
+    } else if (command.payload.mailFiles !== undefined) {
+      if (asked?.mail?.state !== "waiting" || status !== "open") return { refused: "Bad files." };
+      const { mailFiles: given } = command.payload;
+      const made = mailFiles(state, turn.taskId, String(requestId), given, newId);
+      if ("refused" in made) return made;
+      kept = made.events;
+      shown = { ...asked, mail: { ...asked.mail, files: made.files } };
+    }
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
       kind === "approval" && typeof given === "string" && given.length <= CARD_TEXT_MAX_CHARS
@@ -2102,7 +2119,7 @@ const RUNNER: Record<string, Decider> = {
       prompt,
       options,
       status: standing === undefined ? status : "answered",
-      ...(action === undefined ? {} : { action }),
+      ...(shown === undefined ? {} : { action: shown }),
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
@@ -2111,7 +2128,7 @@ const RUNNER: Record<string, Decider> = {
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {
-      return { events: [...resumedBy(state, turn, command.at), changed], effects: [] };
+      return { events: [...resumedBy(state, turn, command.at), ...kept, changed], effects: [] };
     }
     const answer = { ...standing, standing: true };
     const ids = { taskId: turn.taskId, turnId: turn.id, id: String(requestId) };

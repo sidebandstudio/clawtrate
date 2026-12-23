@@ -16,6 +16,10 @@
 // words known to be theirs, in a chat nobody else wrote in. A message from Slack or Discord counts
 // as `SEVERAL` whoever sent it (`WHOSE` in `state.ts`), so a chat that holds one follows that rule
 // also with no team.
+//
+// A bot that asks reads a connected account with no card only where every word its chat was given
+// is known to be from who connected it (`allFromConnector`). So what the engine carries for a
+// person also says whether anything not known to be theirs is behind it (`unproven`).
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -41,6 +45,8 @@ export interface Speaker {
   /** A person's reference: the original owner's, one of a team's (`people`), `SEVERAL` or null. */
   person: string | null;
   allowed: Allowed | null;
+  /** For words carried for `person`: others behind them aren't known to be theirs (`allFrom`). */
+  unproven?: boolean;
 }
 
 /** What a client's connection says of who sent a command, as the server gives it. */
@@ -52,6 +58,14 @@ export interface From {
   device?: string;
   /** The person of the team the device belongs to, when it is not the owner's. */
   person?: string;
+}
+
+/** What the people themselves said in a bot team's open chat, apart from the bots (`ownerOnly`). */
+export interface SaidThere {
+  /** All of it is the original owner's, sent from an app. */
+  owners: boolean;
+  /** The lowest right any of it was said with. */
+  allowed: Allowed;
 }
 
 const RANK: Readonly<Record<Allowed, number>> = { operate: 0, manage: 1, owner: 2 };
@@ -74,7 +88,7 @@ export function allowedBy(scopes: readonly Scope[]): Allowed | undefined {
  * owner's reference, which the event names only as `owner`.
  */
 function speakerMark(speaker: Speaker, owner: string | null): Payload | undefined {
-  const { person, allowed } = speaker;
+  const { person, allowed, unproven } = speaker;
   if (person === null && allowed === null) return undefined;
   const who =
     person === null
@@ -84,7 +98,12 @@ function speakerMark(speaker: Speaker, owner: string | null): Payload | undefine
         : person === owner
           ? { owner: true }
           : { person };
-  return { ...who, ...(allowed !== null && { allowed }) };
+  return {
+    ...who,
+    ...(allowed !== null && { allowed }),
+    // Said only beside a known person: any other words are held as nobody's already.
+    ...(unproven === true && person !== null && person !== SEVERAL && { unproven: true }),
+  };
 }
 
 /**
@@ -96,9 +115,12 @@ export function sentBy(speaker: Payload | undefined): string | null | undefined 
   return speaker?.owner === true ? null : undefined;
 }
 
-/** An event's `speaker`, as the columns `person_id` and `allowed` keep it. */
-export function speakerColumns(db: DatabaseSync, value: unknown): [string | null, Allowed | null] {
-  const { owner, several, person, allowed } = (value ?? {}) as Record<string, unknown>;
+/** An event's `speaker`, as the columns `person_id`, `allowed` and `unproven` keep it. */
+export function speakerColumns(
+  db: DatabaseSync,
+  value: unknown,
+): [string | null, Allowed | null, 0 | 1] {
+  const { owner, several, person, allowed, unproven } = (value ?? {}) as Record<string, unknown>;
   const who =
     owner === true
       ? localPerson(db)
@@ -107,46 +129,68 @@ export function speakerColumns(db: DatabaseSync, value: unknown): [string | null
         : typeof person === "string"
           ? person
           : null;
-  return [who, isAllowed(allowed) ? allowed : null];
+  return [who, isAllowed(allowed) ? allowed : null, unproven === true ? 1 : 0];
 }
 
-/** A row's `person_id` and `allowed`. */
+/**
+ * Who gave a task its name, as `title_person` keeps it: `SEVERAL` for nobody the engine knows, and
+ * null when no client did (`by`, the event's `titledBy`, is not there).
+ */
+export const titlePerson = (db: DatabaseSync, by: unknown): string | null =>
+  by === undefined ? null : (speakerColumns(db, by)[0] ?? SEVERAL);
+
+/** A row's `person_id` and `allowed`, and its `unproven` where it was read: not kept counts as 1. */
 export function speakerFrom(row: Record<string, unknown> | undefined): Speaker {
   const person = row?.person_id;
   const allowed = row?.allowed;
   return {
     person: typeof person === "string" ? person : null,
     allowed: isAllowed(allowed) ? allowed : null,
+    ...(row !== undefined && "unproven" in row && row.unproven !== 0 && { unproven: true }),
   };
 }
 
 /**
- * The speaker a decider gives a change of a routine's words, its message, purpose or what a brief
- * reads, as it differs from what the routine has: whoever sent the command (`stamped`), nobody's
- * for the engine's own. A change of only its name, schedule or place gets none, so keeps who wrote
- * its words. Its place can be left out only while that is this chat, a new task or the phone, and
- * everyone on the engine sees every task: once a routine can go outside the engine, or into a task
- * only one person can open, a change of where it goes has to count too.
+ * The speaker a decider gives a change of a routine's words, its name, message, purpose or what a
+ * brief reads, as it differs from what the routine has: whoever sent the command (`stamped`),
+ * nobody's for the engine's own. With `rest`, its name or its message stays as it was, so whose
+ * that is still counts (`unproven`); with `named` only its name changes, and it keeps who wrote its
+ * message. A change of only its schedule or place gets none. Its place can be left out only while
+ * that is this chat, a new task or the phone, and everyone on the engine sees every task: once a
+ * routine can go outside the engine, or into a task only one person can open, a change of where it
+ * goes has to count too.
  */
 export const SENDER: Payload = { sender: true };
 
-const isSender = (value: unknown): boolean =>
+const isSender = (value: unknown): value is Payload =>
   typeof value === "object" && value !== null && (value as Payload).sender === true;
+
+/** What a `SENDER` says beside itself, for whoever takes its place. */
+export function besideSender(value: unknown): Payload {
+  const { sender: _sender, ...beside } = isSender(value) ? value : {};
+  return beside;
+}
 
 /**
  * The events of a client's command, each message it sends, each routine it makes and each change
  * its decider gave `SENDER` stamped with who sent it, whatever the payload said. A chat it makes,
  * a new bot's main one too, keeps the person who sent it (`chatFrom`), but for one a routine's run
- * makes, which is from who the routine is. An answer to a request keeps who gave it.
+ * makes, which is from who the routine is. A chat's name keeps who gave it (`titledBy`). An answer
+ * to a request keeps who gave it.
  * Any other command's events are kept as made: the engine's own messages carry their speaker from
  * where they came.
  */
 export function stamped(kind: string, from: From | undefined, event: NewEvent): NewEvent {
   if (from === undefined) return event;
   const { allowed, owner, person } = from;
-  if (event.kind === "task.created" && person !== undefined && !kind.startsWith("checkin."))
-    return { ...event, payload: { ...event.payload, speaker: { person } } };
   const who = owner ? { owner: true } : person === undefined ? {} : { person };
+  if (event.kind === "task.titled")
+    return { ...event, payload: { ...event.payload, titledBy: who } };
+  if (event.kind === "task.created" && !kind.startsWith("checkin.")) {
+    const speaker = person === undefined ? {} : { speaker: { person } };
+    const titled = event.payload.title === "" ? {} : { titledBy: who };
+    return { ...event, payload: { ...event.payload, ...speaker, ...titled } };
+  }
   if (event.kind === "request.answered")
     return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
@@ -158,6 +202,7 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
     allowed,
     ...who,
     ...(message && from.device !== undefined && { device: from.device }),
+    ...(routine && besideSender(event.payload.speaker)),
   };
   return { ...event, payload: { ...event.payload, speaker } };
 }
@@ -165,8 +210,9 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
 /**
  * A turn's words: its own message, every person's message in it, given or still waiting, and all
  * its bot was given late there: replies, however they came back, messages handed to another bot,
- * and answers an archive set aside. A retry's are those of the turns it retries too: what joined
- * them is in what its agent is given.
+ * and answers an archive set aside. What was said in a bot team's open chat is one too, from
+ * everyone who spoke there (`chatSpeaker`). A retry's are those of the turns it retries too: what
+ * joined them is in what its agent is given.
  */
 const wordsOf = (state: StateView, turn: Turn) =>
   state.wordsOf(turn, [...retriedTurns(state, turn), turn.id]);
@@ -187,11 +233,21 @@ const startedBy = (state: StateView, turnId: string) => {
 };
 
 /**
+ * What the people said in the open chat the running turn is given: there they count as if they had
+ * said it to this bot, so also where a late reply doesn't.
+ */
+const saidInChat = (state: StateView, turnId: string): SaidThere[] => {
+  const turn = state.turn(turnId);
+  if (turn?.status !== "running") return [];
+  return wordsOf(state, turn).flatMap(({ said }) => said ?? []);
+};
+
+/**
  * Whether the running turn has only the original owner's own words (`sign_in_agent`), by who
- * started and joined it (`startedBy`).
+ * started and joined it (`startedBy`) and who spoke in the open chat it is given (`saidInChat`).
  */
 export function ownerOnly(state: StateView, turnId: string): boolean {
-  const words = startedBy(state, turnId);
+  const words = [...startedBy(state, turnId), ...saidInChat(state, turnId)];
   return words.length > 0 && words.every((each) => each.allowed === "owner");
 }
 
@@ -200,13 +256,14 @@ export function ownerOnly(state: StateView, turnId: string): boolean {
  * first, when the original owner sent every one themselves from an app, by their credential or on a
  * device they marked as theirs. Undefined otherwise: a routine's run, another bot's message or
  * reply that starts one, and a task a bot started carry the owner as their person, but no app sent
- * them.
+ * them. So is a turn given an open chat anyone else spoke in (`saidInChat`).
  */
 export function ownersWords(state: StateView, turnId: string): string[] | undefined {
   const owner = state.ownerPerson();
   const words = startedBy(state, turnId);
   if (owner === null || words.length === 0) return undefined;
   if (words.some((each) => each.person !== owner || !each.byClient)) return undefined;
+  if (saidInChat(state, turnId).some(({ owners }) => !owners)) return undefined;
   return words.map((each) => each.id).reverse();
 }
 
@@ -256,6 +313,10 @@ export const chatsOf = (state: StateView, sources: readonly HandedSource[]): str
           : undefined;
     return taskId === undefined ? [] : [taskId];
   });
+
+/** The routines among a brief's sources, whose names it is given. */
+export const routinesOf = (sources: readonly HandedSource[]): string[] =>
+  sources.flatMap(({ kind, id }) => (kind === "routine" ? [id] : []));
 
 /**
  * Whether the turn, or one it runs again, was given words from Slack or Discord of another chat: by
@@ -342,6 +403,26 @@ export function wordsMayUse(
 }
 
 /**
+ * Whether all the running and given turns of the task were given is known to be from `connector`,
+ * who connected an account: every message its chat holds, and all its runs read of other chats. A
+ * chat's agent goes on with what came before, so one word by anyone else, or by nobody the engine
+ * knows, counts in each later turn. Held beside `wordsMayUse`, never in its place.
+ */
+export function allFromConnector(
+  state: StateView,
+  taskId: string,
+  turnId: string | undefined,
+  connector: string | null,
+): boolean {
+  const turns = [state.runningTurn(taskId), turnId === undefined ? undefined : state.turn(turnId)];
+  return (
+    connector !== null &&
+    turns.every((turn) => turn !== undefined) &&
+    state.allFrom(taskId, connector)
+  );
+}
+
+/**
  * Whether a turn's words may read, change or be given the original owner's profile: any may where
  * its chat doesn't count (`chatCounts`), else only those that may use an account the owner connected.
  * A call with no turn running is held as `wordsMayUse` holds it.
@@ -392,7 +473,9 @@ export const ownersTurn = (state: StateView, turnId: string): boolean =>
  * every word (`peopleBehind`), and its lowest right, at most `manage`, a word with nothing recorded
  * counting as `manage`. Undefined when nothing of the turn was recorded, or there is no such turn.
  * What a turn hands on after it was given words from Slack or Discord (`readService`) can hold them,
- * so it is from `SEVERAL` too, with what such a message is allowed.
+ * so it is from `SEVERAL` too, with what such a message is allowed. Where the turn's chat holds
+ * anything not known to be that person's (`allFrom`), a press on a question's option among it, what
+ * it hands on says so (`unproven`).
  */
 export function carriedFrom(state: StateView, turnId: string | undefined): Payload | undefined {
   const turn = turnId === undefined ? undefined : state.turn(turnId);
@@ -401,13 +484,14 @@ export function carriedFrom(state: StateView, turnId: string | undefined): Paylo
   if (readService(state, turn)) return speakerMark({ person: SEVERAL, allowed: "operate" }, owner);
   const words = wordsOf(state, turn);
   const person = peopleBehind(state, turn, written(words));
+  const unproven = person !== null && !state.allFrom(turn.taskId, person);
   if (words.every((each) => each.allowed === null))
-    return speakerMark({ person, allowed: null }, owner);
+    return speakerMark({ person, allowed: null, unproven }, owner);
   const allowed = words.reduce<Allowed>(
     (low, each) => lower(low, each.allowed ?? "manage"),
     "manage",
   );
-  return speakerMark({ person, allowed }, owner);
+  return speakerMark({ person, allowed, unproven }, owner);
 }
 
 /**
@@ -422,6 +506,47 @@ export function chatUsesOwners(state: StateView, taskId: string): boolean {
     state.usesOwnersAccounts(state.task(taskId)?.botId ?? "") &&
     state.peopleIn(taskId).every((person) => person === owner)
   );
+}
+
+/**
+ * Who a bot team's open chat is from, for the note a bot is given of it (`turns/chat-note.ts`), but
+ * for the messages `waiting` there: everyone who spoke in it, `SEVERAL` for two or more, and the
+ * lowest right any of it was said with, at most `manage`. All of the chat counts, also what the
+ * note leaves out for its size, as the bots' answers in it were given with all of that read. A
+ * word with no person counts as in `peopleBehind`. Where the chat holds anything not known to be
+ * that person's (`allFrom`), or what the note calls it (`called`) isn't, the note says so
+ * (`unproven`).
+ */
+export function chatSpeaker(
+  state: StateView,
+  taskId: string,
+  waiting: readonly string[],
+  called: string,
+): { speaker?: Payload; said: SaidThere } {
+  const words = state.wordsInChat(taskId, waiting);
+  const owner = state.ownerPerson();
+  const team = state.team();
+  const person = personOf(
+    words.map((each) => each.person ?? (each.unknown || !team ? null : owner)),
+  );
+  const lowest = (among: typeof words, most: Allowed) =>
+    among.reduce<Allowed>((low, each) => lower(low, each.allowed ?? "manage"), most);
+  const known = words.some((each) => each.allowed !== null);
+  const allowed = known ? lowest(words, "manage") : null;
+  // As `carriedFrom` says of what a turn hands on: all of it is known to be that person's, or not.
+  // So must the name be: a team renamed since the chat began has it from nobody the record names.
+  const named = called === state.task(taskId)?.title;
+  const unproven =
+    person !== null && !(named && state.namedFrom(taskId, person) && state.allFrom(taskId, person));
+  const speaker = speakerMark({ person, allowed, unproven }, owner);
+  const own = words.filter((each) => each.own);
+  return {
+    ...(speaker && { speaker }),
+    said: {
+      owners: own.every((each) => each.byClient && each.person !== null && each.person === owner),
+      allowed: lowest(own, "owner"),
+    },
+  };
 }
 
 /** The events that can bring someone's words into a chat. */
@@ -485,6 +610,31 @@ export function untrueEnding(state: StateView, taskId: string): string | undefin
   return holds ? undefined : said.id;
 }
 
+/** What a run is given of the record beside its own chat, each by its id. */
+export interface Given {
+  /** The chats whose words it is given, with their names. */
+  chats?: readonly string[];
+  /** Those it is given only the name of. */
+  names?: readonly string[];
+  /** Routines whose name or message it is given. */
+  routines?: readonly string[];
+}
+
+/** Whether any of it isn't known to be the original owner's (`allFrom`). */
+export function notAllOwners(state: StateView, given: Given): boolean {
+  const { chats = [], names = [], routines = [] } = given;
+  const owner = state.ownerPerson();
+  if (owner === null) return chats.length + names.length + routines.length > 0;
+  return (
+    chats.some((id) => !state.allFrom(id, owner)) ||
+    [...chats, ...names].some((id) => !state.namedFrom(id, owner)) ||
+    routines.some((id) => {
+      const { person, unproven } = state.checkInSpeaker(id);
+      return person !== owner || unproven === true;
+    })
+  );
+}
+
 /** Who else wrote in the first of the chats that isn't the owner's alone; undefined for none. */
 export function othersIn(state: StateView, taskIds: readonly string[]): string | undefined {
   const owner = state.ownerPerson();
@@ -538,16 +688,20 @@ export function accountsLeftOut(state: StateView, routineId: string, taskId: str
   );
 }
 
-/** A routine's speaker as an event keeps it to put it back: nobody's when nothing is known. */
+/**
+ * A routine's speaker as an event keeps it to put it back: nobody's when nothing is known. It always
+ * says `unproven`: one kept without it is from before that was known.
+ */
 export function keptSpeaker(state: StateView, speaker: Speaker): Payload {
-  return speakerMark(speaker, state.ownerPerson()) ?? {};
+  const mark = speakerMark(speaker, state.ownerPerson()) ?? {};
+  return { ...mark, unproven: speaker.unproven === true };
 }
 
 /** A routine's speaker as its runs carry it: at most `manage`. */
 export function carriedRoutine(state: StateView, speaker: Speaker): Payload | undefined {
-  const { person, allowed } = speaker;
+  const { allowed } = speaker;
   const capped = allowed === null ? null : lower(allowed, "manage");
-  return speakerMark({ person, allowed: capped }, state.ownerPerson());
+  return speakerMark({ ...speaker, allowed: capped }, state.ownerPerson());
 }
 
 /** `speaker` for a payload the engine makes from a turn's words, or nothing when none is known. */
