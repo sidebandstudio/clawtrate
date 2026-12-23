@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -27,7 +27,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../src/agents/setup.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { addPerson } from "./helpers.ts";
-import { connect, type manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const CANT_ASK =
   "This bot can't ask before it makes changes, so only Managers and the owner can use it.";
@@ -41,7 +41,7 @@ async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Fram
     if (match(frame)) return frame;
   }
 }
-async function request(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {
+async function request(peer: Peer, t: "read" | "command" | "call", kind: string, payload: Frame) {
   const id = `ask-${++ids}`;
   peer.send({ t, id, kind, payload });
   return until(peer, (frame) => (frame.t === "result" || frame.t === "answer") && frame.id === id);
@@ -483,7 +483,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     };
     const versions: AgentAdapter = {
       ...agent,
-      capabilities: () => ({ ...agent.capabilities(), asksEveryTime: program.known === true }),
+      capabilities: () => ({ ...agent.capabilities(), asksEveryTime: program.known ?? "unknown" }),
       asksEveryTimeNow: async ({ cwd }) => {
         program.asked += 1;
         program.folder = cwd;
@@ -519,6 +519,92 @@ describe("#3617: a Member's turn asks before every change", () => {
     expect(await e.send(e.sam, "Plan the week")).toMatchObject({ ok: true });
     await e.when(ended(2));
     expect(everyTime(claude.opened)).toEqual([false, true]);
+  });
+
+  it("#3617: Claude Code updates itself, and a Member can still write to the bot", async () => {
+    const claude = versioned([[[say("One")]]]);
+    const { agent, program } = claude;
+    agent.look = async () => {
+      program.known = program.can;
+      return { found: true, signedIn: true };
+    };
+    program.can = true;
+    const e = await shared({ claude, codex: playing([], { ownPermissions: true }) });
+    /** Whether Ada is marked in Sam's list, and what the owner is told of a Member's use of any bot. */
+    const shown = async () => {
+      const [sams, mine] = await Promise.all(
+        [e.sam, e.me].map(async (peer) => {
+          peer.send({ t: "follow", stream: "shell" });
+          const shell = await until(peer, (frame) => frame.t === "shell");
+          peer.send({ t: "unfollow", stream: "shell" });
+          return shell;
+        }),
+      );
+      const ada = (sams!.bots as Frame[]).find((bot) => bot.id === e.botId)!;
+      return { cantChat: ada.cantChat === true, membersCanChat: mine!.membersCanChat };
+    };
+    const open = { cantChat: false, membersCanChat: true };
+    // Nobody has looked yet.
+    expect(program.known).toBeUndefined();
+    expect(await shown()).toEqual(open);
+    await vi.waitFor(() => expect(program.known).toBe(true));
+    expect(await shown()).toEqual(open);
+    // What was looked at is no longer the program there.
+    delete program.known;
+    expect(await shown()).toEqual(open);
+    expect(await e.send(e.sam, "Plan the week")).toMatchObject({ ok: true });
+    await e.when(ended(1));
+
+    // Known to be too old, it is marked, until a look finds another.
+    program.can = false;
+    delete program.known;
+    e.sam.send({ t: "follow", stream: "shell" });
+    const marked = async (is: boolean) =>
+      until(
+        e.sam,
+        ({ t, bots }) =>
+          t === "shell" &&
+          (bots as Frame[]).some((bot) => bot.id === e.botId && (bot.cantChat === true) === is),
+      );
+    await marked(false);
+    expect(await e.send(e.sam, "And the weekend")).toMatchObject({ ok: false, reason: CANT_ASK });
+    e.sam.send({ t: "unfollow", stream: "shell" });
+    expect(await shown()).toEqual({ cantChat: true, membersCanChat: false });
+    e.sam.send({ t: "follow", stream: "shell" });
+    await marked(true);
+    program.can = true;
+    await request(e.me, "call", "agents.look", { fresh: true });
+    await marked(false);
+  });
+
+  it("#3617: a bot a Member couldn't write to opens to them once its program is updated in place, asked at most once a minute", async () => {
+    const claude = versioned([]);
+    const { program } = claude;
+    program.known = false;
+    const clock = manualClock();
+    const e = await shared({ claude }, { clock });
+    /** Whether the bot is marked in the list Sam is sent next. */
+    const next = async () => {
+      const shell = await until(e.sam, (frame) => frame.t === "shell");
+      return (shell.bots as Frame[]).find((bot) => bot.id === e.botId)!.cantChat === true;
+    };
+    const opened = async () => {
+      e.sam.send({ t: "unfollow", stream: "shell" });
+      e.sam.send({ t: "follow", stream: "shell" });
+      return next();
+    };
+    expect(await opened()).toBe(true);
+    await vi.waitFor(() => expect(program.asked).toBe(1));
+    program.can = true;
+    clock.advance(59_000);
+    expect(await opened()).toBe(true);
+    expect(await opened()).toBe(true);
+    expect(program.asked).toBe(1);
+    clock.advance(1_000);
+    expect(await opened()).toBe(true);
+    // The new answer sends the list again.
+    while (await next());
+    expect(program.asked).toBe(2);
   });
 
   it("#3617: a Member's turn isn't run on a program that is an older version once it starts, and says why", async () => {
@@ -697,5 +783,82 @@ describe("#3617: a Member's answer to a bot's question", () => {
     expect(await again.answer(again.sam, asks, { text: "Friday" })).toMatchObject(refused);
     expect(await again.answer(again.me, asks, { text: "Friday" })).toMatchObject({ ok: true });
     await again.when(ended(1));
+  });
+});
+
+describe("#3617: who changed a bot, from whole turns", () => {
+  const changes = async (peer: Peer, botId: string) =>
+    (await request(peer, "read", "bot.changes", { botId })).value as Frame[];
+  const tool = (id: string, name: string, input: Frame): ScriptStep => ({
+    type: "tool",
+    id,
+    tool: name,
+    input,
+  });
+
+  it("#3617: what a Manager's turn changes with the bot's tools, and what its agent writes itself, is theirs, and Undo is whose it is", async () => {
+    const claude = playing([
+      [
+        [
+          tool("t1", "remember", { scope: "bot", text: "Copy Kit." }),
+          tool("t2", "set_instructions", { text: "Be kind." }),
+          question("q1"),
+        ],
+      ],
+    ]);
+    const e = await shared({ claude }, { accounts: true });
+    await e.send(e.kit, "Be kind from now on");
+    const asks = await e.asked("q1");
+    // A tool's change is kept at once.
+    expect(await changes(e.me, e.botId)).toMatchObject([
+      { what: "instructions", by: { name: "kit" } },
+      { what: "memory", by: { name: "kit" } },
+    ]);
+    writeFileSync(join(claude.opened[0]!.cwd, ".mcp.json"), "{}\n");
+    await e.answer(e.kit, asks, { text: "Friday" });
+    const { messages } = await e.when(ended(1));
+    expect((await changes(e.me, e.botId))[0]).toMatchObject({
+      what: "allowed",
+      run: { by: { name: "kit" } },
+    });
+    const { changeId } = messages
+      .map(({ line }) => line as Frame | null)
+      .find((line) => line?.kind === "bot-setting-changed")!;
+    const undone = await request(e.me, "call", "bot.setting.undo", { botId: e.botId, changeId });
+    expect(undone).toMatchObject({ ok: true });
+    expect((await changes(e.me, e.botId))[0]).toMatchObject({
+      what: "instructions",
+      by: { owner: true, you: true },
+    });
+  });
+
+  it("#3617: a shared skill's new version, put in the bot's folder as the owner's turn starts, stays the change of the Manager who made it", async () => {
+    const claude = playing([[[say("Done.")]]]);
+    const e = await shared({ claude });
+    const asked = async (peer: Peer, kind: string, payload: Frame) => {
+      const answer = await request(peer, "call", kind, payload);
+      expect(answer, kind).toMatchObject({ ok: true });
+      return answer.value as Frame;
+    };
+    const given = { name: "invoices", description: "How to.", text: "Do it.", botIds: [e.botId] };
+    const { skillId, versionId } = await asked(e.me, "library.share", given);
+    const text = "---\nname: invoices\ndescription: How to.\n---\n\nDo more.\n";
+    await asked(e.kit, "library.edit", { skillId, versionId, text });
+    await e.send(e.me, "Hello");
+    await e.when(ended(1));
+    const copy = join(claude.opened[0]!.cwd, "skills/invoices/SKILL.md");
+    expect(readFileSync(copy, "utf8")).toBe(text);
+    expect(await changes(e.me, e.botId)).toMatchObject([
+      { what: "skill", name: "invoices", by: { name: "kit" } },
+    ]);
+  });
+
+  it("#3617: a Manager's Always allow is their change of what the bot may do without asking", async () => {
+    const e = await shared({ claude: playing([[[status("s1")]]]) }, { permissions: "ask" });
+    await e.send(e.kit, "Look at the folder");
+    const asks = await e.asked("s1");
+    const answered = await e.answer(e.kit, asks, { optionId: "accept", always: true });
+    expect(answered).toMatchObject({ ok: true });
+    expect(await changes(e.me, e.botId)).toMatchObject([{ what: "allowed", by: { name: "kit" } }]);
   });
 });

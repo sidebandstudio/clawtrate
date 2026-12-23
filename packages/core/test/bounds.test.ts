@@ -379,3 +379,9 @@ it("#4319: a bot's own change to its run limit stays with its line", () => {
   const kept = enforce(TRANSCRIPT, { items: [{ limitLowered }] });
   expect(kept.items[0]?.limitLowered).toEqual(limitLowered);
 });
+
+it("#3873: a line of a bot's change to a setting keeps what its Undo needs", () => {
+  const settingChange = { changeId: "c1", undone: false, replaced: true };
+  const kept = enforce(TRANSCRIPT, { items: [{ settingChange }] });
+  expect(kept.items[0]?.settingChange).toEqual(settingChange);
+});

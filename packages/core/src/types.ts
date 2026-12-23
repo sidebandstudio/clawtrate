@@ -1165,6 +1165,12 @@ export type TranscriptItem = {
   /** On the engine, a line that says the bot lowered one of its own limits; its text is in blocks. */
   limitLowered?: LimitLowered;
   /**
+   * On the engine, a line that says a bot changed one of the person's settings: its words are in
+   * blocks, what Undo put back once `undone`. `undoSetting` naming `changeId` puts back what was
+   * there, until a newer change of the setting (`replaced`).
+   */
+  settingChange?: { changeId: string; undone: boolean; replaced: boolean };
+  /**
    * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
    * came after some of its turn's calls: the last of them, by its call id. History draws the calls
    * up to it before the message, where the engine's record places them. Absent when no call came
@@ -1633,6 +1639,42 @@ export type AgentSignInStart =
 export type RoutineScheduleKind = "once" | "every" | "days" | "cron";
 
 /**
+ * A part of what a bot goes by, as the engine keeps who changed it: `name` for a skill or a file it
+ * was given; `rules` its rules, `allowed` what it may do without asking, `asking` Ask before changes.
+ */
+export type BotChangedPart = {
+  what: "instructions" | "job" | "memory" | "skill" | "file" | "rules" | "allowed" | "asking";
+  name?: string;
+};
+/**
+ * The last change of a part, for the owner; `by` absent when it isn't known who made it. With `run`
+ * only that it came during a run is known, and `run.by` is who started it.
+ */
+export type BotChange = BotChangedPart & {
+  at: number;
+  /** It is gone since. */
+  removed?: boolean;
+  by?: { name?: string; owner?: boolean; you?: boolean };
+  run?: { by?: { name?: string; owner?: boolean; you?: boolean } };
+};
+/**
+ * What a `bot-changed` line says of some changes: at most two `people` by name and how many `others`,
+ * each kind once, with a `count` in place of the names of several, and how many `more` things this
+ * app has no name for.
+ */
+export type BotChangesSaid = {
+  people: string[];
+  others: number;
+  unknown: boolean;
+  changes: (BotChangedPart & { count?: number; removed?: boolean })[];
+  more: number;
+  since: number;
+  at: number;
+};
+/** Someone besides the owner who may change a bot. */
+export type BotChanger = { name: string; role: "owner" | "manager" };
+
+/**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
  * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
@@ -1688,6 +1730,14 @@ export type EngineLine =
       kinds?: { from: RoutineScheduleKind; to: RoutineScheduleKind };
       undone: boolean;
     }
+  /**
+   * `bot-changed`: what others changed of what the bot `botId` goes by, said once, to the owner's
+   * devices alone. `people` by name; `unknown` when some of it is from nobody known. `runs` are
+   * those of which only that they came during runs is known, by the `people` who started the runs;
+   * with those alone, `people` and `changes` are empty. The first change was at `since`, the last
+   * at `at`.
+   */
+  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
   /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
    * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.

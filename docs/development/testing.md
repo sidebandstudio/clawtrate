@@ -72,7 +72,7 @@ After a merge, the run on `main` links to the queue run that passed the Mac, Win
 
 Reuse requires the same commit and parent, a successful first attempt and a passing result for every expected job in the public Actions history. For the unit, engine and visual suites, each shard must also show that its test command succeeded. If the evidence is incomplete, the jobs run again. To repeat every check, rerun all jobs on the push.
 
-When CI runs `pnpm typecheck`, it checks every project. Pull requests, the merge queue and the first run on `main` can reuse compiler data from a previous build with the same lockfile. Rerun the job on `main` for a clean typecheck. Scheduled and manual runs also start with an empty compiler cache.
+When CI runs `pnpm typecheck`, it checks every project from nothing. Here it reuses compiler data from its last run, which can miss an error that a new file causes in files that didn't change. Delete `node_modules/.cache/tsgo` for the same check as in CI.
 
 `pnpm test:desktop-updates` runs the desktop update flow on macOS and Windows. It builds a temporary Electron app with a loopback feed, launches it with a fresh profile, and checks the renderer through the real preload and main process. It runs independently of packaging.
 

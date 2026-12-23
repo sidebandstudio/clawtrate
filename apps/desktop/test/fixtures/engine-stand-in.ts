@@ -1,9 +1,10 @@
 // A stand-in for `pnpm engine:package` inside `pnpm release:beta`: it writes the engine's files as
 // the real run lays them out, with made-up tarballs and signature, and records what it was given.
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  DEPS,
   FEED_FILE,
   feedText,
   makeFeed,
@@ -13,7 +14,7 @@ import {
   tarballName,
   type EngineSession,
 } from "../../packaging/engine-package.ts";
-import { releaseConnections } from "../../packaging/connections.ts";
+import { buildConnections, releaseConnections } from "../../packaging/connections.ts";
 import { ENGINE_TARGETS, isLinuxTarget, type EngineTarget } from "../../packaging/engine-pins.ts";
 import { gzipFixed, writeTar } from "../../packaging/engine-tar.ts";
 import type { PackEngine, Run } from "../../packaging/release-beta.ts";
@@ -112,5 +113,26 @@ export function standInEngine(team: string, seen: (packed: Packed) => void = () 
     writeFileSync(join(out, SIGNATURE_FILE), "c2lnbmF0dXJl\n");
     writeFileSync(join(out, SUMS_FILE), sumsText(version, written(version)));
     return { team };
+  };
+}
+
+/**
+ * The stand-in, whose Mac tarballs carry connections.node as the engine's packaging compiles it from
+ * the settings it is given, with `xcrun` for the compiler. Then it submits a program to the notary.
+ * The feed and the sums stay those of the stand-in's own tarballs, which the app's stand-in carries
+ * too: it is for tests that end once the release is staged, and publishing refuses it.
+ */
+export function compiledEngine(team: string, xcrun: string): PackEngine {
+  return async (runner, version, out, session, given) => {
+    const made = await standInEngine(team)(runner, version, out, session, given);
+    const file = join(session.folder, "connections.node");
+    await buildConnections(file, DEPS(given).connections, xcrun);
+    for (const target of ENGINE_TARGETS.filter((each) => !isLinuxTarget(each)))
+      writeFileSync(
+        join(out, tarballName(version, target)),
+        tarballBytes(version, target, readFileSync(file)),
+      );
+    await session.submit(["notarytool", "submit"], 10_000);
+    return made;
   };
 }

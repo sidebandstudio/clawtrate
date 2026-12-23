@@ -785,6 +785,20 @@ describe("#3617: the Mac in a turn that isn't the owner's", () => {
     }
   });
 
+  it("#3617: in a task the owner's turn starts from a chat someone else wrote in, its card says so and offers a yes for that turn alone", async () => {
+    const e = await shared();
+    const taskId = await e.working("ada", "Test the site.", SAMS);
+    e.commit("computer.permission", { botId: "ada", on: true });
+    await e.next(taskId, OWNERS);
+    const site = await e.start(await e.callIn(taskId), "Test the site.");
+    expect(await e.asksToPress(site)).toBe(true);
+    expect(e.card(site)).toEqual({
+      prompt: "Ada wants to use this Mac for a chat someone else wrote in",
+      options: ONCE,
+    });
+    expect(await e.asksToPress(site)).toBe(false);
+  });
+
   it("#3617: a yes to it allows nothing in the owner's next turn, and a no uses nothing", async () => {
     const e = await shared();
     const taskId = await e.working("ada", "Test the site.", SAMS);

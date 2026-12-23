@@ -21,6 +21,7 @@ import {
   guardMarks,
   mark,
   OWN_SETTINGS_RULE,
+  ruleKind,
   ruleRefusal,
   type PermissionMode,
 } from "@clawtrate/agents";
@@ -95,6 +96,8 @@ export interface SituationFacts extends Told {
   readonly agent?: string;
   /** False when the bot may not write its `skills/`: it is not told to write skills. */
   readonly writesSkills?: boolean;
+  /** The tools it asks about before each use. */
+  readonly askFirst?: readonly string[];
   /** What the bot is told of what to say while it works (`sayingFor`); nothing in a routine's run. */
   readonly saying?: string;
 }
@@ -112,6 +115,36 @@ export const ASKS_FIRST_TEXT =
 export const CODEX_DECLINED_TEXT =
   "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
   "refused before anyone was asked, so don't say the person declined it.";
+
+/**
+ * The names of the tools it asks about first take at most this many bytes, room for all the
+ * engine's own; the rest are counted.
+ */
+const ASKED_NAMES_MAX_BYTES = 200;
+
+/** What a bot is told of the tools it asks about before each use (`checkAskFirst`). */
+export function askFirstText(askFirst: readonly string[]): string {
+  const named: string[] = [];
+  let bytes = 0;
+  for (const pattern of askFirst) {
+    const name =
+      ruleKind(pattern) === "server"
+        ? `every tool of ${pattern}`
+        : pattern.replace(/^mcp__clawtrate__/, "");
+    bytes += Buffer.byteLength(name) + 2;
+    if (bytes > ASKED_NAMES_MAX_BYTES) break;
+    named.push(name);
+  }
+  const left = askFirst.length - named.length;
+  const tools = [
+    ...named,
+    ...(left > 0 ? [named.length === 0 ? `${left} tools` : `${left} more`] : []),
+  ];
+  return (
+    `The person is asked before each use of ${tools.length === 1 ? tools[0] : list(tools)}: if ` +
+    "they say no, that is their answer, so don't look for another way to do the same."
+  );
+}
 
 /**
  * What a bot is told of what to say while it works. It follows the bot's own instructions, so it
@@ -135,7 +168,7 @@ export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4900;
+export const SITUATION_MAX_BYTES = 5100;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -294,6 +327,7 @@ export function buildSituation(facts: SituationFacts): string {
     lines.push(ASKS_FIRST_TEXT);
     if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
   }
+  if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
   if (facts.saying !== undefined) lines.push(facts.saying);
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
@@ -470,8 +504,10 @@ export function createSituation(options: {
   botsRoot: string;
   clock: TurnClock;
   computer?: Computer;
+  /** The engine's tools a bot's session here, or on another computer, hasn't got (`tools/server.ts`). */
+  notGiven?: (bot: BotSetup, elsewhere: boolean) => readonly string[];
 }): Situation {
-  const { record, botsRoot, clock, computer } = options;
+  const { record, botsRoot, clock, computer, notGiven } = options;
   // Checked once, so no turn can fail on it.
   const zone = usableTimeZone(clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const jobOf = (botId: string): string => {
@@ -553,6 +589,8 @@ export function createSituation(options: {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
+      const without = notGiven?.(bot, elsewhere) ?? [];
+      const askFirst = (bot.askFirst ?? []).filter((tool) => !without.includes(tool));
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
@@ -564,6 +602,7 @@ export function createSituation(options: {
         rules: work === undefined ? (bot.rules ?? "") : workRules(work),
         ...(bot.permissions === undefined || work ? {} : { permissions: bot.permissions }),
         agent: bot.agent,
+        ...(askFirst.length > 0 && { askFirst }),
         // Held to its rules as its program holds a write of a new skill.
         writesSkills:
           bot.botRules === undefined ||

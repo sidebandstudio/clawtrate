@@ -349,6 +349,17 @@ describe("bot folders", () => {
     expect(refusal(() => restoreBot(root, again))).toBe("not-found");
   });
 
+  it("#4726: a bot whose folder is back already is put back by asking again, and no other bot is taken for it", () => {
+    const root = tempDir("bots-");
+    const bot = createBot(root, { name: "Ada", job: "Job.", agent: "codex" });
+    const entry = removeBot(root, bot.id, 5000);
+    restoreBot(root, entry, bot.createdAt);
+    // As when the engine stopped before it kept that, or two windows asked.
+    expect(restoreBot(root, entry, bot.createdAt)).toEqual(bot);
+    expect(refusal(() => restoreBot(root, entry, bot.createdAt + 1))).toBe("not-found");
+    expect(listBots(root).bots).toEqual([bot]);
+  });
+
   it("stores a picture file only from PNG, JPEG or WebP bytes under the size limit", () => {
     const root = tempDir("bots-");
     const { id } = createBot(root, {

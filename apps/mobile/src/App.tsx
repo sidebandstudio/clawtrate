@@ -41,6 +41,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Alert,
   AppState,
   Keyboard,
   LayoutAnimation,
@@ -136,6 +137,7 @@ import { READS_STORE } from "./reads-store.ts";
 import { loadReads, readsOn, usePhoneReads } from "./reads.ts";
 import { useWaitingTasks } from "./waiting-tasks.ts";
 import { askJoins } from "./join-requests.ts";
+import { sayMarks } from "./own-mark.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
   RuntimeContext,
@@ -1960,6 +1962,14 @@ export function App() {
   const theme = themeFor(scheme, appearance.bubbles);
   useEffect(
     () => askJoins(machines.length > 0 ? machines : [base], theme.scheme),
+    [machines, base, theme.scheme],
+  );
+  // An alert stays until it is put away, and VoiceOver reads it once.
+  useEffect(
+    () =>
+      sayMarks(machines.length > 0 ? machines : [base], (text) =>
+        Alert.alert(text, undefined, undefined, { userInterfaceStyle: theme.scheme }),
+      ),
     [machines, base, theme.scheme],
   );
   return (

@@ -39,11 +39,9 @@ export async function answerBackgroundEngineCommand<C extends BackgroundEngineCo
     if (here !== null && caller() && !quitting()) await here.check().catch(() => {});
     return undefined as Answer;
   }
-  // Nor does Cancel: the press it ends answers.
-  if (command.type === "backgroundEngineCancel") {
-    if (caller()) here?.cancel();
-    return undefined as Answer;
-  }
+  // Cancel answers whether it ended a wait: the press it ends says the rest.
+  if (command.type === "backgroundEngineCancel")
+    return (here !== null && caller() && (await here.cancel())) as Answer;
   if (here === null || !caller())
     return { kind: "refused", message: BACKGROUND_ENGINE_SAYS["not-here"] } as Answer;
   if (quitting()) return { kind: "busy", message: BACKGROUND_ENGINE_SAYS.quitting } as Answer;

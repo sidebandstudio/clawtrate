@@ -98,6 +98,7 @@ describe("the UI's screens on the engine's state", () => {
         onePane: false,
         onOpen: nothing,
         onShowList: nothing,
+        onShowWaiting: () => false,
         onOpenSettings: nothing,
         onNewBot: null,
         inert: false,

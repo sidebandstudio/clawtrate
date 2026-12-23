@@ -43,6 +43,7 @@ import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
 import {
   allowedWithTicket,
   CLAUDE_ENGINE_TICKETS,
+  connectedAsks,
   limitedQueryOptions,
   queryOptions,
   refusedOption,
@@ -233,6 +234,7 @@ export class ClaudeSession implements AgentSession {
       input.workSettings,
       input.asksEveryTime,
       input.ownFolderOnly,
+      connectedAsks(input),
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;

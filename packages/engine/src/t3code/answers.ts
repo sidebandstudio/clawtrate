@@ -135,9 +135,10 @@ export const isEnd = (heard: string): boolean => heard !== "working" && heard !=
 
 /**
  * What the thread's state says of one call. A message that waited behind the thread's work has its
- * own run (`runId`): while T3 Code holds that run back, as when the one before it failed or was
- * stopped, the thread's state is still that earlier run's. So an end is the call's only once its run
- * is the latest, or has said something.
+ * own run (`runId`). T3 Code holds that run back only once the one before it failed, was stopped or
+ * reached its limit, and the thread's state is then that earlier run's. So an end is the call's once
+ * its run is the latest or has said something, or once the latest run finished: a run that finished
+ * holds nothing back, so the message was worked on, however much a later run wrote since.
  */
 export function heardOf(
   { heard, latestRunId, messages }: T3Thread,
@@ -147,6 +148,7 @@ export function heardOf(
     return heard;
   const began =
     latestRunId === runId ||
+    heard === "finished" ||
     messages.some((each) => each.role === "assistant" && each.runId === runId);
   return began ? heard : "working";
 }
@@ -172,7 +174,7 @@ export function threadOf(stdout: string): T3Thread | undefined {
     projectId: text(thread.projectId) ?? "",
     title: typeof thread.title === "string" ? thread.title : "",
     status: text(thread.status) ?? "unknown",
-    waiting: pending > 0 || thread.status === "waiting",
+    waiting: pending > 0,
     heard: pending > 0 ? "waiting" : HEARD.get(String(thread.status)),
     archived: thread.archived === true,
     updatedAt: text(thread.updatedAt),

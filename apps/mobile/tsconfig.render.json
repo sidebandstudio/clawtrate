@@ -14,6 +14,7 @@
     "test/task-computer.test.ts",
     "test/attachments.test.ts",
     "test/question-card.test.ts",
+    "test/question-lines.test.ts",
     "test/held-messages.test.ts",
     "test/action-cards.test.ts",
     "test/long-chat.test.ts",
@@ -84,6 +85,7 @@
     "test/bot-lines.test.ts",
     "test/sample-runtime.test.ts",
     "test/works-on.test.ts",
+    "test/own-mark.test.ts",
     "test/help-repairs.test.ts",
     "src/env.d.ts",
     "render-env.d.ts"

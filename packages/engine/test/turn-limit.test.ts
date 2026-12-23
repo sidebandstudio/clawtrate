@@ -208,6 +208,38 @@ describe("the turn limit", () => {
     );
   });
 
+  it("#3873: a bot that sets the limit below its own turn's age is stopped by it, and the person still has its line and Undo", async () => {
+    const e = engine([WORKS]);
+    e.command("message.send", { taskId: e.taskId, text: "Stop replies after 5 minutes." });
+    await atWork(e);
+    e.clock.advance(10 * MINUTE);
+    const [turn] = turns(e.record, e.taskId);
+    expect(turn?.status).toBe("running");
+    const botId = e.record.view((state) => state.task(e.taskId)!.botId);
+    const changed = e.command("setting.change.bot", {
+      ...{ botId, taskId: e.taskId, turnId: turn?.id },
+      ...{ setting: "turn-limit", of: "every-bot", to: 5 },
+    });
+    expect(changed.receipt.status, changed.receipt.error ?? "").toBe("accepted");
+    // At once, with no check waited for.
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "stopped",
+        stopReason: "limit",
+      }),
+    );
+    const line = () =>
+      e.record.snapshot(e.taskId).messages.find((message) => message.change !== undefined);
+    expect(line()).toMatchObject({
+      text: "Replies stop after 5 minutes now, for every bot. It was 50.",
+      change: { undone: false },
+    });
+    const undone = e.command("setting.undo", { changeId: line()!.change!.changeId });
+    expect(undone.receipt.status, undone.receipt.error ?? "").toBe("accepted");
+    expect(e.record.shell().settings).toEqual({ turnLimitMinutes: 50 });
+    expect(line()?.change?.undone).toBe(true);
+  });
+
   it("leaves no timer behind a turn that ended first, nor one a person stopped", async () => {
     const e = engine([[{ type: "say", pieces: ["Done"] }], ASKS]);
     e.command("settings.set", { turnLimitMinutes: 1 });

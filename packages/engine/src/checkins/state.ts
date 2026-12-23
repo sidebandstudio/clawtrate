@@ -119,7 +119,14 @@ export type HistoryRun = ListedRun & { botId: string; name: string };
  * A check-in as a client reads it (`checkin.get`): for one an import brought over, the product it
  * came from, from its `sourceId`.
  */
-export type ShownCheckIn = CheckIn & { importedFrom?: "openclaw" | "hermes" };
+export type ShownCheckIn = CheckIn & {
+  importedFrom?: "openclaw" | "hermes";
+  /**
+   * With a team, to someone who may edit it and isn't the owner: its runs may use the owner's
+   * connected accounts, and an edit of its message, its purpose or what a brief reads ends that.
+   */
+  editEndsAccounts?: true;
+};
 
 /** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
 export type ListedCheckIn = Omit<ShownCheckIn, "text"> & { preview: string };
@@ -328,7 +335,8 @@ export function withCheckIns<T extends { id: string }>(
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
- * from `at` (a `once` whose time has gone stays off); purged, they and their runs are deleted.
+ * from `at` (a `once` whose time has gone stays off, and the app shows it as Paused); purged,
+ * they and their runs are deleted.
  */
 export function botChanged(
   db: DatabaseSync,
@@ -351,10 +359,9 @@ export function botChanged(
       .map(toCheckIn);
     for (const checkIn of paused) {
       const next = nextRun(checkIn.schedule, at);
-      if (next === null) continue;
       db.prepare(
-        "UPDATE check_ins SET enabled = 1, paused_reason = NULL, next_run_at = ? WHERE id = ?",
-      ).run(next, checkIn.id);
+        "UPDATE check_ins SET enabled = ?, paused_reason = NULL, next_run_at = ? WHERE id = ?",
+      ).run(next === null ? 0 : 1, next, checkIn.id);
     }
   } else {
     db.prepare(

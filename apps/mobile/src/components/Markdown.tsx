@@ -44,6 +44,7 @@ import {
   inlineText,
   LINK_WORDS,
   parseMarkdown,
+  questionInlines,
   spokenText,
   type Block,
   type Inline,
@@ -146,9 +147,13 @@ function showAddress(url: string, redact: (text: string) => string) {
 
 const FilePreview = createContext(false);
 
+/** The size of the text the inlines stand in: a message's, or a card's heading's. */
+const InlineSize = createContext<number>(TOUCH.bodyText);
+
 /** A link to a file the bot handed opens it as its card does; any other is its words. */
 function FileLink({ url, nodes }: { url: string; nodes: Inline[] }) {
   const links = useContext(FileLinksContext);
+  const size = useContext(InlineSize);
   const open = useSyncExternalStore(
     links?.subscribe ?? noSubscribe,
     () => links?.opener(url) ?? null,
@@ -156,7 +161,7 @@ function FileLink({ url, nodes }: { url: string; nodes: Inline[] }) {
   if (!open) return <Inlines nodes={nodes} />;
   return (
     <Txt
-      size={TOUCH.bodyText}
+      size={size}
       color="accent"
       accessibilityRole="link"
       style={{ textDecorationLine: "underline" }}
@@ -176,6 +181,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const preview = useContext(FilePreview);
+  const size = useContext(InlineSize);
   if (preview) {
     // Markdown can join or decode characters before drawing them.
     const text = inlineText(nodes);
@@ -207,19 +213,19 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
             );
           case "strong":
             return (
-              <Txt key={index} weight="strong" size={TOUCH.bodyText}>
+              <Txt key={index} weight="strong" size={size}>
                 <Inlines nodes={node.children} />
               </Txt>
             );
           case "em":
             return (
-              <Txt key={index} size={TOUCH.bodyText} style={{ fontFamily: FONTS.italic }}>
+              <Txt key={index} size={size} style={{ fontFamily: FONTS.italic }}>
                 <Inlines nodes={node.children} />
               </Txt>
             );
           case "del":
             return (
-              <Txt key={index} size={TOUCH.bodyText} style={{ textDecorationLine: "line-through" }}>
+              <Txt key={index} size={size} style={{ textDecorationLine: "line-through" }}>
                 <Inlines nodes={node.children} />
               </Txt>
             );
@@ -227,7 +233,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
             return (
               <Txt
                 key={index}
-                size={TOUCH.bodyText * 0.88}
+                size={size * 0.88}
                 style={{
                   fontFamily: FONTS.mono,
                   backgroundColor: node.mark ? quoted(c) : c["bg-code"],
@@ -247,7 +253,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
             return (
               <Txt
                 key={index}
-                size={TOUCH.bodyText}
+                size={size}
                 color="accent"
                 accessibilityRole="link"
                 style={{ textDecorationLine: "underline" }}
@@ -256,11 +262,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
               >
                 <Inlines nodes={node.children} />
                 {beside !== null && (
-                  <Txt
-                    size={TOUCH.bodyText}
-                    color="text-muted"
-                    style={{ textDecorationLine: "none" }}
-                  >
+                  <Txt size={size} color="text-muted" style={{ textDecorationLine: "none" }}>
                     {beside}
                   </Txt>
                 )}
@@ -459,6 +461,28 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
         </View>
       )}
     </View>
+  );
+}
+
+/**
+ * A bot's question inside its card's heading, at that heading's size: its links, code and bold as
+ * a message draws them (`questionInlines`). `plain` is an approval's text, shown as it is written.
+ */
+export function QuestionText({
+  text,
+  size,
+  plain = false,
+}: {
+  text: string;
+  size: number;
+  plain?: boolean;
+}) {
+  const nodes = useMemo(() => (plain ? null : questionInlines(text)), [text, plain]);
+  if (nodes === null) return text;
+  return (
+    <InlineSize.Provider value={size}>
+      <Inlines nodes={nodes} />
+    </InlineSize.Provider>
   );
 }
 

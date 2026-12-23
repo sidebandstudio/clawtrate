@@ -1,0 +1,18 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status: This app can't be let back in yet It needs a yes on another device, and there isn't one. An administrator of this Mac can make your account an administrator too. Then press Connect again. Your account can be changed back afterwards.
+  - button "Open without them"
+  - button "Connect again"
+  - status
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- status

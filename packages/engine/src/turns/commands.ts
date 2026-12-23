@@ -4,8 +4,6 @@ import {
   ALLOW_ON,
   ALLOW_ONCE,
   DECLINES,
-  ALLOWED_LIST_CHARS,
-  ALLOWED_MAX,
   allowedOf,
   CARD_TEXT_MAX_CHARS,
   cleanText,
@@ -15,6 +13,8 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
+import { ownerTold } from "../bots/changes.ts";
+import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
@@ -30,6 +30,8 @@ import {
   accountsClosedBy,
   asksForWords,
   carried,
+  type From,
+  stoppedBy,
   waitsForStart,
   wordsMayJoin,
   workIn,
@@ -464,6 +466,25 @@ function afterTurnEnded(
   return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
 }
 
+/** A line of the engine's in the task. */
+export const lineIn = (
+  state: StateView,
+  taskId: string,
+  { text, line }: { text: string; line: TaskLine },
+  messageId: string,
+): NewEvent => ({
+  kind: "message.sent",
+  taskId,
+  payload: {
+    messageId,
+    role: "system",
+    text,
+    status: "whole",
+    ordinal: nextOrdinal(state, taskId),
+    line,
+  },
+});
+
 /** Why a message meant for a turn on a machine wasn't run once its bot left that machine. */
 export const LEFT_ITS_MACHINE =
   "This bot no longer works where this message was for, so it wasn't run. Send it again to run it where the bot works now.";
@@ -591,9 +612,6 @@ function refusedForWork(
   if (person !== work.person) return ONLY_THEIRS;
   return always === undefined ? undefined : NOT_FOR_GOOD;
 }
-const allowedFull = (name: string) =>
-  `${name}'s list of what it does without asking is full. Remove one in Rules first.`;
-
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
@@ -603,6 +621,7 @@ function allowingForGood(
   state: StateView,
   request: AgentRequest,
   answer: Answer,
+  commandId: string,
 ): { events: NewEvent[] } | { refused: string } {
   const allowed = allowedOf(request.action);
   const bot = state.bot(state.task(request.taskId)?.botId ?? "");
@@ -615,14 +634,7 @@ function allowingForGood(
   ) {
     return { refused: NOT_FOR_GOOD };
   }
-  if (bot.allowed.some((each) => sameAllowed(each, allowed))) return { events: [] };
-  const payload = { botId: bot.id, allowed: [...bot.allowed, allowed] };
-  if (
-    payload.allowed.length > ALLOWED_MAX ||
-    JSON.stringify(payload.allowed).length > ALLOWED_LIST_CHARS
-  )
-    return { refused: allowedFull(bot.name) };
-  return { events: [{ kind: "bot.allowed", payload }] };
+  return putOnAllowed(state, bot, allowed, commandId);
 }
 
 /**
@@ -638,6 +650,8 @@ function standingAnswer(
 ): Answer | undefined {
   if (payload.kind !== "approval" || payload.status !== "open") return undefined;
   if (asksForWords(state, id)) return undefined;
+  // Asked about each time: no answer from before stands for this one.
+  if (payload.ruleAsked === true) return undefined;
   const allowed = allowedOf(payload.action as Parameters<typeof allowedOf>[0]);
   const bot = state.bot(state.task(taskId)?.botId ?? "");
   const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
@@ -705,21 +719,21 @@ function messageLinks(
 /**
  * A message a command gives for `taskId`, checked as every message is, whoever sends it: its words
  * (none only beside a file or quote), the files put for that task and the tasks it links. With `sending`
- * (`message.send`'s), a file may also be one the task holds (`messageFiles`). What it carries, or
- * why it is refused, with the link refused when it is one.
+ * (`message.send`'s: its task, and who sends it), a file may also be one the task holds
+ * (`messageFiles`). What it carries, or why it is refused, with the link refused when it is one.
  */
 export function checkedMessage(
   state: StateView,
   taskId: string,
   payload: Payload,
-  sending?: Task,
+  sending?: { task: Task; from: From | undefined },
 ):
   | { body: string; carries: { files?: NamedFile[]; links?: TaskLink[]; quotes?: MessageQuote[] } }
   | { refused: string; refusedFor?: string } {
-  const carried = messageFiles(state, taskId, payload.files, sending !== undefined);
+  const carried = messageFiles(state, taskId, payload.files, sending);
   if ("refused" in carried) return carried;
   const { files } = carried;
-  const quotes = sending ? messageQuotes(state, sending, payload.quotes) : [];
+  const quotes = sending ? messageQuotes(state, sending.task, payload.quotes) : [];
   if (typeof quotes === "string") return { refused: quotes };
   const given = payload.text;
   const words = typeof given === "string" && given.trim() !== "" ? given : undefined;
@@ -1377,7 +1391,7 @@ const PERSON: Record<string, Decider> = {
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    const checked = checkedMessage(state, taskId, command.payload, task);
+    const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
     if (checked.carries.quotes && runsCommand(state, task.botId, body))
@@ -1437,7 +1451,7 @@ const PERSON: Record<string, Decider> = {
     };
   },
 
-  "turn.stop"(state, command) {
+  "turn.stop"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
     const stopped = stopTurn(turn);
@@ -1457,11 +1471,13 @@ const PERSON: Record<string, Decider> = {
         effects: [],
       };
     }
-    // Only a person's Stop of a turn still running, and asked once, reaches what it started.
-    if (turn.status !== "running" || turn.stopRequested) return stopped;
-    const reached = stopHandoffs(state, turn);
+    if (turn.status !== "running" || stopped.events.length === 0) return stopped;
+    // Only a person's Stop of a turn nothing was stopping yet reaches what it started.
+    const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn);
+    const by = stoppedBy(state, turn.id, command.from);
+    const said = by === undefined ? [] : [lineIn(state, turn.taskId, by, newId())];
     return {
-      events: [...stopped.events, ...reached.events],
+      events: [...stopped.events, ...said, ...reached.events],
       effects: [...stopped.effects, ...reached.effects],
     };
   },
@@ -1691,7 +1707,7 @@ const PERSON: Record<string, Decider> = {
         given.optionId === ALLOW_ALWAYS &&
         command.from !== undefined &&
         command.from.allowed !== "operate");
-    const listed = asked ? allowingForGood(state, request, answer) : { events: [] };
+    const listed = asked ? allowingForGood(state, request, answer, command.id) : { events: [] };
     if ("refused" in listed && !older) return listed;
     const always = asked && !("refused" in listed);
     const forGood = "refused" in listed ? { events: [] } : listed;
@@ -1827,7 +1843,7 @@ const ranOn = (turn: Turn): { subscriptionId?: string } =>
 
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
-  "turn.begin"(state, command) {
+  "turn.begin"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
     const subscriptionId = text(command, "subscriptionId");
@@ -1863,7 +1879,8 @@ const RUNNER: Record<string, Decider> = {
       ...(state.message(turn.messageId)?.via !== undefined &&
         state.workOf(turn.messageId) === undefined && { apart: true }),
     };
-    return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
+    const began = { kind: "turn.began", taskId: turn.taskId, payload };
+    return { events: [began, ...ownerTold(state, turn, command.at, newId)], effects: [] };
   },
 
   /**
@@ -2243,6 +2260,7 @@ const RUNNER: Record<string, Decider> = {
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
+      ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),

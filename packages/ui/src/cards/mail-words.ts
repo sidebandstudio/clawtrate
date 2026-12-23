@@ -61,7 +61,7 @@ export const MAIL_NOT_CONFIRMED = {
  */
 export function mailWords(
   shown: MailShown,
-  mail: Pick<ApprovalMail, "from">,
+  mail: Pick<ApprovalMail, "from" | "signInEnded">,
   bot: string,
   mine: boolean,
   machine?: string,
@@ -90,7 +90,12 @@ export function mailWords(
       return { title: "Not sent", line: "It was declined." };
     case "refused":
       // What closed the card, never whether the bot may ask now: that may have been set again since.
-      return { title: "Not sent", line: "Sending was stopped before this email went." };
+      return {
+        title: "Not sent",
+        line: mail.signInEnded
+          ? `${from} needed to sign in again.`
+          : "Sending was stopped before this email went.",
+      };
     case "ended":
       return { title: "Not sent", line: "The request ended before anyone approved it." };
   }

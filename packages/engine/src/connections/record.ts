@@ -284,8 +284,17 @@ const MAIL_NEXT: Readonly<Partial<Record<MailState, readonly MailState[]>>> = {
   sending: ["sent", "not-sent", "unconfirmed", "voided", "refused"],
 };
 
-/** The event that records what became of an email: its request, with the email's new state. */
-export function mailChanged(request: AgentRequest, mail: MailSend, next: MailState, at: number) {
+/**
+ * The event that records what became of an email: its request, with the email's new state.
+ * `signInEnded`: it was refused as its account needs to sign in again.
+ */
+export function mailChanged(
+  request: AgentRequest,
+  mail: MailSend,
+  next: MailState,
+  at: number,
+  signInEnded = false,
+) {
   return {
     kind: "request.changed",
     taskId: request.taskId,
@@ -299,7 +308,12 @@ export function mailChanged(request: AgentRequest, mail: MailSend, next: MailSta
       status: request.status === "open" ? "dismissed" : "answered",
       action: {
         ...request.action,
-        mail: { ...mail, state: next, ...(next === "sent" && { sentAt: at }) },
+        mail: {
+          ...mail,
+          state: next,
+          ...(next === "sent" && { sentAt: at }),
+          ...(signInEnded && { signInEnded: true as const }),
+        },
       },
     },
   };
@@ -333,11 +347,11 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       ("revokePending" in payload ? 1 : 0) +
       ("closes" in payload ? 1 : 0);
     if (
-      // A pending revocation is recorded only as the account stops: needing a reconnect, with the
-      // emails still waiting on it to close in the same transaction.
+      // A pending revocation is recorded only as the account stops: needing a reconnect. The emails
+      // still waiting on an account that needs one close in the same transaction.
       ("revokePending" in payload &&
         (revokePending !== true || status !== "needs-reconnect" || id === undefined)) ||
-      ("closes" in payload && revokePending !== true) ||
+      ("closes" in payload && (status !== "needs-reconnect" || id === undefined)) ||
       // The engine supplies the whole set of waiting cards. Its size must never block removal.
       !Array.isArray(closes) ||
       closes.some(
@@ -393,7 +407,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
         const request = state.request(turnId, requestId);
         const mail = request?.action?.mail;
         return request?.status === "open" && mail?.state === "waiting"
-          ? [mailChanged(request, mail, "refused", at)]
+          ? [mailChanged(request, mail, "refused", at, revokePending !== true)]
           : [];
       },
     );
@@ -430,9 +444,10 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
   /**
    * The engine's own record of what became of an email a bot asked to send; never a client's
    * command. `sent` needs Gmail's receipt, the sent message's id, which the record does not keep.
+   * Only `refused` may say that the account's sign-in ended.
    */
   "mail.state"(state, { payload, at }) {
-    const { turnId, requestId, state: next, receipt } = payload;
+    const { turnId, requestId, state: next, receipt, signInEnded } = payload;
     const request =
       typeof turnId === "string" && typeof requestId === "string"
         ? state.request(turnId, requestId)
@@ -442,10 +457,12 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       !request ||
       !mail ||
       !(MAIL_NEXT[mail.state] ?? []).includes(next as MailState) ||
-      (next === "sent") !== (typeof receipt === "string" && receipt !== "")
+      (next === "sent") !== (typeof receipt === "string" && receipt !== "") ||
+      (signInEnded !== undefined && (signInEnded !== true || next !== "refused"))
     )
       return { refused: "That email can't change that way." };
-    return { events: [mailChanged(request, mail, next as MailState, at)], effects: [] };
+    const changed = mailChanged(request, mail, next as MailState, at, signInEnded === true);
+    return { events: [changed], effects: [] };
   },
 
   /**

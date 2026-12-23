@@ -114,6 +114,8 @@ export interface ToolContext {
    * for is done, once more was waited for after it.
    */
   ruledOut?(): boolean;
+  /** For such a tool: whether the bot asks before each use of it, as `askPerson` does for others. */
+  ruleAsked?(): boolean;
   /**
    * A place among the calls waiting on another task's turn, and what gives it back; undefined
    * when `MAX_WAITING_CALLS` already wait.

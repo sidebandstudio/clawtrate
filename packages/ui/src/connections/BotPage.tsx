@@ -29,6 +29,7 @@ export function BotPage({
   notRemoved,
   sendFor,
   offer,
+  whoElse,
   places,
   onToggle,
   onRemove,
@@ -45,6 +46,8 @@ export function BotPage({
   notRemoved: readonly { accountId: string; text: string }[];
   sendFor: (account: GoogleAccount) => SendChoice | null;
   offer: GoogleOffer | undefined;
+  /** Who else can change the bot, over its switches; null for nobody. */
+  whoElse: string | null;
   /** Where it answers in Slack or Discord. */
   places: readonly ServicePlace[];
   onToggle: (account: GoogleAccount, ability: GoogleAbility, on: boolean) => void;
@@ -57,6 +60,11 @@ export function BotPage({
   return (
     <SettingsPage>
       <div data-testid="connections-bot">
+        {whoElse && accounts?.some((account) => accountState(account, offer) === null) && (
+          <p className="cx-line cx-changers" data-testid="access-changers">
+            {whoElse}
+          </p>
+        )}
         {accounts?.map((account) => (
           <BotOnAccount
             key={account.id}

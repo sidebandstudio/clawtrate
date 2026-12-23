@@ -11,12 +11,13 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { waitingJoin } from "../join-words.ts";
-import { JoinCancel, JoinWaiting } from "../JoinWait.tsx";
+import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
 import {
   AddedNote,
   isTailscaleHost,
   Line,
   THIS_WINDOW,
+  useEnterLink,
   useOpenOtherComputer,
   useSetupElsewhere,
   useTurnedAway,
@@ -348,17 +349,19 @@ const textOf = (result: unknown, field: string): string | null => {
   return typeof value === "string" ? value : null;
 };
 
-/** Panel 2: the four steps, as the run is now. `join`: its wait for a yes there, with Cancel. */
+/** Panel 2: the four steps, as the run is now. `join`: its wait for a yes there, with its buttons. */
 export function RunSteps({
   run,
   here,
   join,
   onCancel = () => {},
+  onEnter = () => {},
 }: {
   run: MachineRun;
   here: string;
   join?: JoinWait | undefined;
   onCancel?: () => void;
+  onEnter?: (link?: string) => void;
 }) {
   const { name, results } = run;
   const index = Math.max(0, MACHINE_STEPS.indexOf(run.step as (typeof MACHINE_STEPS)[number]));
@@ -420,7 +423,7 @@ export function RunSteps({
                 <>
                   <JoinWaiting join={join} computer={name} />
                   <div className="fr-acts">
-                    <JoinCancel onCancel={onCancel} size="sm" />
+                    <JoinButtons join={join} onCancel={onCancel} onEnter={onEnter} size="sm" />
                   </div>
                 </>
               )
@@ -518,6 +521,7 @@ export function WhereBotsLive({
 }) {
   const bridge = useBridge();
   const openSetupCode = useOpenOtherComputer();
+  const enterLink = useEnterLink();
   // A Connect again is its computer's own page's: this one shows an Add's run only.
   const run = latest?.again ? null : latest;
   const elsewhere = useSetupElsewhere();
@@ -670,6 +674,9 @@ export function WhereBotsLive({
                       : undefined
                   }
                   onCancel={() => void bridge.invoke({ type: "otherComputerCancel" })}
+                  onEnter={(link) =>
+                    enterLink("otherComputerCancel", link, undefined, adding ? onClose : undefined)
+                  }
                 />
                 {!unopened && <p className="fr-line wbl-fine">{W.leave}</p>}
                 <AddedNote home={home} name={unopened ? (home?.name ?? shown.name) : undefined} />

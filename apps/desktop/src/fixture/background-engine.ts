@@ -6,7 +6,7 @@
 // with an offer (`device-removed`, `computer-removed`, `opened-without`, `unfinished`,
 // `session-unreadable`, `sharing-off`, `no-secure-storage`), with sharing off too (`…-sharing-off`),
 // or with none (`bare`), waiting for a yes there (`waiting`), or that wait ended (`declined`,
-// `expired`, `closed`). The app is on its bots, or beside an engine of its own with `-beside`.
+// `expired`, `closed`), or none could start (`nobody`). The app is on its bots, or beside an engine of its own with `-beside`.
 // `answer` (`?backgroundanswer=`) is what every press ends in: `done` unless named.
 
 import {
@@ -51,7 +51,9 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   const open = { state: "open", version: "1.5.0", sharing: true, app } as const;
   if (name === "loading" || name === "ready" || name === "bare") return open;
   if (name === "waiting") return { ...open, join: PICTURE_WAIT_HERE };
-  const ended = (["declined", "expired", "closed"] as const).find((each) => each === name);
+  const ended = (["declined", "expired", "closed", "nobody"] as const).find(
+    (each) => each === name,
+  );
   if (ended) return { ...open, offer: "unfinished", join: { ...PICTURE_WAIT_HERE, ended } };
   const off = name.endsWith("-sharing-off") && name !== "sharing-off";
   const offer = OFFERS.find(
@@ -104,8 +106,9 @@ export function backgroundEngineAnswer(
 ): { value: Promise<unknown> } | undefined {
   if (!command.type.startsWith("backgroundEngine")) return undefined;
   // A screen's own look tells nothing more here.
-  if (command.type === "backgroundEngineCheck" || command.type === "backgroundEngineCancel")
-    return { value: Promise.resolve(undefined) };
+  if (command.type === "backgroundEngineCheck") return { value: Promise.resolve(undefined) };
+  // Its button is there only while a wait is, so there was one to end.
+  if (command.type === "backgroundEngineCancel") return { value: Promise.resolve(true) };
   const kind = ANSWERS.find((each) => each === answer) ?? "done";
   // Busy and refused say why, in the host's own words for another press under way, and for a
   // button not for what is so now.

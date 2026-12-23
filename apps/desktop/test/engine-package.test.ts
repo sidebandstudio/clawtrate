@@ -106,7 +106,7 @@ import {
   type RunResult,
 } from "../packaging/release-beta.ts";
 import type * as Haptics from "../packaging/haptics.ts";
-import { answered, holdsValue, SETTINGS } from "./fixtures/launches.ts";
+import { answered, holdsValue, SETTING_NAMES, SETTINGS } from "./fixtures/launches.ts";
 
 // Every program is the real one, but in a test that answers them (`answered`).
 vi.mock("node:child_process", async (original) =>
@@ -1602,7 +1602,7 @@ describe("a signed package", () => {
     ["is written", 0],
     ["fails in the compiler", 1],
   ])(
-    "#4249: no program the engine's packaging starts sees the sign-in settings, when the package %s",
+    "#4249: of every program the engine's packaging starts, only the compiler sees the sign-in settings, when the package %s",
     async (_, code) => {
       for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
       vi.stubEnv("SOURCE_DATE_EPOCH", "1765280000");
@@ -1633,7 +1633,14 @@ describe("a signed package", () => {
       });
       const ended = await enginePackaging.main(["--version", VERSION], deps);
       expect(ended, printed.join("\n")).toBe(code);
-      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([]);
+      // In its input, once for each slice. The groups are looked for in its environment alone.
+      const compiler = {
+        tool: "xcrun clang",
+        sees: SETTING_NAMES.filter((name) => !name.endsWith("GROUPS")),
+      };
+      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual(
+        code === 0 ? [compiler, compiler] : [compiler],
+      );
       const tools = ["git status", "pnpm engine:build", "xcrun clang", "nm -arch"];
       if (code === 0) tools.push("ps -o", "xcrun lipo", "xcrun notarytool", "codesign --force");
       expect(seen.map(({ tool }) => tool)).toEqual(expect.arrayContaining(tools));
