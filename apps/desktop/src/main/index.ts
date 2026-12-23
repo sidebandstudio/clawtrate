@@ -282,6 +282,16 @@ let openAsked = false;
  * or comes forward.
  */
 let quitting = false;
+/**
+ * On a Mac the window the person closed is only put away, its page kept as it was (#4760): the
+ * same chat and the words not yet sent come back with it. Away, it counts as no window open.
+ */
+let putAway = false;
+/**
+ * Told as the window is put away and as it is back: what a closed window ends, and whether its page
+ * reads what it holds open. Set once the app has started.
+ */
+let windowAway: ((on: boolean) => void) | undefined;
 /** The notification Clawtrate was opened with, by its id: one an earlier launch left (macOS). */
 let openedWith: string | null = null;
 app.on("ready", (_event, launch) => {
@@ -508,6 +518,20 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
+    // A quit, an update, a start that isn't through, the Mac shutting down and a page that has gone
+    // close it for real.
+    win.on("close", (event) => {
+      if (quitting || endingSession || !started || win.webContents.isCrashed()) return;
+      if (process.env.CLAWTRATE_SCREENSHOT) return;
+      event.preventDefault();
+      putAwayWindow(win);
+    });
+    // A page that goes while the window is away is closed with it: the Dock opens a new one.
+    win.webContents.on("render-process-gone", () => {
+      if (putAway && window === win) win.destroy();
+    });
+    // Shown in any way, by macOS's own menus too, the window is back.
+    win.on("show", cameBack);
     win.on("show", menuItem.windowChanged);
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
@@ -523,6 +547,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   win.on("closed", () => {
     if (window !== win) return;
     window = null;
+    putAway = false;
     dictation = undefined;
     calling = undefined;
     menuItem.windowChanged();
@@ -1104,7 +1129,9 @@ async function main(): Promise<void> {
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
       // With no window open, the new version opens none, and has its Dock icon if this one had it.
-      if (!window) closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
+      // A window put away counts as none: its unsent words held the install until they went.
+      if (!window || putAway)
+        closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
       quitting = true;
       computer?.close();
       menuItem.quit();
@@ -1133,14 +1160,21 @@ async function startInterface(): Promise<void> {
     process.platform,
     app.isPackaged,
     (shortcut) => {
-      if (window && !window.isDestroyed()) window.webContents.send("clawtrate:shortcut", shortcut);
+      // A window put away takes no command, as none open would.
+      if (window && !window.isDestroyed() && !putAway)
+        window.webContents.send("clawtrate:shortcut", shortcut);
     },
     openExternally,
     () => {
       // Edit › Undo and Cmd/Ctrl+Z: the app's window runs the Undo it offers, or else its own text
       // undo (`clawtrate:undo-in-page`). Another focused page (developer tools) undoes its own text.
       const focused = allWebContents.getFocusedWebContents();
-      if (window && !window.isDestroyed() && (focused === null || focused === window.webContents))
+      if (
+        window &&
+        !window.isDestroyed() &&
+        !putAway &&
+        (focused === null || focused === window.webContents)
+      )
         window.webContents.send("clawtrate:menu-undo");
       else focused?.undo();
     },
@@ -1355,6 +1389,7 @@ async function startInterface(): Promise<void> {
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
+      if (putAway && window?.webContents === contents) session.away?.(true);
     }
     // This Mac's background engine: the same guard, and none once the app quits.
     if (isBackgroundEngineCommand(command)) {
@@ -1648,7 +1683,8 @@ async function startInterface(): Promise<void> {
     ),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,
-    focused: () => !!window && !window.isDestroyed() && window.isFocused(),
+    // A window put away is no one reading, also while it leaves full screen.
+    focused: () => !!window && !window.isDestroyed() && !putAway && window.isFocused(),
     current: () => client.state,
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
@@ -1671,6 +1707,14 @@ async function startInterface(): Promise<void> {
   followEngine(notifications, client);
   // The engine still notifies with the window closed. No renderer can clear its call then.
   app.on("window-all-closed", () => notifications.calling(null));
+  windowAway = (on) => {
+    if (on) {
+      notifications.calling(null);
+      refreshMenuBar?.();
+    }
+    // Nobody reads the chat open in a window put away: a reply there is unread on every device.
+    if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.away?.(on);
+  };
   // On macOS as the quit begins, while the computers a waiting question may be on are still known.
   if (process.platform === "darwin")
     app.on("before-quit", () => {
@@ -1772,8 +1816,11 @@ async function startInterface(): Promise<void> {
   if (process.env.CLAWTRATE_SCREENSHOT && window)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
+  // The Dock icon brings back a window put away; a minimized one stays in the Dock, as before.
   app.on("activate", () => {
-    if (!quitting && !window) window = createWindow();
+    if (quitting) return;
+    if (!window) window = createWindow();
+    else if (putAway) bringForward();
   });
 }
 
@@ -1884,7 +1931,7 @@ function confirmQuit(update = false): "keep" | "stop" | "cancel" | undefined {
 function stayOpen(choice: "keep" | "cancel"): void {
   // Stop can request a quit after the last window has already closed. No close
   // event remains to show local work, and the temporary item has gone.
-  if (window) return;
+  if (window && !putAway) return;
   if (choice === "keep") refreshMenuBar?.();
   if (!menuItem.present) void app.dock?.show();
 }
@@ -1929,9 +1976,35 @@ app.on("before-quit", (event) => {
 /** Bring the window forward, for a second launch or a link. */
 function bringForward(): void {
   if (!window) return;
+  cameBack();
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
+}
+
+/**
+ * The window closed on a Mac goes out of sight as it is. The person has gone: a call ends and a
+ * voice sample stops, as a closed window's would; Dictate ends by itself, its words in the box.
+ */
+function putAwayWindow(win: BrowserWindow): void {
+  putAway = true;
+  calling?.stop(null);
+  windowAway?.(true);
+  // Hidden in full screen, the window would leave its empty space behind.
+  if (!win.isFullScreen()) win.hide();
+  else {
+    win.once("leave-full-screen", () => {
+      if (putAway && !win.isDestroyed()) win.hide();
+    });
+    win.setFullScreen(false);
+  }
+}
+
+/** The window put away is back: its page reads what it holds open again. */
+function cameBack(): void {
+  if (!putAway) return;
+  putAway = false;
+  windowAway?.(false);
 }
 
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
