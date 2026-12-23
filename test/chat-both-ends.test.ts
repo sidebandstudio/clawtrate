@@ -171,6 +171,9 @@ describe.each(WAYS)("$name", ({ at, own, working, card, ready, posted, dont, unl
     ends.answer = () => "Cedar says it is off.";
     await ends.link(person, "channel", "cedar", first);
     expect(ends.engine.links()?.links).toMatchObject([{ botId: "cedar", trouble: null }]);
+    // No line there promises that answer any more.
+    if (ready) await soon(() => expect(person.sees("channel")).not.toContain(ready[0]));
+    if (ready) expect(person.sees("channel")).toContain(dont[0]);
     await person.presses("Post", "channel");
     await ends.world.host.settled();
     expect(person.sees("channel")).not.toContain(ANSWER);
