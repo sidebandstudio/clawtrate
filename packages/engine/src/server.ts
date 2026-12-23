@@ -733,7 +733,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(ownWork && { work: ownWork.shell(managing) }),
         ...(links && { serviceLinks: links }),
         ...(managing &&
-          joins.length > 0 && { joining: { letIn: letsIn(connection), requests: joins } }),
+          joins &&
+          answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
       },
@@ -762,13 +763,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const seesMachines = ({ scopes = [], deviceId }: Connection): boolean =>
     scopesFor(standing(scopes, deviceId), scopes).includes("manage");
   /**
-   * Whether the connection's device may say yes to a device waiting to join: with a team, only one
-   * its role lets answer (`devices/roles.ts`).
+   * Whether the connection's role lets it answer a device waiting to join (`devices/roles.ts`): with
+   * a team, one that may not isn't shown any.
    */
-  const letsIn = ({ scopes = [], deviceId }: Connection): boolean =>
-    deviceId !== undefined &&
-    devices.mayLetIn(deviceId) &&
+  const answersJoins = ({ scopes = [], deviceId }: Connection): boolean =>
     roleRefusal(standing(scopes, deviceId), "device.join.answer") === undefined;
+  /** Whether the connection's device may say yes to one. */
+  const letsIn = (connection: Connection): boolean =>
+    connection.deviceId !== undefined &&
+    devices.mayLetIn(connection.deviceId) &&
+    answersJoins(connection);
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, and whether
    * it brings its own engine's bots here now.
@@ -1045,7 +1049,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
   const shellKey = (connection: Connection): string =>
-    `${seesAccounts(connection)}|${seesFolders(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${watchesMac(connection)}|${changesMac(connection)}|${letsIn(connection)}|${isOwnersDevice(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${seesFolders(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${watchesMac(connection)}|${changesMac(connection)}|${answersJoins(connection)}|${letsIn(connection)}|${isOwnersDevice(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;

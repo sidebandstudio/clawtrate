@@ -425,14 +425,15 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
       const shown = row(section, each.id());
       await expect(shown).toHaveAttribute("data-connected", String(connected));
       await expect(shown.locator(".settings-card-title")).toHaveText(name);
-      if (connected) await expect(shown.getByText("Connected", { exact: true })).toBeVisible();
-      else await expect(shown.getByText(/^Last seen /)).toBeVisible();
+      await expect(
+        shown.getByText(connected ? /^Connected · Joined / : /^Last seen .* · Joined /),
+      ).toBeVisible();
     }
     for (const twin of [twinA, twinB])
-      await expect(row(section, twin.id()).getByText(/^Paired /)).toHaveText(
-        new RegExp(`^Paired .*\\d:\\d\\d:\\d\\d.* · ID ending ${twin.id()!.slice(-4)}$`),
+      await expect(row(section, twin.id()).getByText(/ · Joined /)).toHaveText(
+        new RegExp(` · Joined .*\\d:\\d\\d:\\d\\d.* · ID ending ${twin.id()!.slice(-4)}$`),
       );
-    await expect(row(section, pantry.id()).getByText(/^Paired /)).toHaveCount(0);
+    await expect(row(section, pantry.id()).getByText(/ID ending/)).toHaveCount(0);
     await expect(section.getByTestId("this-device")).toHaveCount(0);
     await expect(section.getByTestId("device-remove")).toHaveCount(4);
 

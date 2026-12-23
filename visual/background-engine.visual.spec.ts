@@ -1356,6 +1356,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `this-mac-remove-light-${size.name}.png`);
     });
 
+    test("#4124: where a device waits for a yes, Remove says beforehand what lets this app back in", async ({
+      page,
+    }) => {
+      await ready(page);
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => ({
+          ...state,
+          joining: { letIn: false, requests: [] },
+        })),
+      );
+      const settings = await openComputers(page);
+      await row(settings, "here").locator(".mh-open").click();
+      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await expect(page.getByTestId("machine-remove")).toContainText(
+        "To come back, it needs a yes on another device, or the administrator's command on this Mac.",
+      );
+      await picture(page, `this-mac-remove-way-back-dark-${size.name}.png`);
+    });
+
     test("#4124: the strip over the chat says the bots stopped, with Try again, never Restart engine", async ({
       page,
     }) => {

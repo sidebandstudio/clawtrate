@@ -305,7 +305,11 @@ describe("the question", () => {
     sockets[0]!.say({ t: "answer", id: call!.id, ok: true, value: null });
     expect(await answered).toEqual({ kind: "answered" });
 
-    sockets[0]!.say(shell({ sequence: 2 }));
+    // Answered, here or on another device: which, and how. None waits, and a device still would.
+    const answeredNow = { letIn: true, requests: [], answered: { id: "r1", yes: true } };
+    sockets[0]!.say(shell({ sequence: 2, joining: answeredNow }));
+    expect(client.state.joining).toEqual(answeredNow);
+    sockets[0]!.say(shell({ sequence: 3 }));
     expect(client.state.joining).toBeUndefined();
     session.dispose();
   });

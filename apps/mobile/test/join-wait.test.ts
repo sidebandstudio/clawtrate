@@ -218,7 +218,7 @@ describe("#4647: a phone that joins waits for a yes", () => {
     await until(() => phone.client.state.joining?.requests.length === 1, "the request");
     expect(await joiner.codes.cancel()).toBe(true);
     expect(await outcome).toBe("join-cancelled");
-    await until(() => phone.client.state.joining === undefined, "the end of the wait");
+    await until(() => phone.client.state.joining?.requests.length === 0, "the end of the wait");
     expect(codeProblemWords("join-cancelled", set.at)).toBe(
       "That code is used up. Make a new one on your computer.",
     );
@@ -261,7 +261,7 @@ describe("#4647: a phone already connected lets a new device in", () => {
     const no = await waitingJoin(set, phoneCodes().codes);
     (await nextAlert(count + 2)).press(JOIN_WORDS.no);
     expect(await no.outcome).toBe("join-declined");
-    await until(() => phone.client.state.joining === undefined, "no device waiting");
+    await until(() => phone.client.state.joining?.requests.length === 0, "no device waiting");
     expect(alerts).toHaveLength(count + 2);
   });
 

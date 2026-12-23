@@ -6,6 +6,8 @@
 
 import type { Bot, Task } from "@clawtrate/core";
 import { useMemo, useState } from "react";
+import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
+import { JoinRow } from "../joining/JoinRow.tsx";
 import { foldNeedsYou, needsYouRows, settledAfter, type ListedRow } from "./fold.ts";
 import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
@@ -51,7 +53,10 @@ export function NeedsYou({
     ...open.map((row) => ({ ...row, settled: false })),
     ...held.settled.map((row) => ({ ...row, settled: true })),
   ];
-  if (rows.length === 0) return null;
+  // The devices that wait to be let in come first and never fold away.
+  const { requests, ask } = useJoinQuestion();
+  if (rows.length === 0 && requests.length === 0) return null;
+  const waiting = requests.length + open.length;
   const { shown, hidden, folds } = foldNeedsYou(rows, unfolded);
   const choose = (row: ListedRow) => {
     if (row.settled)
@@ -65,13 +70,16 @@ export function NeedsYou({
     <li className="rail-needs" data-testid="rail-needs-you">
       <div className="rail-head">
         <h2 id="rail-needs-head">{NEEDS_YOU}</h2>
-        {open.length > 0 && (
-          <span className="rail-needs-count" aria-label={`${open.length} waiting`}>
-            {open.length}
+        {waiting > 0 && (
+          <span className="rail-needs-count" aria-label={`${waiting} waiting`}>
+            {waiting}
           </span>
         )}
       </div>
       <ul className="rail-needs-list" aria-labelledby="rail-needs-head">
+        {requests.map((request) => (
+          <JoinRow key={request.id} request={request} onAsk={ask} />
+        ))}
         {shown.map((row) => {
           const words = needsYouWords(row, row.settled, on);
           return (

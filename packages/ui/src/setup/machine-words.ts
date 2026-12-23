@@ -410,6 +410,9 @@ export const MACHINES_WORDS = {
   phonesWhileOpen: (here: string) => `Connect a phone to ${here}. Works while Clawtrate is open.`,
   thisApp: "this app",
   removeThisMacLine: "Its bots keep working. This app stops showing them and notifying you.",
+  /** Under it, where a device that joins waits for a yes. */
+  removeThisMacBack: (here: string) =>
+    `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */

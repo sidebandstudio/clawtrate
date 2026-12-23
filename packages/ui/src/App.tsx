@@ -44,6 +44,7 @@ import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { GetHelp } from "./GetHelp.tsx";
+import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
@@ -386,79 +387,85 @@ export function App({
       <WaitPressProvider>
         <TailscaleCheckProvider connection={state.connection}>
           <HelpProvider open={openHelp}>
-            <div className="app" data-connection={lost ? "lost" : undefined}>
-              {(drawn === "shell" || windowMenu) && (
-                <TitleBar
-                  reading={updated}
-                  waitingMessages={waitingMessages}
-                  onOpenUpdates={openUpdates}
-                  inert={helpOpen}
-                  windowMenu={windowMenu}
-                  setupPage={setupPage}
-                  bare={drawn !== "shell"}
-                />
-              )}
-              <UpdateAnnouncer reading={updated} />
-              {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
-              {!settingsOpen &&
-                (updated.snapshot?.state.kind === "preparing" ||
-                  updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
-              {helpOpen && (
-                <GetHelp
-                  key={
-                    helpSubject
-                      ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
-                      : "menu"
-                  }
-                  subject={helpSubject}
-                  build={updated.snapshot?.build}
-                  onClose={() => setHelpOpen(false)}
-                />
-              )}
-              {drawn !== "shell" && settings}
-              {drawn === "shell" ? (
-                <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
-                  <ConnectionsLink
-                    open={openConnections}
-                    settingsOpen={settingsOpen}
-                    shown={serviceShown}
-                  />
-                  <Shell
-                    state={state}
-                    {...(backgroundCover
-                      ? { cover: <BackgroundEngineCover read={backgroundRead} /> }
-                      : otherScreen
-                        ? {
-                            cover: (
-                              <OtherComputerCover
-                                state={state}
-                                onOpenMachine={() => {
-                                  openSettings("gateway");
-                                  setOpenMachine(
-                                    state.connection.machine?.kept?.current === true
-                                      ? "ssh"
-                                      : "code",
-                                  );
-                                }}
-                              />
-                            ),
-                          }
-                        : {})}
-                    info={info}
-                    onUnreadCount={onUnreadCount}
-                    railTop={railTop}
-                    onOpenSettings={openSettings}
-                    settings={settings || null}
-                    onCloseSettings={closeSettings}
+            <JoinQuestionProvider fallbackFocus={firstControl}>
+              <div className="app" data-connection={lost ? "lost" : undefined}>
+                {(drawn === "shell" || windowMenu) && (
+                  <TitleBar
+                    reading={updated}
+                    waitingMessages={waitingMessages}
+                    onOpenUpdates={openUpdates}
                     inert={helpOpen}
-                    botLinkRef={botLink}
-                    watchLinkRef={watchLink}
+                    windowMenu={windowMenu}
+                    setupPage={setupPage}
+                    bare={drawn !== "shell"}
                   />
-                </ShellContexts>
-              ) : (
-                <ConnectScreen connection={state.connection} mismatch={mismatch} inert={covered} />
-              )}
-            </div>
+                )}
+                <UpdateAnnouncer reading={updated} />
+                {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
+                {!settingsOpen &&
+                  (updated.snapshot?.state.kind === "preparing" ||
+                    updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
+                {helpOpen && (
+                  <GetHelp
+                    key={
+                      helpSubject
+                        ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
+                        : "menu"
+                    }
+                    subject={helpSubject}
+                    build={updated.snapshot?.build}
+                    onClose={() => setHelpOpen(false)}
+                  />
+                )}
+                {drawn !== "shell" && settings}
+                {drawn === "shell" ? (
+                  <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
+                    <ConnectionsLink
+                      open={openConnections}
+                      settingsOpen={settingsOpen}
+                      shown={serviceShown}
+                    />
+                    <Shell
+                      state={state}
+                      {...(backgroundCover
+                        ? { cover: <BackgroundEngineCover read={backgroundRead} /> }
+                        : otherScreen
+                          ? {
+                              cover: (
+                                <OtherComputerCover
+                                  state={state}
+                                  onOpenMachine={() => {
+                                    openSettings("gateway");
+                                    setOpenMachine(
+                                      state.connection.machine?.kept?.current === true
+                                        ? "ssh"
+                                        : "code",
+                                    );
+                                  }}
+                                />
+                              ),
+                            }
+                          : {})}
+                      info={info}
+                      onUnreadCount={onUnreadCount}
+                      railTop={railTop}
+                      onOpenSettings={openSettings}
+                      settings={settings || null}
+                      onCloseSettings={closeSettings}
+                      inert={helpOpen}
+                      botLinkRef={botLink}
+                      watchLinkRef={watchLink}
+                    />
+                  </ShellContexts>
+                ) : (
+                  <ConnectScreen
+                    connection={state.connection}
+                    mismatch={mismatch}
+                    inert={covered}
+                  />
+                )}
+              </div>
+            </JoinQuestionProvider>
           </HelpProvider>
         </TailscaleCheckProvider>
       </WaitPressProvider>

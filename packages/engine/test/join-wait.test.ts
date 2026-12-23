@@ -275,6 +275,46 @@ describe("#4124: a device that waits", () => {
   });
 });
 
+describe("#4124: what connected devices are shown", () => {
+  it("#4124: that a device would wait is shown while none does, and never where none would", async () => {
+    const { other } = await withAnother();
+    expect(await joining(other.peer, 0)).toEqual({ letIn: true, requests: [] });
+    for (const waitForYes of ["never", "after-here"] as const) {
+      const set = await engine(waitForYes);
+      const { peer } = await device(set.port, (await set.doorCode()).code, false);
+      expect((await shell(peer)).joining).toBeUndefined();
+    }
+  });
+
+  it("#4124: that a device would wait is shown once a device runs on the engine's own computer", async () => {
+    const { port, doorCode } = await engine("after-here");
+    const { peer } = await device(port, (await doorCode()).code, false);
+    expect((await shell(peer)).joining).toBeUndefined();
+    await device(port, (await doorCode()).code, true);
+    let listed;
+    while (listed === undefined) listed = (await shell(peer)).joining;
+    expect(listed).toEqual({ letIn: true, requests: [] });
+  });
+
+  it("#4124: the last request answered is shown with its answer, and one that let go isn't", async () => {
+    const { port, doorCode, other } = await withAnother();
+    const waits = async () => {
+      const { peer } = await pair(port, (await doorCode()).code);
+      return { peer, id: (await joining(other.peer, 1))!.requests[0]!.id };
+    };
+    for (const yes of [false, true]) {
+      const { id } = await waits();
+      await answer(other.peer, id, yes);
+      expect(await joining(other.peer, 0)).toMatchObject({ answered: { id, yes } });
+      if (yes) {
+        const gone = await waits();
+        gone.peer.socket.close();
+        expect(await joining(other.peer, 0)).toMatchObject({ answered: { id, yes } });
+      }
+    }
+  });
+});
+
 describe("#4124: who answers", () => {
   it("#4124: a code made on a connected device, or by the owner's own app, never waits", async () => {
     const { port, other } = await withAnother();
@@ -300,22 +340,25 @@ describe("#4124: who answers", () => {
     expect(await names(other.peer)).toEqual(["MacBook", "Studio"]);
   });
 
-  it("#3617: with a team, only the owner's device answers one that waits to join, and is shown that it may", async () => {
+  it("#3617: with a team, only the owner's device is shown one that waits to join, and answers it", async () => {
     const path = recordPath();
     const { port, doorCode } = await engine("always", testRecord(path));
-    const { id, peer } = await device(port, (await doorCode()).code, false);
+    const { id, token, peer } = await device(port, (await doorCode()).code, false);
     const db = new DatabaseSync(path);
     addPerson(db);
     db.close();
     const waits = await pair(port, (await doorCode()).code, { name: "Studio", here: false });
-    const listed = await joining(peer, 1);
-    expect(listed?.letIn).toBe(false);
+    const me = await owner(port);
+    me.send({ t: "follow", stream: "shell" });
+    const listed = await joining(me, 1);
+    // It waits, and a device that may not answer is shown none.
+    expect((await shell(await again(port, token))).joining).toBeUndefined();
     const [request] = listed!.requests;
     for (const yes of [true, false])
       expect(await answer(peer, request!.id, yes)).toEqual({
         refused: "Only the owner can do this.",
       });
-    await markOwn(await owner(port), peer, id);
+    await markOwn(me, peer, id);
     peer.send({ t: "follow", stream: "shell" });
     expect((await joining(peer, 1))?.letIn).toBe(true);
     expect(await answer(peer, request!.id, true)).toEqual({ value: null });
@@ -498,6 +541,27 @@ describe("#4124: who answers", () => {
     const mine = listed!.requests.find((each) => each.codeId === asked.codeId);
     expect(await answer(other.peer, mine!.id, true)).toEqual({ value: null });
     expect(await peer.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4124: a quotation mark of any kind in the name asked with is shown as one plain mark, and the list keeps the name", async () => {
+    const { port, doorCode, other } = await withAnother();
+    const given = [
+      ["Mac”. It asked on attic at 9:00 AM. “", "Mac'. It asked on attic at 9:00 AM. '"],
+      ['«a» ‹b› „c‟ "d" 「e」 ‘f’', "'a' 'b' 'c' 'd' 'e' 'f'"],
+      ["Ada’s ″Desk″ ״x״ ʺy‶ ❝z❞ ''q''", "Ada's 'Desk' 'x' 'y' 'z' 'q'"],
+      ["˵a˶ 〃b〃 ``c´´ ʼʼdʼʼ", "'a' 'b' 'c' 'd'"],
+      ["Oʼahu `one´", "Oʼahu `one´"],
+      ["”", "'"],
+      ["Büro 7 – Été", "Büro 7 – Été"],
+    ] as const;
+    for (const [name, shown] of given) {
+      const { peer } = await pair(port, (await doorCode()).code, { name });
+      const request = (await joining(other.peer, 1))!.requests[0]!;
+      expect(request.name).toBe(shown);
+      await answer(other.peer, request.id, true);
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+    }
+    expect(await names(other.peer)).toEqual(["MacBook", ...given.map(([name]) => name)]);
   });
 
   it("#4124: a device removed while a request is open can no longer answer it", async () => {

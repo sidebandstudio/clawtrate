@@ -74,7 +74,7 @@ import { requestAgentsPage } from "./agents-page.ts";
 import { OwnMark } from "./OwnMark.tsx";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
-import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
+import { BACKGROUND_WORDS, backgroundShown, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
@@ -573,7 +573,8 @@ export type Refused =
   | `key-${KeyMissing["why"]}`;
 
 /** What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install again. */
-export const refusalOf = (state: Refused | "failed", name: string) => {
+export const refusalOf = (state: Refused | "failed", name: string, background = false) => {
+  const key = KEY_WORDS[background ? "background" : "there"];
   switch (state) {
     case "no-phone":
       return { line: [W.noPhone(name)], button: "retry" } as const;
@@ -585,9 +586,9 @@ export const refusalOf = (state: Refused | "failed", name: string) => {
         button: "retry",
       } as const;
     case "key-gone":
-      return { line: [KEY_WORDS.there.gone(name)], button: "again" } as const;
+      return { line: [key.gone(name)], button: "again" } as const;
     case "key-unreadable":
-      return { line: [KEY_WORDS.there.unreadable(name)], button: "again" } as const;
+      return { line: [key.unreadable(name)], button: "again" } as const;
     default:
       return { line: [W.phoneFailed], button: "again" } as const;
   }
@@ -684,7 +685,7 @@ function MachinePhone({
   onAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const { connection, botHomes } = useClawtrateState();
   const [code, setCode] = useState<MadeCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<Refused | "failed" | null>(null);
@@ -701,7 +702,8 @@ function MachinePhone({
   // Install again is a setup run: the row waits on it.
   const settingUp = run?.name === target && run.status === "running";
   const busy = asking || settingUp;
-  const stop = refused === null ? null : refusalOf(refused, name);
+  const stop =
+    refused === null ? null : refusalOf(refused, name, backgroundShown(connection, botHomes));
   const make = (retry: boolean) => {
     const mine = ++asked.current;
     const still = stillOwned;
@@ -830,7 +832,8 @@ export function MachinePage({
   onPhoneAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { engineAgents, engineUpdate, botHomeId, botHomes, connections } = useClawtrateState();
+  const { engineAgents, engineUpdate, botHomeId, botHomes, connections, joining } =
+    useClawtrateState();
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -1039,6 +1042,7 @@ export function MachinePage({
             }
             computer={shownComputer(connection.gatewayName ?? "") || undefined}
             connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
+            needsWayBack={joining !== undefined && isThisMac(machine)}
             announce={announce}
           />
         </>
@@ -1177,7 +1181,7 @@ export function RemoveSheet({
   const name = calledOf(machine, here);
   const from = fromOf(machine, here);
   const ssh = machine.kind === "ssh";
-  const { connection } = useClawtrateState();
+  const { connection, joining } = useClawtrateState();
   // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
   // so any more.
   const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
@@ -1318,7 +1322,9 @@ export function RemoveSheet({
             {ssh
               ? W.removeSshLine(name, here)
               : isThisMac(machine)
-                ? W.removeThisMacLine
+                ? joining === undefined || !machine.current
+                  ? W.removeThisMacLine
+                  : `${W.removeThisMacLine} ${W.removeThisMacBack(here)}`
                 : W.removeCodeLine(name)}
           </p>
         )}
