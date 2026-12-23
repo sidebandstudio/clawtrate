@@ -8,10 +8,10 @@
     - radio "By bot"
   - group "Connected apps":
     - heading "Connected apps" [level=4]
-    - button "Google , desk@example.com Juniper, Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands have access":
-      - text: Google , desk@example.com desk@example.com
+    - button "Google, desk@example.com Juniper, Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands have access":
+      - text: Google, desk@example.com desk@example.com
       - img "Juniper, Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands have access": "+2"
-    - button "Google , club@example.com No access": Google , club@example.com club@example.com · Waiting to confirm No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
   - group "Get started":
     - heading "Get started" [level=4]
     - button "Set up a task": Set up a task Choose a job and review the access it needs.

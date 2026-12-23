@@ -36,10 +36,10 @@
     - radio "By bot"
   - group "Connected apps":
     - heading "Connected apps" [level=4]
-    - button "Google , desk@example.com Pip has access":
-      - text: Google , desk@example.com desk@example.com
+    - button "Google, desk@example.com Pip has access":
+      - text: Google, desk@example.com desk@example.com
       - img "Pip has access"
-    - button "Google , club@example.com No access": Google , club@example.com club@example.com · Waiting to confirm No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
   - group "Get started":
     - heading "Get started" [level=4]
     - button "Set up a task": Set up a task Choose a job and review the access it needs.
