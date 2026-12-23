@@ -423,6 +423,24 @@ describe("joining an engine, on screen", () => {
     expect(ids(renderer)).not.toContain("setup-code-advanced");
   });
 
+  it.each([
+    ["join-declined", "The request to connect was turned down."],
+    ["join-expired", "No one answered in time."],
+    ["join-closed", "The connection closed before anyone answered."],
+  ] as const)(
+    "#4124: a wait for a yes that ended as %s says how, and under it that the code is used up",
+    async (problem, line) => {
+      const { renderer } = await pasteAndReview(problem);
+      await press(renderer, "connect-setup-code");
+      expect(
+        renderer.root.find(
+          (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+        ).children,
+      ).toEqual([`${line}\nThat code is used up. Make a new one on your computer.`]);
+      expect(ids(renderer)).toContain("review-setup-code");
+    },
+  );
+
   it("names the computer it couldn't reach as the review showed it, not as a URL parser rewrites it", async () => {
     // A parser would lower-case this host and drop its 443.
     const host = "Studio.example.com:443";
@@ -627,7 +645,7 @@ describe("joining an engine, on screen", () => {
               waiting?.(join);
               codes.cancel = async () => {
                 cancelled();
-                resolve("code-refused");
+                resolve("join-cancelled");
                 return true;
               };
             }),
@@ -683,14 +701,16 @@ describe("joining an engine, on screen", () => {
     expect(labels(untold)).toEqual(["Cancel"]);
   });
 
-  it("#4647: Cancel on the waiting page ends the join, and the code entry says the code no longer works", async () => {
+  it("#4124: Cancel on the waiting page ends the join, and the code entry says only that the code is used up", async () => {
     const { renderer, cancelled } = await waitingPage({ expiresAt: Date.now() + 600_000 });
     await press(renderer, "setup-code-waiting-cancel");
     expect(cancelled).toHaveBeenCalledTimes(1);
     expect(ids(renderer)).toContain("review-setup-code");
-    expect(texts(renderer)).toContain(
-      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
-    );
+    expect(
+      renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+      ).children,
+    ).toEqual(["That code is used up. Make a new one on your computer."]);
   });
 });
 
