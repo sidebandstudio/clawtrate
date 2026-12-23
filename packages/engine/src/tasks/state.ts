@@ -114,10 +114,18 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
+/** The engine's own question to its owner: the question on one line, and on the next what a yes does. */
+function ownersQuestion(prompt: string): string {
+  const [question, ...rest] = prompt.split("\n");
+  const allows = cutLine(rest.join(" "), ASKING_PROMPT_MAX_CHARS / 2);
+  if (allows === "") return cutLine(question, ASKING_PROMPT_MAX_CHARS);
+  return `${cutLine(question, ASKING_PROMPT_MAX_CHARS - allows.length - 1)}\n${allows}`;
+}
+
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
 function askedAction(action: RequestAction | undefined): RequestAction | undefined {
-  // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly` and
-  // `stopAsking`.
+  // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
+  // `byOwner` and `stopAsking`.
   if (action?.kind === undefined) return undefined;
   const paths = action.paths ?? [];
   return {
@@ -180,6 +188,7 @@ function openRequests(db: DatabaseSync): {
         ? undefined
         : (JSON.parse(String(row.action_json)) as RequestAction & {
             ownerOnly?: true;
+            byOwner?: true;
             stopAsking?: string;
           });
     const action = askedAction(kept);
@@ -190,11 +199,14 @@ function openRequests(db: DatabaseSync): {
       turnId: String(row.turn_id),
       kind: approval ? "approval" : "question",
       // A question's words, taken before the cut: cut inside a link, its Markdown shows the address.
-      prompt: cutLine(approval ? prompt : questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
+      prompt: kept?.byOwner
+        ? ownersQuestion(prompt)
+        : cutLine(approval ? prompt : questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
       ...(!approval && { inWords: true }),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
       ...(kept?.ownerOnly === true && { ownerOnly: true }),
+      ...(kept?.byOwner === true && { byOwner: true }),
       ...(running && { live: true }),
       ...(kept?.stopAsking !== undefined && { stopAsking: true }),
     });

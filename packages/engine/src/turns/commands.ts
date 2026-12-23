@@ -43,6 +43,7 @@ import {
   titleEvents,
   UNTITLED,
 } from "../tasks/commands.ts";
+import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
 import { mailFiles, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
@@ -1954,6 +1955,7 @@ const RUNNER: Record<string, Decider> = {
     return {
       events: [
         ...(status === "failed" ? cutOffRequests(state, turn) : []),
+        ...t3LeftCalls(state, turn),
         {
           kind: "turn.ended",
           taskId: turn.taskId,
@@ -2060,6 +2062,12 @@ const RUNNER: Record<string, Decider> = {
     const started = startedFields(state, turn, startedTaskId);
     // The call's input comes with its first event alone; a later one reads it as kept. Either is
     // read as the record keeps it, through the one decoder a reread uses: cut, it is none.
+    const givenInput = () =>
+      inputCut === true
+        ? null
+        : input !== undefined
+          ? keptInput(JSON.stringify(input))
+          : state.itemInput(turn.id, String(itemId));
     const asked = askedOf(state, turn, {
       status,
       engineTool: "engineTool" in engine ? engine.engineTool : undefined,
@@ -2067,12 +2075,7 @@ const RUNNER: Record<string, Decider> = {
         typeof startedTaskId === "string"
           ? startedTaskId
           : state.itemStartedTask(turn.id, String(itemId)),
-      input: () =>
-        inputCut === true
-          ? null
-          : input !== undefined
-            ? keptInput(JSON.stringify(input))
-            : state.itemInput(turn.id, String(itemId)),
+      input: givenInput,
     });
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
@@ -2113,14 +2116,22 @@ const RUNNER: Record<string, Decider> = {
         payload: { turnId: turn.id, itemId, changes: piece },
       });
     }
-    return { events: [...resumedBy(state, turn, command.at), item, ...rest], effects: [] };
+    // A send to T3 Code whose call came back with no receipt is told its item here.
+    const sent =
+      status === "running" || "engineTool" in engine
+        ? []
+        : t3ClosedItem(state, turn.id, { id: String(itemId), title, input: givenInput });
+    return {
+      events: [...resumedBy(state, turn, command.at), item, ...rest, ...sent],
+      effects: [],
+    };
   },
 
   "turn.request"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    const { text: given, textCut, ownerOnly, byOwner, stopAsking, files } = command.payload;
+    const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -2182,6 +2193,7 @@ const RUNNER: Record<string, Decider> = {
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
       ...(byOwner === true && { byOwner }),
+      ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),
       ...(Array.isArray(files) && { files }),
     };
@@ -2497,7 +2509,7 @@ function finishedDelegation(
   const started = state.delegation(turn.id);
   if (!started) return undefined;
   const { taskId, id: turnId } = turn;
-  const events: NewEvent[] = [];
+  const events: NewEvent[] = t3LeftCalls(state, turn);
   if (started.missingItemId !== null) {
     events.push({
       kind: "item.changed",
@@ -2565,6 +2577,7 @@ function endedByRestart(
   const recovery = said ? restartSummary(state, turn, at, reasons) : undefined;
   const back = repliedBack(state, turn, "stopped", newId);
   const events: NewEvent[] = [
+    ...t3LeftCalls(state, turn),
     {
       kind: "turn.ended",
       taskId,

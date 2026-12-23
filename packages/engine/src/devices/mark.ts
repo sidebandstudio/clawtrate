@@ -161,6 +161,8 @@ export interface MarkWays {
   sends(): boolean;
   /** The program the administrator runs, by its absolute path, where the engine knows it. */
   program?: string;
+  /** Whether the owner's app is connected on the engine's own computer, where it takes a code. */
+  ownerApp(): boolean;
 }
 
 /** What `pair --mine` and the engine say to each other, a line of JSON at a time. */

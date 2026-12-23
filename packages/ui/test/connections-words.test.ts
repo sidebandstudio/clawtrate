@@ -109,7 +109,7 @@ describe("Connections words", () => {
           bots: [],
           offer: undefined,
           onOpen: () => {},
-          notHere,
+          foot: notHere ? ACCESS_WORDS.notHereYet(notHere) : ACCESS_WORDS.listNote,
         }),
       ).replaceAll("&#x27;", "'");
     const said = "Emails and Google accounts aren't available yet for bots on Studio.";

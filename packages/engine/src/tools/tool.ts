@@ -92,6 +92,8 @@ export interface ToolContext {
    * written; undefined when it would not be.
    */
   refusal(kind: string, payload: Payload): string | undefined;
+  /** Counts the call as one that waits, not one at work, until `work` ends (`MAX_CALLS_IN_FLIGHT`). */
+  waitsFor<T>(work: Promise<T>): Promise<T>;
   /** The first event from now on that `match` takes; undefined when the call ends first. */
   nextEvent(match: (event: StoredEvent) => boolean): Promise<StoredEvent | undefined>;
   /**
@@ -138,6 +140,8 @@ export interface ToolContext {
   tellStarted?(taskId: string): void;
   /** The call's work item, when the call came with its ticket and the item's id is a short name. */
   readonly itemId?: string;
+  /** The call's work item is known: now (`itemId`), or by its receipt once the call is done. */
+  readonly itemKnown?: true;
   /**
    * Whether the running turn has only the original owner's own words (`turns/speaker.ts`).
    * Absent, or not known, it has not.

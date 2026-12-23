@@ -120,6 +120,18 @@ describe("the rail's notice", () => {
     expect(notice.shown()).toBe(false);
   });
 
+  it("#4146: a notice that stays is there until it is dismissed", () => {
+    const notice = mount();
+    notice.put({ ...LINE, stays: true });
+    notice.run(RAIL_NOTICE_MS.action * 10);
+    expect(notice.shown()).toBe(true);
+    const close = notice.renderer.root.findAll(
+      (node) => node.props["aria-label"] === "Dismiss notice",
+    )[0]!;
+    act(() => (close.props.onClick as () => void)());
+    expect(notice.shown()).toBe(false);
+  });
+
   it("#3345: its close button is named Dismiss notice", () => {
     const notice = mount();
     notice.put(LINE);

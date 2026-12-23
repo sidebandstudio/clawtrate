@@ -26,7 +26,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 let n = 0;
 const run = (record: EngineRecord, kind: string, payload: Record<string, unknown>, at = 3000) =>
@@ -459,11 +459,8 @@ function testClock() {
 }
 
 /** The owner says whether a device is theirs. */
-async function mark(me: Peer, deviceId: string, ownerDevice: boolean) {
-  const payload = { deviceId, ownerDevice };
-  me.send({ t: "call", id: `mark-${++n}`, kind: "device.owner.set", payload });
-  expect(await me.next()).toMatchObject({ t: "answer", ok: true });
-}
+const mark = (me: Peer, device: { peer: Peer; id: string }, ownerDevice: boolean) =>
+  markOwn(me, device.peer, device.id, ownerDevice);
 
 describe("whose a call is", () => {
   /** An engine with a task, the owner's app and two paired devices. */
@@ -510,7 +507,7 @@ describe("whose a call is", () => {
 
   it("#3665: the owner's app and the devices marked as the owner's are one person, while they are marked", async () => {
     const { record, taskId, me, phone, tablet, each } = await people();
-    await mark(me, phone.id, true);
+    await mark(me, phone, true);
     const owners = (await callFrom(me, record, taskId))()!.id;
     expect(await each(tablet.peer, owners)).toEqual(REFUSED);
     expect(await each(phone.peer, owners)).toEqual(TAKEN);
@@ -519,18 +516,18 @@ describe("whose a call is", () => {
     expect(await each(tablet.peer, phones)).toEqual(REFUSED);
     expect(await each(me, phones)).toEqual(TAKEN);
 
-    await mark(me, tablet.id, true);
+    await mark(me, tablet, true);
     expect(
       (await command(tablet.peer, "call.feedback", { callId: phones, feedback: null })).ok,
     ).toBe(true);
-    await mark(me, phone.id, false);
+    await mark(me, phone, false);
     for (const peer of [me, tablet.peer]) expect(await each(peer, phones)).toEqual(REFUSED);
     expect(await each(phone.peer, owners)).toEqual(REFUSED);
   });
 
   it("#3665: each device is told whether a call is its person's, as it starts, in the task and in older history", async () => {
     const { record, taskId, me, phone, tablet } = await people();
-    await mark(me, tablet.id, true);
+    await mark(me, tablet, true);
     const peers = [phone.peer, tablet.peer, me];
     /** The next frame of a kind each of them is sent. */
     const each = (t: string) =>
@@ -575,7 +572,7 @@ describe("whose a call is", () => {
   async function onCall() {
     const all = await people();
     const { record, taskId, me, phone } = all;
-    await mark(me, phone.id, true);
+    await mark(me, phone, true);
     const { id } = (await callFrom(me, record, taskId))()!;
     const send = async (peer: Peer, text: string, call?: string) => {
       const said = { taskId, text, ...(call && { call: { id: call } }) };

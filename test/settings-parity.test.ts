@@ -11,6 +11,7 @@ import { isGoogleCommand } from "../apps/desktop/src/main/google-commands.ts";
 import { isMachineCommand } from "../apps/desktop/src/main/machine-commands.ts";
 import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-commands.ts";
 import { isPhoneWifiCommand } from "../apps/desktop/src/main/phone-wifi-commands.ts";
+import { isOwnMarkCommand } from "../apps/desktop/src/main/own-mark-commands.ts";
 import { isPairedDeviceCommand } from "../apps/desktop/src/main/paired-device-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
@@ -107,7 +108,7 @@ function bridgeKinds(): Set<string> {
   const start = source.indexOf("export type BridgeCommand");
   const end = source.indexOf("export type", start + 1);
   return new Set(
-    [...source.slice(start, end).matchAll(/\|\s*\{\s*type:\s*"([A-Za-z]+)"/g)].map((m) => m[1]!),
+    [...source.slice(start, end).matchAll(/\|\s*\{\s*type:\s*"([A-Za-z0-9]+)"/g)].map((m) => m[1]!),
   );
 }
 
@@ -438,8 +439,17 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     const keys = parity.person.filter(is(isPhoneWifiCommand));
     expect(keys).toEqual(["engineKeyRenew"]);
     // Which device is the owner's own: they say so themselves, never a bot.
-    const marks = parity.person.filter(is(isPairedDeviceCommand));
-    expect(marks).toEqual(["pairedDeviceMark"]);
+    const marks = parity.person.filter(
+      (action) => is(isPairedDeviceCommand)(action) || is(isOwnMarkCommand)(action),
+    );
+    expect(marks).toEqual([
+      "ownMark",
+      "ownMarkCode",
+      "ownMarkDrop",
+      "ownMarkEnd",
+      "ownMarkTerminal",
+      "pairedDeviceMark",
+    ]);
     for (const action of parity.person) {
       if ([...computers, ...keys, ...marks].includes(action)) continue;
       expect(

@@ -30,6 +30,11 @@ export interface AgentCapabilities {
    */
   readonly engineReceipts?: boolean;
   /**
+   * This agent's calls of the engine's tools carry the ticket made for each
+   * (`ToolServer.ticket`). Not given: they don't.
+   */
+  readonly engineTickets?: boolean;
+  /**
    * A session can be held to answer from what it is given alone (`OpenSessionInput.answersOnly`),
    * by a program recent enough. Not given: it can't.
    */

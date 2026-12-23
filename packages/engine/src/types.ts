@@ -418,6 +418,8 @@ export interface StateView
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
    */
   unansweredMail(): AgentRequest[];
+  /** The tasks with an open card only the owner may allow (`AgentRequest.byOwner`). */
+  ownersCards(): string[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */

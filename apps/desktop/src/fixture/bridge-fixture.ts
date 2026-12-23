@@ -147,6 +147,7 @@ import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesBack, servicesCommand } from "./service-links.ts";
 import { waitsCommand } from "./service-waits.ts";
+import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -1259,6 +1260,12 @@ export function createFixtureBridge(
       sent.push(command);
       return waited;
     }
+    const t3Code = t3CodeCommand(command, () => state, set);
+    if (t3Code) {
+      // The look is a read a page makes as it opens, not something a person did.
+      if (command.type !== "lookT3Code") sent.push(command);
+      return t3Code;
+    }
     const teamed = botTeamsCommand(command, () => state, set);
     if (teamed) {
       sent.push(command);
@@ -2273,6 +2280,11 @@ export function createFixtureBridge(
         };
         return read as unknown as BridgeResultFor<C>;
       }
+      // This device's own mark: nothing to offer, unless a scene answers these itself.
+      case "ownMark":
+        return { kind: "none" } as unknown as BridgeResultFor<C>;
+      case "ownMarkCode":
+        return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":
       case "pairedDeviceRemove":
       case "pairedDeviceMark": {

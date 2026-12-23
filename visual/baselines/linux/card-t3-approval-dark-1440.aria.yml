@@ -1,11 +1,8 @@
-- group:
-  - text: Messaged T3 Code Waiting for approval
-  - list:
-    - listitem:
-      - text: Otto asked to send
-      - time: 5:38 PM
-      - text: In backup-scripts, make the weekly check skip machines that are asleep instead of failing, and add a test for it. Project backup-scripts Branch main
-    - listitem:
-      - text: T3 Code
-      - paragraph: This call waits for your approval. Nothing has been sent.
+- region "Send a message to the T3 Code thread “Weekly check”? Needs your answer.":
+  - heading "Send a message to the T3 Code thread “Weekly check”?" [level=2]
+  - paragraph: It runs with the access that thread has in T3 Code.
+  - article "The message":
+    - paragraph: Make the weekly check skip machines that are asleep instead of failing, and add a test for it. Leave the monthly report as it is.
+  - button "Allow"
+  - button "Don't allow"
   - button "Raw"

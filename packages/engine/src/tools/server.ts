@@ -268,6 +268,8 @@ interface Grant {
         }
       >
     | undefined;
+  /** Its calls are known by their work items: by a ticket from their start, or a receipt once done. */
+  readonly known: boolean;
   /** Told of each call of the engine's tool its handler took with its ticket. */
   readonly onCall: ((call: EngineCall) => void) | undefined;
   /** A request has come with this session's token: its program reached the engine's tools. */
@@ -358,7 +360,7 @@ async function bodyOf(request: IncomingMessage): Promise<unknown> {
 /** The parts of a message this endpoint reads before the MCP server does. */
 interface Asked {
   method?: unknown;
-  params?: { requestId?: unknown; _meta?: { progressToken?: unknown } };
+  params?: { name?: unknown; requestId?: unknown; _meta?: { progressToken?: unknown } };
 }
 const messagesIn = (body: unknown): Asked[] =>
   (Array.isArray(body) ? body : [body]).filter(
@@ -539,6 +541,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         payload,
         at: clock.now(),
       }),
+    waitsFor: (work) => waiting(call, work),
     nextEvent: (match) =>
       waiting(
         call,
@@ -602,14 +605,16 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   /**
    * The tools a session is given: all this server registers for it. T3 Code's only at home, and a
-   * send or a start only to a bot whose rules let it run commands, as they are now. Real work from
-   * a private chat has a list of its own, without them.
+   * send or a start only to a bot whose rules let it run commands, as they are now, in a session
+   * whose calls are known by their items: the chat shows each on its call. Real work from a private
+   * chat has a list of its own, without them.
    */
   const offered = ({
     botId,
     elsewhere,
     work,
-  }: Pick<Grant, "botId" | "elsewhere" | "work">): readonly Tool[] =>
+    known,
+  }: Pick<Grant, "botId" | "elsewhere" | "work" | "known">): readonly Tool[] =>
     work
       ? workTools(google)
       : elsewhere
@@ -618,12 +623,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...TOOLS,
             ...macTools,
             ...google,
-            ...(options.t3Code === undefined ? [] : t3CodeTools(botId)),
+            ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),
           ];
-  const t3CodeTools = (botId: string): readonly Tool[] => {
+  const t3CodeTools = (botId: string, known: boolean): readonly Tool[] => {
     const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
-    const commands = denyingRule(deny, "Bash") === undefined;
-    return T3_CODE_TOOLS.filter((tool) => commands || !T3_CODE_CHANGES.has(tool));
+    const changes = known && denyingRule(deny, "Bash") === undefined;
+    return T3_CODE_TOOLS.filter((tool) => changes || !T3_CODE_CHANGES.has(tool));
   };
 
   /** The task's running turn, by the record; undefined for none. */
@@ -767,6 +772,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...context,
             ...(turnId === undefined ? {} : { turnId }),
             ...(tool.ownCard && answeredUnderRules(grant, tool.name, context)),
+            ...((claim === undefined
+              ? grant.receipts !== undefined
+              : claim.itemId.length <= NAME_CHARS) && { itemKnown: true as const }),
             ...(claim === undefined
               ? {}
               : {
@@ -933,7 +941,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call);
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
-    for (const tool of offered(grant)) register(server, tool, context, grant, madeIn);
+    const tools = offered(grant);
+    for (const tool of tools) register(server, tool, context, grant, madeIn);
+    // A send or a start in T3 Code this session isn't offered, called all the same: it says why not.
+    // Real work from a private chat has nothing of T3 Code's, as any tool not on its list.
+    if (!grant.elsewhere && !grant.work && options.t3Code !== undefined) {
+      const called = new Set(
+        asked.flatMap(({ method, params }) => (method === "tools/call" ? [params?.name] : [])),
+      );
+      for (const tool of T3_CODE_CHANGES)
+        if (called.has(tool.name) && !tools.includes(tool))
+          register(server, tool, context, grant, madeIn);
+    }
     // Plain JSON, but for a call that asks for its progress: an event stream, so there is something
     // to send while it waits, and its program doesn't give it up. A machine's link carries one
     // whole answer, so nothing is sent there before it (`remote.ts`).
@@ -968,6 +987,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         started: undefined,
         tickets: new Map(),
         receipts: calls.receipts === true ? new Map() : undefined,
+        known: calls.receipts === true || calls.tickets === true,
         onCall: calls.engineCall,
         heard: false,
         ran: 0,

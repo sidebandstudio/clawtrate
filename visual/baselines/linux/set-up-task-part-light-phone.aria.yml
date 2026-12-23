@@ -16,7 +16,7 @@
   - group "Get started":
     - heading "Get started" [level=4]
     - button "Set up a task": Set up a task Choose a job and review the access it needs.
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - dialog "Review access":
     - heading "Review access" [level=2]
     - button "Close"

@@ -18,6 +18,7 @@ import {
   type OtherComputerPhoneCode,
   wayBack,
 } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -67,6 +68,7 @@ import {
 import { CommandLine } from "../ConnectScreen.tsx";
 import { KEY_WORDS } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
+import { OwnMark } from "./OwnMark.tsx";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
@@ -809,7 +811,7 @@ export function MachinePage({
   onPhoneAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { engineAgents, engineUpdate, botHomes } = useClawtrateState();
+  const { engineAgents, engineUpdate, botHomeId, botHomes, connections } = useClawtrateState();
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -961,6 +963,21 @@ export function MachinePage({
   return (
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
+      {/* On this Mac's own page too: the app may be a device of its background engine. */}
+      {machine.current && (
+        <OwnMark
+          key={machine.homeId ?? ""}
+          here={here}
+          there={machine.thisMac || machine.kind === "here" ? here : machine.name}
+          // The app's only computer is in no list: its id is said alone.
+          homeId={machine.homeId ?? botHomeId}
+          connectedOn={
+            live ? `${connection.gatewayId} ${connection.target} ${connection.hello}` : null
+          }
+          told={connection.marksTold}
+          announce={announce}
+        />
+      )}
       {live && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
@@ -1004,6 +1021,12 @@ export function MachinePage({
           <PairedDevices
             machine={machine.kind === "here" ? here : machine.name}
             canManage={connection.canManage}
+            botsSend={
+              connections?.accounts.some(({ bots }) =>
+                bots.some(({ send }) => send !== undefined),
+              ) === true
+            }
+            computer={shownComputer(connection.gatewayName ?? "") || undefined}
             connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
             announce={announce}
           />

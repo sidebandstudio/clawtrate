@@ -17,6 +17,7 @@ import {
   approvalView,
   decisionPhase,
   expiryLine,
+  ownerAllows,
   resolvedView,
   sendableDecisions,
   type ApprovalView,
@@ -204,6 +205,17 @@ function FullRequest({
         <Fields rows={rows} />
       </div>
     </details>
+  );
+}
+
+/** What a yes sends, whole and as it will be sent; a long one scrolls inside. */
+function SentWhole({ view }: { view: ApprovalView }) {
+  if (view.message === null) return null;
+  return (
+    <article className="mail-letter" aria-label="The message">
+      <p className="mail-body">{view.message}</p>
+      <Fields rows={view.rows} />
+    </article>
   );
 }
 
@@ -418,7 +430,10 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
           <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-          {!view.ownSetting && <FullRequest view={view} card={card} whole={null} open />}
+          <SentWhole view={view} />
+          {!card.byOwner && !view.ownSetting && (
+            <FullRequest view={view} card={card} whole={null} open />
+          )}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
         </div>
       </details>
@@ -545,14 +560,18 @@ function PendingApproval({
   const phase = decisionPhase(card);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
+  // A card for the owner on any device of theirs: the engine says whether it takes this one's yes.
+  const owner = env.connection.scopes.includes("owner");
+  const notOwners = card.byOwner === true && !(card.you?.answer ?? owner);
+  const mayDecline = card.byOwner !== true || card.you?.decline !== false;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const mayChange = card.action?.macControl
     ? availableMac(env.connection) !== undefined
     : env.connection.canManage;
   const notHere = view.ownSetting && !mayChange ? view.ownSetting.notHere : null;
   const sendable: ReadonlySet<ApprovalDecision> =
-    elsewhere || notHere
-      ? new Set(["deny"])
+    elsewhere || notHere || notOwners
+      ? new Set(mayDecline ? ["deny"] : [])
       : sendableDecisions(card, whole !== null && fullOpen, env.connection);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
@@ -640,7 +659,7 @@ function PendingApproval({
       aria-disabled={decisionRefusal(card, "deny") !== null || undefined}
       onClick={() => decide("deny")}
     >
-      {denySending ? "Sending…" : view.engine ? "Don't allow" : "Deny"}
+      {denySending ? "Sending…" : (card.declineLabel ?? (view.engine ? "Don't allow" : "Deny"))}
     </button>
   );
 
@@ -752,7 +771,7 @@ function PendingApproval({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${view.title}${view.ownSetting ? " Needs your answer." : ". Needs approval."}`}
+      aria-label={`${view.title}${view.title.endsWith("?") ? " Needs your answer." : ". Needs approval."}`}
       data-testid="approval-card"
       onKeyDown={onKeyDown}
       {...track}
@@ -797,7 +816,8 @@ function PendingApproval({
           {name}'s run has ended. This request is still open, and you can still answer it.
         </p>
       )}
-      {!view.ownSetting && (
+      <SentWhole view={view} />
+      {!card.byOwner && !view.ownSetting && (
         <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
       )}
       {readOnly ? (
@@ -845,6 +865,11 @@ function PendingApproval({
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
           {notHere && <p className="request-ended">{notHere}</p>}
+          {notOwners && (
+            <p className="request-ended">
+              {ownerAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
+            </p>
+          )}
           {view.ends && <p className="request-foot">{view.ends}</p>}
           {!formShown && (
             <>
@@ -853,7 +878,7 @@ function PendingApproval({
                 {failed ? afterFailure : allowOnce}
                 {!failed && alwaysAllow}
                 <span className="spacer" />
-                {denyButton}
+                {mayDecline && denyButton}
               </div>
             </>
           )}
