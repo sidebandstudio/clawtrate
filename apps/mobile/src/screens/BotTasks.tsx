@@ -412,8 +412,9 @@ export function BotTasks({
               {TASK_WORDS.loading}
             </Txt>
           ))}
-        {actions.notice}
         {actions.archived}
+        {/* Last, so the line going on its timer moves nothing a tap may be on its way to (#4820). */}
+        {actions.notice}
       </ScrollView>
       {actions.sheet}
     </ScreenFrame>

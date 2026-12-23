@@ -691,6 +691,29 @@ describe("the circle's moment, ended by another way (#3602)", () => {
   });
 });
 
+describe("the line after a settle, under the Settled group (#4820)", () => {
+  it("#4820: the line stands last in the bot's list, so as it goes after its time the open Settled group's rows stay where they are", async () => {
+    const made = await phone({ archived: true });
+    const drawn = await draw(made);
+    // Everything with an id in the bot's list, in the order the list draws it.
+    const ids = () =>
+      one(drawn, `bot-tasks-${made.chat.botId}`)
+        .findAll((node) => typeof node.type === "string" && typeof node.props.testID === "string")
+        .map((node) => node.props.testID as string);
+    await swipeRow(drawn.renderer, `task-${made.disk}`, 120);
+    await press(one(drawn, `swipe-settle-${made.disk}`));
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, `archived-task-${made.disk}`).length === 1);
+    const shown = ids();
+    const line = shown.indexOf("task-notice");
+    expect(shown.indexOf(`archived-task-${made.disk}`)).toBeLessThan(line);
+    expect(shown.slice(line).every((id) => id.startsWith("task-notice"))).toBe(true);
+    await settle(() => all(drawn, "task-notice").length === 0);
+    expect(ids()).toEqual(shown.slice(0, line));
+  });
+});
+
 describe("Delete (F-278)", () => {
   it("F-278: asks first in the desktop's words; Cancel sends nothing; Delete deletes, and takes the task's draft and held words with it", async () => {
     const made = await phone();
