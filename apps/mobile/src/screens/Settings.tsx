@@ -28,6 +28,7 @@ import {
   ToolbarItem,
   useNativeState,
   VStack,
+  ZStack,
 } from "@expo/ui/swift-ui";
 import {
   accessibilityAddTraits,
@@ -81,6 +82,7 @@ import {
 } from "../presentation/gateway-state.ts";
 import {
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useImperativeHandle,
@@ -304,6 +306,19 @@ function RowContent(row: Row) {
  * list's own stack, which keeps no page of its own, and SwiftUI would show that push blank.
  */
 const OpenBeside = createContext<{ shown: string | null; open: (to: string) => void } | null>(null);
+
+/**
+ * Which push of a page on Settings' stack its body is drawn for: 0 while the page waits there with
+ * only its title and Close, and a new one each push, so the page starts afresh.
+ */
+const Opening = createContext<number | null>(null);
+
+/** On the stack, a page's body stays in one view from waiting to popped: the bar's Close hangs on it. */
+function Body({ children }: { children: ReactNode }) {
+  const opening = useContext(Opening);
+  if (opening === null) return children;
+  return <ZStack>{opening > 0 && <Fragment key={opening}>{children}</Fragment>}</ZStack>;
+}
 
 /** A row with the system's disclosure chevron: it pushes `to` on Settings' stack. */
 function LinkRow({ to, testID, ...row }: Row & { to: string; testID: string }) {
@@ -734,6 +749,50 @@ function GatewayDetails({
   );
 }
 
+/**
+ * Settings' pages on a system stack (#3220). iOS starts a push as the row is tapped, with the page
+ * as it is then, and shows a title or Close that comes later only once the slide ends. A pop slides
+ * out what the page holds as it goes. So every page waits on the stack with its title and Close,
+ * draws its body once pushed, and keeps its last drawing once popped.
+ */
+function PageStack({
+  path,
+  pages,
+  draw,
+  ...props
+}: ComponentProps<typeof NavigationStack> & {
+  path: string[];
+  pages: string[];
+  draw: (value: string) => ReactNode;
+}) {
+  const held = useRef({
+    path: [] as string[],
+    drawn: new Map<string, [number, ReactNode]>(),
+    pushes: 0,
+  }).current;
+  // A page this change pops stays drawn for its slide out; one popped before goes back to waiting.
+  if (path.join("\n") !== held.path.join("\n"))
+    for (const value of held.drawn.keys()) if (!held.path.includes(value)) held.drawn.delete(value);
+  for (const value of path) {
+    const shown = held.path.includes(value) && held.drawn.get(value)?.[0];
+    held.drawn.set(value, [shown || ++held.pushes, draw(value)]);
+  }
+  held.path = path;
+  return (
+    <NavigationStack {...props} path={path}>
+      {props.children}
+      {pages.map((value) => {
+        const [opening, page] = held.drawn.get(value) ?? [0, draw(value)];
+        return (
+          <NavigationDestination key={value} value={value}>
+            <Opening.Provider value={opening}>{page}</Opening.Provider>
+          </NavigationDestination>
+        );
+      })}
+    </NavigationStack>
+  );
+}
+
 type Page =
   | "bots"
   | "gateway"
@@ -948,7 +1007,7 @@ export function Settings({
         background(c.bg),
       ]}
     >
-      {body}
+      <Body>{body}</Body>
       {closeButton(canClose)}
     </Toolbar>
   );
@@ -1322,7 +1381,7 @@ export function Settings({
     providers: PROVIDERS_TITLE,
     usage: usageTitle,
   };
-  const pages: Record<string, () => ReactNode> = {
+  const pages: Record<string, (value: string) => ReactNode> = {
     bots: () =>
       titled(
         titles.bots,
@@ -1349,17 +1408,22 @@ export function Settings({
           </Group>
         </Form>,
       ),
-    gateway: () =>
-      (!machinePage || detail) &&
-      titled(
-        titles.gateway,
-        <GatewayDetails
-          key={runtime.generation}
-          connection={connection}
-          look={look}
-          updateRow={updateRow}
-        />,
-      ),
+    gateway: (value) => {
+      // A computer's page waits on the stack with its own name, before it is Settings' computer.
+      const computer = machines.find((each) => value === `machine-${each.generation}`);
+      return (
+        (!machinePage || detail) &&
+        titled(
+          (computer && machineLabel(computer)) ?? titles.gateway,
+          <GatewayDetails
+            key={runtime.generation}
+            connection={connection}
+            look={look}
+            updateRow={updateRow}
+          />,
+        )
+      );
+    },
     messages: () =>
       titled(
         titles.messages,
@@ -1483,19 +1547,31 @@ export function Settings({
           />,
         ),
       ),
-    usage: () => usage && titled(titles.usage, usageBody(usage, null)),
-    "usage-bot": () => usage && titled(titles.usage, usageBody(usage, usage.botId)),
+    usage: () => titled(titles.usage, usage && usageBody(usage, null)),
+    "usage-bot": () => titled(titles.usage, usage && usageBody(usage, usage.botId)),
   };
-  const draw = (value: string) => pages[value.startsWith("machine-") ? "gateway" : value]!();
+  // A popped page that PageStack keeps stays on the computer it was drawn for. An empty page stays
+  // empty, so the pane beside Settings' list can tell it has nothing to show.
+  const draw = (value: string) => {
+    const page = pages[value.startsWith("machine-") ? "gateway" : value]!(value);
+    return page && <RuntimeContext.Provider value={runtime}>{page}</RuntimeContext.Provider>;
+  };
+  const pageValues = [
+    ...Object.keys(pages),
+    ...machines.map((each) => `machine-${each.generation}`),
+  ];
   const stack = (
     shown: string[],
     onPathChange: (next: string[]) => void,
     root: ReactNode,
     onRail: boolean,
+    values = pageValues,
   ) => (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <NavigationStack
+      <PageStack
         path={shown}
+        pages={values}
+        draw={draw}
         onPathChange={onPathChange}
         modifiers={[
           ...stackLook(onRail),
@@ -1504,12 +1580,7 @@ export function Settings({
         ]}
       >
         {root}
-        {shown.map((value) => (
-          <NavigationDestination key={value} value={value}>
-            {draw(value)}
-          </NavigationDestination>
-        ))}
-      </NavigationStack>
+      </PageStack>
     </Host>
   );
   // A page with nothing for the computer chosen since closes its pane: Notifications without
@@ -1554,11 +1625,13 @@ export function Settings({
           <OpenBeside.Provider
             value={splitLayout ? { shown: split ? path[0]! : null, open: openBeside } : null}
           >
+            {/* Beside a pane, the list's rows open their pages in it, so its own stack holds none. */}
             {stack(
               splitLayout ? [] : path,
               follow,
               titled(W.title, index, true, !split),
               vertical || splitLayout,
+              splitLayout ? [] : pageValues,
             )}
           </OpenBeside.Provider>
         </ScreenFrame>
