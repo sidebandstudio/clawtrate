@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { CHANGED_SINCE_READ, type BotPurged } from "../src/index.ts";
-import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 describe("a bot's files on the engine", () => {
   it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
@@ -126,6 +126,35 @@ describe("a bot's files on the engine", () => {
     expect(context.loads.map((file) => file.name)).toEqual(["AGENTS.md"]);
     expect(context.note).toMatch(/^<clawtrate-note>\nToday is /);
     expect(await me.apply({ type: "readTurnContext", botId })).toEqual(context);
+  });
+
+  it("#4658: lists, adds, changes and removes what is kept about the person with no bot named", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const texts = async () =>
+      (await me.apply({ type: "listProfileItems" })).items.map((item) => item.text);
+    await connected(me.client);
+    const at = stamp(me.client);
+    expect(await texts()).toEqual([]);
+    await me.apply({ type: "addProfileItem", text: "Likes tea.", stamp: at });
+    const [tea] = (await me.apply({ type: "listProfileItems" })).items;
+    expect(tea).toMatchObject({ scope: "personal", text: "Likes tea.", source: { by: "person" } });
+    const change = { type: "changeProfileItem", id: tea!.id, stamp: at } as const;
+    await me.apply({ ...change, text: "Likes milk." });
+    expect(await texts()).toEqual(["Likes milk."]);
+    // Its id went with its old words.
+    await expect(me.apply({ ...change, text: null })).rejects.toThrow(
+      "That memory changed since it was listed.",
+    );
+    // Held to the engine it was read on, as every change of memory is.
+    await expect(
+      me.apply({
+        type: "addProfileItem",
+        text: "Likes jam.",
+        stamp: { ...at, gatewayId: "other" },
+      }),
+    ).rejects.toThrow();
+    expect(await texts()).toEqual(["Likes milk."]);
   });
 
   it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {

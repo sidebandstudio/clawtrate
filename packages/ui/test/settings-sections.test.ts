@@ -29,10 +29,11 @@ describe("Settings' sections", () => {
     expect(line("notifications")).toBe("Notifications on this device, and quiet hours");
   });
 
-  it("open their pages from a row of their own: the default model, credits and licenses", () => {
+  it("open their pages from a row of their own: the default model, credits and licenses, and what is remembered about you", () => {
     expect(SETTINGS_PAGES).toEqual({
       models: ["accounts", "Default model"],
       credits: ["advanced", "Credits and licenses"],
+      "about-you": ["general", "About you"],
     });
   });
 

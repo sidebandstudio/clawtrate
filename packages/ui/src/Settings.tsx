@@ -44,6 +44,8 @@ import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSecti
 import { CloseSettings } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
+import { ABOUT_YOU } from "./memory/memory-groups.ts";
+import { AboutYouPage, useAboutYou } from "./settings/AboutYouPage.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
@@ -165,10 +167,11 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
 }
 
 /** A page one level down: the section whose row opens it, and its heading. */
-export type SettingsPage = "models" | "credits";
+export type SettingsPage = "models" | "credits" | "about-you";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
   credits: ["advanced", "Credits and licenses"],
+  "about-you": ["general", ABOUT_YOU],
 };
 
 /** How the pane moves to what it shows next: a page slides in or back, a section cross-fades. */
@@ -625,6 +628,9 @@ export function Settings({
     shown: sectionShown && section === "skills",
     onClose,
   });
+  const [aboutYou, holdAboutYou] = useAboutYou(connection, section === "general" && page === null);
+  // Escape presses the Back on screen, so it waits too.
+  const [aboutYouBusy, setAboutYouBusy] = useState(false);
   const pageBack = (
     <button
       type="button"
@@ -632,6 +638,7 @@ export function Settings({
       data-variant="quiet"
       aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
       onClick={closePage}
+      disabled={aboutYouBusy}
     >
       <ArrowBackIcon />
     </button>
@@ -660,6 +667,23 @@ export function Settings({
   const sectionView = (): SectionView => {
     if (page !== null) {
       const title = SETTINGS_PAGES[page][1];
+      if (page === "about-you")
+        return {
+          title,
+          back: pageBack,
+          backTo: sectionName("general", "General"),
+          body: (
+            // Another engine's list is another person's, or none.
+            <AboutYouPage
+              key={connection.gatewayId}
+              connection={connection}
+              announce={announce}
+              onList={holdAboutYou}
+              onBusy={setAboutYouBusy}
+            />
+          ),
+          foot: null,
+        };
       const shown =
         page === "models" ? openClawPages.models : { body: <CreditsPane />, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
@@ -695,7 +719,13 @@ export function Settings({
         return {
           title: "General",
           back: toNav,
-          body: <GeneralPage announce={announce} />,
+          body: (
+            <GeneralPage
+              announce={announce}
+              aboutYou={aboutYou}
+              onOpenAboutYou={() => openPage("about-you")}
+            />
+          ),
           foot: null,
         };
       case "notifications":

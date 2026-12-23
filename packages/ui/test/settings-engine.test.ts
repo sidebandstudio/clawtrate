@@ -485,6 +485,23 @@ const ALL_SHOWN = {
   languages: true,
 };
 
+it.each(["about you", "memory about you", "remember"])(
+  "#4658: searching %s finds General, only where it has its About you row",
+  (query) => {
+    const found = (aboutYou: boolean) =>
+      settingEntries(true, ALL_SHOWN, aboutYou)
+        .filter(
+          ([, name, line, also = []]) =>
+            findIn(name, query) ||
+            (line !== null && findIn(line, query)) ||
+            also.some((word) => findIn(word, query)),
+        )
+        .map(([section]) => section);
+    expect(found(true)).toEqual(["general"]);
+    expect(found(false)).toEqual([]);
+  },
+);
+
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>
     settingEntries(engine, ALL_SHOWN)

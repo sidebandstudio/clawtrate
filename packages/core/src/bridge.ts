@@ -678,6 +678,12 @@ export type BridgeCommand =
       from?: ReferenceOrigin;
       stamp: GatewayStamp;
     }
+  /** On the engine: the person's profile alone, no bot named: refused where it isn't theirs. */
+  | { type: "listProfileItems" }
+  /** On the engine: one item of the person's profile changed, or removed for null. */
+  | { type: "changeProfileItem"; id: string; text: string | null; stamp: GatewayStamp }
+  /** On the engine: one item added to the person's profile. */
+  | { type: "addProfileItem"; text: string; stamp: GatewayStamp }
   /** On the engine: what the bot has of the references a person gave it (#3857). */
   | { type: "listBotReferences"; botId: string }
   /**
@@ -1955,6 +1961,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readTurnContext: TurnContext;
   changeMemoryItem: void;
   addMemoryItem: void;
+  listProfileItems: MemoryItems;
+  changeProfileItem: void;
+  addProfileItem: void;
   readMemory: MemoryDocument;
   writeMemory: void;
   listWorkspace: WorkspacePage;
@@ -5283,17 +5292,27 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listMemoryItems":
     case "readTurnContext":
       return { type: command.type, botId: botId(command.botId) };
-    case "changeMemoryItem": {
+    case "listProfileItems":
+      return { type: command.type };
+    case "changeMemoryItem":
+    case "changeProfileItem": {
       const { text } = command;
       if (text !== null && (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES))
         throw new Error("The memory exceeds the edit limit.");
-      return {
-        type: "changeMemoryItem",
-        botId: botId(command.botId),
+      const change = {
         id: id(command.id, "memory id"),
         text,
         stamp: gatewayStampOf(command.stamp),
       };
+      return command.type === "changeProfileItem"
+        ? { type: command.type, ...change }
+        : { type: command.type, botId: botId(command.botId), ...change };
+    }
+    case "addProfileItem": {
+      const { text } = command;
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return { type: command.type, text, stamp: gatewayStampOf(command.stamp) };
     }
     case "addMemoryItem": {
       const { scope, text, taskId } = command;
