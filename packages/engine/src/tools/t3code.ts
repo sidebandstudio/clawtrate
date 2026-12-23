@@ -33,7 +33,7 @@ import {
   type T3Sent,
   type T3Thread,
 } from "../t3code/answers.ts";
-import { COMPUTERS_WORDS } from "./computers.ts";
+import { COMPUTERS_WORDS, notOwnersLine } from "./computers.ts";
 import {
   defineTool,
   goesOn,
@@ -216,7 +216,7 @@ const NOT_NOW_IN_TURN = "\u0000t3code-not-now:";
 /**
  * Why a call can't go on now, or the turn's words, newest first, when it may: the rule of the
  * owner's computers (`computersRefusal`), as it is there. A run that news from T3 Code began is
- * refused by that rule too, but not for want of a marked device, so it is told why.
+ * refused by that rule too, and told so in words of its own.
  */
 function ownersRefusal(
   context: ToolContext,
@@ -228,12 +228,7 @@ function ownersRefusal(
     turn !== undefined &&
     context.record.view((s) => s.message(turn.messageId))?.t3Code !== undefined;
   const notTheOwner = () =>
-    byNews
-      ? T3_WORDS.newsBegan[changes ? "change" : "read"]
-      : COMPUTERS_WORDS.notTheOwner(
-          context.computerName?.(),
-          context.computers?.appHere() === true,
-        );
+    byNews ? T3_WORDS.newsBegan[changes ? "change" : "read"] : notOwnersLine(context);
   if (turn?.status !== "running") return { refused: notTheOwner() };
   if (turn.stopRequested) return { refused: COMPUTERS_WORDS.stopped };
   const kept = context.signInsOf(turn.id);
