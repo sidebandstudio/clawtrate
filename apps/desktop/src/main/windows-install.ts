@@ -8,11 +8,19 @@
 //
 // The installer is checked and started as the person using Clawtrate. This protects against a
 // changed or partial download and against other accounts on the computer, not against a program
-// already running as that person. The installer is per user, so anything able to change the
-// update folder or the folders above it could already change the installed app. The handle stays
-// open, without delete sharing, until Process.Start has returned.
+// already running as that person. The handle stays open, without delete sharing, until
+// Process.Start has returned.
+//
+// The installer chooses its own destination from its registration (app-builder-lib 26.18.1,
+// assistedInstaller.nsh and installer.nsi). Any per-machine registration makes a silent run
+// elevate and update that copy, and remove the per-user one beside it. So just before the start,
+// the helper requires what it can prove updates the running copy in place: no per-machine
+// registration, and a per-user one naming the folder this app runs from, compared by volume and
+// file index rather than by spelling. Anything else is refused. Signed builds never get here
+// (update/build-info.ts).
 
 import type { UpdateInstallRefusal } from "@clawtrate/core";
+import { win32 } from "node:path";
 import { runUpdatePowerShell } from "./private-update-directory.ts";
 import type { UpdateInstaller, VerifiedArtifact } from "./update/install.ts";
 
@@ -23,6 +31,12 @@ import type { UpdateInstaller, VerifiedArtifact } from "./update/install.ts";
  */
 export const WINDOWS_INSTALLER_ARGUMENTS = ["--updated", "/S", "--force-run"] as const;
 
+/**
+ * The installer's own registration, under HKLM for every user and HKCU for one. app-builder-lib
+ * names it `Software\` plus a UUID v5 of the app id (dev.clawtrate.desktop) in its namespace.
+ */
+const INSTALL_KEY = "Software\\ccda9b3a-da36-5fc3-9c37-0011d2510f25";
+
 const launchWindows = `
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
@@ -31,6 +45,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 public static class UpdateLaunch {
   [StructLayout(LayoutKind.Sequential)]
@@ -44,7 +59,51 @@ public static class UpdateLaunch {
     uint creation, uint flags, IntPtr template);
   [DllImport("kernel32")] static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
   [DllImport("kernel32")] static extern uint GetFileType(SafeFileHandle handle);
-  public static string Launch(string path, long expected, string identity, string sha512, string args) {
+  // A folder's volume and file index, following links, or null. Long, short and volume
+  // spellings of one folder open the same one.
+  static string Folder(string path) {
+    using (var handle = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+      Info info;
+      if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info)
+          || (info.attributes & 0x10) == 0) return null;
+      return info.volume + "." + info.indexHigh + "." + info.indexLow;
+    }
+  }
+  // The InstallLocation the installer reads with SetRegView 64, unexpanded, or null.
+  static object Location(RegistryHive hive, string key, out RegistryValueKind kind) {
+    kind = RegistryValueKind.Unknown;
+    using (var root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
+    using (var found = root.OpenSubKey(key)) {
+      if (found == null) return null;
+      var value = found.GetValue("InstallLocation", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+      if (value != null) kind = found.GetValueKind("InstallLocation");
+      return value;
+    }
+  }
+  // A plain string naming a whole path, from a drive's root or a share, never a relative one.
+  static bool Whole(object value, RegistryValueKind kind) {
+    var path = value as string;
+    if (kind != RegistryValueKind.String || path == null || path.Length < 3) return false;
+    if (path[0] == '\\\\' && path[1] == '\\\\') return true;
+    return ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
+      && path[1] == ':' && path[2] == '\\\\';
+  }
+  // True only when the installer will update the copy in the folder app, in place and for this
+  // user alone. Anything it can't read counts against it.
+  static bool InPlace(string key, string app) {
+    try {
+      RegistryValueKind kind;
+      if (Location(RegistryHive.LocalMachine, key, out kind) != null) return false;
+      var user = Location(RegistryHive.CurrentUser, key, out kind);
+      if (!Whole(user, kind)) return false;
+      var running = Folder(app);
+      return running != null && running == Folder((string)user);
+    } catch {
+      return false;
+    }
+  }
+  public static string Launch(string path, long expected, string identity, string sha512, string args,
+      string key, string app) {
     // Read access, shared for reading only: no one writes, renames or deletes it while open.
     using (var handle = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
       Info info;
@@ -56,6 +115,8 @@ public static class UpdateLaunch {
         using (var hash = SHA512.Create()) {
           if (Convert.ToBase64String(hash.ComputeHash(file)) != sha512) return "changed";
         }
+        // Last, so the registration is read just before the start.
+        if (!InPlace(key, app)) return "elsewhere";
         // The shell starts it without this helper's handles, so its output pipe closes now.
         var start = new ProcessStartInfo(path, args);
         start.UseShellExecute = true;
@@ -68,7 +129,8 @@ public static class UpdateLaunch {
 }
 '@
 [UpdateLaunch]::Launch($env:CLAWTRATE_UPDATE_FILE, [long]$env:CLAWTRATE_UPDATE_SIZE,
-  $env:CLAWTRATE_UPDATE_IDENTITY, $env:CLAWTRATE_UPDATE_SHA512, $env:CLAWTRATE_UPDATE_ARGUMENTS)
+  $env:CLAWTRATE_UPDATE_IDENTITY, $env:CLAWTRATE_UPDATE_SHA512, $env:CLAWTRATE_UPDATE_ARGUMENTS,
+  $env:CLAWTRATE_UPDATE_KEY, $env:CLAWTRATE_UPDATE_APP)
 `;
 
 export type RunScript = (
@@ -78,8 +140,11 @@ export type RunScript = (
   signal?: AbortSignal,
 ) => Promise<{ stdout: string }>;
 
-/** The installer for a packaged Windows x64 build. `run` is replaced only by tests. */
-export function windowsInstaller(run: RunScript = runUpdatePowerShell): UpdateInstaller {
+/** The installer for a packaged Windows x64 build. `run` and `app` are replaced only by tests. */
+export function windowsInstaller(
+  run: RunScript = runUpdatePowerShell,
+  app: string = process.execPath,
+): UpdateInstaller {
   const inspect = async (file: VerifiedArtifact): Promise<UpdateInstallRefusal | null> =>
     file.path.toLowerCase().endsWith(".exe") ? null : "no-installer-path";
   return {
@@ -97,12 +162,15 @@ export function windowsInstaller(run: RunScript = runUpdatePowerShell): UpdateIn
           CLAWTRATE_UPDATE_IDENTITY: file.identity,
           CLAWTRATE_UPDATE_SHA512: file.sha512,
           CLAWTRATE_UPDATE_ARGUMENTS: WINDOWS_INSTALLER_ARGUMENTS.join(" "),
+          CLAWTRATE_UPDATE_KEY: INSTALL_KEY,
+          CLAWTRATE_UPDATE_APP: win32.dirname(app),
         },
         120000,
         signal,
       );
       const answer = stdout.trim();
       if (answer === "started") return null;
+      if (answer === "elsewhere") return "no-installer-path";
       return answer === "changed" ? "artifact-changed" : "installer-failed";
     },
   };

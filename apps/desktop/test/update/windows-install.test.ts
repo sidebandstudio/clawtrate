@@ -1,7 +1,11 @@
 // The Windows installer's handoff, with the PowerShell helper replaced: what it is given and how
 // its answer becomes the restart's outcome. The helper itself runs on Windows in the upgrade trial.
 
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, win32 } from "node:path";
 import { expect, it, vi } from "vitest";
+import { APP_ID, builderConfig } from "../../packaging/config.ts";
 import type { VerifiedArtifact } from "../../src/main/update/install.ts";
 import {
   WINDOWS_INSTALLER_ARGUMENTS,
@@ -39,6 +43,8 @@ it("#4005: the Windows installer starts the verified file with the update argume
     CLAWTRATE_UPDATE_IDENTITY: "1.2.3",
     CLAWTRATE_UPDATE_SHA512: file.sha512,
     CLAWTRATE_UPDATE_ARGUMENTS: "--updated /S --force-run",
+    CLAWTRATE_UPDATE_KEY: expect.any(String),
+    CLAWTRATE_UPDATE_APP: win32.dirname(process.execPath),
   });
   expect(WINDOWS_INSTALLER_ARGUMENTS).toEqual(["--updated", "/S", "--force-run"]);
   expect(passed).toBe(signal);
@@ -71,3 +77,124 @@ it("#4005: the Windows installer starts nothing that is not an installer or afte
   expect(await installer.launch(file, AbortSignal.abort(), () => {})).toBe("installer-failed");
   expect(run).not.toHaveBeenCalled();
 });
+
+// The pinned packager, as packaging.test.ts loads it. Nothing is built or run.
+const builder = createRequire(join(import.meta.dirname, "../../package.json")).resolve(
+  "electron-builder",
+);
+const builderLib = join(createRequire(builder).resolve("app-builder-lib/package.json"), "..");
+const nsis = (name: string) => readFileSync(join(builderLib, "templates", "nsis", name), "utf8");
+
+/** Where a per-user install made by the default choice runs from. */
+const perUser = "C:\\Users\\Example\\AppData\\Local\\Programs\\Clawtrate\\Clawtrate.exe";
+
+it("#309: the pinned installer picks its destination from its own key, elevating for a per-machine one", () => {
+  // Each line the guard relies on, in app-builder-lib 26.18.1's templates.
+  expect(nsis("multiUser.nsh")).toContain(
+    '!define /ifndef INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
+  );
+  expect(nsis("multiUser.nsh")).toMatch(
+    /ReadRegStr \$perUserInstallationFolder HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\s+\$\{if\} \$perUserInstallationFolder != ""\s+StrCpy \$INSTDIR \$perUserInstallationFolder/,
+  );
+  expect(nsis("assistedInstaller.nsh")).toMatch(
+    /ReadRegStr \$perMachineInstallationFolder HKLM "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\s+\$\{if\} \$perMachineInstallationFolder != ""\s+StrCpy \$hasPerMachineInstallation "1"/,
+  );
+  expect(nsis("installer.nsi")).toMatch(
+    /\$\{if\} \$hasPerMachineInstallation == "1".*\s+\$\{andIf\} \$\{Silent\}\s+\$\{ifNot\} \$\{UAC_IsAdmin\}\s+ShowWindow \$HWNDPARENT \$\{SW_HIDE\}\s+!insertmacro UAC_RunElevated/,
+  );
+  // Both keys are read in the 64-bit view, as the helper reads them.
+  expect(nsis("common.nsh")).toMatch(/!ifdef APP_64\s+\$\{If\} \$\{RunningX64\}\s+SetRegView 64/);
+  const config = builderConfig({}, "45.3.2");
+  expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false });
+  expect(config.nsis).not.toHaveProperty("guid");
+  expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+});
+
+it("#309: the helper reads the key the pinned installer registers, for the folder the app runs from", async () => {
+  const target = readFileSync(join(builderLib, "out", "targets", "nsis", "NsisTarget.js"), "utf8");
+  expect(target).toContain(
+    "const guid = options.guid || builder_util_runtime_1.UUID.v5(appInfo.id, ELECTRON_BUILDER_NS_UUID);",
+  );
+  const namespace =
+    /const ELECTRON_BUILDER_NS_UUID = builder_util_runtime_1\.UUID\.parse\("([0-9a-f-]{36})"\);/.exec(
+      target,
+    )?.[1];
+  const { UUID } = createRequire(join(builderLib, "package.json"))("builder-util-runtime") as {
+    UUID: { v5(name: string, namespace: unknown): string; parse(text: string): unknown };
+  };
+  expect(builderConfig({}, "45.3.2").appId).toBe(APP_ID);
+  const guid = UUID.v5(APP_ID, UUID.parse(namespace!));
+
+  // A custom folder with spaces and symbols goes to the helper as a value, never into the script.
+  const custom = "D:\\Program Files (x86)\\Tools & Apps\\Claw+trate #1 $x 'q'\\Clawtrate.exe";
+  const scripts: string[] = [];
+  for (const app of [perUser, custom]) {
+    const run = runner("started");
+    expect(
+      await windowsInstaller(run, app).launch(file, new AbortController().signal, () => {}),
+    ).toBeNull();
+    const [script, values] = run.mock.calls[0]!;
+    expect(values.CLAWTRATE_UPDATE_KEY).toBe(`Software\\${guid}`);
+    expect(values.CLAWTRATE_UPDATE_APP).toBe(win32.dirname(app));
+    scripts.push(script);
+  }
+  expect(win32.dirname(custom)).toBe("D:\\Program Files (x86)\\Tools & Apps\\Claw+trate #1 $x 'q'");
+  expect(scripts[1]).toBe(scripts[0]);
+  expect(scripts[0]).not.toContain("Tools & Apps");
+  expect(scripts[0]).toContain("$env:CLAWTRATE_UPDATE_KEY, $env:CLAWTRATE_UPDATE_APP)");
+});
+
+it("#309: the helper checks the registration last, with the bytes held, before it starts anything", async () => {
+  const run = runner("started");
+  await windowsInstaller(run, perUser).launch(file, new AbortController().signal, () => {});
+  const [script] = run.mock.calls[0]!;
+  const guard = script.indexOf('if (!InPlace(key, app)) return "elsewhere";');
+  expect(guard).toBeGreaterThan(script.indexOf("ComputeHash"));
+  expect(guard).toBeLessThan(script.indexOf("Process.Start"));
+  // Any per-machine value refuses, read before the per-user one, in the installer's view, unexpanded.
+  expect(script).toContain(
+    "if (Location(RegistryHive.LocalMachine, key, out kind) != null) return false;",
+  );
+  expect(script.indexOf("RegistryHive.LocalMachine")).toBeLessThan(
+    script.indexOf("RegistryHive.CurrentUser"),
+  );
+  expect(script).toContain("RegistryKey.OpenBaseKey(hive, RegistryView.Registry64)");
+  expect(script).toContain("RegistryValueOptions.DoNotExpandEnvironmentNames");
+  expect(script).toContain("kind != RegistryValueKind.String");
+  // Folders compare by volume and file index, never by how a path is spelled.
+  expect(script).toContain("return running != null && running == Folder((string)user);");
+  expect(script).toContain("CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)");
+  expect(script).not.toMatch(/ToLower|ToUpper|StartsWith|EndsWith|GetFullPath|Equals\(|Compare\(/);
+  // Anything it can't read refuses.
+  expect(script).toMatch(/\} catch \{\s+return false;\s+\}/);
+});
+
+it("#309: a copy the installer wouldn't update in place is refused before anything starts or quits", async () => {
+  const run = runner("elsewhere\r\n");
+  const handed = vi.fn();
+  const installer = windowsInstaller(run, perUser);
+  // Nothing about the destination is known at inspection, so a registration that changes after it
+  // is still refused at the launch.
+  expect(await installer.inspect(file)).toBeNull();
+  expect(run).not.toHaveBeenCalled();
+  expect(await installer.launch(file, new AbortController().signal, handed)).toBe(
+    "no-installer-path",
+  );
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(handed).not.toHaveBeenCalled();
+  expect(installer.completesOnQuit).toBeUndefined();
+});
+
+it.each([
+  ["elsewhere", "no-installer-path"],
+  ["started", null],
+  ["Elsewhere", "installer-failed"],
+  ["elsewhere started", "installer-failed"],
+  ["started\nelsewhere", "installer-failed"],
+] as const)(
+  "#309: the Windows installer reports %j from its helper as %s",
+  async (answer, outcome) => {
+    const installer = windowsInstaller(runner(answer), perUser);
+    expect(await installer.launch(file, new AbortController().signal, () => {})).toBe(outcome);
+  },
+);
