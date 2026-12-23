@@ -1505,11 +1505,15 @@ export function Shell({
       if (!opening) return;
       // Chosen while a link to what waits is still held: this is where the person goes.
       if (heldLink.link?.status === "waiting") heldLink.done(heldLink.link.id);
-      // As a drawer Work closes, so the conversation and its card can take focus.
-      if (drawerOpen) {
+      // As a drawer Work closes, so the conversation and its card can take focus. A file in the
+      // whole window goes back beside the conversation for the same reason. Which one Work will be
+      // comes from the sidebar's own width: Settings and the whole window change the main pane's.
+      const drawer =
+        shellWidth === null || railWidth === null ? overlay : shellWidth - railWidth < DOCK_FROM;
+      if (panelOpen && drawer) {
         keepFocus.current = true;
         setPanel(false);
-      }
+      } else setWorkWide(false);
       if (settingsShown) onCloseSettings?.();
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
