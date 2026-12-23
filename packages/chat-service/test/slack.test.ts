@@ -678,7 +678,7 @@ describe("the word that a sign-in is over", () => {
       });
       await later();
       expect(world.host.everything()).not.toContain("sign-in");
-      expect(world.host.everything()).toContain("tell:");
+      expect(world.host.everything()).toContain('"key":"tell:');
       expect(engine.frames.filter(({ t }) => t === word)).toEqual([]);
       world.host.lost.clear();
       await later();
