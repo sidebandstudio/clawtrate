@@ -1,6 +1,6 @@
 // A bot's rules on iPhone, in a system grouped form: what the engine stops the bot from doing,
-// whether each holds, what it does without asking, what can be added, and the only files it may
-// change. The words are the Mac's (`packages/ui/src/bots/rule-words.ts`).
+// whether each holds, what it asks about first, what it does without asking, what can be added, and
+// the only files it may change. The words are the Mac's (`packages/ui/src/bots/rule-words.ts`).
 import type { AllowedAction, Bot, BotRulesChange, WorkspaceEntry } from "@clawtrate/core";
 import {
   Button as UIButton,
@@ -8,6 +8,7 @@ import {
   HStack,
   Host,
   Image as UIImage,
+  Menu,
   Section,
   Spacer,
   SwipeActions,
@@ -37,12 +38,24 @@ import {
   allowedLead,
   allowedRemoved,
   allowedRow,
+  ASK_FIRST_GROUP,
+  askFirstAround,
+  askFirstLead,
+  type AskOffer,
+  askRows,
+  cantAskNote,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
+  RULE_KINDS,
+  type RuleChoiceKind,
+  RULES_AGENTS,
   RULES_APART,
   ruleChoices,
   ruleRows,
   rulesLead,
+  stopsLine,
+  takenIn,
+  toolChoices,
   toolsLater,
   withOnlyFiles,
   withRule,
@@ -87,12 +100,18 @@ export function ProfileRules({
   agent,
   name,
   shown,
+  offer,
+  t3Code,
 }: {
   bot: Bot;
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
   name: string;
   shown: ShownStamp | null;
+  /** What the bot can be made to ask about first; undefined on an engine that can't, for the page without it. */
+  offer: AskOffer | undefined;
+  /** Whether T3 Code is on, whose tools are then offered. */
+  t3Code: boolean;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
   const { c, scheme } = useTheme();
@@ -115,7 +134,8 @@ export function ProfileRules({
 
   const change = (
     command:
-      | { type: "setBotRules"; rules: BotRulesChange | null }
+      | { type: "setBotRules"; rules: BotRulesChange | null; unask?: string[] }
+      | { type: "setBotAskFirst"; add: string[]; remove: string[] }
       | { type: "removeAllowedAction"; action: AllowedAction },
     said: string,
   ) => {
@@ -143,8 +163,44 @@ export function ProfileRules({
       (current) => ruleRows(current.rules, agent, name).find((row) => row.key === key)?.without,
       said,
     );
+  // On an engine that can't ask first, a tool can only be turned off, as each rule says it.
+  const linesOf = (current: Bot) =>
+    offer
+      ? toolChoices(current, agent, offer, t3Code)
+      : ruleChoices(current).map(({ pattern, title, detail }) => ({
+          key: pattern,
+          title,
+          detail,
+          patterns: [pattern],
+          asks: false,
+        }));
+  // Either list takes the tool off the other, so none is on both.
+  const add = (key: string, kind: RuleChoiceKind) => {
+    const current = client.store.get().bots.find((each) => each.id === bot.id);
+    const line = current && linesOf(current).find((each) => each.key === key);
+    if (!line || (kind === "ask" && !line.asks)) return;
+    const taken = takenIn(line, current.askFirst ?? []);
+    change(
+      kind === "ask"
+        ? { type: "setBotAskFirst", add: line.patterns, remove: taken }
+        : {
+            type: "setBotRules",
+            rules: withRule(current.rules, ...line.patterns),
+            ...(taken.length > 0 && { unask: taken }),
+          },
+      "Rule added",
+    );
+  };
 
   const rows = ruleRows(bot.rules, agent, name);
+  const asked = offer ? askRows(bot.askFirst ?? [], bot.rules?.deny, offer.held) : [];
+  // Only where the bot can run programs is there another way.
+  const askLead =
+    bot.rules?.deny.includes("shell") === true
+      ? askFirstLead(name)
+      : `${askFirstLead(name)} ${askFirstAround(name)}`;
+  // Neither shows for a program that can't be held to it, but files already set, to take off.
+  const ruled = agent !== null && RULES_AGENTS.includes(agent);
   const asks = bot.permissions !== "full";
   const files = picked ?? bot.rules?.writeOnly ?? [];
   const limited = bot.rules?.writeOnly !== undefined;
@@ -232,6 +288,56 @@ export function ProfileRules({
             })
           )}
         </Section>
+        {offer && asked.length > 0 ? (
+          <Section
+            title={ASK_FIRST_GROUP}
+            footer={
+              <Words color="text-muted" sub>
+                {askLead}
+              </Words>
+            }
+            modifiers={[surface]}
+          >
+            {asked.map((row) => {
+              const stops = stopsLine(row, agent, bot, offer, name);
+              return (
+                <SwipeActions key={row.key} modifiers={[surface]}>
+                  <VStack
+                    testID={`profile-ask-first-${row.patterns[0]}`}
+                    alignment="leading"
+                    spacing={2}
+                    modifiers={[frame({ maxWidth: Infinity, alignment: "leading" })]}
+                  >
+                    <Words>{row.title}</Words>
+                    {row.detail !== null && (
+                      <Words color="text-muted" sub>
+                        {row.detail}
+                      </Words>
+                    )}
+                    {stops !== null && (
+                      <Words color="danger" sub>
+                        {stops}
+                      </Words>
+                    )}
+                  </VStack>
+                  <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
+                    <UIButton
+                      label="Remove"
+                      systemImage="trash"
+                      role="destructive"
+                      onPress={() =>
+                        change(
+                          { type: "setBotAskFirst", add: [], remove: row.patterns },
+                          "Rule removed",
+                        )
+                      }
+                    />
+                  </SwipeActions.Actions>
+                </SwipeActions>
+              );
+            })}
+          </Section>
+        ) : null}
         {bot.allowed !== undefined ? (
           <Section
             title={ALLOWED_LABEL}
@@ -279,7 +385,7 @@ export function ProfileRules({
         ) : null}
         <Section
           title="Add a rule"
-          {...(bot.tools === undefined
+          {...(ruled && bot.tools === undefined
             ? {
                 footer: (
                   <Words color="text-muted" sub>
@@ -290,81 +396,113 @@ export function ProfileRules({
             : {})}
           modifiers={[surface]}
         >
-          {ruleChoices(bot).map((choice) => (
-            <UIButton
-              key={choice.pattern}
-              testID={`profile-rule-add-${choice.pattern}`}
-              onPress={() =>
-                write(
-                  (current) =>
-                    current.rules?.deny.includes(choice.pattern)
-                      ? undefined
-                      : withRule(current.rules, choice.pattern),
-                  "Rule added",
-                )
-              }
-              modifiers={[off, accessibilityLabel(`Add ${choice.title}, ${choice.detail}`)]}
-            >
+          {linesOf(bot).map((line) => {
+            const cantAsk = offer ? cantAskNote(line, agent, bot, offer, name) : null;
+            const lines = (
               <HStack spacing={12}>
                 <UIImage systemName="plus.circle.fill" color={c.accent} />
                 <VStack alignment="leading" spacing={2}>
-                  <Words>{choice.title}</Words>
-                  <Words color="text-muted" sub>
-                    {choice.detail}
-                  </Words>
+                  <Words>{line.title}</Words>
+                  {line.detail !== null && (
+                    <Words color="text-muted" sub>
+                      {line.detail}
+                    </Words>
+                  )}
+                  {cantAsk !== null && (
+                    <Words color="text-muted" sub>
+                      {cantAsk}
+                    </Words>
+                  )}
                 </VStack>
                 <Spacer />
               </HStack>
-            </UIButton>
-          ))}
-        </Section>
-        <Section
-          title={ONLY_FILES_LABEL}
-          footer={
-            <Words color="text-muted" sub>
-              {ONLY_FILES_LINE}
-            </Words>
-          }
-          modifiers={[surface]}
-        >
-          {entries.map((entry) => {
-            const chosen = files.includes(entry.path);
-            const label = entry.kind === "directory" ? `${entry.name}/` : entry.name;
+            );
+            const spoken = [line.title, line.detail, cantAsk].filter(Boolean).join(", ");
+            const testID = `profile-rule-add-${line.patterns[0]}`;
+            if (!offer)
+              return (
+                <UIButton
+                  key={line.key}
+                  testID={testID}
+                  onPress={() => add(line.key, "deny")}
+                  modifiers={[off, accessibilityLabel(`Add ${spoken}`)]}
+                >
+                  {lines}
+                </UIButton>
+              );
+            // As on the Mac: a tool, then what it is to be, "Can't use" or "Ask first" where it can.
+            const kinds: RuleChoiceKind[] = line.asks ? ["deny", "ask"] : ["deny"];
             return (
-              <UIButton
-                key={entry.path}
-                testID={`profile-rule-file-${entry.path}`}
-                onPress={() =>
-                  setPicked(
-                    chosen ? files.filter((each) => each !== entry.path) : [...files, entry.path],
-                  )
-                }
-                modifiers={[off, accessibilityLabel(chosen ? `${label}, chosen` : label)]}
+              <Menu
+                key={line.key}
+                testID={testID}
+                label={lines}
+                modifiers={[off, accessibilityLabel(`Add a rule: ${spoken}`)]}
               >
-                <HStack>
-                  <Words>{label}</Words>
-                  <Spacer />
-                  {chosen ? <UIImage systemName="checkmark" color={c.accent} /> : null}
-                </HStack>
-              </UIButton>
+                {kinds.map((kind) => (
+                  // A menu's button with two texts shows the second under the first.
+                  <UIButton
+                    key={kind}
+                    testID={`${testID}-${kind}`}
+                    onPress={() => add(line.key, kind)}
+                  >
+                    <UIText>{RULE_KINDS[kind].label}</UIText>
+                    <UIText>{RULE_KINDS[kind].note}</UIText>
+                  </UIButton>
+                ))}
+              </Menu>
             );
           })}
-          <UIButton
-            testID="profile-rules-files-save"
-            label={limited ? "Save files" : `Use ${ONLY_FILES_LABEL}`}
-            onPress={() => write((current) => withOnlyFiles(current.rules, files), "Files saved")}
-            modifiers={[disabled(!shown || busy || (limited && picked === null))]}
-          />
-          {limited ? (
-            <UIButton
-              testID="profile-rules-files-any"
-              label="Allow any file"
-              role="destructive"
-              onPress={() => remove("write-only", "Any file allowed")}
-              modifiers={[off]}
-            />
-          ) : null}
         </Section>
+        {ruled || limited ? (
+          <Section
+            title={ONLY_FILES_LABEL}
+            footer={
+              <Words color="text-muted" sub>
+                {ONLY_FILES_LINE}
+              </Words>
+            }
+            modifiers={[surface]}
+          >
+            {entries.map((entry) => {
+              const chosen = files.includes(entry.path);
+              const label = entry.kind === "directory" ? `${entry.name}/` : entry.name;
+              return (
+                <UIButton
+                  key={entry.path}
+                  testID={`profile-rule-file-${entry.path}`}
+                  onPress={() =>
+                    setPicked(
+                      chosen ? files.filter((each) => each !== entry.path) : [...files, entry.path],
+                    )
+                  }
+                  modifiers={[off, accessibilityLabel(chosen ? `${label}, chosen` : label)]}
+                >
+                  <HStack>
+                    <Words>{label}</Words>
+                    <Spacer />
+                    {chosen ? <UIImage systemName="checkmark" color={c.accent} /> : null}
+                  </HStack>
+                </UIButton>
+              );
+            })}
+            <UIButton
+              testID="profile-rules-files-save"
+              label={limited ? "Save files" : `Use ${ONLY_FILES_LABEL}`}
+              onPress={() => write((current) => withOnlyFiles(current.rules, files), "Files saved")}
+              modifiers={[disabled(!shown || busy || (limited && picked === null))]}
+            />
+            {limited ? (
+              <UIButton
+                testID="profile-rules-files-any"
+                label="Allow any file"
+                role="destructive"
+                onPress={() => remove("write-only", "Any file allowed")}
+                modifiers={[off]}
+              />
+            ) : null}
+          </Section>
+        ) : null}
         {failure ? (
           <Section modifiers={[listRowBackground(c["danger-soft"])]}>
             <Words color="danger" testID="profile-rules-failure">

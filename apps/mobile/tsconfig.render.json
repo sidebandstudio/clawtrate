@@ -85,6 +85,7 @@
     "test/bot-lines.test.ts",
     "test/sample-runtime.test.ts",
     "test/works-on.test.ts",
+    "test/ask-first.test.ts",
     "test/own-mark.test.ts",
     "test/help-repairs.test.ts",
     "src/env.d.ts",

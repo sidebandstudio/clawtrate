@@ -248,6 +248,8 @@ it.each(["ask", "full"] as const)(
           name: "Pip",
           bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
           shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
+          offer: undefined,
+          t3Code: false,
         }),
       ),
     );
