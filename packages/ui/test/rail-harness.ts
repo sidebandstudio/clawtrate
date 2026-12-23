@@ -101,6 +101,41 @@ export function setUpRailWorld() {
   });
 }
 
+/** What each `<details>` the cards drew is watched by, by the element. */
+const watching = new Map<object, () => void>();
+
+/**
+ * The browser's MutationObserver as a card's `<details>` uses it (cards/BotRequests.tsx), for this
+ * file's tests: it hears what `setOpen` changes.
+ */
+export function setUpOpenWatch() {
+  const had = "MutationObserver" in globalThis;
+  beforeAll(() => {
+    if (!had)
+      (globalThis as { MutationObserver?: unknown }).MutationObserver = class {
+        hear: () => void;
+        constructor(hear: () => void) {
+          this.hear = hear;
+        }
+        observe(node: object) {
+          watching.set(node, this.hear);
+        }
+        disconnect() {
+          for (const [node, hear] of watching) if (hear === this.hear) watching.delete(node);
+        }
+      };
+  });
+  afterAll(() => {
+    if (!had) delete (globalThis as { MutationObserver?: unknown }).MutationObserver;
+  });
+}
+
+/** A `<details>` opened or folded as the browser does it, by the person or as React drew it. */
+export function setOpen(node: object, open: boolean) {
+  Object.assign(node, { open });
+  watching.get(node)?.();
+}
+
 export function bridgeFor(me: Peer): ClawtrateBridge {
   const invoke = (command: BridgeCommand) => me.apply(command as never);
   return {

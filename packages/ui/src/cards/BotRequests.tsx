@@ -4,13 +4,7 @@
 // question. An email and access to a Mac open that task. The card opens by itself while that bot
 // waits and folds once it is answered, unless the person opened or folded it.
 import type { ApprovalCard, Bot } from "@clawtrate/core";
-import {
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-  type RefObject,
-  type SyntheticEvent,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useView } from "../actions/view-state.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
@@ -37,27 +31,32 @@ export function useOpenWhile(
 ): {
   ref: RefObject<HTMLDetailsElement | null>;
   open: boolean;
-  onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => void;
 } {
   const [left, setLeft] = useView<"open" | "folded" | "">(taskKey, view, "");
   const open = left === "" ? waiting : left === "open";
   const ref = useRef<HTMLDetailsElement>(null);
-  // Folded with the focus on what it hid, such as "Open in …": the line has it.
+  const drawn = useRef(open);
   useLayoutEffect(() => {
+    drawn.current = open;
+    // Folded with the focus on what it hid, such as "Open in …": the line has it.
     const line = ref.current?.querySelector<HTMLElement>(":scope > summary");
     const focused = document.activeElement;
     if (!open && line && focused !== line && ref.current!.contains(focused))
       line.focus({ preventScroll: true });
   }, [open]);
-  return {
-    ref,
-    open,
-    onToggle: (event) => {
-      // Fires for the card's own opening too: only a state that isn't ours is the person's.
-      const now = event.currentTarget.open;
-      if (now !== open) setLeft(now ? "open" : "folded");
-    },
-  };
+  // Only a state that isn't the one drawn is the person's. Read as it changes, not on `toggle`,
+  // which comes a task later: a change the engine sent in between can draw the card their way, and
+  // their fold would be lost (#4324).
+  useEffect(() => {
+    const card = ref.current;
+    if (!card) return;
+    const seen = new MutationObserver(() => {
+      if (card.open !== drawn.current) setLeft(card.open ? "open" : "folded");
+    });
+    seen.observe(card, { attributeFilter: ["open"] });
+    return () => seen.disconnect();
+  }, [setLeft]);
+  return { ref, open };
 }
 
 /**

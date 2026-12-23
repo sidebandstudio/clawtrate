@@ -87,7 +87,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const first = firstLineOf(words) || titles.join(" ");
   const domId = `card-handed-${item.id.replace(/[^\w-]/g, "_")}`;
   const waiting = key === "question" || key === "approval";
-  const { ref, open, onToggle } = useOpenWhile(waiting, env.taskKey, `handed:${item.id}`);
+  const { ref, open } = useOpenWhile(waiting, env.taskKey, `handed:${item.id}`);
   // Only a task the list here holds is opened: one this person may not use is never offered.
   const canOpen = task !== undefined && env.openTask !== null;
   const openTheirs = (from: Element) => {
@@ -163,7 +163,6 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
       data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="handed-card"
-      onToggle={onToggle}
     >
       <LineSummary
         bot={to}
