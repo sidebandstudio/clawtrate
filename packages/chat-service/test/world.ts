@@ -1,0 +1,221 @@
+// One service on the Node host with its stand-ins, and the steps most tests begin with.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sign } from "node:crypto";
+import { chatFileText, type ChatFinished, type ChatStarted } from "@clawtrate/core";
+import { expect } from "vitest";
+import { startNodeHost, type NodeHost } from "./node-host.ts";
+import {
+  connectEngine,
+  createDiscordStandIn,
+  createSlackStandIn,
+  engineKey,
+  SIGNING_SECRET,
+  slackRequest,
+  type EngineKey,
+  type StandInEngine,
+} from "./stand-ins.ts";
+
+export const ORIGIN = "https://chat.example.com";
+export const FACE = {
+  name: "Otto",
+  picture: "https://clawtrate.dev/assets/bots/otto.png",
+};
+export const APP = "900000000000000001";
+export const TEAM = "T0TEAM";
+export const ANA = "U0ANA";
+
+export async function createWorld(more: { listenerKey?: string } = {}) {
+  const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
+  const discord = createDiscordStandIn();
+  const slack = createSlackStandIn(discord.fetch);
+  const lines: string[] = [];
+  let shift = 0;
+  const now = () => Date.now() + shift;
+  let host: NodeHost;
+  const start = async () => {
+    host = await startNodeHost({
+      database: join(folder, "kept.sqlite"),
+      sealKey: Buffer.alloc(32, 7).toString("base64url"),
+      settings: {
+        origin: ORIGIN,
+        slack: {
+          clientId: "stand-in-client",
+          clientSecret: "stand-in-client-secret",
+          signingSecret: SIGNING_SECRET,
+        },
+        discord: {
+          applicationId: APP,
+          publicKey: discord.publicKey,
+          clientSecret: "stand-in-discord-secret",
+          ...more,
+        },
+      },
+      fetch: slack.fetch,
+      now,
+      log: (line) => lines.push(line),
+    });
+  };
+  await start();
+  const engines: StandInEngine[] = [];
+  let events = 0;
+  let stamp = 1_700_000_000;
+
+  const world = {
+    slack,
+    discord,
+    lines,
+    now,
+    /** Moves the clock; nothing waits. */
+    pass: (ms: number) => void (shift += ms),
+    get host() {
+      return host;
+    },
+    restart: async () => {
+      await host.close();
+      await start();
+    },
+    get: (path: string, headers: Record<string, string> = {}) =>
+      fetch(`http://127.0.0.1:${host.port}${path}`, { headers, redirect: "manual" }),
+    post: ({ path, init }: { path: string; init: RequestInit }) =>
+      fetch(`http://127.0.0.1:${host.port}${path}`, init),
+    engine: async (
+      options: Parameters<typeof connectEngine>[2] = {},
+      own: EngineKey = engineKey(),
+    ) => {
+      const made = await connectEngine(host.port, own, options);
+      engines.push(made);
+      return made;
+    },
+    /** A person in Slack says yes: what Slack sends their browser back with. */
+    approve(user = ANA, team = TEAM, name = "Team", token = `xoxb-${team}`) {
+      const code = `slack-code-${slack.codes.size}-${Math.random().toString(36).slice(2)}`;
+      slack.codes.set(code, { team, name, user, token });
+      return code;
+    },
+    /** Opens a request's address in a new browser, as far as Slack's own page. */
+    async open(url: string) {
+      const opened = await world.get(new URL(url).pathname);
+      const cookie = opened.headers.get("set-cookie")?.split(";")[0] ?? "";
+      const there = opened.headers.get("location");
+      return {
+        status: opened.status,
+        cookie,
+        header: opened.headers.get("set-cookie") ?? "",
+        there: there === null ? null : new URL(there),
+      };
+    },
+    async comeBack(state: string, cookie: string, code: string) {
+      const back = await world.get(`/slack/return?${new URLSearchParams({ code, state })}`, {
+        cookie,
+      });
+      const page = await back.text();
+      const link = /href="(clawtrate:[^"]+)"/.exec(page)?.[1]?.replaceAll("&amp;", "&");
+      const values = link === undefined ? null : new URL(link).searchParams;
+      return { status: back.status, page, code: values?.get("code") ?? null };
+    },
+    /** From `start` to what `finish` answers. */
+    async signIn(engine: StandInEngine, user = ANA, team = TEAM) {
+      const started = await engine.call({ kind: "start", service: "slack" });
+      const { request, url } = (started as { value: ChatStarted }).value;
+      const browser = await world.open(url);
+      const code = world.approve(user, team);
+      const back = await world.comeBack(
+        browser.there!.searchParams.get("state")!,
+        browser.cookie,
+        code,
+      );
+      const finished = await engine.call({ kind: "finish", request, code: back.code });
+      expect(finished.ok).toBe(true);
+      return { request, finished: (finished as { value: ChatFinished }).value };
+    },
+    async link(
+      engine: StandInEngine,
+      { user = ANA, team = TEAM, linkId = "link-1", face = FACE } = {},
+    ) {
+      const { request, finished } = await world.signIn(engine, user, team);
+      const { placeId } = finished.places[0]!.place;
+      const answer = await engine.call({ kind: "link", linkId, request, placeId, face });
+      expect(answer).toMatchObject({ ok: true });
+      return linkId;
+    },
+    event: (event: object, more: object = {}) =>
+      slackRequest(
+        "/slack/events",
+        {
+          type: "event_callback",
+          team_id: TEAM,
+          event_id: `Ev${(events += 1)}`,
+          event_time: Math.floor(now() / 1000),
+          event,
+          ...more,
+        },
+        now(),
+      ),
+    slackAction: (payload: object, user = ANA) =>
+      slackRequest(
+        "/slack/actions",
+        { team: { id: TEAM }, user: { id: user, name: "canary-7f3a" }, ...payload },
+        now(),
+      ),
+    /** A file's own request, signed with the engine's key as the contract says. */
+    file(
+      own: EngineKey,
+      method: "GET" | "POST",
+      path: string,
+      given: { name?: string; size?: string; send?: string } = {},
+      body?: RequestInit["body"],
+      at = now(),
+    ) {
+      const text = chatFileText({ origin: ORIGIN, method, path, at, ...given });
+      const headers: Record<string, string> = {
+        "x-clawtrate-key": own.key,
+        "x-clawtrate-at": String(at),
+        "x-clawtrate-signature": sign(null, Buffer.from(text), own.privateKey).toString(
+          "base64url",
+        ),
+      };
+      for (const [name, value] of Object.entries(given)) headers[`x-clawtrate-${name}`] = value;
+      return fetch(`http://127.0.0.1:${host.port}${path}`, {
+        method,
+        headers,
+        ...(body !== undefined && { body, duplex: "half" }),
+      } as RequestInit);
+    },
+    stamp: () => `${(stamp += 1)}.000200`,
+    /** A message to the app in the person's private conversation. */
+    direct: (text: string, more: object = {}, user = ANA) => {
+      slack.joined.add(`D${user.slice(1)}`);
+      return {
+        type: "message",
+        channel_type: "im",
+        channel: `D${user.slice(1)}`,
+        user,
+        text,
+        ts: world.stamp(),
+        ...more,
+      };
+    },
+    mention: (text: string, more: object = {}, user = ANA) => {
+      const mention = {
+        type: "app_mention",
+        channel: "C0GENERAL",
+        user,
+        text,
+        ts: world.stamp(),
+        ...more,
+      };
+      slack.joined.add(mention.channel);
+      return mention;
+    },
+    sendId: () => `send-${Math.random().toString(36).slice(2)}`,
+    async close() {
+      for (const engine of engines) engine.socket.terminate();
+      await host.close();
+      rmSync(folder, { recursive: true, force: true });
+    },
+  };
+  return world;
+}
+export type World = Awaited<ReturnType<typeof createWorld>>;

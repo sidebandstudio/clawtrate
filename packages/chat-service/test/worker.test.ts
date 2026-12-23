@@ -1,0 +1,369 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+import { chatEnginePath, chatSignInText, type ChatFromService } from "@clawtrate/core";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ObjectNamespace, ObjectState, WorkerSocket } from "../src/cloudflare.ts";
+import {
+  LISTENER_PATH,
+  listenerSignInText,
+  PING,
+  PONG,
+  type ToListener,
+} from "../src/listener/protocol.ts";
+import { SOCKETS_A_MINUTE } from "../src/handler.ts";
+import { LINES } from "../src/words.ts";
+import type startedWorker from "../src/worker.ts";
+import { EngineObject, InstallationObject, ListenerObject, type Env } from "../src/worker.ts";
+import {
+  createDiscordStandIn,
+  createSlackStandIn,
+  engineKey,
+  SIGNING_SECRET,
+  slackRequest,
+} from "./stand-ins.ts";
+
+const ORIGIN = "https://chat.example.com";
+const APP = "900000000000000001";
+const discord = createDiscordStandIn();
+const listenerKey = generateKeyPairSync("ed25519");
+
+/** A socket as an object sees it. What it sends is kept for the test to read. */
+class Socket implements WorkerSocket {
+  readonly frames: ChatFromService[] = [];
+  closed = false;
+  #kept: unknown = null;
+  send(data: string | Uint8Array) {
+    if (typeof data !== "string") throw new TypeError("No file goes here.");
+    this.frames.push(JSON.parse(data) as ChatFromService);
+  }
+  close() {
+    this.closed = true;
+  }
+  serializeAttachment(value: unknown) {
+    this.#kept = structuredClone(value);
+  }
+  deserializeAttachment() {
+    return structuredClone(this.#kept);
+  }
+}
+
+type RoomObject = EngineObject | InstallationObject | ListenerObject;
+/** One class of objects: each has its own store and sockets, which outlive the object. */
+function namespace(make: (state: ObjectState) => RoomObject) {
+  const objects = new Map<
+    string,
+    {
+      state: ObjectState;
+      sockets: Socket[];
+      alarm: number | null;
+      values: Map<string, unknown>;
+      says?: unknown;
+    }
+  >();
+  const awake = new Map<string, RoomObject>();
+  const working: Promise<unknown>[] = [];
+  const one = (name: string): RoomObject => {
+    let kept = objects.get(name);
+    if (!kept) {
+      const values = new Map<string, unknown>();
+      const sockets: Socket[] = [];
+      const made: NonNullable<ReturnType<typeof objects.get>> = {
+        values,
+        sockets,
+        alarm: null,
+        state: {
+          storage: {
+            kv: {
+              get: (key) => structuredClone(values.get(key)),
+              put: (key, value) => void values.set(key, structuredClone(value)),
+              delete: (key) => values.delete(key),
+              list: ({ prefix }) =>
+                [...values].filter(([key]) => key.startsWith(prefix)).toSorted(),
+            },
+            setAlarm: async (time) => void (made.alarm = time),
+            deleteAll: async () => {
+              values.clear();
+              made.alarm = null;
+            },
+          },
+          waitUntil: (work) => void working.push(work),
+          acceptWebSocket: (socket) => void sockets.push(socket as Socket),
+          getWebSockets: () => sockets.filter((socket) => !socket.closed),
+          setWebSocketAutoResponse: (pair) => void (made.says = pair),
+        },
+      };
+      kept = made;
+      objects.set(name, made);
+    }
+    let object = awake.get(name);
+    if (!object) awake.set(name, (object = make(kept.state)));
+    return object;
+  };
+  const stub: ObjectNamespace = {
+    idFromName: (name) => name,
+    get: (id) => ({
+      fetch: (url, init) => one(id as string).fetch(new Request(url, init)),
+    }),
+  };
+  return {
+    stub,
+    one,
+    objects,
+    /** Memory goes, as when an object rests; its store and its sockets stay. */
+    rest: () => awake.clear(),
+    settled: () => Promise.all(working),
+  };
+}
+
+let slack: ReturnType<typeof createSlackStandIn>;
+let env: Env;
+let worker: typeof startedWorker;
+let engines: ReturnType<typeof namespace>;
+let installations: ReturnType<typeof namespace>;
+let listeners: ReturnType<typeof namespace>;
+beforeEach(async () => {
+  // It keeps the settings and the rooms of its first request, so each test starts one of its own.
+  vi.resetModules();
+  ({ default: worker } = await import("../src/worker.ts"));
+  slack = createSlackStandIn(discord.fetch);
+  engines = namespace((state) => new EngineObject(state, env));
+  installations = namespace((state) => new InstallationObject(state, env));
+  listeners = namespace((state) => new ListenerObject(state, env));
+  env = {
+    CHAT_ORIGIN: ORIGIN,
+    CHAT_SEAL_KEY: Buffer.alloc(32, 7).toString("base64url"),
+    SLACK_CLIENT_ID: "stand-in-client",
+    SLACK_CLIENT_SECRET: "stand-in-client-secret",
+    SLACK_SIGNING_SECRET: SIGNING_SECRET,
+    DISCORD_APPLICATION_ID: APP,
+    DISCORD_PUBLIC_KEY: discord.publicKey,
+    DISCORD_CLIENT_SECRET: "stand-in-discord-secret",
+    DISCORD_LISTENER_KEY: listenerKey.publicKey.export({ format: "jwk" }).x!,
+    ENGINES: engines.stub,
+    INSTALLATIONS: installations.stub,
+    LISTENER: listeners.stub,
+  };
+  vi.stubGlobal("fetch", slack.fetch);
+  vi.stubGlobal("WebSocketPair", function (this: Record<number, Socket>) {
+    this[0] = new Socket();
+    this[1] = new Socket();
+  });
+  vi.stubGlobal("WebSocketRequestResponsePair", function (this: object, ...pair: string[]) {
+    Object.assign(this, { pair });
+  });
+  // Node refuses to make an answer with status 101, which only a real upgrade has.
+  const Plain = Response;
+  vi.stubGlobal(
+    "Response",
+    class extends Plain {
+      constructor(body?: ConstructorParameters<typeof Response>[0], init?: ResponseInit) {
+        super(body, init?.status === 101 ? { status: 200 } : init);
+      }
+    },
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const ask = (path: string, init: RequestInit = {}) =>
+  worker.fetch(new Request(`${ORIGIN}${path}`, init), env);
+
+describe("the service on Cloudflare", () => {
+  it("#4187: links, rests, wakes for a message and brings the answer back", async () => {
+    const own = engineKey();
+    expect((await ask(chatEnginePath(own.id))).status).toBe(426);
+    await ask(chatEnginePath(own.id), { headers: { upgrade: "websocket" } });
+    const [socket] = engines.objects.get(own.id)!.sockets;
+    const say = (frame: object) =>
+      (engines.one(own.id) as EngineObject).webSocketMessage(socket!, JSON.stringify(frame));
+    const call = async (body: object) => {
+      const id = `c${socket!.frames.length}`;
+      await say({ t: "call", id, ...body });
+      const answer = socket!.frames.find((frame) => frame.t === "answer" && frame.id === id);
+      expect(answer).toMatchObject({ ok: true });
+      return (answer as unknown as { value: never }).value as Record<string, string>;
+    };
+    const [hello] = socket!.frames;
+    if (hello?.t !== "hello") throw new Error("The service speaks first.");
+    const signature = sign(null, Buffer.from(chatSignInText(hello)), own.privateKey);
+    // Everything from here on also works for an object that has forgotten all it held in memory.
+    engines.rest();
+    await say({
+      t: "engine",
+      protocol: hello.protocol,
+      key: own.key,
+      signature: signature.toString("base64url"),
+    });
+    expect(socket!.frames.at(-1)).toMatchObject({ t: "ready", engineId: own.id });
+    engines.rest();
+
+    const { request, url } = await call({ kind: "start", service: "slack" });
+    const opened = await ask(new URL(url!).pathname);
+    const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
+    const state = new URL(opened.headers.get("location")!).searchParams.get("state")!;
+    slack.codes.set("code-1", { team: "T0", name: "Team", user: "U0ANA", token: "xoxb-1" });
+    const back = await ask(`/slack/return?${new URLSearchParams({ code: "code-1", state })}`, {
+      headers: { cookie },
+    });
+    const code = /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
+    engines.rest();
+    await call({ kind: "finish", request, code });
+    engines.rest();
+    installations.rest();
+    const face = { name: "Otto", picture: null };
+    await call({ kind: "link", linkId: "link-1", request, placeId: "U0ANA", face });
+    engines.rest();
+    installations.rest();
+
+    const event = {
+      type: "message",
+      channel_type: "im",
+      channel: "D0ANA",
+      user: "U0ANA",
+      text: "canary-text",
+      ts: "1700000001.000100",
+    };
+    slack.joined.add(event.channel);
+    const { path, init } = slackRequest(
+      "/slack/events",
+      { team_id: "T0", event_id: "Ev1", event_time: Date.now() / 1000, event },
+      Date.now(),
+    );
+    expect((await ask(path, init)).status).toBe(200);
+    await vi.waitFor(() => expect(socket!.frames.at(-1)).toMatchObject({ text: "canary-text" }));
+    await say({ t: "got", linkId: "link-1", eventId: "Ev1", result: "running" });
+    await installations.settled();
+    expect(slack.of("agents.sessions.setStatus")).toHaveLength(1);
+    engines.rest();
+    installations.rest();
+    const what = { as: "post", text: "canary-answer" };
+    const send = {
+      kind: "send",
+      sendId: "s1",
+      linkId: "link-1",
+      threadId: event.ts,
+      at: Date.now(),
+    };
+    expect(await call({ ...send, what })).toEqual({ outcome: "posted" });
+    expect(await call({ ...send, what })).toEqual({ outcome: "posted" });
+    expect(slack.of("chat.postMessage")).toHaveLength(1);
+    // Both objects have a time to wake at, for what they keep only for a while.
+    expect(engines.objects.get(own.id)!.alarm).toBeGreaterThan(Date.now());
+    expect(installations.objects.get("slack:T0")!.alarm).toBeGreaterThan(Date.now());
+    const kept = () =>
+      JSON.stringify(
+        [engines, installations].map(({ objects }) =>
+          [...objects.values()].map(({ values }) => [...values]),
+        ),
+      );
+    expect(kept()).toContain("link-1");
+    expect(kept()).not.toMatch(/canary|xoxb-1|Team/);
+
+    // The last link goes, and a day later nothing says that anyone was ever here.
+    await call({ kind: "end", linkId: "link-1" });
+    expect(kept()).not.toContain("link-1");
+    engines.rest();
+    installations.rest();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 25 * 60 * 60_000 });
+    await engines.one(own.id).alarm();
+    await installations.one("slack:T0").alarm();
+    expect(kept()).toBe("[[[]],[[]]]");
+  });
+
+  it("#4187: an invented engine keeps nothing, and one address opens only so many sockets", async () => {
+    const open = (client: string) =>
+      ask(chatEnginePath(engineKey().id), {
+        headers: { upgrade: "websocket", "cf-connecting-ip": client },
+      });
+    for (let i = 0; i < SOCKETS_A_MINUTE; i += 1)
+      expect((await open(`2001:db8:1:2:${i}::1`)).status).not.toBe(429);
+    expect((await open("2001:db8:1:2:ffff::1")).status).toBe(429);
+    expect((await open("2001:db8:1:3::1")).status).not.toBe(429);
+    expect(engines.objects.size).toBe(SOCKETS_A_MINUTE + 1);
+    for (const { values, alarm } of engines.objects.values())
+      expect([values.size, alarm]).toEqual([0, null]);
+  });
+
+  it("#4187: a command on Discord from someone with no link is answered and leaves nothing", async () => {
+    const { path, init } = discord.request(
+      "/discord/interactions",
+      {
+        id: "700000000000000001",
+        application_id: APP,
+        type: 2,
+        token: "canary-token",
+        channel_id: "600000000000000001",
+        user: { id: "800000000000000001", username: "canary-name" },
+        data: { type: 1, name: "ask", options: [{ type: 3, name: "question", value: "hi" }] },
+      },
+      Date.now(),
+    );
+    const answer = (await (await ask(path, init)).json()) as { data: { content: string } };
+    expect(answer.data.content).toBe(LINES.notLinked());
+    await installations.settled();
+    expect(installations.objects.get("discord:800000000000000001")!.values.size).toBe(0);
+  });
+
+  it("#4187: a direct message goes from the listener to its person's room, and the answer back", async () => {
+    expect((await ask(LISTENER_PATH)).status).toBe(426);
+    await ask(LISTENER_PATH, { headers: { upgrade: "websocket" } });
+    const { sockets, says } = listeners.objects.get("listener")!;
+    // Answered without waking the object.
+    expect(says).toEqual({ pair: [PING, PONG] });
+    const [socket] = sockets;
+    const frames = () => socket!.frames as unknown as ToListener[];
+    const say = (frame: object) =>
+      (listeners.one("listener") as ListenerObject).webSocketMessage(
+        socket!,
+        JSON.stringify(frame),
+      );
+    const [hello] = frames();
+    if (hello?.t !== "hello") throw new Error("The service speaks first.");
+    listeners.rest();
+    const signature = sign(null, Buffer.from(listenerSignInText(hello)), listenerKey.privateKey);
+    await say({
+      t: "listener",
+      protocol: hello.protocol,
+      signature: signature.toString("base64url"),
+    });
+    expect(frames().at(-1)).toEqual({ t: "ready" });
+    listeners.rest();
+
+    const [user, channel] = ["800000000000000001", "610000000000000001"];
+    const message = { id: "1", user, channel, server: null, text: "hello", files: [] };
+    await say({ t: "heard", message });
+    expect(frames()).toContainEqual({ t: "taken", id: "1" });
+    await vi.waitFor(() => expect(frames().some(({ t }) => t === "call")).toBe(true));
+    const asked = frames().find((frame) => frame.t === "call")!;
+    expect(asked).toMatchObject({ call: { call: "post", channel, content: LINES.notLinked() } });
+    await say({ t: "answer", id: asked.id, answer: { ok: true, value: { id: "2" } } });
+    await installations.settled();
+    // Neither object has kept a word of it.
+    expect([...installations.objects.keys()]).toEqual([`discord:${user}`]);
+    for (const { objects } of [installations, listeners])
+      for (const { values, alarm } of objects.values())
+        expect([values.size, alarm]).toEqual([0, null]);
+  });
+
+  it("#4187: a service without all its settings isn't offered", async () => {
+    const { SLACK_SIGNING_SECRET: _, ...rest } = env;
+    const { path, init } = slackRequest("/slack/events", { type: "url_verification" }, Date.now());
+    const answer = await worker.fetch(new Request(`${ORIGIN}${path}`, init), rest);
+    expect(answer.status).toBe(401);
+  });
+
+  it("#4187: nothing it runs needs Node", () => {
+    const folder = join(import.meta.dirname, "../src");
+    const listener = ["listener-room.ts", "mentions.ts", "protocol.ts"];
+    for (const file of [
+      ...readdirSync(folder).filter((name) => name.endsWith(".ts")),
+      ...listener.map((name) => join("listener", name)),
+    ]) {
+      const text = readFileSync(join(folder, file), "utf8");
+      expect(text, file).not.toMatch(/from "node:|\bBuffer\b|\bprocess\b/);
+    }
+  });
+});

@@ -1,0 +1,73 @@
+# The channel service
+
+The channel service stands between Slack or Discord and a person's engine. It lives in [`packages/chat-service`](../../packages/chat-service). It isn't deployed, and nothing connects to it yet. What the two say to each other is in [`chat-service.ts`](../../packages/core/src/chat-service.ts). What may be kept and sent is in [the engine guide](../engine-v2.md#slack-and-discord).
+
+It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began and the ids of its sends. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
+
+## Settings
+
+The host holds these by name. No value is in the repository. A service missing one of its own settings isn't offered.
+
+| Setting                  | What it is                                                               |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `CHAT_ORIGIN`            | The service's own `https` address. An engine's signature is bound to it. |
+| `CHAT_SEAL_KEY`          | 32 random bytes in base64url. They encrypt Slack's sign-ins.             |
+| `SLACK_CLIENT_ID`        | The Slack app's client id.                                               |
+| `SLACK_CLIENT_SECRET`    | The Slack app's client secret.                                           |
+| `SLACK_SIGNING_SECRET`   | What Slack signs each event with.                                        |
+| `DISCORD_APPLICATION_ID` | The Discord app's id.                                                    |
+| `DISCORD_PUBLIC_KEY`     | The key Discord signs each command with, in hex.                         |
+| `DISCORD_CLIENT_SECRET`  | The Discord app's client secret.                                         |
+| `DISCORD_LISTENER_KEY`   | The listener's public key. Without it there is no listener.              |
+
+Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`.
+
+## Limits
+
+Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 3,000 calls a day that write something, or 40 while nothing is linked to it. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. The limit on sockets is kept in memory, so it slows one address down and doesn't stop many. Before the service is deployed, set a rate limit at Cloudflare for `/engine/` and `/link/` too.
+
+The listener hears one person 40 times a minute and 100 times a day. Commands and presses have a limit of 300 a day together with those, so nobody can take a fifth of a day's rows or requests. Someone past a limit of the listener's reads once an hour that nothing runs. What everybody says together goes to the service at no more than 900 messages a minute. Of one engine or one person, one file goes to Discord through the listener at a time and one more waits.
+
+## The listener
+
+Discord sends mentions and direct messages only over a connection that stays open, signed in as the app's bot. The listener is the small program that holds it ([`src/listener`](../../packages/chat-service/src/listener)). It connects out to Discord and to the service, and opens no port. It keeps no message: what the service hasn't taken yet waits in memory. The two ends check each other's words against [`protocol.ts`](../../packages/chat-service/src/listener/protocol.ts), which lists the only posts the service can ask for.
+
+It isn't set up anywhere yet. It needs Linux with systemd and Node 26.
+
+1. Build the one file it runs from:
+
+   ```bash
+   pnpm --filter @clawtrate/chat-service listener:build
+   ```
+
+   Put `packages/chat-service/dist/listener.mjs` at `/opt/clawtrate-listener/listener.mjs`, owned by root.
+
+2. Make a system user `clawtrate-listener` with no shell and no home. In `/etc/clawtrate-listener`, make `settings` with the line `CHAT_ORIGIN=` and the service's address, `discord-login` with the bot's login, and the listener's own key. The last two belong to that user with mode `0600`. The listener doesn't start when anyone else may read them.
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out key.pem
+   ```
+
+3. Put [`clawtrate-listener.service`](../../packages/chat-service/deploy/clawtrate-listener.service) in `/etc/systemd/system` and start it. Its first line gives the public key for `DISCORD_LISTENER_KEY`.
+
+To update it, replace the one file and restart the unit. Discord keeps what was said meanwhile for a few minutes, and the listener goes on where it was. An id and a number for that are in `/run`, in memory.
+
+Once a minute it writes one line of counts:
+
+```
+discord=1 service=1 heard=12 asked=31 waiting=0 dropped=0 megabytes=78
+```
+
+`discord` and `service` say whether each connection is up. `waiting` are messages the service hasn't taken, and `dropped` those that were given up. No line ever holds a message, a name or an id.
+
+The unit starts it again after a failure, but not when it ends with 78. Then a setting is wrong, or Discord refused the app and said why with a number: 4004 is a wrong login, also one that Discord stopped taking since, 4013 and 4014 a permission that isn't on for the app. Trying again by itself would only use up the 1,000 sessions a day that Discord allows.
+
+The app needs no message content permission. In a server its bot needs View Channels, Send Messages, Send Messages in Threads, Create Public Threads and Attach Files.
+
+## Tests
+
+```bash
+pnpm exec vitest run packages/chat-service
+```
+
+They use stand-ins alone. The Slack and Discord ones refuse any call the service isn't meant to make. The listener's tests are in [`test/listener`](../../packages/chat-service/test/listener), with a stand-in for Discord's gateway on loopback that cuts, refuses and repeats.
