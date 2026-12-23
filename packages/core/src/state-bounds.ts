@@ -927,6 +927,8 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
   stopAsking: ENUM,
+  you: json(MAX_RECORD_CHARS),
+  canAnswer: json(MAX_RECORD_CHARS),
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,
