@@ -21,7 +21,7 @@ The host holds these by name. No value is in the repository. A service missing o
 | `DISCORD_LISTENER_KEY`   | The listener's public key. Without it there is no listener.              |
 | `CHAT_DAY_REQUESTS`      | What the host allows in a day. Without it, the free plan's 100,000.      |
 
-Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`. `/open/slack` is the page that a button in Slack leads to, since those open only web addresses. It opens `clawtrate://connections/slack` and says in words where that is.
+Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`. `/open/slack` is the page that a button in Slack leads to, since those open only web addresses. It opens `clawtrate://connections/slack` and says in words where that is. `/open` is the same for a line that says a bot waits, in Slack and in Discord. It opens `clawtrate://open`, which only brings Clawtrate forward.
 
 ## Limits
 

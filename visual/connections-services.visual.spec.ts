@@ -371,6 +371,16 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(codex).toHaveAccessibleDescription("Not possible with Codex yet.");
         await aligned(page);
         await picture(page, name("nouse"));
+
+        await connections(page, "update", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const old = page.getByRole("switch", { name: "Let Otto use its tools and accounts" });
+        await expect(old).toBeDisabled();
+        await expect(old).toHaveAccessibleDescription(
+          "Claude Code on this bot's computer needs an update first.",
+        );
+        await aligned(page);
+        await picture(page, name("update"));
       });
 
       test("#4187: a channel is linked by mentioning Clawtrate there, and the person sees each answer first", async ({

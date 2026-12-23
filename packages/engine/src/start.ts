@@ -1101,6 +1101,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           db: opened.db,
           clock,
           onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
+          works: (agent) => {
+            const can = agents.get(agent)?.capabilities();
+            return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
+          },
           uploads: uploads!,
           bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.

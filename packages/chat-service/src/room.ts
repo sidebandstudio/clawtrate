@@ -209,6 +209,8 @@ export interface ListenerPort {
   file(given: HeardFileSend, body: ReadableStream<Uint8Array>): Promise<CallAnswer>;
 }
 
+/** The page behind "Open Clawtrate" under a line that says a bot waits. */
+export const WAITING_PATH = "/open";
 export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
 /** How the id of a link's last event begins, whichever room makes it. */

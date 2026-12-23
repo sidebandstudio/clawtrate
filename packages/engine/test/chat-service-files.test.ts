@@ -129,6 +129,9 @@ it("#4187: a file that can't go is told as one that stays, and Post sends the ot
   expect(service.handed.map(({ name }) => name)).toEqual(["plan.txt"]);
 });
 
+/** What its thread hears of an answer that no card there can hold. */
+const TOO_LONG = { as: "status", status: "waiting", why: "too-long" };
+
 it("#4187: an answer with more files than a card can name is shown in Clawtrate alone", async () => {
   const names = ["a", "b", "c"].map((letter) => `${letter.repeat(180)}.txt`);
   const { engine, linkId, service } = await handing(
@@ -136,9 +139,7 @@ it("#4187: an answer with more files than a card can name is shown in Clawtrate 
     CHANNEL.placeId,
   );
   service.deliver(linkId, { threadId: "100.1" });
-  await soon(() =>
-    expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "waiting" }),
-  );
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual(TOO_LONG));
   expect(service.cards()).toEqual([]);
   const [waits] = await engine.waiting();
   expect(waits!.reply!.files.map(({ name }) => name).sort()).toEqual(names);

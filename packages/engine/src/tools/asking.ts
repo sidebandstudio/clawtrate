@@ -10,6 +10,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
@@ -161,7 +162,7 @@ export async function askPerson(
   const { prompt, meant } = checked();
   const details = cardDetails(tool.name, input);
   if (details?.textCut) return refuse(TOO_LONG);
-  const requestId = `tool-${randomUUID()}`;
+  const requestId = `${ENGINE_CARD}${randomUUID()}`;
   const request = {
     turnId,
     requestId,
