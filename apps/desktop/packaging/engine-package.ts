@@ -40,7 +40,7 @@ import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
-import { buildConnections, connectionVariableProblem, withoutConnections } from "./connections.ts";
+import { buildConnections, connectionVariableProblem, takeConnections } from "./connections.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
 import {
   MAC_TARGETS,
@@ -588,7 +588,10 @@ export interface Deps {
   fetch: Fetch;
   platform: NodeJS.Platform;
   now: () => Date;
+  /** What tools get, without the sign-in settings. */
   env: NodeJS.ProcessEnv;
+  /** The sign-in settings, as `takeConnections` gives them: only for `buildConnections`. */
+  connections: NodeJS.ProcessEnv;
   root: string;
   /** This user's release state folder, for the lock and the signing folder. */
   state: string;
@@ -603,8 +606,11 @@ export interface Deps {
   exit: (code: number) => void;
 }
 
-/** The real tools and places: what `pnpm engine:package` runs with. */
-export const DEPS = (): Deps => ({
+/**
+ * The real tools and places: what `pnpm engine:package` runs with. Whoever took the sign-in
+ * settings out of the environment already, as a release does, gives them.
+ */
+export const DEPS = (connections = takeConnections(process.env)): Deps => ({
   buildConnections,
   runner: run,
   buildLink: buildEngineLink,
@@ -612,6 +618,7 @@ export const DEPS = (): Deps => ({
   platform: process.platform,
   now: () => new Date(),
   env: process.env,
+  connections,
   root: ROOT,
   state: releaseStateFolder(),
   feedPublicKeys: FEED_PUBLIC_KEYS,
@@ -641,7 +648,7 @@ function sourceEpoch(deps: Deps): number {
  * both: the team, or null exactly for an unsigned build.
  */
 function ordinaryBundle(deps: Deps, version: string, team: string | null): string {
-  const env = withoutConnections({ ...deps.env, CLAWTRATE_ENGINE_VERSION: version });
+  const env: NodeJS.ProcessEnv = { ...deps.env, CLAWTRATE_ENGINE_VERSION: version };
   delete env.CLAWTRATE_ENGINE_TEAM_ID;
   if (team) env.CLAWTRATE_ENGINE_TEAM_ID = team;
   // Its own output reaches the terminal, so a failure says why above this one's sentence.
@@ -808,7 +815,7 @@ async function writePackage(
   const linkTargets = targets.filter(
     (target) => !isLinuxTarget(target) && (!unsigned || deps.platform === "darwin"),
   );
-  const problem = linkTargets.length && !unsigned && connectionVariableProblem(deps.env);
+  const problem = linkTargets.length && !unsigned && connectionVariableProblem(deps.connections);
   if (problem) stop(problem);
   const stopping = session?.stopping ?? new Stopping(deps.exit);
   if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length))
@@ -907,7 +914,7 @@ async function writePackage(
     const firstMac = linkTargets[0];
     if (team && firstMac) {
       const file = join(work, "connections.node");
-      await deps.buildConnections(file, deps.env);
+      await deps.buildConnections(file, deps.connections);
       connections = macProgram(firstMac, "connections.node", file);
       programs.push(connections);
       await stopping.checkpoint();

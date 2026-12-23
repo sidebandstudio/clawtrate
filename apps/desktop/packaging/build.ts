@@ -53,6 +53,7 @@ const ROOT = join(APP_DIR, "../..");
 export async function packageComputerDesktop(env: NodeJS.ProcessEnv) {
   if (env !== process.env || process.platform !== "darwin" || process.cwd() !== APP_DIR)
     throw new Error("The private trial needs its dedicated Mac desktop process.");
+  const given = takeConnections(env);
   const checkOutput = trialOutput(ROOT, env);
   const { run } = await import("./release-beta.ts");
   const { pinnedTeam } = await import("./engine-package.ts");
@@ -68,12 +69,20 @@ export async function packageComputerDesktop(env: NodeJS.ProcessEnv) {
   await bundleTrial(proof, APP_DIR);
   trialCommit(run, ROOT, proof.commit);
   checkOutput();
-  await packageDesktop("mac", proof);
+  await packageDesktop("mac", proof, given);
   trialCommit(run, ROOT, proof.commit);
   checkDesktopTrial(proof, env);
 }
 
-export async function packageDesktop(target: "mac" | "win", proof?: ComputerProof) {
+/**
+ * Packages the app for `target`. `given`: the environment as it was with the sign-in settings,
+ * which only the step that compiles them gets, and no tool started here.
+ */
+export async function packageDesktop(
+  target: "mac" | "win",
+  proof?: ComputerProof,
+  given = takeConnections(process.env),
+) {
   if (target === "mac" && process.platform !== "darwin") {
     console.error("The macOS app is packaged on macOS.");
     process.exit(1);
@@ -121,8 +130,6 @@ export async function packageDesktop(target: "mac" | "win", proof?: ComputerProo
       process.exit(2);
     }
   }
-  // Only the step that compiles the sign-in settings gets them, and no tool started here.
-  const given = takeConnections(process.env);
   const env = check ? { ...given, [OUTPUT_VARIABLE]: process.argv[4] } : given;
   if (
     target === "win" &&

@@ -138,14 +138,11 @@ export function connectionsProblem(module: Uint8Array, expected: string): string
   return null;
 }
 
-/** `env` without the sign-in settings: what every tool gets that doesn't compile them. */
-export function withoutConnections(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const rest = { ...env };
-  for (const name of RELEASE_CONNECTION_VARIABLES) delete rest[name];
-  return rest;
-}
-
-/** Takes the sign-in settings out of `env`, so no child inherits them, and gives all it held. */
+/**
+ * Takes the sign-in settings out of `env` and gives all it held. Each packaging program does this
+ * to its own environment before anything else, so nothing it starts inherits them, and hands what
+ * it took only to the functions that need them.
+ */
 export function takeConnections(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const given = { ...env };
   for (const name of RELEASE_CONNECTION_VARIABLES) delete env[name];
@@ -200,7 +197,7 @@ export async function buildConnections(
       const child = spawn(xcrun, args, {
         // A group of its own, so `clean` ends the compiler's own children too.
         detached: true,
-        env: { ...withoutConnections(process.env), TMPDIR: folder },
+        env: { ...process.env, TMPDIR: folder },
         stdio: ["pipe", "ignore", hidden ? "ignore" : "pipe"],
       });
       running = child;

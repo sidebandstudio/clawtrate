@@ -82,8 +82,8 @@ import {
   connectionsProblem,
   connectionVariableProblem,
   RELEASE_CONNECTION_VARIABLES,
-  withoutConnections,
   releaseConnections,
+  takeConnections,
 } from "./connections.ts";
 import {
   DEPS as ENGINE_DEPS,
@@ -141,8 +141,7 @@ export type Run = (
 export const run: Run = (command, args, options = {}) => {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? ROOT,
-    // The sign-in settings go only to a tool given them.
-    env: options.env ?? withoutConnections(process.env),
+    env: options.env ?? process.env,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: options.timeout,
@@ -810,19 +809,21 @@ export function engineFiles(version: string): string[] {
  * Packages the engine for `version`, all four targets, signed, into `out`, with the lock and the
  * keychain `session` the caller holds, and gives the team it was built for. The real one is
  * `pnpm engine:package`'s run (engine-package.ts) through `runner`; the tests pass their own.
+ * `given`: the environment as it was with the sign-in settings, for the step that compiles them.
  */
 export type PackEngine = (
   runner: Run,
   version: string,
   out: string,
   session: EngineSession,
+  given: NodeJS.ProcessEnv,
 ) => Promise<{ team: string }>;
 
 /** The push sender a released engine notifies a closed phone through (docs/development/push-sender.md). */
 export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
 
-export const packEngine: PackEngine = async (runner, version, out, session) => {
-  const base = ENGINE_DEPS();
+export const packEngine: PackEngine = async (runner, version, out, session, given) => {
+  const base = ENGINE_DEPS(given);
   const deps = {
     ...base,
     runner,
@@ -1177,19 +1178,24 @@ export function buildLog(stderr: string): string | undefined {
     .at(-1);
 }
 
+/**
+ * Prepares the next beta. `given`: the environment as it was with the sign-in settings, which only
+ * the engine's compile step, the app's build and the checks of what both carry get.
+ */
 export async function prepare(
   runner: Run,
   now: Date,
   places: Places = PLACES(),
   startBuilding: StartBuild = blockingBuild(runner),
   packing: PackEngine = packEngine,
+  given = takeConnections(process.env),
 ): Promise<void> {
   // One release at a time owns the keychain search list, from any checkout.
   // Kept only while a search list awaits restoring: the next run takes it
   // over once this run has ended, and restores the list first.
   const lock = { release: takeReleaseLock(places.state), keep: false };
   try {
-    await prepareLocked(runner, now, places, startBuilding, packing, lock);
+    await prepareLocked(runner, now, places, startBuilding, packing, given, lock);
   } finally {
     if (!lock.keep) lock.release();
   }
@@ -1206,12 +1212,13 @@ async function prepareLocked(
   places: Places,
   startBuilding: StartBuild,
   packing: PackEngine,
+  given: NodeJS.ProcessEnv,
   lock: { release: () => void; keep: boolean },
 ): Promise<void> {
   const { staging, appDir } = places;
   // First, so a retry after any refusal clears what a killed run left.
   clearLeftovers(runner, places.state);
-  const problem = connectionVariableProblem(process.env);
+  const problem = connectionVariableProblem(given);
   if (problem) stop(`${problem} Nothing was built.`);
   const read = readSecrets(runner);
   if (!read.ok) {
@@ -1351,14 +1358,14 @@ async function prepareLocked(
     // The engine for this version, signed with this keychain under this lock. It is made in the
     // signing folder: the build starts only from a version folder that holds nothing yet.
     const engineDir = join(temp, "engine");
-    const engine = await packing(runner, version, engineDir, {
+    const session: EngineSession = {
       signing,
       folder: temp,
       // Both signal handlers must leave the release in charge of waiting for notarytool.
       stopping: new Stopping(interrupted),
-      submit: (args, timeout) =>
-        runBuild(XCRUN, args, { env: withoutConnections(process.env), timeout }),
-    });
+      submit: (args, timeout) => runBuild(XCRUN, args, { env: process.env, timeout }),
+    };
+    const engine = await packing(runner, version, engineDir, session, given);
     // Interrupted while packaging: the handler exits once the folder is removed.
     if (interrupting) await new Promise(() => undefined);
     const engineFeed = join(engineDir, ENGINE_FEED_FILE);
@@ -1368,15 +1375,15 @@ async function prepareLocked(
     } catch (error) {
       stop(`The engine's feed is not this release's: ${(error as Error).message}`);
     }
-    // What both Mac builds compile from this environment: the engine's from it directly, the
-    // app's through buildEnvironment (connections.ts). Every slice of both must carry it.
-    const signIn = releaseConnections(process.env);
+    // What both Mac builds compile (connections.ts): the engine's in this process, the app's in
+    // its own, through buildEnvironment. Every slice of both must carry it.
+    const signIn = releaseConnections(given);
     requireEngineConnections(engineDir, version, signIn);
     const build = await runBuild(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
       {
-        env: buildEnvironment(process.env, signing, epoch, owner, output, {
+        env: buildEnvironment(given, signing, epoch, owner, output, {
           version,
           team: engine.team,
           feed: engineFeed,
@@ -2387,6 +2394,7 @@ export async function main(
   places: Places = PLACES(),
   packing: PackEngine = packEngine,
 ): Promise<number> {
+  const given = takeConnections(process.env);
   const [flag, version, record, extra] = argv;
   try {
     requireOrdinaryBuild(process.env);
@@ -2399,6 +2407,7 @@ export async function main(
         places,
         runner === run ? startBuild : blockingBuild(runner),
         packing,
+        given,
       );
     } else if (flag === "--publish" && version && record && !extra) {
       if (!parseVersion(version)) stop(`${version} is not a version.`);
