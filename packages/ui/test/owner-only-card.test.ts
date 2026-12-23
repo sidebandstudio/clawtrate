@@ -98,6 +98,7 @@ async function shown(
       (card.props.onKeyDown as (event: unknown) => void)({
         key: "Enter",
         metaKey: true,
+        nativeEvent: { isComposing: false },
         preventDefault() {},
         stopPropagation() {},
       });
