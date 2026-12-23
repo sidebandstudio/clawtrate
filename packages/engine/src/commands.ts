@@ -1,9 +1,11 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { LEARNED_DECIDERS } from "./bots/learned.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
+import { CHANGE_DECIDERS } from "./bots/changes.ts";
 import { MAC_LEVEL_DECIDERS } from "./bots/mac-level.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
+import { SETTING_CHANGE_DECIDERS } from "./setting-changes.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
 import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
@@ -14,6 +16,7 @@ import { CHAT_DECIDERS } from "./chat/commands.ts";
 import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
+import { PEOPLE_DECIDERS } from "./devices/people.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { T3_HEARD_DECIDERS } from "./t3code/heard.ts";
 import { T3_DECIDERS } from "./t3code/record.ts";
@@ -159,6 +162,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...OWN_SETTING_DECIDERS,
   ...MAC_LEVEL_DECIDERS,
   ...RUN_SETTING_DECIDERS,
+  ...SETTING_CHANGE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...BOT_TEAM_DECIDERS,
   ...BOT_TEAM_CHAT_DECIDERS,
@@ -180,6 +184,8 @@ const BUILT_IN: Record<string, Decider> = {
   ...SETTINGS_DECIDERS,
   ...T3_DECIDERS,
   ...T3_HEARD_DECIDERS,
+  ...PEOPLE_DECIDERS,
+  ...CHANGE_DECIDERS,
 };
 
 /** The built-in deciders, each with what its turns' ends make of replies spoken on a call. */

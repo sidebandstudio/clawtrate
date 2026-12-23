@@ -38,6 +38,7 @@ import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   answersAtOnce,
   answersOf,
+  asksApproval,
   chooseOption,
   dismissName,
   draftOf,
@@ -53,6 +54,7 @@ import {
   sendWords,
   typedDraft,
   unanswerableTitle,
+  wordsShown,
 } from "../../../../packages/ui/src/cards/question-draft.ts";
 import {
   COMPOSER_WORDS,
@@ -74,6 +76,7 @@ import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import { ArrowUpIcon, CheckIcon, CloseIcon } from "./icons.tsx";
+import { QuestionText } from "./Markdown.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** Option rows and the own-answer field at touch size (section 13, Phone). */
@@ -173,13 +176,14 @@ export function LateQuestionCard({
   }, [settled, sessionId, key, place, card, questions]);
   if (settled) {
     const { who, question } = lateQuestionAsked(card, name);
+    const words = wordsShown(redact(question));
     return (
-      <RequestFrame testID="late-question-folded" folded label={`${who} · ${redact(question)}`}>
+      <RequestFrame testID="late-question-folded" folded label={`${who} · ${words}`}>
         <Txt numberOfLines={1} size={S["text-md"]} color="text-muted">
           <Txt size={S["text-md"]} weight="medium">
             {who}
           </Txt>
-          {` · ${redact(question)}`}
+          {` · ${words}`}
         </Txt>
       </RequestFrame>
     );
@@ -220,7 +224,7 @@ export function LateQuestionCard({
  */
 export function AskedLine({ row, connection }: { row: AskedRow; connection: ConnectionState }) {
   const { redact } = useRuntime();
-  const question = redact(row.question);
+  const question = wordsShown(redact(row.question));
   const writes = canOperate(connection);
   return (
     <RequestFrame testID="question-asked">
@@ -414,6 +418,7 @@ function Pending({
   const stack = accessibilitySize(useWindowDimensions().fontScale);
   const live = source.kind === "live" ? source.card : null;
   const late = source.kind === "late" ? source.card : null;
+  const plain = live !== null && asksApproval(live);
   const submitting = live?.submitting === true;
   const skip = late !== null || questionKind(items[0]?.id) === "needs";
   const several = items.length > 1;
@@ -570,7 +575,15 @@ function Pending({
           weight="strong"
           style={{ flex: 1 }}
         >
-          {late ? itemTitle(items[0]!) : pendingTitle(items, name)}
+          {several && !late ? (
+            pendingTitle(items, name)
+          ) : (
+            <QuestionText
+              text={late ? itemTitle(items[0]!) : pendingTitle(items, name)}
+              size={S["text-lg"]}
+              plain={plain}
+            />
+          )}
         </Txt>
         {!readOnly && (
           <RoundButton
@@ -604,7 +617,7 @@ function Pending({
                     {`${itemCount(number, items.length)}  `}
                   </Txt>
                 )}
-                {itemTitle(item)}
+                <QuestionText text={itemTitle(item)} size={S["text-base"]} plain={plain} />
               </Txt>
             )}
             {item.multiSelect && (

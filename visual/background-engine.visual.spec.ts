@@ -1156,8 +1156,8 @@ const KEEPS = "Bots here keep working after you quit Clawtrate.";
  * Both sides have bots: the app on its own engine with Otto, and This Mac's background engine
  * listed beside it with Pip, named as the host names them.
  */
-async function both(page: Page, theme?: Theme) {
-  await openFixture(page, `${ON}&background=ready-beside`, theme);
+async function both(page: Page, theme?: Theme, more = "") {
+  await openFixture(page, `${ON}&background=ready-beside${more}`, theme);
   await page.evaluate(
     ({ own }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -1295,6 +1295,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await both(page, "light");
       await showList(page);
       await picture(page, `this-mac-both-sidebar-light-${size.name}.png`);
+    });
+
+    test("#4124: with nobody to say yes, a setup code pasted on This Mac's own page gets the words for this Mac", async ({
+      page,
+    }) => {
+      await both(page, undefined, "&other=not-let-in-nobody");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          botHomes: state.botHomes!.map((home) =>
+            home.thisMac ? { ...home, connected: false, ended: true as const } : home,
+          ),
+        }));
+      });
+      const settings = await openComputers(page);
+      await row(settings, "code").locator(".mh-open").click();
+      await settings.getByRole("button", { name: "Paste a setup code" }).click();
+      const sheet = page.getByTestId("other-computer");
+      await sheet
+        .getByRole("textbox", { name: "Setup code" })
+        .fill("clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH");
+      await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+      await expect(sheet.getByRole("alert")).toContainText(
+        "This app can't be let back in yet.It needs a yes on another device, and there isn't one. An administrator of this Mac can",
+      );
     });
 
     test("#4124: Remove beside the app's own bots asks in its own words and removes it from the list", async ({

@@ -3113,6 +3113,24 @@ describe("a bot's questions and the person's answers", () => {
     ]);
   });
 
+  it("#3617: a question open again no longer says who answered it", () => {
+    const answered = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+    ]);
+    const requests = answered.requests.map((each) => ({ ...each, answeredBy: { name: "sam" } }));
+    const cancelled = event("turn.cancelled", { turnId: "u2", messageId: "a1" });
+    const [open] = applyEvents({ ...answered, requests }, [cancelled]).requests;
+    expect(open).toMatchObject({ status: "open", answer: null });
+    expect(open).not.toHaveProperty("answeredBy");
+  });
+
   it("#4331: an answer an archive set aside stays with its question, answered, and waits on no turn", () => {
     const record = applyEvents(empty, [
       ...started,

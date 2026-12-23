@@ -140,7 +140,7 @@ import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
-  pastedSetupLink,
+  givenSetupLink,
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
@@ -1630,7 +1630,7 @@ async function startInterface(): Promise<void> {
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
     const still = stillAppPage(event);
     if (!still()) return null;
-    const link = pastedSetupLink(await clipboard.readText());
+    const link = givenSetupLink(await clipboard.readText());
     return still() ? link : null;
   });
   // Choose folder in Bring your bots over: the system's folder picker, hidden folders shown, as

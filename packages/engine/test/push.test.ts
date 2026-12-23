@@ -39,7 +39,7 @@ import {
   type PushKey,
 } from "../src/devices/brief.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
-import { addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
+import { addDevice, addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -1160,6 +1160,64 @@ describe("notifications to a closed device", () => {
     // Nor is a question a Member's to answer, but for one in a turn their own message started.
     expect(await told(3)).toEqual(["manager", "marked", "nobody"]);
     expect(await told(4, member)).toEqual(["manager", "marked", "member", "nobody"]);
+  });
+
+  it("#3617: on a team, a card of real work from Slack or Discord goes only to the person who sent it", async () => {
+    const sender = await standInSender();
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    for (const [person, role] of [
+      ["noor", "owner"],
+      ["kit", "manager"],
+      ["sam", "member"],
+    ] as const) {
+      addPerson(db, person, role);
+      addDevice(record, db, person, ["read", "operate", "manage"]);
+    }
+    addDevice(record, db, null, ["read", "operate", "manage"], true);
+    addDevice(record, db, null, ["read", "operate", "manage"]);
+    db.exec(`UPDATE devices SET push_address =
+      CASE WHEN owner_device = 1 THEN 'marked' ELSE ifnull(person_id, 'nobody') END`);
+    await serve(record, { clock: manualClock(), push: { url: sender.url } });
+    const commit = (kind: string, payload: Frame) => {
+      const from = { allowed: "owner", owner: true } as const;
+      const { receipt } = record.commit({ id: `c-${++ids}`, kind, payload, at: 1, from });
+      expect(receipt.status, `${kind}: ${receipt.error}`).toBe("accepted");
+      return receipt.made[0]!;
+    };
+    const taskId = commit("task.create", { botId: "bot-1", title: "Plan" });
+    const messageId = commit("message.send", { taskId, text: "Hi" });
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    commit("turn.begin", { turnId });
+    /** Who is told of a new card in the turn, once as many were as should be. */
+    const told = async (requestId: string, count: number) => {
+      const before = sender.bodies.length;
+      const { id: _, type: __, ...card } = ANSWERABLE[0] as unknown as Frame;
+      commit("turn.request", { turnId, requestId, ...card, status: "open" });
+      await sender.received(before + count);
+      await settle();
+      return parsed(sender)
+        .slice(before)
+        .map((body) => body.address)
+        .sort();
+    };
+    expect(await told("typed", 4)).toEqual(["kit", "marked", "nobody", "noor"]);
+    // The same turn, once its message is one the owner sent from their private chat there.
+    db.prepare(
+      `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,
+         person_id, bot_id, audience, name, linked_at, work)
+       SELECT 'link', 'slack', 'app', 'studio', 'D1', 'U1', person_id, 'bot-1', 'private', 'Theo',
+         1, 1 FROM messages WHERE id = ?`,
+    ).run(messageId);
+    db.prepare(
+      `INSERT INTO chat_events (link_id, workspace_id, event_id, received_at, provider_at,
+         message_id, state)
+       VALUES ('link', 'studio', 'one', 1, 1, ?, 'running')`,
+    ).run(messageId);
+    db.prepare("UPDATE messages SET via = 'slack', work = 1 WHERE id = ?").run(messageId);
+    expect(await told("sent-there", 1)).toEqual(["marked"]);
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {

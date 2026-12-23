@@ -613,7 +613,7 @@ export function TableView({
   return (
     <div className="table-reader">
       <div className="table-filter">
-        <label className="table-filter-field">
+        <label className="table-filter-field" data-keeps-words="">
           <SearchIcon />
           <input
             ref={fieldRef}

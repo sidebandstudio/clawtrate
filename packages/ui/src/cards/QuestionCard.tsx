@@ -474,7 +474,7 @@ function PendingQuestion({
               ))}
             </ul>
             {item.allowsOther && !readOnly && (
-              <div className="own-answer" onMouseDown={focusField}>
+              <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
                   rows={1}
                   aria-label={ownAnswerName(several, number)}

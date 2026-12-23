@@ -48,6 +48,7 @@ import {
   STOP_UNCONFIRMED,
   tooLongLine,
   TURN_LIMIT_CHECK_MS,
+  updateThereLine,
 } from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
@@ -72,6 +73,8 @@ import {
   SESSION_CLOSED,
   SHOWN_A_TURN,
 } from "../src/remote.ts";
+import { ACCESS_TOOLS } from "../src/tools/access-settings.ts";
+import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
@@ -99,6 +102,7 @@ import {
 } from "../src/work.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
+import { FOLLOW_LOOK_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
 import { addPerson } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -794,6 +798,15 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(instructions).not.toContain("sign_in_agent");
   });
 
+  it("#3873: a remote session can't change this computer's own settings or its bot's access, and isn't told of the tools", async () => {
+    const { client, instructions } = await reading();
+    const tools = (await client.listTools()).tools;
+    for (const { name } of [...SETTING_CHANGE_TOOLS, ...ACCESS_TOOLS]) {
+      expect(JSON.stringify(tools), name).not.toContain(name);
+      expect(instructions, name).not.toContain(name);
+    }
+  });
+
   it("#2531: a remote set_bot_model naming another bot is refused, and that bot keeps its model", async () => {
     const { call, me } = await reading();
     const ada = await botNow(me, "Ada");
@@ -993,6 +1006,194 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       text: "On another computer, a bot runs only on an agent's own subscription, named by that agent's id, such as claude or codex.",
     });
     expect((await botNow(me, "Pip")).subscription).toBe("codex");
+  });
+
+  it("#4320: a bot that works there asks here before each use of a tool it is set to ask about", async () => {
+    const opened: OpenSessionInput[] = [];
+    const input = { handoff: "background", message: "Water the beds." };
+    const program = scripted([{ type: "tool", id: "t1", tool: "start_task", input }]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: (given) => (opened.push(given), program.openSession(given)),
+    };
+    const at = await machineAndHome(agent);
+    const askFirst = ["mcp__clawtrate__start_task"];
+    await command(at.me, "bot.update", { botId: at.botId, askFirst });
+    await at.send("Plan the beds.");
+    const card = await settle(async () => {
+      const { requests } = await snapshot(at.me, at.taskId);
+      expect(requests).toMatchObject([{ status: "open", ruleAsked: true }]);
+      return requests[0]!;
+    });
+    const [turn] = await at.turns();
+    const answer = { optionId: "decline" };
+    await command(at.me, "request.answer", { turnId: turn!.id, requestId: card.id, answer });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect((await snapshot(at.me, at.taskId)).items).toMatchObject([{ status: "failed" }]);
+    expect(opened[0]?.askFirst).toEqual(askFirst);
+  });
+
+  it("#4320: a bot that works there is told only of the tools it has there", async () => {
+    const agent = scripted(...Array.from({ length: 2 }, (): ScriptStep[] => []));
+    const at = await machineAndHome(agent);
+    const own = (...tools: string[]) => tools.map((tool) => `mcp__clawtrate__${tool}`);
+    const started = async (askFirst: string[], count: number) => {
+      await command(at.me, "bot.update", { botId: at.botId, askFirst });
+      await at.send("Hello.");
+      await settle(async () =>
+        expect((await at.turns()).filter((turn) => turn.status === "finished")).toHaveLength(count),
+      );
+      return agent.opened.at(-1)!.instructions;
+    };
+    const t3 = own("send_to_t3_thread", "start_t3_thread");
+    const some = await started([...own("make_bot", "message_bot", "send_file"), ...t3], 1);
+    expect(some).toContain("The person is asked before each use of message_bot: if they say no");
+    expect(await started(own("make_bot", "send_file"), 2)).not.toContain("before each use of");
+  });
+
+  it("#4320: a bot that works there can't send to T3 Code or start a thread, also with both on its list: nobody is asked", async () => {
+    const calls = [
+      { tool: "send_to_t3_thread", input: { thread: "thread-a", message: "Hi." } },
+      { tool: "start_t3_thread", input: { project: "/work/site", message: "Hi." } },
+    ];
+    const at = await machineAndHome(
+      scripted(calls.map((each, n) => ({ type: "tool" as const, id: `t${n}`, ...each }))),
+    );
+    const askFirst = calls.map(({ tool }) => `mcp__clawtrate__${tool}`);
+    expect(
+      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask", askFirst }),
+    ).toMatchObject({ ok: true });
+    await at.send("Tell T3 Code.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const { items, requests } = await snapshot(at.me, at.taskId);
+    expect(items).toMatchObject([{ status: "failed" }, { status: "failed" }]);
+    expect(requests).toEqual([]);
+  });
+
+  it("#4320: a bot whose computer has a Clawtrate too old to ask before a connected tool doesn't run, and says to update it there", async () => {
+    const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
+    const at = await machineAndHome(scripted([]), claude, undefined, {
+      record: (db) =>
+        db.prepare("UPDATE bots SET ask_first_json = ?").run(JSON.stringify(["mcp__mail__send"])),
+    });
+    await at.send("Hello.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        {
+          status: "failed",
+          failureChoice: "rules",
+          failureMessage: updateThereLine("Spare laptop", ["asking before using mail's send"]),
+        },
+      ]),
+    );
+  });
+
+  /**
+   * A program there in Ask before changes, as each adapter is: before it calls the engine's tool it
+   * puts it to the person itself, unless `leaves` it to the engine. The question comes first, so a
+   * test can act while the session is open.
+   */
+  const askingThere = (leaves: (input: OpenSessionInput) => boolean): AgentAdapter => ({
+    kind: "scripted",
+    capabilities: () => scripted().capabilities(),
+    openSession: (given) => {
+      const options = [
+        { id: "allow", label: "Allow once" },
+        { id: "decline", label: "Decline" },
+      ];
+      const own: ScriptStep = {
+        type: "ask",
+        id: "own",
+        kind: "approval",
+        prompt: "Start?",
+        options,
+      };
+      const input = { handoff: "background", message: "Water the beds." };
+      return scripted([
+        { type: "ask", id: "q1", kind: "question", prompt: "Now?", options },
+        ...(leaves(given) ? [] : [own]),
+        { type: "tool", id: "t1", tool: "start_task", input },
+      ]).openSession(given);
+    },
+  });
+
+  it.each([
+    ["one card, the engine's", true, ["Now?", "Start"]],
+    [
+      "two cards, never none, from a program there that doesn't leave it to the engine",
+      false,
+      ["Now?", "Start?", "Start"],
+    ],
+  ])(
+    "#4320: a call there that a bot in Ask before changes asks about first gets %s, also taken off the list while its session is open",
+    async (_, newer, prompts) => {
+      const agent = askingThere(
+        (given) => newer && given.engineAsks?.tools.includes("start_task") === true,
+      );
+      const at = await machineAndHome(agent);
+      const askFirst = ["mcp__clawtrate__start_task"];
+      await command(at.me, "bot.update", { botId: at.botId, permissions: "ask", askFirst });
+      await at.send("Plan the beds.");
+      const next = (count: number) =>
+        settle(async () => {
+          const { requests } = await snapshot(at.me, at.taskId);
+          expect(requests).toHaveLength(count);
+          expect(requests.at(-1)).toMatchObject({ status: "open" });
+          return requests.at(-1)!;
+        });
+      const [turn] = await settle(async () => {
+        const turns = await at.turns();
+        expect(turns).toHaveLength(1);
+        return turns;
+      });
+      const asked: string[] = [];
+      for (const [index] of prompts.entries()) {
+        const card = await next(index + 1);
+        asked.push(String(card.prompt));
+        if (index === 0) {
+          await command(at.me, "bot.update", { botId: at.botId, askFirst: [] });
+        }
+        const last = index === prompts.length - 1;
+        if (last) expect(card).toMatchObject({ ruleAsked: true });
+        const answer = { optionId: last ? "decline" : "allow" };
+        await command(at.me, "request.answer", { turnId: turn!.id, requestId: card.id, answer });
+      }
+      expect(asked).toEqual(prompts.map((prompt) => expect.stringContaining(prompt)));
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+      expect((await snapshot(at.me, at.taskId)).items).toMatchObject([{ status: "failed" }]);
+    },
+  );
+
+  it("#4320: a program there leaves the tools on its bot's list to the engine only while the server by that name is the engine's", async () => {
+    const opened: OpenSessionInput[] = [];
+    const ready: ScriptStep = { type: "notice", notice: { kind: "engine_tools_ready" } };
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: (given) => (opened.push(given), scripted([ready]).openSession(given)),
+    };
+    const at = await machineAndFakeHome(agent);
+    const askFirst = ["mcp__clawtrate__start_task", "mcp__mail__send"];
+    const names: never[] = [];
+    await at.open("reached", { askFirst, names })();
+    const [first] = opened;
+    expect(first!.engineAsks?.tools).toEqual(["start_task"]);
+    expect(first!.engineAsks?.own()).toBe(false);
+    await proxyCall(first!.toolServer!, "tools/list");
+    expect(first!.engineAsks?.own()).toBe(true);
+    // Its tools are up by the program's word, and nothing came: another server has the name.
+    await at.open("shadowed", { askFirst, names })();
+    await at.call("shadowed", "start", { turnId: "turn-1", text: "Go.", files: [] });
+    await settle(() =>
+      expect(at.heard).toContainEqual(
+        expect.objectContaining({ kind: "event", event: expect.objectContaining(ready) }),
+      ),
+    );
+    await proxyCall(opened[1]!.toolServer!, "tools/list");
+    expect(opened[1]!.engineAsks?.own()).toBe(false);
+    await at.open("none", { names })();
+    expect(opened[2]).not.toHaveProperty("engineAsks");
   });
 
   it("#2531: runs there, on that machine's own program and sign-in, and its events land at home", async () => {
@@ -2108,13 +2309,16 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const scripted = () => new ScriptedAgent({ turns, capabilities: { permissionModes: modes } });
     const { asksEveryTime: _not, ...before } = scripted().capabilities();
     /** A program whose version the machine knows only once it has looked, and each time again. */
-    const versioned = (program: { can: boolean; known?: boolean }, opens?: () => void) => {
+    const versioned = (
+      program: { can: boolean; known?: true | "needs-update" },
+      opens?: () => void,
+    ) => {
       const agent = scripted();
       const open = agent.openSession.bind(agent);
       return Object.assign(agent, {
-        capabilities: () => ({ ...before, asksEveryTime: program.known === true }),
+        capabilities: () => ({ ...before, asksEveryTime: program.known ?? "unknown" }),
         look: async () => {
-          program.known = program.can;
+          program.known = program.can || "needs-update";
           return { found: true, signedIn: true } as const;
         },
         openSession: async (input: OpenSessionInput) => {
@@ -2150,7 +2354,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       const payload = { taskId: at.taskId, text: "Plan the week." };
       const sent = await command(sam, "message.send", payload);
       expect(sent).toMatchObject(sends ? { ok: true } : { ok: false, reason: CANT_ASK_REFUSED });
-      return at;
+      return { ...at, sam };
     };
     const newer = versioned({ can: true });
     const there = await run(newer);
@@ -2161,10 +2365,46 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
     // A machine on an earlier version of Clawtrate says nothing of it.
     const silent = Object.assign(scripted(), { capabilities: () => before });
-    for (const agent of [silent, versioned({ can: false })]) {
-      expect(await (await run(agent, false)).turns()).toEqual([]);
+    for (const [agent, why] of [
+      [silent, undefined],
+      [versioned({ can: false }), "needs-update"],
+    ] as const) {
+      const at = await run(agent, false);
+      expect(await at.turns()).toEqual([]);
       expect(agent.opened).toEqual([]);
+      // The owner is told when an update of the program there would open the bot to Members.
+      at.me.send({ t: "follow", stream: "shell" });
+      const { bots } = await until(at.me, (frame) => frame.t === "shell");
+      at.me.send({ t: "unfollow", stream: "shell" });
+      expect((bots as Frame[]).find((bot) => bot.id === at.botId)!.membersCantChat).toBe(why);
     }
+
+    // The Member's list marks the bot by its program there, and by nothing while it isn't connected.
+    const updated = { can: false };
+    const older = await run(versioned(updated), false);
+    /** A list sent to the Member in which the bot is marked, or isn't. */
+    const marked = (is: boolean) =>
+      until(
+        older.sam,
+        ({ t, bots }) =>
+          t === "shell" &&
+          (bots as Frame[]).some((bot) => bot.id === older.botId && (bot.cantChat === true) === is),
+      );
+    older.sam.send({ t: "follow", stream: "shell" });
+    await marked(true);
+    await older.drop();
+    await marked(false);
+    await older.back();
+    await marked(true);
+    // Updated there with nobody looking: asked again behind the list, a minute after it last looked.
+    updated.can = true;
+    const real = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => real() + FOLLOW_LOOK_MS);
+    onTestFinished(() => later.mockRestore());
+    older.sam.send({ t: "unfollow", stream: "shell" });
+    older.sam.send({ t: "follow", stream: "shell" });
+    await marked(false);
+    later.mockRestore();
 
     // Its program is an older one by the time the session opens.
     const program = { can: true };

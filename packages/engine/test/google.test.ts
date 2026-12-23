@@ -1819,7 +1819,7 @@ it("#4018: another person's sign-in while a revocation is pending changes nothin
   expect(await s.keychain.get(id)).toBeUndefined();
 });
 
-it("#4018: the record takes a pending revocation, and the emails that close with it, only as the account stops", async () => {
+it("#4018: the record takes a pending revocation, and the emails an account closes, only as the account stops", async () => {
   const s = await setup();
   await s.sign();
   const { id, address, scopes, connectedAt } = s.current();
@@ -1844,7 +1844,8 @@ it("#4018: the record takes a pending revocation, and the emails that close with
   expect(report("connected", { revokePending: true })).toBe("refused");
   expect(report("disconnected", { revokePending: true })).toBe("refused");
   expect(report("needs-reconnect", { revokePending: false })).toBe("refused");
-  expect(report("needs-reconnect", { closes: [] })).toBe("refused");
+  expect(report("connected", { closes: [] })).toBe("refused");
+  expect(report("disconnected", { closes: [] })).toBe("refused");
   expect(report("needs-reconnect", { revokePending: true, closes: [{ turnId: "t" }] })).toBe(
     "refused",
   );

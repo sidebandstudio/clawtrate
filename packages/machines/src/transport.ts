@@ -576,6 +576,7 @@ export type ConnectResult =
       readonly ended: Promise<Answer>;
       /** Ends the forward. */
       close(): Promise<void>;
+      /** Empty, as `expiresAt` is, when none was asked for. */
       readonly code: string;
       /** When the code ends, as an ISO 8601 time. */
       readonly expiresAt: string;

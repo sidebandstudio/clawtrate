@@ -5,7 +5,7 @@
 // on the record while its task waits on another, runs or is queued is never drawn as settled.
 
 import type { Bot, Task } from "@clawtrate/core";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
 import { foldNeedsYou, needsYouRows, settledAfter, type ListedRow } from "./fold.ts";
@@ -17,6 +17,7 @@ export function NeedsYou({
   tasksByBot,
   place,
   on,
+  asked,
   onOpen,
 }: {
   bots: readonly Bot[];
@@ -25,6 +26,8 @@ export function NeedsYou({
   place: string | null;
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
+  /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
+  asked: boolean;
   onOpen: (botId: string, key: string) => void;
 }) {
   const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
@@ -49,6 +52,17 @@ export function NeedsYou({
     });
   }
   const [unfolded, setUnfolded] = useState(false);
+  if (asked && !unfolded) setUnfolded(true);
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (!asked) return;
+    const list = listRef.current;
+    // Not on a device that waits to be let in, which stands above.
+    const first =
+      list?.querySelector<HTMLElement>(".rail-need[data-kind]:not([data-settled])") ??
+      list?.querySelector<HTMLElement>(".rail-need");
+    first?.focus();
+  }, [asked]);
   const rows: ListedRow[] = [
     ...open.map((row) => ({ ...row, settled: false })),
     ...held.settled.map((row) => ({ ...row, settled: true })),
@@ -76,7 +90,7 @@ export function NeedsYou({
           </span>
         )}
       </div>
-      <ul className="rail-needs-list" aria-labelledby="rail-needs-head">
+      <ul className="rail-needs-list" aria-labelledby="rail-needs-head" ref={listRef}>
         {requests.map((request) => (
           <JoinRow key={request.id} request={request} onAsk={ask} />
         ))}

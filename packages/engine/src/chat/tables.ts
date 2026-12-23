@@ -26,6 +26,7 @@ export function broughtIn(db: DatabaseSync, taskId: string, how: Outside): void 
  */
 export const ENGINE_INSIDE = [
   "add_subscription",
+  "ask_again",
   "ask_question",
   "change_routine_message",
   "change_routine_schedule",
@@ -47,6 +48,7 @@ export const ENGINE_INSIDE = [
   "remember",
   "remove_routine",
   "rename_bot",
+  "rename_subscription",
   "render_page",
   "replace_memory",
   "resume_routine",
@@ -61,7 +63,11 @@ export const ENGINE_INSIDE = [
   "set_instructions",
   "set_job",
   "set_mac_level",
+  "set_messages_from",
+  "set_new_bots_start",
+  "set_reads_about_you",
   "set_run_limit",
+  "set_run_time_limit",
   "set_week_limit",
   "sign_in_agent",
 ];

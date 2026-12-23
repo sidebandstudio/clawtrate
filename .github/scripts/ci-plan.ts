@@ -1108,7 +1108,6 @@ async function main(args: string[]): Promise<void> {
   const event = env.GITHUB_EVENT_NAME ?? "";
   const prBase =
     event === "pull_request" ? pullRequestBase(env.GITHUB_SHA, env.PR_HEAD) : undefined;
-  if (prBase) appendFileSync(env.GITHUB_OUTPUT!, `pr-base=${prBase}\n`);
   const committed = (base: string | undefined, head: string | undefined) =>
     base && head ? changed(() => diffNames(process.cwd(), base, head)) : null;
   const files =

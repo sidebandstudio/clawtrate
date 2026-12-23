@@ -14,6 +14,7 @@ import { duplexPair, type Duplex } from "node:stream";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ASK_FIRST_TOOLS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,
   ENGINE_TICKET,
@@ -85,6 +86,7 @@ import {
   replyTurnText,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
+import { setMessagesFrom } from "../src/tools/access-settings.ts";
 import {
   CALL_TURN_HEADER,
   MAX_CALLS_HELD,
@@ -2615,7 +2617,7 @@ if (process.argv[2] === "serve") {
     }
   });
 
-  it("gives a bot no tool that closes a bot, its own included, to other bots", () => {
+  it("#3873: gives a bot no tool that closes another bot to messages, only itself", () => {
     expect(TOOLS.map((tool) => tool.name)).toEqual([
       "rename_bot",
       "set_bot_picture",
@@ -2651,14 +2653,22 @@ if (process.argv[2] === "serve") {
       "set_fast_mode",
       "set_run_limit",
       "set_week_limit",
+      "set_messages_from",
+      "set_reads_about_you",
+      "ask_again",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
       "add_subscription",
       "sign_in_agent",
+      "set_new_bots_start",
+      "rename_subscription",
+      "set_run_time_limit",
       "list_computers",
       "connect_computer_again",
     ]);
+    // Its one other bot is the one kept out: it names none whose own messages change.
+    expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
       expect(tool.description, tool.name).not.toMatch(/closed/i);
@@ -2679,16 +2689,24 @@ if (process.argv[2] === "serve") {
       "change_routine_message",
       "make_bot",
       "set_effort",
+      "set_messages_from",
+      "set_reads_about_you",
+      "ask_again",
       "set_bot_model",
       "add_subscription",
       "sign_in_agent",
+      "set_new_bots_start",
+      "rename_subscription",
+      "set_run_time_limit",
       "connect_computer_again",
       "send_to_t3_thread",
       "start_t3_thread",
     ]);
-    // Each says before its card why its call would be refused (#4168).
+    // Each says before its card why its call would be refused (#4168), as does one a bot can be set
+    // to ask about. T3 Code's say so before their own card.
     for (const tool of offered) {
-      const asks = asksFirst(tool, 2);
+      const listed = ASK_FIRST_TOOLS.includes(tool.name) && tool.ownCard !== true;
+      const asks = asksFirst(tool, 2) || listed;
       expect(tool.refusal !== undefined, tool.name).toBe(asks);
     }
     for (const tool of offered) {
@@ -5984,6 +6002,17 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Ada");
     // Reading is not a change.
     expect((await call("list_routines", {})).error).toBe(false);
+  });
+
+  it("#4320: a turn without manage is refused before the question a bot is set to ask", async () => {
+    const e = await engine({ asks: true });
+    const askFirst = ["mcp__clawtrate__pause_routine"];
+    e.commit("bot.update", { botId: "ada", askFirst });
+    const { taskId, token } = await workingFrom(e, { allowed: "operate", owner: false });
+    const { call } = await e.client(token);
+    const said = await call("pause_routine", { routine_id: "any" });
+    expect(said).toEqual({ text: NOT_MANAGING, error: true });
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
   });
 
   it("#4659: a bot sets its weekly limit with no card for an Owner or a Manager, and not for a Member, also one who wrote into the run", async () => {

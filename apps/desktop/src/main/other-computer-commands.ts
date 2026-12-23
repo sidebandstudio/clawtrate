@@ -11,7 +11,7 @@ import {
   NEWER_LINK,
   parseEngineLink,
 } from "@clawtrate/engine-client";
-import type { OtherComputerRuntime } from "../host/other-computer.ts";
+import { isOnItself, type OtherComputerRuntime } from "../host/other-computer.ts";
 
 export type OtherComputerCommand = Extract<
   BridgeCommand,
@@ -36,14 +36,18 @@ const nameOf = (text: string) => {
 };
 
 /**
- * What Paste in Connect to another computer gets of the clipboard: a setup link, as the host writes
- * it again, and nothing else, so the page never reads anything else the clipboard holds. Of a link
- * for a newer Clawtrate it gets the start alone, which says so.
+ * What Connect to another computer gets of `text`, the clipboard at Paste or a link the system
+ * opened: a setup link, as the host writes it again, and nothing else, so the page never reads
+ * anything else the clipboard holds. Of a link for a newer Clawtrate it gets the start alone, which
+ * says so.
  */
-export function pastedSetupLink(clipboard: string): string | null {
-  if (isNewerLink(clipboard)) return NEWER_LINK;
-  const link = isEngineLink(clipboard) ? parseEngineLink(clipboard) : null;
-  return link === null ? null : engineLink(link.host, link.code);
+export function givenSetupLink(text: string): string | null {
+  if (isNewerLink(text)) return NEWER_LINK;
+  const link = isEngineLink(text) ? parseEngineLink(text) : null;
+  // The key goes along where it is what says which computer the link is for.
+  return link === null
+    ? null
+    : engineLink(link.host, link.code, undefined, isOnItself(link) ? link.key : undefined);
 }
 
 export const isOtherComputerCommand = (command: BridgeCommand): command is OtherComputerCommand =>
@@ -60,7 +64,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
   type Answer = BridgeResultFor<C>;
   // Refused, as a value of the command's own kind.
   const refused = () =>
-    (command.type === "useBotHome"
+    (command.type === "useBotHome" || command.type === "otherComputerCancel"
       ? false
       : command.type === "otherComputerRead"
         ? { kind: "invalid" }
@@ -83,7 +87,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
       case "otherComputerConnect":
         return (await computers.connect(command.text, command.by, command.homeId)) as Answer;
       case "otherComputerCancel":
-        return computers.setup.cancel() as Answer;
+        return (await computers.setup.cancel()) as Answer;
       case "otherComputerUse":
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":

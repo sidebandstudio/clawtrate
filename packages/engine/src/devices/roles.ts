@@ -19,6 +19,8 @@ export type Standing = "original" | Role | "unassigned" | "removed";
 export const ALLOW_REFUSED = "Only a Manager or the owner can allow this.";
 /** Why a Member's delete of a chat is refused. */
 export const DELETE_REFUSED = "Only a Manager or the owner can delete a chat.";
+/** Why a Member's new main chat is refused: the one there is everyone's. */
+export const NEW_MAIN_REFUSED = "Only a Manager or the owner can start a new main chat.";
 /** Why a Member's message goes to no bot whose program the engine can't have ask first. */
 export const CANT_ASK_REFUSED =
   "This bot can't ask before it makes changes, so only Managers and the owner can use it.";
@@ -130,14 +132,16 @@ export function scopesFor(
 export function roleRefusal(standing: Standing | undefined, kind: string): string | undefined {
   if (standing === undefined || standing === "original") return undefined;
   if (IMPORT_KINDS.has(kind)) return OWNER_DOES;
-  // What a bot adds is the original owner's to ask for and allow, so its Undo is theirs too.
-  if (kind === "subscription.add.undo") return OWNER_DOES;
+  // What a bot adds, or changes of the owner's settings, is the original owner's to ask for and
+  // allow, so its Undo is theirs too.
+  if (kind === "subscription.add.undo" || kind === "setting.undo") return OWNER_DOES;
   if (standing === "owner") return undefined;
   if (PEOPLE_KINDS.has(kind)) return ownerDoes(kind);
   if (standing !== "unassigned" && COMPUTER_KINDS.has(kind)) return ownerDoes(kind);
   if (standing !== "member") return undefined;
   if (kind === "checkin.run") return RUN_REFUSED;
   if (kind === "usage.buckets" || kind === "bot.week") return USAGE_REFUSED;
+  if (kind === "task.main.new") return NEW_MAIN_REFUSED;
   return kind === "task.delete" ? DELETE_REFUSED : undefined;
 }
 

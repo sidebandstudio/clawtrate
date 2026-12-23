@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import type { ChatLinkDelivery } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "../src/main/links.ts";
+import { givenSetupLink } from "../src/main/other-computer-commands.ts";
 import { ServicePages } from "../src/main/service-pages.ts";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
@@ -74,16 +75,26 @@ describe("links from the operating system", () => {
     expect(inbox.take()).toEqual({ id: 2, status: "connections", service: null });
   });
 
-  it("#4187: an address that only opens Clawtrate hands the window nothing", () => {
+  it("#4187: the address behind Open Clawtrate asks the window for what waits, once, and holds nothing else", () => {
     let told = 0;
     const inbox = new LinkInbox(() => (told += 1));
     inbox.receive("clawtrate://open");
+    expect(told).toBe(1);
+    expect(inbox.take()).toEqual({ id: 1, status: "waiting" });
     expect(inbox.take()).toBeNull();
-    expect(told).toBe(0);
-    // With anything after it, it is refused as any other link is.
-    for (const more of ["/", "?bot=marlow", "#x", "/chat?bot=marlow&text=Hi", "er"]) {
-      inbox.receive(`clawtrate://open${more}`);
-      expect(inbox.take()).toMatchObject({ status: "invalid" });
+    // With anything more or less, it is no such link.
+    for (const raw of [
+      ...["/", "?bot=marlow", "#x", "/chat?bot=marlow&text=Hi", "er"].map(
+        (more) => `clawtrate://open${more}`,
+      ),
+      "clawtrate://ope",
+      "clawtrate://",
+      "clawtrate:open",
+      "CLAWTRATE://open",
+      " clawtrate://open",
+    ]) {
+      inbox.receive(raw);
+      expect(inbox.take(), raw).toMatchObject({ status: "invalid" });
     }
   });
 
@@ -172,6 +183,21 @@ describe("links from the operating system", () => {
     // A spelling a URL parser would read as another address is no setup link.
     inbox.receive("clawtrate://pair?host=0x7f.1:4410&code=ABCDEFGHIJKLMNOPQRST");
     expect(inbox.take()).toEqual({ id: 3, status: "invalid" });
+  });
+
+  it("#4124: a link a computer made for itself keeps its key when it is opened, as when it is pasted, and one for an address stays as it is", () => {
+    const inbox = new LinkInbox(() => {});
+    const key = "k".repeat(43);
+    const code = "ABCDEFGHIJKLMNOPQRST";
+    for (const [host, kept] of [
+      ["127.0.0.1%3A4790", `&key=${key}`],
+      ["studio.example.net", ""],
+    ]) {
+      const link = `clawtrate://pair?host=${host}&code=${code}`;
+      inbox.receive(`${link}&key=${key}`);
+      expect(inbox.take()).toMatchObject({ status: "pair", link: `${link}${kept}` });
+      expect(givenSetupLink(`${link}&key=${key}`)).toBe(`${link}${kept}`);
+    }
   });
 
   it("#4364: hands over the start alone of a link for a newer Clawtrate, for the setup code's sheet to say so", () => {

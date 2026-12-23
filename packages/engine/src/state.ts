@@ -2,9 +2,11 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { ENGINE_ID, readMeta, writeMeta } from "./schema.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
+import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
+import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
@@ -17,6 +19,7 @@ import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, type Outside } from "./chat/tables.ts";
+import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
@@ -313,6 +316,9 @@ const toMessage = (
     ? {}
     : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
   ...(row.runs_used == null ? {} : { runsUsed: Number(row.runs_used) }),
+  ...(row.change_json == null
+    ? {}
+    : { change: JSON.parse(String(row.change_json)) as NonNullable<Message["change"]> }),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
   ...(row.quotes_json == null
@@ -435,6 +441,8 @@ const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
 const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
+const SQL_PEOPLE =
+  "SELECT id, name, role FROM people WHERE removed_at IS NULL ORDER BY added_at, rowid";
 // For real work a message from a service counts as its sender's also where it only got an answer, as
 // one they sent from elsewhere does: someone else's words in it are told of by `outside`.
 const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN messages.person_id
@@ -461,6 +469,13 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
+const SQL_OWN_CHATS = `SELECT id FROM tasks WHERE person_id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM messages WHERE messages.task_id = tasks.id AND role = 'person'
+               AND from_bot IS NULL AND source IS NULL AND answers_json IS NULL
+               AND ${WHOSE} IS NOT ?1)`;
+const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, ${PERSON_WROTE} AS wrote,
+             ${UNKNOWN_WORDS} AS unknown
+           FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1 AND allowed = 'operate'
              AND NOT ${PRESSED}
            UNION SELECT person_id FROM handoffs
@@ -594,6 +609,15 @@ export function stateView(
       if (row === undefined) return undefined;
       return { name: String(row.name), role: row.role as Role, removed: row.removed_at !== null };
     },
+    people: () =>
+      stmt(db, SQL_PEOPLE)
+        .all()
+        .map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          role: row.role as Role,
+        })),
+    ownerName: () => ownerName(db),
     peopleIn: (taskId, forWork = false) =>
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId, forWork ? 1 : 0)
@@ -627,6 +651,24 @@ export function stateView(
     chatFrom(taskId) {
       const person = stmt(db, "SELECT person_id FROM tasks WHERE id = ?").get(taskId)?.person_id;
       return person == null ? null : String(person);
+    },
+    ownChats: (person) =>
+      new Set(
+        stmt(db, SQL_OWN_CHATS)
+          .all(person)
+          .map((row) => String(row.id)),
+      ),
+    writersOf(messageIds) {
+      const owner = readMeta(db, LOCAL_PERSON) ?? null;
+      return new Map(
+        stmt(db, SQL_WRITERS)
+          .all(JSON.stringify(messageIds))
+          .map((row) => {
+            const { person } = speakerFrom(row);
+            const sender = person ?? (row.unknown === 1 ? null : owner);
+            return [String(row.id), { person, sender: row.wrote === 1 ? sender : undefined }];
+          }),
+      );
     },
     membersIn: (taskId) =>
       stmt(db, SQL_MEMBERS_IN)
@@ -698,6 +740,8 @@ export function stateView(
     ...subscriptionView(db),
     ...settingsView(db),
     ...t3View(db),
+    ...settingChangeView(db),
+    ...changesView(db),
   };
 }
 
@@ -776,7 +820,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
-    const { missedRun, runsUsed } = event.payload;
+    const { missedRun, runsUsed, change } = event.payload;
     const weekLine = event.payload.weekLine as Message["weekLine"];
     const { chatGiven, chatNote } = event.payload;
     const line =
@@ -799,8 +843,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -832,6 +876,7 @@ export const PROJECTORS: Record<string, Projector> = {
       handed === undefined ? null : JSON.stringify(handed),
       typeof event.payload.via === "string" ? event.payload.via : null,
       typeof event.payload.work === "number" ? event.payload.work : null,
+      change == null ? null : JSON.stringify(change),
     );
     // Another task's words are someone else's there, its own bot's too: what it read isn't known here.
     // The engine's own word that a run there ended is nobody's.
@@ -930,6 +975,8 @@ export const PROJECTORS: Record<string, Projector> = {
     ]),
   ),
   ...TASK_PROJECTORS,
+  ...PEOPLE_PROJECTORS,
+  ...CHANGE_PROJECTORS,
   ...BOT_PROJECTORS,
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
@@ -937,6 +984,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...OWN_SETTING_PROJECTORS,
   ...MAC_LEVEL_PROJECTORS,
   ...RUN_SETTING_PROJECTORS,
+  ...SETTING_CHANGE_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,

@@ -35,10 +35,11 @@ import {
   SIGN_IN_LIMIT_MS,
   SIGN_IN_LOOK_MS,
   startEngine,
+  type EngineRecord,
   type SetUpEnd,
   type StartSetUpProgram,
 } from "../src/index.ts";
-import { subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { ADD_REFUSALS, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED } from "../src/tools/asking.ts";
 import { SETTINGS_RULES } from "../src/tools/index.ts";
 import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
@@ -49,7 +50,15 @@ import { ownerOnly, type From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { CommitResult, Effect } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const ASK = "Sign in to Codex";
@@ -215,13 +224,24 @@ async function engineWith(
     log?: (line: string) => void;
     /** What the bots are made with besides, in place of Claude Code and working without asking. */
     bot?: Frame;
+    /** Puts into the record what it opens on, before the engine starts. */
+    before?: (record: EngineRecord, db: DatabaseSync) => void;
   } = {},
 ) {
-  const { stand = standIn(), log } = options;
+  const { stand = standIn(), log, before } = options;
   const home = join(tempDir("engine-sign-in-"), "home");
+  if (before !== undefined) {
+    mkdirSync(home, { mode: 0o700 });
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    before(record, db);
+    db.close();
+    record.close();
+  }
   const clock = manualClock();
   const opened: OpenSessionInput[] = [];
-  const capabilities = { canSteer: true };
+  const capabilities = { canSteer: true, asksEveryTime: true };
   const adapterFor = (kind: string): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
@@ -814,6 +834,111 @@ describe("#4119: a bot that asks first adds a named subscription", () => {
     expect(item(shown, "free")).toMatchObject({ status: "completed" });
     expect(await names()).toEqual(["Shop", "Work", "side"]);
     expect(folders()).toHaveLength(3);
+  });
+});
+
+describe("#3617: with a team, a bot adds a subscription only for the owner", () => {
+  const ADD = "Add my side account";
+  const side = { [ADD]: [tool("side", "add_subscription", { agent: "codex", name: "Side" })] };
+
+  /** An engine whose bots ask first, with a device of a Manager's, a Member's and the owner's. */
+  async function shared(team = true) {
+    const tokens: Record<string, string> = {};
+    const before = (record: EngineRecord, db: DatabaseSync) => {
+      const device = (person: string | null, owners = false) =>
+        addDevice(record, db, person, ["read", "operate", "manage"], owners);
+      Object.assign(tokens, { kit: device("kit"), sam: device("sam"), own: device(null, true) });
+      if (!team) return;
+      addPerson(db, "kit", "manager");
+      addPerson(db, "sam", "member");
+    };
+    const e = await engineWith(side, { bot: { permissions: "ask" }, before });
+    const by = async (credential: string | undefined) => {
+      const device = await connect(e.engine.port);
+      device.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      await until(device, (frame) => frame.t === "welcome");
+      return device;
+    };
+    const kit = await by(tokens.kit);
+    const names = async () =>
+      ((await shellOf(e.peer)).subscriptions as Frame[])
+        .filter((each) => each.isDefault !== true)
+        .map((each) => each.name);
+    const allow = (device: Peer, { turnId, id: requestId }: Frame) =>
+      send(device, "command", "request.answer", {
+        ...{ turnId, requestId, answer: { optionId: "allow_once" } },
+      });
+    const undo = async (device: Peer) => {
+      const added = (await e.when(() => true)).messages as Frame[];
+      const line = added.map((each) => each.line as Frame | undefined).find((each) => each?.addId);
+      return send(device, "command", "subscription.add.undo", { addId: line!.addId });
+    };
+    /** Asks as `device` for one, and gives its card once it is up. */
+    const card = async (device: Peer) => {
+      expect(await e.say(ADD, { by: device })).toMatchObject({ ok: true });
+      return openCard(await e.when((shown) => openCard(shown) !== undefined))!;
+    };
+    return {
+      ...e,
+      kit,
+      sam: await by(tokens.sam),
+      own: await by(tokens.own),
+      names,
+      allow,
+      undo,
+      card,
+    };
+  }
+
+  for (const [who, whose] of [
+    ["kit", "a Manager's"],
+    ["sam", "a Member's"],
+  ] as const) {
+    it(`#3617: a turn with ${whose} words adds no subscription, and is told so with no card`, async () => {
+      const e = await shared();
+      expect(await e.say(ADD, { by: e[who] })).toMatchObject({ ok: true });
+      const over = turnsEnded(1);
+      const shown = await e.when((each) => over(each) || openCard(each) !== undefined);
+      expect(shown.requests).toEqual([]);
+      expect(refusal(shown, "side")).toBe(ADD_REFUSALS.notTheOwner);
+      expect(await e.names()).toEqual([]);
+    });
+  }
+
+  it("#3617: the owner asks for a subscription from any device of theirs, and only the owner's own app allows its card", async () => {
+    const e = await shared();
+    const up = await e.card(e.own);
+    expect(up).toMatchObject({ kind: "approval", ownerOnly: true });
+    expect(await e.allow(e.kit, up)).toMatchObject({
+      ok: false,
+      reason: "Only the owner can allow this.",
+    });
+    expect(await e.names()).toEqual([]);
+    expect(await e.allow(e.peer, up)).toMatchObject({ ok: true });
+    expect(item(await e.ended(1), "side")).toMatchObject({ status: "completed" });
+    expect(await e.names()).toEqual(["Side"]);
+  });
+
+  it("#3617: only the owner's devices undo a subscription a bot added", async () => {
+    const e = await shared();
+    await e.allow(e.peer, await e.card(e.peer));
+    await e.ended(1);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
+    expect(await e.undo(e.sam)).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.own)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
+  });
+
+  it("#3617: with no team, any paired device asks for a subscription, allows its card and undoes it", async () => {
+    const e = await shared(false);
+    const up = await e.card(e.kit);
+    expect(up.ownerOnly).toBeUndefined();
+    expect(await e.allow(e.kit, up)).toMatchObject({ ok: true });
+    await e.ended(1);
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
   });
 });
 

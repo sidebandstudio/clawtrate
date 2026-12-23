@@ -44,7 +44,7 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringParts.tsx";
 import { hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { JoinCancel, JoinWaiting } from "../JoinWait.tsx";
+import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
   AgainFailed,
@@ -62,6 +62,7 @@ import {
   useCodeAddUnderWay,
   useCodeAgain,
   useHeldPress,
+  useEnterLink,
   useOpenOtherComputer,
   useSetupElsewhere,
   useCancelAgain,
@@ -433,6 +434,7 @@ function AwayCard({
   const bridge = useBridge();
   const switchTo = useSwitch();
   const cancelAgain = useCancelAgain(machine.kind === "code");
+  const enterLink = useEnterLink();
   const ended = machine.state === "ended";
   const failed = ended && onConnectAgain ? again.failed : null;
   const own = useCheckLine(connection, check);
@@ -526,11 +528,22 @@ function AwayCard({
       {under && (
         <div className="settings-card-row other-actions">
           {again.cancels &&
-            (machine.kind === "code" ? (
-              <JoinCancel onCancel={() => cancelAgain(machine.homeId)} size="sm" />
-            ) : (
-              button(W.cancel, () => cancelAgain(machine.homeId))
-            ))}
+            machine.kind !== "code" &&
+            button(W.cancel, () => cancelAgain(machine.homeId))}
+          {again.join && machine.homeId && (
+            <JoinButtons
+              join={again.join}
+              size="sm"
+              onCancel={machine.kind === "code" ? () => cancelAgain(machine.homeId) : undefined}
+              onEnter={(link) =>
+                enterLink("otherComputerCancel", link, {
+                  homeId: machine.homeId!,
+                  name: machine.name,
+                  thisMac: machine.thisMac,
+                })
+              }
+            />
+          )}
           {main}
         </div>
       )}
@@ -1582,7 +1595,7 @@ export function useEngineMachines({
             : was,
         );
       },
-      homeId ? { homeId, name: machine.name } : undefined,
+      homeId ? { homeId, name: machine.name, thisMac: machine.thisMac } : undefined,
     );
   };
   if (

@@ -11,9 +11,10 @@ export type JoinWait = {
   command?: string;
   /**
    * `declined`: a no, or sharing turned off; `expired`: no answer in time (`join.ended`). `closed`:
-   * its socket closed while it waited. Its code is used up either way.
+   * its socket closed while it waited. Its code is used up either way. `nobody`: none started, as no
+   * device there may say yes and its account isn't an administrator; its code is still good.
    */
-  ended?: "declined" | "expired" | "closed";
+  ended?: "declined" | "expired" | "closed" | "nobody";
   /**
    * How this device reached it, for the command's last word (`joinCommand`), set by the host: from
    * that computer itself or through SSH (`here`), on its local network, or at an address its owner

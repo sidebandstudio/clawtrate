@@ -16,7 +16,7 @@ import { readLine } from "../src/briefs/commands.ts";
 import { freezeBrief } from "../src/briefs/state.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
 import { localPerson } from "../src/connections/record.ts";
-import { createToolEndpoint, type StoredEvent } from "../src/index.ts";
+import { createToolEndpoint, ENGINE_PROTOCOL, type StoredEvent } from "../src/index.ts";
 import { viewEvent } from "../src/older-view.ts";
 import {
   accountsLeftOut,
@@ -31,8 +31,8 @@ import {
   type From,
 } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
-import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame, type Peer } from "./socket.ts";
+import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const BOT = "bot-1";
@@ -484,8 +484,21 @@ it("#3617: a brief on a bot that doesn't ask leaves out the chats with a Member'
   expect(off.read).toMatchObject({ leftOut: 1 });
 });
 
-it("#3617: someone else's typed answer in the owner's chat ends its use of their accounts, and the chat says so once", async () => {
+it("#3617: someone else's typed answer in the owner's chat ends its use of their accounts, said before to whoever answers and once in the chat after", async () => {
   const e = await engine();
+  const tokens = ["kit", "sam"].map((person) =>
+    addDevice(e.record, e.db, person, ["read", "operate", "manage"]),
+  );
+  const { port } = await serve(e.record);
+  const [kit, sam] = await Promise.all(
+    tokens.map(async (credential) => {
+      const peer = await connect(port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      return peer;
+    }),
+  );
+  const before = async (peer: Peer, taskId: string, id: string) =>
+    (await e.shown(peer, taskId)).requests.find((each) => each.id === id)?.endsAccountsOf;
   const lines = async (taskId: string) =>
     (await e.shown(e.me, taskId)).messages
       .filter((each) => (each.line as Frame | null)?.kind === "accounts-ended")
@@ -495,16 +508,22 @@ it("#3617: someone else's typed answer in the owner's chat ends its use of their
 
   const alone = await e.mine();
   const early = e.question(alone.turnId);
+  expect(await before(kit!, alone.taskId, early)).toBeUndefined();
   answers(alone.turnId, early, { text: "Friday" }, PHONES);
   expect(await lines(alone.taskId)).toEqual([]);
 
   addPerson(e.db);
   addPerson(e.db, "kit", "manager");
+  e.commit("owner.name.set", { name: "Theo" }, OWNERS);
   const mine = await e.mine();
   const options = [{ id: "1", label: "Friday" }];
-  const first = e.question(mine.turnId, options);
+  const [first, second, third] = [1, 2, 3].map(() => e.question(mine.turnId, options));
+  expect(await before(kit!, mine.taskId, first!)).toEqual({ name: "Theo", owner: true });
+  // Not to the owner, nor to someone who can't answer.
+  for (const peer of [e.me, sam!]) expect(await before(peer, mine.taskId, first!)).toBeUndefined();
+
   // Choosing one of the bot's own options types nothing: only the rest of the turn does without.
-  answers(mine.turnId, first, { optionId: "1" }, KITS);
+  answers(mine.turnId, first!, { optionId: "1" }, KITS);
   expect(await mine.calendar()).toMatchObject({ refused: true });
   expect(await lines(mine.taskId)).toEqual([]);
   e.end(mine.turnId);
@@ -517,13 +536,16 @@ it("#3617: someone else's typed answer in the owner's chat ends its use of their
     "kit answered here, so this chat can't use the owner's connected accounts any more. A new chat can.";
   const said = [{ text, line: { kind: "accounts-ended", name: "kit", answered: true } }];
   expect(await lines(mine.taskId)).toEqual(said);
-  // Closed already: nothing more is said.
-  answers(next, e.question(next), { text: "Saturday" }, KITS);
+  // Closed already: nothing more is said, before or after.
+  const again = e.question(next);
+  expect(await before(kit!, mine.taskId, again)).toBeUndefined();
+  answers(next, again, { text: "Saturday" }, KITS);
   answers(next, e.question(next), { text: "Sunday" }, PHONES);
   expect(await lines(mine.taskId)).toEqual(said);
   e.end(next);
   e.begin(e.send(mine.taskId, OWNERS));
   expect(await mine.calendar()).toMatchObject({ refused: true });
+  void [second, third];
 });
 
 it("#3617: an answer typed once the turn is over ends it too, and one on a device nobody was given names nobody", async () => {
@@ -745,13 +767,33 @@ it("#3617: a press by someone else on a card keeps the owner's accounts out of t
   expect(await mine.calendar()).toMatchObject(OK);
 });
 
-it("#3617: a routine runs with the owner's accounts until someone else edits its words, and an edit of its time or its switch keeps them", async () => {
+it("#3617: a routine runs with the owner's accounts until someone else edits its words, which its editor is told before, and an edit of its time or its switch keeps them", async () => {
   const e = await engine();
   addPerson(e.db);
   addPerson(e.db, "kit", "manager");
+  const token = addDevice(e.record, e.db, "kit", ["read", "operate", "manage"]);
+  const { port } = await serve(e.record, { readers: e.record.readers() });
+  const kit = await connect(port);
+  kit.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+  const ask = async (peer: Peer, kind: string, payload: Frame) => {
+    const id = randomUUID();
+    peer.send({ t: "read", id, kind, payload });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.id === id) return frame.value as Frame;
+    }
+  };
   const schedule = { kind: "once", at: 86_400_000 };
   const routine = { botId: BOT, name: "Morning", text: "Plan", target: "new-task", schedule };
   const checkInId = e.commit("checkin.create", routine, OWNERS).receipt.made[0]!;
+  const told = async (peer: Peer) => {
+    const one = await ask(peer, "checkin.get", { checkInId });
+    const { checkIns } = (await ask(peer, "checkins.list", { botId: BOT })) as {
+      checkIns: Frame[];
+    };
+    expect(checkIns[0]!.editEndsAccounts).toBe(one.editEndsAccounts);
+    return one.editEndsAccounts;
+  };
   const run = async () => {
     const { events } = e.commit("checkin.run", { checkInId }, KITS);
     const { taskId, payload } = events.find((event) => event.kind === "message.sent")!;
@@ -760,12 +802,15 @@ it("#3617: a routine runs with the owner's accounts until someone else edits its
     e.end(turnId);
     return no;
   };
+  expect([await told(kit), await told(e.me)]).toEqual([true, undefined]);
   expect(await run()).toBe(false);
   e.commit("checkin.update", { checkInId, schedule: { kind: "once", at: 90_000_000 } }, KITS);
   e.commit("checkin.disable", { checkInId }, KITS);
   e.commit("checkin.enable", { checkInId }, KITS);
+  expect(await told(kit)).toBe(true);
   expect(await run()).toBe(false);
   e.commit("checkin.update", { checkInId, text: "Plan it all" }, KITS);
+  expect(await told(kit)).toBeUndefined();
   expect(await run()).toBe(true);
 });
 

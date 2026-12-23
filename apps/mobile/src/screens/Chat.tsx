@@ -343,7 +343,6 @@ function historyKey(row: ConversationRow) {
     case "note":
       return key.replace(/:\d+$/, "");
     case "bot":
-    case "progress":
     case "thought":
       return key.replace(/:\d+(?=:[tr]\d+$)/, "");
     case "files":
@@ -794,19 +793,6 @@ function RowView({
           accessibilityLabel={row.text}
           size={S["text-sm"]}
           color="text-faint"
-          style={{ paddingHorizontal: 14 }}
-        >
-          {row.text}
-        </Txt>
-      );
-    case "progress":
-      // Quiet among the run's actions, as an opened thought's words are.
-      return (
-        <Txt
-          testID="progress-note"
-          selectable
-          size={S["text-sm"]}
-          color="text-muted"
           style={{ paddingHorizontal: 14 }}
         >
           {row.text}

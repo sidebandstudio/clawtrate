@@ -1,7 +1,7 @@
 // Delete bot… on the engine (docs/parity.md F-050, F-276): a bot deleted from its settings with its
-// folder kept, which the engine moves under `bots/.removed`, one deleted with its folder, which
-// goes for good (the web host's engine has no Trash), and one deleted while its task is running,
-// whose turn is stopped first. Each is read back from the engine's bots root, and from a fresh page.
+// folder kept, which the engine moves under `bots/.removed`, one put back with Undo (#4726), one
+// deleted with its folder, which goes for good (the web host's engine has no Trash), and one deleted
+// while its task is running, whose turn is stopped first. Each is read back from the engine's bots root, and from a fresh page.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -83,21 +83,59 @@ test("F-050 F-276: deleting with the folder kept takes the bot off the engine an
   expect(sent).not.toContain("finishBotDelete");
   const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
   await expect(box).not.toBeChecked();
+  // With the folder kept it can be undone, and the dialog never says both.
+  const undo = "You can undo this for a few seconds after you delete Fig.";
+  await expect(dialog).toContainText(undo);
+  await expect(dialog).not.toContainText("can't be undone");
+  await box.check();
+  await expect(dialog).toContainText("Deleting Fig can't be undone.");
+  await expect(dialog).not.toContainText(undo);
+  await box.uncheck();
   const remove = dialog.getByRole("button", { name: "Delete Fig" });
   // Typed exactly, or nothing is offered.
   await dialog.getByTestId("delete-type").fill("fig");
   await expect(remove).toBeDisabled();
   await dialog.getByTestId("delete-type").fill("Fig");
   await remove.click();
-  await expect(dialog.getByRole("heading", { name: "Fig was deleted" })).toBeVisible();
-  expect(sent.filter((type) => type === "deleteBot")).toHaveLength(1);
-  await expect(dialog.getByTestId("delete-result")).toContainText("Fig is no longer on");
-  await expect(dialog.getByTestId("delete-result")).toContainText("to keep its folders.");
-  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await expect(page.getByTestId("rail-notice")).toContainText("Fig was deleted");
   await expect(dialog).toHaveCount(0);
+  expect(sent.filter((type) => type === "deleteBot")).toHaveLength(1);
   expect(existsSync(join(botsRoot(), botId))).toBe(false);
   expect(removedFolders(botId)).toHaveLength(1);
   await goneFromRail(page, "Fig");
+});
+
+test("#4726: Undo brings a deleted bot back with its folder, open again, and it answers a message", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Tamarisk");
+  await openBot(page, "Tamarisk");
+  const viewer = await openViewer(URL);
+  try {
+    const listed = () => viewer.state().bots.some((bot) => bot.id === botId);
+    const dialog = await openDelete(page, "Tamarisk");
+    await dialog.getByTestId("delete-type").fill("Tamarisk");
+    await dialog.getByRole("button", { name: "Delete Tamarisk" }).click();
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toContainText("Tamarisk was deleted");
+    // Held while the pointer is on it, so Undo stays for the checks below.
+    await notice.hover();
+    await expect(botRow(page, "Tamarisk")).toHaveCount(0);
+    await expect.poll(listed).toBe(false);
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(botRow(page, "Tamarisk")).toHaveAttribute("aria-current", "true");
+    await expect.poll(listed).toBe(true);
+  } finally {
+    viewer.close();
+  }
+  expect(keptBot(botId)?.name).toBe("Tamarisk");
+  expect(removedFolders(botId)).toEqual([]);
+  const field = page.getByTestId("composer-input");
+  await field.fill("Hello");
+  await field.press("Enter");
+  await expect(
+    page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
+  ).toBeVisible();
 });
 
 test("F-276: deleting with the folder ticked removes the bot's folder too", async ({ page }) => {
@@ -133,8 +171,7 @@ test("F-050: deleting a bot whose task is running stops its turn, then deletes t
     const dialog = await openDelete(page, "Hazel");
     await dialog.getByTestId("delete-type").fill("Hazel");
     await dialog.getByRole("button", { name: "Delete Hazel" }).click();
-    await expect(dialog.getByRole("heading", { name: "Hazel was deleted" })).toBeVisible();
-    await dialog.getByRole("button", { name: "Close" }).last().click();
+    await expect(page.getByTestId("rail-notice")).toContainText("Hazel was deleted");
     expect(removedFolders(botId)).toHaveLength(1);
     await goneFromRail(page, "Hazel");
     // The task stays with the kept folder: the engine recorded its turn stopped.

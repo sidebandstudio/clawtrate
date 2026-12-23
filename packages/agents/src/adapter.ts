@@ -52,6 +52,11 @@ export interface AgentCapabilities {
    * (`OpenSessionInput.ownFolderOnly`). Not given: it can't.
    */
   readonly ownFolderOnly?: true;
+  /**
+   * A session can be held to ask before each use of a connected tool
+   * (`OpenSessionInput.askFirst`), by a program recent enough. Not given: it can't.
+   */
+  readonly askFirst?: true;
 }
 
 export interface ToolServer {
@@ -126,6 +131,12 @@ export interface OpenSessionInput {
    * engine's own tools can be given to any: the engine holds it (`heldByEngine`).
    */
   readonly rules?: BotRules;
+  /**
+   * The tools the bot asks about before each use (`checkAskFirst`), in every mode. The engine asks
+   * about its own itself. For a connected one the adapter puts each call to the person, or refuses
+   * to open the session.
+   */
+  readonly askFirst?: readonly string[];
   /** A working computer's own settings, checked before a request is shortened for display. */
   readonly workSettings?: OwnSettings;
   /**
@@ -634,6 +645,8 @@ export interface RequestEvent {
   readonly textCut?: true;
   /** An approval of one of the engine's tools that only the engine's owner may allow. */
   readonly ownerOnly?: true;
+  /** An approval of a tool the bot asks about before each use (`OpenSessionInput.askFirst`). */
+  readonly ruleAsked?: true;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */
