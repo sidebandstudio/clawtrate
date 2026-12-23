@@ -2,6 +2,7 @@
 // screen reader hears as that changes. Each from the engine's record, a bot by its own name.
 import type { TeamAtWork, TeamMember, TeamMemberState } from "@clawtrate/core";
 import { joinNames } from "../bots/SettingsFoot.tsx";
+import { HANDED_WORDS } from "../cards/HandedCard.tsx";
 
 /** The most faces one line shows before it counts the rest. */
 export const TEAM_FACES = 5;
@@ -34,6 +35,8 @@ export const OPEN_CHAT_WORDS = {
   goTo: (bot: string) => `Go to ${bot}'s answer`,
   noAnswer: (bot: string) => `${bot} finished without an answer.`,
   notAnswered: (bot: string) => `${bot} couldn't answer.`,
+  /** As the card of any message to a bot says it. */
+  halted: HANDED_WORDS.stopped,
   stoppedTitle: "The team was stopped",
   notUndone: "Completed actions are not undone.",
   lastSeen: "Last seen: ",
@@ -102,9 +105,12 @@ export function memberWord(
 export type TeamHeard = {
   atWork: TeamAtWork | null;
   lastAnswer: string | null;
-  /** How many Stops, and runs that ended with no answer, the chat has a row for. */
+  /** How many Stops, answers, and runs that ended with none, the chat has a row for. */
   stops: number;
+  answers: number;
   ends: number;
+  /** The bots stopped in their own tasks, by task: each has its row, and is in no other count. */
+  halted: ReadonlyMap<string, string>;
 };
 
 /**
@@ -134,6 +140,8 @@ export function teamSaid(before: TeamHeard, now: TeamHeard, name: Name): string 
     const { usedUp } = others.find((each) => each.botId === botId) ?? {};
     news.push(`${name(botId)} couldn't answer${usedUp ? ": its plan is used up" : ""}.`);
   }
+  const halted = [...now.halted].filter(([key]) => !before.halted.has(key)).map(([, id]) => id);
+  for (const botId of halted) news.push(OPEN_CHAT_WORDS.halted(name(botId)));
   for (const botId of turned("needs")) news.push(`${name(botId)} needs you.`);
   if (news.length > 0) {
     const still = others.filter(({ state }) => state === "working").map(({ botId }) => name(botId));
@@ -147,7 +155,8 @@ export function teamSaid(before: TeamHeard, now: TeamHeard, name: Name): string 
   const [first, ...rest] = members;
   if (alone) {
     const names = joinNames(members.map(({ botId }) => name(botId)));
-    return now.ends > before.ends ? `${names} couldn't answer.` : `${names} has answered.`;
+    if (now.ends > before.ends) return `${names} couldn't answer.`;
+    return now.answers > before.answers ? `${names} has answered.` : null;
   }
   if (first === undefined || now.lastAnswer === before.lastAnswer) return null;
   const after = rest.filter(({ state }) => state === "answered").map(({ botId }) => name(botId));

@@ -70,6 +70,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
   "packages/core/src/open-chat.ts:OPEN": "static, the states a bot asked in a team's chat works in",
   "packages/core/src/open-chat.ts:URGENT": "static, the states of a bot, which counts first",
+  "packages/core/src/open-chat.ts:SILENT":
+    "static, the states a bot asked in a team's chat ends in with no answer",
+  "packages/core/src/open-chat.ts:closingsOf>haltedAt":
+    "one drawing of a team's chat, one for each bot its retained Stops name",
   "packages/core/src/open-chat.ts:openChat>from":
     "one drawing of a team's chat, MAX_INTER_SESSION entries",
   "packages/core/src/open-chat.ts:openChat>index":

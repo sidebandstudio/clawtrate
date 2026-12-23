@@ -98,6 +98,8 @@ export type OpenChat = {
 };
 
 const OPEN: ReadonlySet<TeamAsked["state"]> = new Set(["queued", "working", "waiting"]);
+/** How a run ends with no answer. */
+const SILENT: ReadonlySet<TeamAsked["state"]> = new Set(["failed", "no-reply", "stopped"]);
 const isOpen = (ask: TeamAsk) => ask.stand !== null && OPEN.has(ask.stand.state);
 
 export const answerRow = (taskKey: string) => `team-answer:${taskKey}`;
@@ -124,12 +126,15 @@ const textOf = (item: TranscriptItem) =>
 const says = (item: TranscriptItem) =>
   textOf(item).trim() !== "" || !!item.pictures?.length || !!item.files?.length;
 
-/** Every task a bot was asked in from the chat, oldest first: from its own calls and the read. */
+/** Every task a bot was asked in from the chat, oldest first: from its own calls and the reads. */
 export function teamAsks(
   transcript: Pick<Transcript, "runs" | "items">,
-  asked: readonly TeamAsked[],
+  { entries, asked }: { entries: readonly TeamEntry[]; asked: readonly TeamAsked[] },
 ): Map<string, TeamAsk> {
   const asks = new Map<string, TeamAsk>();
+  // One whose run isn't loaded, and which is past the newest the read of requests gives.
+  for (const { taskKey, botId, asked: by } of entries)
+    asks.set(taskKey, { taskKey, botId, ...by, text: null, stand: null });
   for (const run of transcript.runs)
     for (const { messaged, startedAt } of run.steps) {
       if (messaged?.taskId === undefined || messaged.botId === undefined) continue;
@@ -169,6 +174,24 @@ function runHere(run: Run): Run {
   return { ...run, steps, text: "", textItemId: null, preambles: [] };
 }
 
+/**
+ * Whether `now` is `before` but for the words a run is writing, none of which the chat draws until
+ * they are whole: what was drawn then is still right.
+ */
+export function onlyWriting(before: Transcript, now: Transcript): boolean {
+  const besides = new Set(["runs", "live", "loadedAt"]);
+  const keys = Object.keys({ ...before, ...now }) as (keyof Transcript)[];
+  if (keys.some((key) => !besides.has(key) && before[key] !== now[key])) return false;
+  const drawn = (run: Run) => JSON.stringify({ ...run, text: "", preambles: [] });
+  return (
+    before.runs.length === now.runs.length &&
+    now.runs.every((run, at) => {
+      const was = before.runs[at]!;
+      return run === was || (isActive(run.state) && drawn(run) === drawn(was));
+    })
+  );
+}
+
 type Placed = { item: TeamItem; at: number; before: number };
 
 /**
@@ -180,7 +203,7 @@ export function openChat(
   leadId: string,
   read: { entries: readonly TeamEntry[]; asked: readonly TeamAsked[] },
 ): OpenChat {
-  const asks = teamAsks(transcript, read.asked);
+  const asks = teamAsks(transcript, read);
   const answers = new Map(
     read.entries.flatMap((entry) => (entry.kind === "answer" ? [[entry.taskKey, entry]] : [])),
   );
@@ -260,10 +283,20 @@ export function openChat(
   };
   const place = (ask: TeamAsk, at: number, item: TeamItem, asking = false): Placed[] =>
     shownHere(at) ? [{ item, at, before: before(ask, at, asking) }] : [];
+  // The run of each task that a Stop's own line here names.
+  const halted = new Map(
+    base.flatMap((item) =>
+      (item.teamStopped ?? []).flatMap(({ taskKey, runId, was }) =>
+        was === "answered" ? [] : [[taskKey, runId] as const],
+      ),
+    ),
+  );
   const placed = [...asks.values()].flatMap((ask): Placed[] => {
     const { taskKey, stand } = ask;
     const answer = answers.get(taskKey);
-    const over = stand?.run?.endedAt ?? null;
+    // One taken back before it began has no run, and so no time of its own.
+    const over = stand?.run ? stand.run.endedAt : ask.at;
+    const named = halted.has(taskKey) && (!stand?.run || halted.get(taskKey) === stand.run.id);
     return [
       ...(ask.messageId === null
         ? place(
@@ -289,7 +322,9 @@ export function openChat(
       !told.has(taskKey) &&
       !ended.has(taskKey) &&
       over !== null &&
-      (stand!.state === "failed" || stand!.state === "no-reply")
+      stand !== null &&
+      SILENT.has(stand.state) &&
+      !(stand.state === "stopped" && named)
         ? place(ask, over, only(endedRow(taskKey), over, { kind: "ended", ask }))
         : []),
     ];
@@ -355,7 +390,7 @@ export function openChat(
       ),
     },
     atWork: atWorkOf(transcript, leadId, asks, chains, rowOf, answers),
-    quiet: quietRuns(base, chains),
+    quiet: quietRuns(base, chains, rowOf),
     lastAnswer:
       drawn.findLast(
         (item) => item.team?.kind === "lead" && says(item) && !item.progress && item.id !== writing,
@@ -412,9 +447,14 @@ function chainsOf(
 
 /**
  * The lead's runs that say no more than the chat does: one that read an answer and said nothing with
- * more to come, and one a Stop's own line names. The last to end with no words is still told.
+ * more to come, or maybe to come, and one a Stop's own line names. The last to end with no words is
+ * still told.
  */
-function quietRuns(items: readonly TranscriptItem[], chains: readonly Chain[]): Set<string> {
+function quietRuns(
+  items: readonly TranscriptItem[],
+  chains: readonly Chain[],
+  rowOf: Rows,
+): Set<string> {
   const spoke = new Set(items.flatMap((item) => (item.runId && says(item) ? [item.runId] : [])));
   const quiet = new Set(
     items.flatMap((item) => (item.teamStopped ?? []).map((each) => each.runId)),
@@ -424,13 +464,16 @@ function quietRuns(items: readonly TranscriptItem[], chains: readonly Chain[]): 
       if (
         run.state === "completed" &&
         !spoke.has(run.id) &&
-        (at < runs.length - 1 || asks.some(isOpen))
+        (at < runs.length - 1 || asks.some((ask) => isOpen(ask) || isUnknown(ask, rowOf)))
       )
         quiet.add(run.id);
   return quiet;
 }
 
 type Rows = ReadonlyMap<string, { at: number; row: string; kind: "answer" | "ended" }>;
+
+/** Neither the chat nor a read says yet what became of it. */
+const isUnknown = (ask: TeamAsk, rowOf: Rows) => ask.stand === null && !rowOf.has(ask.taskKey);
 
 /**
  * The lead's closing answer of each message, by its item: its last answer that came once nothing it
@@ -449,6 +492,14 @@ function closingsOf(
       item.team?.kind === "asked" ? item.team.asks.map((ask) => [ask.taskKey, at] as const) : [],
     ),
   );
+  // Where a Stop's line says a run ended: it has no row of its own.
+  const haltedAt = new Map(
+    items.flatMap((item, at) =>
+      (item.teamStopped ?? []).flatMap(({ taskKey, was }) =>
+        was === "answered" ? [] : [[taskKey, at] as const],
+      ),
+    ),
+  );
   const last = new Map<string, number>();
   items.forEach((item, at) => {
     if (item.role === "assistant" && item.runId && !item.progress && says(item))
@@ -462,11 +513,19 @@ function closingsOf(
       const before = chain.asks.filter((ask) => (askedAt.get(ask.taskKey) ?? -1) < at);
       const settled = (ask: TeamAsk) => {
         const row = rowOf.get(ask.taskKey);
-        if (row !== undefined && row.at < at) return true;
         // Told late: the chat had gone on without it by then.
-        const answer = row && items[row.at]!.team;
-        return answer?.kind === "answer" ? answer.late === true : !isOpen(ask);
+        const told = row && items[row.at]!.team;
+        if (told?.kind === "answer") return row!.at < at || told.late === true;
+        if (isOpen(ask) || isUnknown(ask, rowOf)) return false;
+        const ended = row?.at ?? haltedAt.get(ask.taskKey);
+        if (ended !== undefined) return ended < at;
+        const [over, said] = [ask.stand?.run?.endedAt, items[at]!.timestamp];
+        return over == null || said === null || over <= said;
       };
+      /** It ended with no answer, as the record says: of any other nothing is said. */
+      const silent = (ask: TeamAsk) =>
+        rowOf.get(ask.taskKey)?.kind === "ended" ||
+        (ask.stand !== null && SILENT.has(ask.stand.state));
       const answered = before.filter((ask) => {
         const row = rowOf.get(ask.taskKey);
         return row?.kind === "answer" && row.at < at;
@@ -481,7 +540,9 @@ function closingsOf(
         const row = rowOf.get(ask.taskKey);
         return row?.kind === "answer" && row.at > at;
       });
-      const heard = new Set([...answered, ...later].map(({ botId }) => botId));
+      const heard = new Set(
+        [...answered, ...later, ...before.filter((ask) => !silent(ask))].map(({ botId }) => botId),
+      );
       closing.set(items[at]!.id, {
         answered: each(answered),
         out: [...new Set(before.map(({ botId }) => botId))].filter((botId) => !heard.has(botId)),
@@ -509,10 +570,18 @@ function atWorkOf(
   const going = chains.filter(
     ({ runs, asks: asked }) => (active && runs.includes(active)) || asked.some(isOpen),
   );
-  const named = [...asks.values()].filter((ask) => ask.runId === null && isOpen(ask));
-  if (going.length === 0 && named.length === 0 && !active) return null;
+  const chained = new Set(going.flatMap((chain) => chain.asks));
+  // Those a person named, and those of a run that isn't loaded, with whom else that run asked.
+  const others = [...asks.values()].filter((ask) => isOpen(ask) && !chained.has(ask));
+  if (going.length === 0 && others.length === 0 && !active) return null;
+  const unloaded = new Set(others.flatMap(({ runId }) => runId ?? []));
   const members = new Map<string, TeamMember>();
-  const asked = [...going.flatMap((chain) => chain.asks), ...named];
+  const asked = [
+    ...chained,
+    ...[...asks.values()].filter(
+      (ask) => others.includes(ask) || (ask.runId !== null && unloaded.has(ask.runId)),
+    ),
+  ];
   for (const ask of asked) {
     const state = memberState(ask);
     if (state === null) continue;
@@ -527,10 +596,10 @@ function atWorkOf(
     if (!known || URGENT.indexOf(state) <= URGENT.indexOf(known.state))
       members.set(ask.botId, next);
   }
-  const alone = going.length === 0 && !active;
+  const alone = going.length === 0 && !active && unloaded.size === 0;
   const starts = [
     ...going.flatMap(({ runs }) => runs[0]?.startedAt ?? []),
-    ...named.map(({ at }) => at),
+    ...others.map(({ at }) => at),
   ];
   return {
     members: [

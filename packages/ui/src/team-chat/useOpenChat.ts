@@ -1,10 +1,12 @@
 // A bot team's open chat (#4322) for the conversation that draws it: its rows and who works, from its
 // transcript and the reads, and what a screen reader hears as they change.
 import {
+  onlyWriting,
   openChat,
   type OpenChat,
   type Task,
   type TeamEntry,
+  type TeamPart,
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef } from "react";
@@ -25,6 +27,13 @@ export function useSameSet(set: ReadonlySet<string> | null): ReadonlySet<string>
   return held.current;
 }
 
+/** The transcript as it was before the words the lead is writing, while only those are new. */
+function useWithoutWriting(transcript: Transcript): Transcript {
+  const held = useRef(transcript);
+  if (!onlyWriting(held.current, transcript)) held.current = transcript;
+  return held.current;
+}
+
 /** Null for every other chat, whose transcript is drawn as it is. */
 export function useOpenChat(
   task: Task,
@@ -33,27 +42,35 @@ export function useOpenChat(
 ): { chat: OpenChat; entries: readonly TeamEntry[] } | null {
   const team = task.teamChat?.route === "open" ? task.teamChat : null;
   const since = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
-  const read = useTeamRead(task.key, team?.botIds ?? null, since);
+  const read = useTeamRead(task.key, team !== null, since);
+  const said = useWithoutWriting(transcript);
   const chat = useMemo(
-    () => (team === null ? null : openChat(transcript, task.botId, read)),
-    [team, transcript, task.botId, read],
+    () => (team === null ? null : openChat(said, task.botId, read)),
+    [team, said, task.botId, read],
   );
   const botOf = useBotOf();
   const heard = useRef<TeamHeard | null>(null);
   useEffect(() => {
     // What was there when the chat opened is its history, not news.
     if (chat === null || !read.ready) return;
-    const parts = chat.items.map(({ team: part }) => part?.kind);
+    const parts = chat.items.flatMap(({ team: part }) => part ?? []);
+    const count = (kind: TeamPart["kind"]) => parts.filter((part) => part.kind === kind).length;
+    const halted = new Map(
+      parts.flatMap((part) =>
+        part.kind === "ended" && part.ask.stand?.state === "stopped"
+          ? [[part.ask.taskKey, part.ask.botId] as const]
+          : [],
+      ),
+    );
     const now: TeamHeard = {
-      ...{ atWork: chat.atWork, lastAnswer: chat.lastAnswer },
-      stops: parts.filter((kind) => kind === "stopped").length,
-      ends: parts.filter((kind) => kind === "ended").length,
+      ...{ atWork: chat.atWork, lastAnswer: chat.lastAnswer, halted },
+      ...{ stops: count("stopped"), answers: count("answer"), ends: count("ended") - halted.size },
     };
     const before = heard.current;
     // The chat's own news can come before the read that says nobody works any more: until then it is
     // measured against what the chat held before this work.
     heard.current =
-      before !== null && now.atWork !== null ? { ...before, atWork: now.atWork } : now;
+      before !== null && now.atWork !== null ? { ...before, atWork: now.atWork, halted } : now;
     const words = before && teamSaid(before, now, (botId) => botOf(botId).name);
     if (words) announce(words);
   }, [chat, read.ready, announce, botOf]);

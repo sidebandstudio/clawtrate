@@ -11,7 +11,7 @@ import {
   type TeamPart,
   teamRowOf,
 } from "@clawtrate/core";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useView } from "../actions/view-state.ts";
 import { Avatar } from "../Avatar.tsx";
 import { BotFiles } from "../BotFiles.tsx";
@@ -106,9 +106,19 @@ function Said({
   );
 }
 
-function Meta({ bot, at, children }: { bot: Bot; at: number | null; children?: ReactNode }) {
+function Meta({
+  bot,
+  at,
+  ref,
+  children,
+}: {
+  bot: Bot;
+  at: number | null;
+  ref?: Ref<HTMLHeadingElement>;
+  children?: ReactNode;
+}) {
   return (
-    <h2 className="team-meta" tabIndex={-1}>
+    <h2 className="team-meta" tabIndex={-1} ref={ref}>
       <bdi>{bot.name}</bdi>
       {at !== null && <time>{clockTime(at)}</time>}
       {children}
@@ -363,6 +373,12 @@ function useTheirEnv(ask: TeamAsk, bot: Bot) {
   return { ...env, taskKey: ask.taskKey, bot, runOf: () => undefined };
 }
 
+/**
+ * The task whose waiting row held the focus as it went, for the row of what was chosen, drawn in
+ * the same commit: the bot's name over it has the focus then.
+ */
+let focusLeaving: string | null = null;
+
 function SettledRequest({
   item,
   part: { ask, entry },
@@ -373,8 +389,12 @@ function SettledRequest({
   const bot = useBotOf()(ask.botId);
   const env = useTheirEnv(ask, bot);
   const domId = `team-${entry.id.replace(/[^\w-]/g, "_")}`;
+  const name = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (focusLeaving === ask.taskKey) name.current?.focus({ preventScroll: true });
+  }, [ask.taskKey]);
   return (
-    <Said bot={bot} item={item} meta={<Meta bot={bot} at={item.timestamp} />}>
+    <Said bot={bot} item={item} meta={<Meta bot={bot} at={item.timestamp} ref={name} />}>
       <CardEnvContext.Provider value={env}>
         {entry.kind === "approval" ? (
           <ApprovalCardView card={entry.card} domId={domId} />
@@ -390,12 +410,22 @@ function SettledRequest({
 function NeedsRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
   const env = useCardEnv();
   const bot = useBotOf()(ask.botId);
+  const name = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const row = name.current?.closest(".team-said");
+    // Still on the page here: layout cleanups run before it goes.
+    return () => {
+      if (!row?.contains(document.activeElement)) return;
+      focusLeaving = ask.taskKey;
+      queueMicrotask(() => (focusLeaving = null));
+    };
+  }, [ask.taskKey]);
   return (
     <Said
       bot={bot}
       item={item}
       meta={
-        <Meta bot={bot} at={null}>
+        <Meta bot={bot} at={null} ref={name}>
           <OpenTheirs ask={ask} bot={bot} />
         </Meta>
       }
@@ -413,7 +443,9 @@ function EndedRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
   const failed = stand?.state === "failed" && stand.run !== null ? stand.run : null;
   const told = item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ");
   const words =
-    told || (stand?.state === "no-reply" ? W.noAnswer(bot.name) : W.notAnswered(bot.name));
+    stand?.state === "stopped"
+      ? W.halted(bot.name)
+      : told || (stand?.state === "no-reply" ? W.noAnswer(bot.name) : W.notAnswered(bot.name));
   return (
     <Said bot={bot} item={item} meta={<Meta bot={bot} at={item.timestamp} />}>
       {failed ? (
@@ -459,6 +491,8 @@ function StoppedRow({
     }
     if (was === "queued") return "Stopped before it began";
     if (was === "waiting") {
+      // What is read of the team holds nothing the lead itself asked.
+      if (taskKey === env.taskKey) return "Stopped while it waited for you";
       const asked = entries.findLast((each) => each.kind !== "answer" && each.taskKey === taskKey);
       const what = asked?.kind === "question" ? "question" : "request";
       return `Stopped while it waited for you. Its ${what} is closed`;

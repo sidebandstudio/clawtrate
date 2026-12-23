@@ -186,7 +186,7 @@ test("#4322: a bot asked by name and stopped in its own task is said to be stopp
   await expect.poll(() => run()?.state).toBe("waiting");
   await viewer.call({ type: "stopRun", key: waiting!.key, runId: run()!.id });
   const words = "June's run for this message was stopped before it replied.";
-  await expect(said(page, "June")).toContainText(words);
+  await expect(said(page, "June").last()).toContainText(words);
   await expect(page.getByTestId("announcer")).toHaveText(words);
   await expect(page.locator("[data-decision]")).toHaveCount(0);
   await expect(band(page)).toHaveCount(0);

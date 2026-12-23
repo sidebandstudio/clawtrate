@@ -5,8 +5,10 @@ import {
   gatewayStamp,
   type ClawtrateState,
   type ExchangePlace,
+  type Task,
   type TeamAsked,
   type TeamEntry,
+  type Transcript,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
@@ -59,25 +61,36 @@ export function entriesMayDiffer(before: TeamAsked | undefined, now: TeamAsked):
   return told(now) || told(before);
 }
 
+/** The tasks a bot was asked in from the chat, as the chat's own messages and calls say. */
+export function askedFrom(transcript: Pick<Transcript, "runs" | "items"> | undefined): Set<string> {
+  const keys = new Set<string>();
+  for (const run of transcript?.runs ?? [])
+    for (const { messaged } of run.steps) if (messaged?.taskId) keys.add(messaged.taskId);
+  for (const { handedTo } of transcript?.items ?? []) if (handedTo) keys.add(handedTo.taskKey);
+  return keys;
+}
+
+/** Whether a bot waits for the person in a task that wasn't asked for in the chat (`askedFrom`). */
+export const waitsElsewhere = (
+  tasks: readonly Task[] | undefined,
+  asked: ReadonlySet<string>,
+): boolean => tasks?.some((task) => task.status === "waiting" && !asked.has(task.key)) === true;
+
 /**
- * Each task the chat's bots were asked in, as the app's list has it now: a line that changes when
- * there may be more to read. Null while there is no engine to read from.
+ * Each task a bot was asked in from the chat, as the app's list has it now, also of a bot the chat
+ * didn't begin with: a line that changes when there may be more to read. Null while there is no
+ * engine to read from.
  */
 export function teamSignal(
   state: ClawtrateState,
   taskKey: string,
-  botIds: readonly string[],
   known: ReadonlySet<string>,
 ): string | null {
   const { connection, transcripts, tasksByBot } = state;
   if (connection.botTeamOpen !== true || connection.status !== "connected") return null;
-  const keys = new Set(known);
-  const transcript = transcripts[taskKey];
-  for (const run of transcript?.runs ?? [])
-    for (const { messaged } of run.steps) if (messaged?.taskId) keys.add(messaged.taskId);
-  for (const { handedTo } of transcript?.items ?? []) if (handedTo) keys.add(handedTo.taskKey);
-  const lines = botIds.flatMap((botId) =>
-    (tasksByBot[botId] ?? []).flatMap((task) => {
+  const keys = new Set([...known, ...askedFrom(transcripts[taskKey])]);
+  const lines = Object.values(tasksByBot).flatMap((tasks) =>
+    tasks.flatMap((task) => {
       if (!keys.delete(task.key)) return [];
       const asks = task.openRequests?.join(",") ?? "";
       return [`${task.key} ${task.status} ${task.updatedAt} ${asks}`];
@@ -100,14 +113,10 @@ export function changedTasks(before: string | null, now: string): string[] | nul
 }
 
 /**
- * The reads of the open chat `taskKey`; nothing for any other chat (`botIds` null) or from an engine
+ * The reads of the open chat `taskKey`; nothing for any other chat (`open` false) or from an engine
  * without them. `since`: when the oldest message shown was said, back to which it reads.
  */
-export function useTeamRead(
-  taskKey: string,
-  botIds: readonly string[] | null,
-  since: number | null,
-): TeamRead {
+export function useTeamRead(taskKey: string, open: boolean, since: number | null): TeamRead {
   const bridge = useBridge();
   const [read, setRead] = useState<TeamRead>(NOTHING_READ);
   const held = useRef(read);
@@ -118,10 +127,8 @@ export function useTeamRead(
 
   const signalOf = useCallback(
     (state: ClawtrateState, asked: readonly TeamAsked[]) =>
-      botIds === null
-        ? null
-        : teamSignal(state, taskKey, botIds, new Set(asked.map((each) => each.taskKey))),
-    [taskKey, botIds],
+      open ? teamSignal(state, taskKey, new Set(asked.map((each) => each.taskKey))) : null,
+    [taskKey, open],
   );
   const signal = useClawtrateSelector((state) => signalOf(state, held.current.asked));
   const seen = useRef<string | null>(null);
@@ -140,16 +147,18 @@ export function useTeamRead(
       const got = await bridge.invoke({ type: "readTeamEntries", key: taskKey, stamp, ...more });
       return got.status === "page" ? got : null;
     };
-    try {
-      // What changes while one read is out is one more read after it, however much it was.
-      while (drawn.current) {
-        const state = bridge.getState();
-        const now = signalOf(state, held.current.asked);
-        if (now === null || now === seen.current) return;
+    // The change a read just failed for: it isn't tried again until there is another.
+    let failed: string | null = null;
+    // What changes while one read is out is one more read after it, however much it was.
+    while (drawn.current) {
+      const state = bridge.getState();
+      const now = signalOf(state, held.current.asked);
+      if (now === null || now === seen.current || now === failed) break;
+      try {
         const changed = changedTasks(seen.current, now);
         const stamp = gatewayStamp(state.connection);
         const list = await bridge.invoke({ type: "readTeamAsked", key: taskKey, stamp });
-        if (list.status === "unsupported") return;
+        if (list.status === "unsupported") break;
         const before = new Map(held.current.asked.map((each) => [each.taskKey, each]));
         const differ = list.asked.filter(
           (each) =>
@@ -178,17 +187,18 @@ export function useTeamRead(
             const one = await page({ startedKey });
             if (one) ({ entries } = withEntries(entries, one.entries));
           }
-        if (!drawn.current) return;
+        if (!drawn.current) break;
         // As it was when the read was asked for, with every task the read names.
         seen.current = signalOf(state, list.asked);
         keep({ asked: list.asked, entries, earlier, ready: true });
+      } catch {
+        // The connection went, or the engine is busy: what was read stays, and the next change reads
+        // it all, also one that came while this read was out.
+        seen.current = null;
+        failed = now;
       }
-    } catch {
-      // The connection went, or the engine is busy: what was read stays, and the next change reads it all.
-      seen.current = null;
-    } finally {
-      reading.current = false;
     }
+    reading.current = false;
   }, [bridge, taskKey, signalOf, keep]);
 
   useEffect(() => {
