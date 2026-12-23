@@ -2291,6 +2291,51 @@ if (process.argv[2] === "serve") {
     expect(landed).toEqual([]);
   });
 
+  it.each(["direct", "linked"])(
+    "#4830: a screen sharing session that opens in the middle of a text: the bot waits, hears what is in for sure, and has to look again (%s)",
+    async (path) => {
+      const { mac, landed, call, quiets, told } = await atTheMac(path);
+      mac.sessions = 0;
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      mac.typing = (count) => {
+        if (count === 2) mac.sessions = 1;
+      };
+      const { error, text } = await call("computer", { action: "type", text: LINE });
+      expect(error).toBe(true);
+      expect(text).toMatch(
+        /^Typed the first 16 of \d+ characters, ending in "[^"]+", then stopped\. /,
+      );
+      expect(text).toContain(
+        "Don't type that part again. The next few characters may have been typed too. " +
+          "The person used the bot's computer meanwhile, so the rest wasn't sent. " +
+          "Take a fresh screenshot before continuing.",
+      );
+      expect(landed).toHaveLength(2);
+      expect(quiets()).toBe(10);
+      expect(await told()).toBeUndefined();
+      expect((await call("computer", KEY)).error).toBe(true);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await call("computer", KEY)).error).toBe(false);
+    },
+  );
+
+  it("#4830: sessions that come and go for 2 minutes end it with the same words as a person who goes on", async () => {
+    const { mac, clockMac, landed, call, quiets, activity } = await atTheMac();
+    mac.sessions = 0;
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    mac.sessions = 1;
+    clockMac.second = (count) => {
+      if (count % 9 === 0) mac.sessions = mac.sessions === 0 ? 1 : 0;
+    };
+    expect(await call("computer", KEY)).toEqual({
+      error: false,
+      text: "You're using the bot's computer. Tell me when I can go on. Say exactly that, then end your turn.",
+    });
+    expect(quiets()).toBe(120);
+    expect(activity.mock.lastCall).toEqual([null]);
+    expect(landed).toEqual([]);
+  });
+
   it.each([
     "Stop in the chat",
     "Stop on the Mac",
