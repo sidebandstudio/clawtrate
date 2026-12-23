@@ -183,7 +183,9 @@ function approval(action: RequestAction | undefined): string {
     case "access":
       // Never who it is to or what it says: only its card shows the email.
       if (action.mail !== undefined) return "Wants to send an email";
-      if (action.computer === "consent") return "Wants to use the Mac it runs on";
+      if (action.computer === "consent")
+        return `Wants to ${action.macLevel === "view" ? "see" : "use"} the Mac it runs on`;
+      if (action.macControl !== undefined) return "Wants to control the Mac it runs on";
       if (action.computer === "accessibility") return "Needs Accessibility permission";
       if (action.computer === "recording") return "Needs Screen Recording permission";
       return "Wants to get more access";

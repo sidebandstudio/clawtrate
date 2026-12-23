@@ -146,6 +146,7 @@ import { callCommands } from "./calls.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesBack, servicesCommand } from "./service-links.ts";
+import { waitsCommand } from "./service-waits.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -1252,6 +1253,11 @@ export function createFixtureBridge(
     if (linked) {
       sent.push(command);
       return linked;
+    }
+    const waited = waitsCommand(command, () => state, set);
+    if (waited) {
+      sent.push(command);
+      return waited;
     }
     const teamed = botTeamsCommand(command, () => state, set);
     if (teamed) {

@@ -554,6 +554,7 @@ function rowsOf(
       line.kind === "runs-on-changed" ||
       line.kind === "bot-setting-changed" ||
       line.kind === "run-setting-changed" ||
+      line.kind === "mac-view-only" ||
       line.kind === "routine-changed"
     ) {
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });

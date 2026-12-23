@@ -334,18 +334,73 @@ export interface ShellServiceLinks {
   /** Each bot that can't be linked: `codex`, its agent can't be held to only answering. */
   cannotLink: { botId: string; why: "codex" | "other" }[];
   linking: ServiceLinking | null;
+  /**
+   * What waits for the person this shell is for, or is going out for them, with no word of it:
+   * `serviceLinks.waiting` gives those. It changes with each step of one. An engine before this
+   * leaves it out.
+   */
+  waiting?: ServiceWaits[];
 }
 
-/** A message that waits for Start, or a reply for others to see that waits for its person's yes. */
+/** `start`: a late message waits for Start. `post`: a reply others would see waits for a yes. */
+export interface ServiceWaits {
+  seq: number;
+  linkId: string;
+  botId: string;
+  taskId: string;
+  stands: "start" | "post" | "posting";
+  /** When its message got here. */
+  at: number;
+}
+
+/** Why a post surely isn't there, as the channel service says it. */
+export type ServicePostFailure =
+  | "not-linked"
+  | "app-removed"
+  | "sign-in-ended"
+  | "permission-missing"
+  | "place-gone"
+  | "too-long"
+  | "too-late"
+  | "slow-down"
+  | "away"
+  | "refused";
+
+/**
+ * A message that waits for Start, or a reply for others to see that waits for its person's yes.
+ * Asked with a `taskId`, also what became of each reply they were asked about in that task.
+ */
 export interface ServiceWaiting {
   seq: number;
   linkId: string;
   service: ChatService;
+  /** What the place is called there; null when it has no name to say. */
+  place: string | null;
   botId: string;
   taskId: string;
   messageId: string;
-  /** The exact words and the files that go with them, and what a yes to them names. */
-  reply?: { text: string; files: TaskFile[]; digest: string };
+  /** The turn whose answer it is about; null before Start. */
+  turnId: string | null;
+  stands: ServiceWaits["stands"] | "posted" | "failed" | "uncertain" | "ended" | "expired";
+  /** When the message was sent, and when it got here. */
+  sentAt: number;
+  cameAt: number;
+  /**
+   * The words exactly as they are posted, the files of the answer, the ids of those that stay
+   * behind, and what a yes to all of it names.
+   */
+  reply?: {
+    text: string;
+    files: TaskFile[];
+    stay: string[];
+    digest: string;
+    /** Some of it is there, though not all. */
+    part?: true;
+    /** Why what failed isn't there; null when nothing says why, as when it was never sent. */
+    why?: ServicePostFailure | null;
+    /** What isn't there can go again. */
+    again?: true;
+  };
 }
 
 /** A brief's sections, in the order they are read. */
@@ -1055,6 +1110,12 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `mac-view-only`: the task's bot changed itself to View only (`MacLevel`). `computer.level.undo`
+   * naming `changeId` puts back what was there, while the level is as the change left it; `undone`
+   * once it has.
+   */
+  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
+  /**
    * `asking-turned-off`: the person turned the task's bot's Ask before changes off, on the card it
    * asked with (`AgentRequest.stopAsking`), from its next run. `by`: the owner, or a paired device
    * the owner hasn't marked as theirs, by its name `device` when it has one. Nothing to undo.
@@ -1742,11 +1803,21 @@ export interface ReferenceNow {
 }
 
 /**
+ * What a bot may do on the Mac its engine runs on: `control`, look at it, click and type, or `view`,
+ * only look (`bots/mac-level.ts`). It is apart from the yes it has to use that Mac.
+ */
+export type MacLevel = "control" | "view";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
 export interface RequestAction {
   computer?: "consent" | "accessibility" | "recording";
+  /** With `consent`: the bot may only look (`MacLevel`), and a yes covers looking alone. */
+  macLevel?: "view";
+  /** A bot that may only look asks for control: `given` once the level went up with a yes to it. */
+  macControl?: "asked" | "given";
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
   /** Only this consent card also asks to install the app on the engine's Mac. */
@@ -2288,6 +2359,8 @@ export interface ShellBot {
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
   missingFolder?: string;
   canUseMac?: boolean;
+  /** Beside `canUseMac`, from an engine that keeps it: what the bot may do on that Mac. */
+  macLevel?: MacLevel;
   /** Whether the person's profile goes into its turns; absent from an engine before it. */
   usesProfile?: boolean;
   id: string;
@@ -2840,6 +2913,11 @@ export interface ShellTask extends Task {
    * the record, so a restart ends it. An app from before it ignores it.
    */
   personAtMac?: true;
+  /**
+   * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
+   * Never in the record, so a restart ends it. An app from before it ignores it.
+   */
+  usesMac?: true;
 }
 
 /** What the shell says of a bot team's chat, beside the team itself (`Shell.botTeams`). */

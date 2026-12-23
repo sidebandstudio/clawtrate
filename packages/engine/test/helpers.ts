@@ -11,8 +11,11 @@ import type { Scope } from "../src/wire/frames.ts";
 
 /** Every one-time routine that didn't run came at the weekly limit before `DAY_SKIPPED_MIGRATION`. */
 export const BEFORE_DAY_SKIPPED = "ALTER TABLE check_ins DROP COLUMN skipped_daily;";
+/** Before its migration (`MAC_LEVEL_MIGRATION`), every bot that could use its Mac could control it. */
+export const BEFORE_MAC_LEVEL = `${BEFORE_DAY_SKIPPED}
+  ALTER TABLE bots DROP COLUMN mac_view_only; ALTER TABLE bots DROP COLUMN mac_level_change;`;
 /** No call to T3 Code was kept, nor its switch, before its migration (`T3_CODE_MIGRATION`). */
-export const BEFORE_T3_CODE = `${BEFORE_DAY_SKIPPED}
+export const BEFORE_T3_CODE = `${BEFORE_MAC_LEVEL}
   DROP TABLE t3_calls; ALTER TABLE settings DROP COLUMN t3_code;`;
 /** No account's access log had a device's lines before their migration (`DEVICE_MARK_MIGRATION`). The table keeps what it allows. */
 export const BEFORE_DEVICE_MARKS = `${BEFORE_T3_CODE} DELETE FROM connection_log WHERE device_id IS NOT NULL;`;

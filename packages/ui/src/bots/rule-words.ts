@@ -314,8 +314,9 @@ export const ALLOWED_NONE = "Nothing yet. When you answer Always allow, it shows
 export const keptAlwaysLine = (agent: string, name: string): string =>
   `${programOf(agent)} may also keep things you always allowed ${name} in an older Clawtrate. They aren't listed here.`;
 
-/** The row of a bot that may use the computer it is on: "Use this Mac". */
-export const macRowTitle = (computer: string): string => `Use ${computer}`;
+/** The row of a bot that may use the computer it is on: "Use this Mac", or only "See this Mac". */
+export const macRowTitle = (computer: string, level?: "control" | "view"): string =>
+  `${level === "view" ? "See" : "Use"} ${computer}`;
 
 /**
  * The line for bots with Ask before changes off, whose names a screen draws as links: how many are

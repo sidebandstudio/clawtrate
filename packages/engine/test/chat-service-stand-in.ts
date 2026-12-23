@@ -128,7 +128,8 @@ interface Request {
 /** How the event of a link's end is named. */
 const ENDED = "ended-";
 
-export async function chatService() {
+/** `atEnd` is told how to stop it: the running test, or an end-to-end test that stops it itself. */
+export async function chatService(atEnd: (stop: () => void) => unknown = onTestFinished) {
   const http = createServer((request, response) => {
     fileAsked(request, response).catch(() => response.destroy());
   });
@@ -148,7 +149,7 @@ export async function chatService() {
   /** The Slack cards that can still be changed: an offer it keeps, and any that was pressed. */
   const kept = new Set<string>();
   const seen = (request: string, shared: Later) =>
-    s.frame({ t: "place", request, name: "", ...shared });
+    s.frame({ t: "place", request, name: s.placeName, ...shared });
   const s = {
     origin,
     /** Says no to every connection, as while it is away. */
@@ -161,6 +162,8 @@ export async function chatService() {
     signedIn: [] as string[],
     /** The app's id at Slack, as a sign-in there gives it; undefined from a service that doesn't. */
     appId: "A0CLAWTRATE" as string | undefined,
+    /** What the place a person uses the app in is called there. */
+    placeName: "",
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
@@ -489,7 +492,7 @@ export async function chatService() {
       });
     });
   });
-  onTestFinished(() => {
+  atEnd(() => {
     for (const each of wss.clients) each.terminate();
     http.closeAllConnections();
     http.close();

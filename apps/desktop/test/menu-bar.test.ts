@@ -46,6 +46,18 @@ function engine(tasks: Record<string, TaskStatus[]>, otherComputer?: boolean): E
 
 const words = (state: Engine) => menuBarOf("darwin", state);
 
+it("#4187: a reply that waits for Slack counts as a bot that needs you, and opens its chat at the card", () => {
+  const state = engine({ a: ["done"], b: ["done"] });
+  const wait = { seq: 7, stands: "post", service: "slack", place: "#rota", at: 1 } as const;
+  state.tasksByBot.b![0]!.serviceWaits = [wait];
+  expect(words(state)!.lines[0]).toMatchObject({
+    label: "b needs you",
+    action: { botId: "b", taskKey: "b:0", card: "approval" },
+  });
+  state.tasksByBot.b![0]!.serviceWaits = [{ ...wait, stands: "posting" }];
+  expect(words(state)!.lines[0]).toMatchObject({ kind: "state" });
+});
+
 describe("bots on this Mac keep working with the window closed", () => {
   it("F-737: stays in the menu bar when the last window closes, with the design's words", () => {
     const none = engine({ a: ["idle", "done"], b: ["idle"] });

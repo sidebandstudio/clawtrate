@@ -145,7 +145,9 @@ it("#4187: a press for other words, from someone else or for another place posts
     expect(await service.got(press(service, linkId, card, "post", over))).toBe("duplicate");
   for (const which of ["post", "dont"] as const)
     expect(await service.got(press(service, linkId, "other-words", which))).toBe("duplicate");
-  await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow("settled");
+  await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow(
+    "has changed",
+  );
   expect(service.texts()).toEqual([]);
   expect(await engine.waiting()).toHaveLength(1);
 });

@@ -29,8 +29,10 @@ export const CHAT_SIGNS_MIGRATION = 107;
 export const DEVICE_MARK_MIGRATION = 108;
 /** The migration that made the record of bots' calls to T3 Code and its switch (`t3code/record.ts`). */
 export const T3_CODE_MIGRATION = 109;
+/** What a bot may do on its engine's Mac (`bots/mac-level.ts`). Its number is given here alone. */
+export const MAC_LEVEL_MIGRATION = 110;
 /** Which limit a one-time routine that didn't run came at (`checkins/state.ts`). Its number is here alone. */
-export const DAY_SKIPPED_MIGRATION = 110;
+export const DAY_SKIPPED_MIGRATION = 111;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2173,6 +2175,16 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX t3_calls_by_item ON t3_calls (turn_id, item_id);
       CREATE INDEX t3_calls_by_task ON t3_calls (task_id);
       ALTER TABLE settings ADD COLUMN t3_code INTEGER;
+    `,
+  },
+  {
+    version: MAC_LEVEL_MIGRATION,
+    // A bot that may only look at this Mac (`bots/mac-level.ts`), and the bot's own change that made
+    // it so, for its Undo: the line's message, null once anything changed the level since. A yes
+    // given while it may only look is kept in `can_use_mac` as 2, which no control ever reads as one.
+    sql: `
+      ALTER TABLE bots ADD COLUMN mac_view_only INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bots ADD COLUMN mac_level_change TEXT;
     `,
   },
   {

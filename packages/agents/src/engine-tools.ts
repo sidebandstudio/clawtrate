@@ -143,6 +143,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "set_instructions",
   // Turns the bot's own asking on; it never turns it off.
   "set_asking",
+  // Takes the bot's own control of its Mac down to looking, with a line the person can undo. Up, it
+  // puts a card of its own to the person, and only their press gives it.
+  "set_mac_level",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
   // Stop one of the bot's own routines, with a line in the task the person can undo. Turning one
