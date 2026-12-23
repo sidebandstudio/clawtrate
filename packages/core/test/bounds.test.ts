@@ -7,6 +7,7 @@
 // tests, which can read files.
 
 import { describe, expect, it } from "vitest";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import {
   capId,
   enforce,
@@ -306,6 +307,15 @@ it("#4657: a bot's level on its Mac, and its line, card and request that name it
     expect(enforce(APPROVAL, { action }).action).toEqual(action);
   const kept = enforce(STATE, { bots: [{ macLevel: "view" }] }) as ClawtrateState;
   expect(kept.bots[0]?.macLevel).toBe("view");
+});
+
+it("#4657: the chat whose bot has the Mac is kept, and its Stop names it with the engine it was pressed on", () => {
+  const state = { tasksByBot: { ada: [{ usesMac: true }] } } as unknown as ClawtrateState;
+  const kept = enforceState(state);
+  expect(kept.tasksByBot.ada?.[0]?.usesMac).toBe(true);
+  const stop = { type: "stopMac", key: "t1", stamp: { gatewayId: "engine-1", target: 1 } };
+  expect(parseBridgeCommand({ ...stop, more: true })).toEqual(stop);
+  expect(() => parseBridgeCommand({ type: "stopMac", key: "t1" })).toThrow();
 });
 
 it("#3873: a line about a bot's own effort or fast mode keeps its 100-character levels whole", () => {

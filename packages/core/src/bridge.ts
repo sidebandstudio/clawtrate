@@ -1602,6 +1602,11 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
+  /**
+   * Stop computer use, as the menu bar of the engine's Mac does it, for the bot of this task. It
+   * stops nothing once another bot has the Mac.
+   */
+  | { type: "stopMac"; key: string; stamp: GatewayStamp }
   | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
@@ -2309,6 +2314,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
+  /** False when that bot no longer had the Mac, so nothing was stopped. */
+  stopMac: boolean;
   viewMac: MacView;
   controlMac: boolean;
   /** `own-window`: it would have landed in Clawtrate, so it wasn't sent. Control stays. */
@@ -5930,6 +5937,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         key: sessionKey(command.key),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
+    case "stopMac":
+      return {
+        type: "stopMac",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
       };
     case "viewMac":
       if (typeof command.full !== "boolean") throw new Error("invalid view");

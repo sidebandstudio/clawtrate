@@ -773,6 +773,11 @@ export type Task = {
   routine?: TaskRoutine;
   /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
   personAtMac?: true;
+  /**
+   * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
+   * connection that may watch it.
+   */
+  usesMac?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };

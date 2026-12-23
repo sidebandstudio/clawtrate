@@ -13,6 +13,7 @@ import {
   type ClawtrateState,
   type MacPermission,
   type MacPermissions,
+  type Task,
 } from "@clawtrate/core";
 import {
   useContext,
@@ -41,6 +42,7 @@ import {
   ScreenShareIcon,
 } from "../icons.tsx";
 import { addLinkWords } from "../link-words.ts";
+import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import mark from "../assets/logo-mark.png";
@@ -98,6 +100,13 @@ export const computerUseWords = {
   accessibilityLine: "Move the pointer, click and type.",
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
+  // The session that is running, above the rest: whose it is, in which chat, and what to do.
+  using: (bot: string, looks: boolean) => `${bot} is ${looks ? "viewing" : "using"} this Mac`,
+  waits: "Waiting while you use the Mac",
+  watchIt: "Watch",
+  stopIt: "Stop",
+  stopped: "Computer use stopped.",
+  stopFailed: "Couldn’t stop computer use.",
   watch: "Watch, take over or stop",
   watchLine: (mac: string) =>
     `Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar${mac === "this Mac" ? "" : ` on ${mac}`}, ends its session.`,
@@ -539,15 +548,117 @@ function SetUpMac({
   );
 }
 
+/** The chat whose bot has this Mac now, as the engine says it to who may watch; none otherwise. */
+export function macSession(
+  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot">,
+): { bot: Bot; task: Task } | null {
+  const { connection, bots, tasksByBot } = state;
+  // What is running is known only while the engine answers. An added Mac's is never shown here.
+  if (connection.status !== "connected" || connection.otherComputer?.current) return null;
+  for (const bot of bots) {
+    const task = tasksByBot[bot.id]?.find((each) => each.usesMac);
+    if (task) return { bot, task };
+  }
+  return null;
+}
+
+/** The session that is running: whose, in which chat, and Watch and Stop. */
+function RunningRow({
+  bot,
+  task,
+  announce,
+  onWatch,
+  heading,
+}: {
+  bot: Bot;
+  task: Task;
+  announce: (text: string) => void;
+  /** Null where this window has no chat to show. */
+  onWatch: ((botId: string, key: string) => void) | null;
+  /** The group's heading, which takes the keyboard when the row goes with it. */
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const id = useId();
+  const row = useRef<HTMLSpanElement>(null);
+  // Before the row leaves the page: a focus gone with it would start again at the top.
+  useLayoutEffect(
+    () => () => {
+      if (row.current?.contains(document.activeElement)) heading.current?.focus();
+    },
+    [heading],
+  );
+  const stop = () => {
+    // Never `disabled` while it stops: that would drop the keyboard from the row.
+    if (busy) return;
+    setFailed(false);
+    setBusy(true);
+    screenStamp(bridge, shownStamp(connection))
+      .then((stamp) => bridge.invoke({ type: "stopMac", key: task.key, stamp }))
+      .then(
+        // Nothing is said when its session was over by then: the row goes by itself.
+        (stopped) => stopped && announce(W.stopped),
+        () => {
+          setFailed(true);
+          announce(W.stopFailed);
+        },
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <SettingsRow
+      icon={<Avatar bot={bot} />}
+      title={<span id={id}>{W.using(bot.name, bot.macLevel === "view")}</span>}
+      line={failed ? W.stopFailed : task.personAtMac ? W.waits : railTaskTitle(task)}
+      testId="computer-use-running"
+    >
+      <span className="cu-running" ref={row}>
+        {onWatch && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-describedby={id}
+            onClick={() => onWatch(bot.id, task.key)}
+          >
+            {W.watchIt}
+          </button>
+        )}
+        {connection.scopes.includes("owner") && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-describedby={id}
+            aria-busy={busy || undefined}
+            onClick={stop}
+          >
+            {W.stopIt}
+          </button>
+        )}
+      </span>
+    </SettingsRow>
+  );
+}
+
 export function ComputerUsePage({
   announce,
   openBot = null,
+  onWatch = null,
 }: {
   announce: (text: string) => void;
+  /** Closes Settings and opens a bot's chat with its Computer tab; null where there is none. */
+  onWatch?: ((botId: string, key: string) => void) | null;
   /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
   openBot?: ((botId: string) => void) | null;
 }) {
-  const { connection, bots } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection, bots } = state;
+  const running = macSession(state);
+  const session = useRef<HTMLHeadingElement>(null);
   const mac = availableMac(connection);
   const shown = macOf(connection);
   const listed = macBots(bots);
@@ -629,8 +740,17 @@ export function ComputerUsePage({
             </p>
           </div>
         )}
-        <SettingsGroup heading={W.session}>
+        <SettingsGroup heading={W.session} headingRef={session}>
           <SettingsCard>
+            {running && (
+              <RunningRow
+                key={running.task.key}
+                {...running}
+                announce={announce}
+                onWatch={onWatch}
+                heading={session}
+              />
+            )}
             <SettingsRow
               icon={<ScreenIcon />}
               title={watched ? W.watch : W.stop}

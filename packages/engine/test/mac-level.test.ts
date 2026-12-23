@@ -783,3 +783,137 @@ describe("#4657: a bot changes its own level", () => {
     expect(without).toContain("make_bot");
   });
 });
+
+describe("#4657: the session that uses the Mac", () => {
+  const preview = async () => ({ status: "frame", jpeg: "screen" }) as const;
+  /** Its bot goes ahead without asking, and has looked once. */
+  async function using(host: ComputerHost) {
+    const e = await engineOn(host);
+    await e.set(true);
+    const work = await e.working();
+    /** The chats said to have the Mac, by what a device that connects now is sent. */
+    const said = async (peer?: Peer) => {
+      const frame = await e.shell(peer);
+      return (frame.tasks as Frame[]).filter((task) => "usesMac" in task).map((task) => task.id);
+    };
+    return { e, said, ...work, stop: (taskId: string) => stop(e.me, taskId) };
+  }
+  const stop = (peer: Peer, taskId: string) => send(peer, "call", "computer.stop", { taskId });
+
+  it("#4657: names the chat from the bot's first use to the end of its run, between uses too, and never while its card is open", async () => {
+    const e = await engineOn(mac({ preview }));
+    const said = async () =>
+      ((await e.shell()).tasks as Frame[]).filter((task) => task.usesMac).map((task) => task.id);
+    const work = await e.working();
+    const calling = work.use(LOOK);
+    const card = await e.card(work.taskId);
+    expect(await said()).toEqual([]);
+    await e.answer(card, "allow_once");
+    expect(await calling).toMatchObject({ error: false });
+    expect(await said()).toEqual([work.taskId]);
+    // A device already following hears it end.
+    e.me.send({ t: "follow", stream: "shell" });
+    const turn = ((await e.shown(work.taskId)).turns as Frame[])[0]!;
+    await send(e.me, "command", "turn.stop", { turnId: turn.id });
+    await vi.waitFor(async () => expect(await said()).toEqual([]));
+  });
+
+  it("#4657: only a device that may watch is told, the others not even that nothing runs", async () => {
+    const { said, use, e, taskId } = await using(mac({ preview }));
+    const [desk, other] = [await e.phone(), await e.operator()];
+    await use(LOOK);
+    expect(await said()).toEqual([taskId]);
+    // A paired manager may watch this Mac, so it is told; one that may only write isn't.
+    expect(await said(desk)).toEqual([taskId]);
+    expect(await said(other)).toEqual([]);
+    expect(JSON.stringify(await e.shell(other))).not.toContain("usesMac");
+    // The engine's record has nothing of it.
+    expect(JSON.stringify(await e.shown(taskId))).not.toContain("usesMac");
+  });
+
+  it("#4657: a Mac whose screen can't be watched names no chat to anyone", async () => {
+    const { said, use } = await using(mac());
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    expect(await said()).toEqual([]);
+  });
+
+  it.each(["with", "without"])(
+    "#4657: Stop does what the Mac's own Stop does (%s its menu bar): the bot is stopped for that run alone",
+    async (menu) => {
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const host = mac({ preview, ...(menu === "with" && { activity }) });
+      const { said, use, stop, taskId, e } = await using(host);
+      await use(LOOK);
+      expect(await stop(taskId)).toMatchObject({ ...OK, value: true });
+      expect(await said()).toEqual([]);
+      expect(host.close).toHaveBeenCalled();
+      if (menu === "with") expect(activity).toHaveBeenLastCalledWith(null);
+      expect(await use(LOOK)).toEqual({ said: STOPPED, error: true });
+      // What the bot may do stays as it was, and a second press is nothing.
+      expect(await e.now()).toEqual([true, "control"]);
+      expect(await stop(taskId)).toMatchObject({ ...OK, value: false });
+    },
+  );
+
+  it("#4657: Stop pressed for a chat whose bot no longer has the Mac stops no other bot", async () => {
+    const { said, use, stop, taskId, e } = await using(mac({ preview }));
+    await use(LOOK);
+    const turn = ((await e.shown(taskId)).turns as Frame[])[0]!;
+    await send(e.me, "command", "turn.stop", { turnId: turn.id });
+    await vi.waitFor(async () => expect(await said()).toEqual([]));
+    const next = await e.working(String((await e.bot("Bo")).id));
+    await e.allowed(next, LOOK, "allow_once");
+    expect(await said()).toEqual([next.taskId]);
+    expect(await stop(taskId)).toMatchObject({ ...OK, value: false });
+    expect(await said()).toEqual([next.taskId]);
+    expect(await next.use(LOOK)).toMatchObject({ error: false });
+  });
+
+  it("#4657: only the owner may stop it: not a paired manager who may watch, nor one who may write", async () => {
+    const { said, use, taskId, e } = await using(mac({ preview }));
+    await use(LOOK);
+    for (const peer of [await e.phone(), await e.operator()])
+      expect(await stop(peer, taskId)).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(await said()).toEqual([taskId]);
+  });
+
+  it("#4657: gone once its access is turned off, once its app is lost, and after a restart", async () => {
+    const off = await using(mac({ preview }));
+    await off.use(LOOK);
+    expect(await off.said()).toEqual([off.taskId]);
+    await off.e.set(false);
+    expect(await off.said()).toEqual([]);
+
+    const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+    const lost = await using(mac({ preview, activity }));
+    await lost.use(LOOK);
+    expect(await lost.said()).toEqual([lost.taskId]);
+    // As a host does once the app it was connected to is gone.
+    activity.mock.calls.findLast(([current]) => current !== null)![0]!.stop();
+    expect(await lost.said()).toEqual([]);
+
+    const first = await using(mac({ preview }));
+    await first.use(LOOK);
+    expect(await first.said()).toEqual([first.taskId]);
+    await first.e.close();
+    const again = await engineOn(mac({ preview }), first.e.home);
+    expect(JSON.stringify(await again.shell())).not.toContain("usesMac");
+  });
+
+  it("#4657: while the bot waits for the person at the Mac, its chat says both", async () => {
+    const host = mac({ preview });
+    const { e, use, taskId, stop } = await using(host);
+    await use(LOOK);
+    host.perform.mockImplementation(async ({ action }) => ({
+      status: action === "check" ? "ready" : "person",
+    }));
+    const waiting = use(CLICK);
+    await vi.waitFor(async () =>
+      expect(((await e.shell()).tasks as Frame[]).find((task) => task.id === taskId)).toMatchObject(
+        { usesMac: true, personAtMac: true },
+      ),
+    );
+    await stop(taskId);
+    expect(await waiting).toEqual({ said: STOPPED, error: true });
+  });
+});

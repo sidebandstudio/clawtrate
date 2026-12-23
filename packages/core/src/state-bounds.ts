@@ -1862,6 +1862,7 @@ const task = flagged<Task>()({
     named: FLAG,
   }),
   personAtMac: FLAG,
+  usesMac: FLAG,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);

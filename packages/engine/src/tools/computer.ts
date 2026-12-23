@@ -238,6 +238,24 @@ const mayUse = (
       (!run.asks || state.bot(run.botId)?.canUseMac === true),
   );
 
+/** One task, kept in memory alone, and who is told each time it changes. */
+function keptTask() {
+  let now: string | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    task: () => now,
+    set(taskId: string | undefined) {
+      if (now === taskId) return;
+      now = taskId;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
 export function computerTool(host: ComputerHost | null, name?: () => string | undefined) {
   let owner:
@@ -259,15 +277,17 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   let waiting: Waiting | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
   /** The task whose bot waits while the person uses the Mac. Never in the record. */
-  let personIn: string | undefined;
-  const personListeners = new Set<() => void>();
-  const activity = computerActivity(host, () => {
+  const person = keptTask();
+  /** The task whose bot has the Mac: from its first use a run may make until that is stopped. */
+  const session = keptTask();
+  const stopUse = () => {
     // Cancel the bot before releasing the pause. A local Stop is never a handback.
     owner?.stop.abort();
     view.stop();
     host?.closePreview?.();
     host?.close();
-  });
+  };
+  const activity = computerActivity(host, stopUse);
   const view = computerView(
     host,
     () => {
@@ -321,12 +341,6 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       card.finish(granted);
     }
   }
-  function waitsIn(taskId: string | undefined) {
-    if (personIn === taskId) return;
-    personIn = taskId;
-    for (const listener of [...personListeners]) listener();
-  }
-
   /**
    * Waits here, not at the host, whose answer an added Mac's engine waits for 45 seconds at most.
    * `person` when they never stopped for long enough, else what the Mac said once they had.
@@ -338,7 +352,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     runs: AbortSignal,
   ): Promise<ComputerResult> {
     const end = macTime() + PERSON_MS;
-    waitsIn(taskId);
+    person.set(taskId);
     activity?.bot(name, true);
     try {
       for (;;) {
@@ -353,7 +367,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         if (result.status !== "person" || macTime() >= end) return result;
       }
     } finally {
-      waitsIn(undefined);
+      person.set(undefined);
       // A call given up is no end of the run, whose bot still has the Mac.
       if (!runs.aborted) activity?.bot(name);
     }
@@ -393,8 +407,11 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       const cutOff = () => (tooMuch() && !context.signal.aborted ? words.viewOnly : stopped);
       if (!owner) {
         const stop = new AbortController();
-        if (activity)
-          stop.signal.addEventListener("abort", () => activity.bot(undefined), { once: true });
+        const ended = () => {
+          activity?.bot(undefined);
+          session.set(undefined);
+        };
+        stop.signal.addEventListener("abort", ended, { once: true });
         owner = {
           botId,
           taskId,
@@ -518,9 +535,11 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           if (signal.aborted || !allowed()) return refuse(cutOff());
           return LOOK_FIRST;
         }
-        if (activity && !signal.aborted && allowed()) {
-          view.start();
-          activity.bot(bot.name);
+        if (!signal.aborted && allowed()) {
+          if (activity) view.start();
+          activity?.bot(bot.name);
+          // Said last: whoever hears of it may stop it at once.
+          if (!signal.aborted) session.set(taskId);
         }
         // Only the active app can confirm the grant and take the discarded setup frame.
         if (missing && !signal.aborted && allowed())
@@ -623,13 +642,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   return {
     tool,
     /** The task whose bot waits while the person uses the Mac, and each change of it. */
-    person: {
-      task: () => personIn,
-      subscribe(listener: () => void) {
-        personListeners.add(listener);
-        return () => void personListeners.delete(listener);
-      },
-    },
+    person,
+    /** The task whose bot has the Mac, and each change of it. */
+    session,
     close() {
       activity?.clear();
       view.stop();
@@ -664,6 +679,16 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           return receipt.status === "refused"
             ? { refused: receipt.error ?? computerWords(name?.()).otherBot }
             : { value: null };
+        },
+        /**
+         * The menu bar's Stop computer use, pressed for the bot of this task: the same function.
+         * Another bot may have the Mac by the time the press arrives, and that one goes on: the
+         * answer is whether anything was stopped.
+         */
+        "computer.stop"({ taskId }: Payload) {
+          const has = typeof taskId === "string" && session.task() === taskId;
+          if (has) (activity?.stop ?? stopUse)();
+          return { value: has };
         },
         "computer.settings"({ turnId, requestId }: Payload) {
           if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)
