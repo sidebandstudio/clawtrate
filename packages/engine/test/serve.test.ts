@@ -63,6 +63,9 @@ import {
 import type { ServerOwner } from "../src/server.ts";
 import { FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
 import { connect, heldAfter, manualClock, SECRET, type Frame, type Peer } from "./socket.ts";
+import { EARLY_GOOGLE_FILE } from "../src/connections/mac.ts";
+import type { GoogleOptions } from "../src/connections/accounts.ts";
+import { EARLY_BUILD, googleFrom } from "./google-module.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { SERVICE_ENV } from "../src/service.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
@@ -190,6 +193,7 @@ async function serveIn(
   lan?: LanSetUp,
   env: Record<string, string> = {},
   workHome?: string,
+  google?: (home: string) => GoogleOptions | undefined,
 ) {
   const out = output();
   const stop = new AbortController();
@@ -207,6 +211,7 @@ async function serveIn(
     ...(tunnel === undefined ? {} : { tunnel }),
     ...(lan === undefined ? {} : { lan }),
     ...(workHome === undefined ? {} : { workHome }),
+    ...(google && { google }),
   });
   onTestFinished(async () => {
     stop.abort();
@@ -249,18 +254,21 @@ async function serveHere(
     lan,
     env,
     workHome,
+    google,
     choose,
   }: {
     tunnel?: TunnelStarter;
     lan?: LanSetUp;
     env?: Record<string, string>;
     workHome?: string;
+    google?: (home: string) => GoogleOptions | undefined;
     choose?: () => Promise<number>;
   } = {},
 ) {
   const args = home === undefined ? [] : ["--home", home];
   return onFreePort(
-    (port) => serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env, workHome),
+    (port) =>
+      serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env, workHome, google),
     choose,
   );
 }
@@ -336,6 +344,26 @@ describe("serve", () => {
     await expect(taken).rejects.toBeInstanceOf(PortTakenError);
     await expect(taken).rejects.toThrow(portTaken(port));
     expect(exitCodeOf(await taken.catch((error: unknown) => error))).toBe(PORT_TAKEN_EXIT);
+  });
+
+  it("#4249: serve offers a build's early Google client only once its own home asks, read at its start", async () => {
+    const { personHome, home } = homes();
+    const google = (at: string) => googleFrom(EARLY_BUILD, at).google;
+    for (const given of [home, undefined]) {
+      const own = given ?? defaultServeHome(personHome);
+      const groups = async (asked: boolean) => {
+        const serving = await serveHere(personHome, given, { google });
+        // Asked for while it runs: nothing changes until its next start.
+        if (!asked) writeFileSync(join(own, EARLY_GOOGLE_FILE), "");
+        const peer = await connect(serving.engine.port);
+        peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: RUN_SECRET });
+        const welcome = await peer.next();
+        await serving.stop();
+        return welcome.google;
+      };
+      expect(await groups(false)).toEqual({ groups: [], disconnect: true });
+      expect(await groups(true)).toEqual({ groups: ["calendar"], disconnect: true });
+    }
   });
 
   it("uses its default home when none is given", async () => {

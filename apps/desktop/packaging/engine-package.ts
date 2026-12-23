@@ -40,7 +40,7 @@ import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
-import { buildConnections } from "./connections.ts";
+import { buildConnections, connectionVariableProblem } from "./connections.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
 import {
   MAC_TARGETS,
@@ -808,6 +808,8 @@ async function writePackage(
   const linkTargets = targets.filter(
     (target) => !isLinuxTarget(target) && (!unsigned || deps.platform === "darwin"),
   );
+  const problem = linkTargets.length && !unsigned && connectionVariableProblem(deps.env);
+  if (problem) stop(problem);
   const stopping = session?.stopping ?? new Stopping(deps.exit);
   if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length))
     stop(`${out} already holds files. Remove it, or pass another --out.`);

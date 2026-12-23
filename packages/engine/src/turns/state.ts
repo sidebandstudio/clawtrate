@@ -1223,11 +1223,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
   // keeps that a call was given the reply, and whose words it holds, which nothing else says.
-  "handoff.target"(db, { payload }) {
+  "handoff.target"(db, { payload, occurredAt }) {
     if (payload.targetEnd !== "replied") return;
     db.prepare(
-      "UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ? WHERE task_id = ?",
-    ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), String(payload.taskId));
+      `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, given_at = ?
+       WHERE task_id = ?`,
+    ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), occurredAt, String(payload.taskId));
   },
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {

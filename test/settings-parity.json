@@ -101,6 +101,7 @@
     "readGoogleSendActivity",
     "readMemory",
     "readTurnContext",
+    "readUsageHistory",
     "readWorkCounts",
     "stopAskingAgent"
   ],

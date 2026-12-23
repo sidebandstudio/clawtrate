@@ -959,6 +959,64 @@ it("#3721: commands and file bytes from an old window snapshot cannot reach the 
   ).toThrow();
 });
 
+it("#4249: a Google sign-in is looked at again on a new page, a closed window, and each change of its own engine and of the computer shown", async () => {
+  const commands = await import("../src/main/google-commands.ts");
+  const machines = await import("../src/host/machines.ts");
+  const { googleCommands } = commands;
+  const { withMachines } = machines;
+  const check = vi.fn();
+  vi.spyOn(commands, "googleCommands").mockImplementation((side) => ({
+    ...googleCommands(side),
+    check,
+  }));
+  /** What listens to the computer shown: kept here, apart from what listens to the app's engine. */
+  const toShown: unknown[] = [];
+  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
+    const made = await withMachines(options);
+    const { store } = made.client;
+    const { subscribe } = store;
+    vi.spyOn(store, "subscribe").mockImplementation((listener) => {
+      if (listener !== check) return subscribe.call(store, listener);
+      toShown.push(listener);
+      return () => {};
+    });
+    return made;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const window = await startWith("darwin", []);
+  await vi.waitFor(() => expect(toShown).toEqual([check]));
+  const looks = (change: () => void) => {
+    check.mockClear();
+    change();
+    return check.mock.calls.length;
+  };
+  expect(
+    looks(() =>
+      recorded.store!.update((state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: "different" },
+      })),
+    ),
+  ).toBe(1);
+  expect(looks(() => commit(window, PAGE))).toBe(1);
+  expect(looks(() => close(window))).toBe(1);
+});
+
+it("#4249: a Google command from an old window snapshot is answered with a kind", async () => {
+  const { webContents: sender } = await startWith("darwin", []);
+  const send = recorded.handlers.get("clawtrate:command")!;
+  const stamp = { gatewayId: "engine", target: 1, hello: 1 };
+  for (const command of [
+    { type: "googleSignIn", stamp, ask: { kind: "connect", groups: ["mail"] } },
+    { type: "googleSignInCancel", stamp },
+    { type: "googleRemovalAsk", stamp, connectionId: "desk", action: "forget", reviewed: 1 },
+    { type: "googleRemovalAnswer", id: "question", yes: true },
+  ])
+    expect(await send({ sender }, command, "an old page's")).toEqual({ kind: "failed" });
+});
+
 it("F-735: the installed menu sends one shortcut per click and leaves typed commands to the page", async () => {
   const { webContents } = await startWith("darwin", []);
   const send = vi.spyOn(webContents, "send");
