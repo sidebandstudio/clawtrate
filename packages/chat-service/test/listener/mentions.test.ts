@@ -276,6 +276,20 @@ describe("A mention in a server", () => {
     expect(server.gateway.asked).toHaveLength(asked);
   });
 
+  it("#4187: a line that should have gone while the listener was away still goes", async () => {
+    const at = await ready();
+    await server.send(at.engine, at.delivery, { as: "post", text: "canary-answer" });
+    at.listener.stop();
+    await at.listener.done;
+    await server.send(at.engine, at.delivery, { as: "card-gone", card: "card-1", posted: true });
+    await server.world.host.settled();
+    expect(server.gateway.texts(at.thread)).toEqual([LINES.ready(PERSON), "canary-answer"]);
+    await server.ready(server.listen());
+    server.world.pass(MINUTE);
+    await server.world.host.tick();
+    expect(server.gateway.texts(at.thread)).toEqual(["canary-answer"]);
+  });
+
   it("#4187: Stop goes through however much was asked that minute", async () => {
     const { message } = await mentioned();
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));

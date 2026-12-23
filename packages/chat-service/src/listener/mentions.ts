@@ -56,11 +56,12 @@ interface Card {
   /** Its line says that there is no answer. One that is posted from Clawtrate still takes it away. */
   over?: boolean;
 }
-/** A line that still has to say that there is no answer. */
+/** A line that still has to say that there is no answer, or to go. */
 interface Untold {
   thread: string;
   message: string;
   at: number;
+  remove?: true;
 }
 interface Offer {
   linkId: string;
@@ -338,29 +339,36 @@ export class Mentions {
     this.#kept.delete(lineKey(linkId, thread));
     await this.#remove(line);
   }
-  async #remove(line: { thread: string; message: string | null }): Promise<void> {
-    if (line.message)
-      await this.#call({ call: "remove", channel: line.thread, message: line.message });
+  async #remove({ thread, message }: { thread: string; message: string | null }): Promise<void> {
+    if (message !== null) await this.#lastly({ thread, message, remove: true });
   }
   async #noAnswer({ thread, message }: { thread: string; message: string | null }): Promise<void> {
-    if (message === null) return;
+    if (message !== null) await this.#lastly({ thread, message });
+  }
+  /** The last that is done to a line. */
+  async #lastly({ thread, message, remove }: Omit<Untold, "at">): Promise<void> {
     const key = `untold:${message}`;
     const before = this.#kept.get<Untold>(key);
-    const answer = await this.#call({
-      call: "edit",
-      channel: thread,
-      message,
-      content: LINES.noAnswer(),
-    });
+    const at = { channel: thread, message };
+    const answer = await this.#call(
+      remove ? { call: "remove", ...at } : { call: "edit", ...at, content: LINES.noAnswer() },
+    );
     if (answer.ok || (answer.ok === false && answer.why !== "slow-down")) {
       if (before) this.#kept.delete(key);
       return;
     }
-    // Nobody took it, or nobody knows, so without another try the line would never say so. Each
+    // Nobody took it, or nobody knows, so without another try the line would stay as it is. Each
     // wait is as long as all before it.
     const now = this.#now();
-    if (!before) this.#kept.put(key, { thread, message, at: now } satisfies Untold);
-    this.#room.plan(now + Math.max(MINUTE, now - (before?.at ?? now)));
+    const since = before?.at ?? now;
+    if (!before || (remove && !before.remove))
+      this.#kept.put(key, {
+        thread,
+        message,
+        at: since,
+        ...(remove && { remove }),
+      } satisfies Untold);
+    this.#room.plan(now + Math.max(MINUTE, now - since));
   }
 
   // --- Out -------------------------------------------------------------------------------------
@@ -550,7 +558,7 @@ export class Mentions {
     await Promise.all([
       ...[...lanes].map(([name, work]) => this.#room.turn(name, work)),
       ...untold.map(([key, one]) =>
-        one.at + KEEP_MS <= now ? this.#kept.delete(key) : this.#noAnswer(one),
+        one.at + KEEP_MS <= now ? this.#kept.delete(key) : this.#lastly(one),
       ),
     ]);
   }
