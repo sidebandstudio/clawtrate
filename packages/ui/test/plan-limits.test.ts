@@ -96,6 +96,11 @@ describe("a plan's limits on the screen", () => {
       kind: "none",
       line: "Claude Code gives no plan limits for this sign-in.",
     });
+    // #4656: the same words for a Codex sign-in that has none, such as an API key.
+    expect(stateOf("codex", { windows: [], none: true, seenAt: now })).toEqual({
+      kind: "none",
+      line: "Codex gives no plan limits for this sign-in.",
+    });
     expect(stateOf("claude", { windows: [window("five_hour", 0)], seenAt: now }).kind).toBe(
       "shown",
     );

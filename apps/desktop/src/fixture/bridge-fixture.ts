@@ -143,7 +143,9 @@ import {
   type ComputerParams,
 } from "./computer.ts";
 import { callCommands } from "./calls.ts";
+import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
+import { servicesCommand } from "./service-links.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -1028,7 +1030,11 @@ export function createFixtureBridge(
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
-  if (options.skills) state = { ...state, connection: { ...state.connection, library: true } };
+  if (options.skills)
+    state = {
+      ...state,
+      connection: { ...state.connection, library: true, libraryOwn: true },
+    };
   const gatewaySettings = fixtureGatewaySettings(
     options.settings ?? null,
     now,
@@ -1236,6 +1242,16 @@ export function createFixtureBridge(
       sent.push(command);
       return connected;
     }
+    const linked = servicesCommand(command, () => state, set);
+    if (linked) {
+      sent.push(command);
+      return linked;
+    }
+    const teamed = botTeamsCommand(command, () => state, set);
+    if (teamed) {
+      sent.push(command);
+      return teamed;
+    }
     const called = callCommand(command, () => state, set);
     if (called) {
       sent.push(command);
@@ -1385,10 +1401,14 @@ export function createFixtureBridge(
     if (
       command.type === "listMemoryItems" ||
       command.type === "changeMemoryItem" ||
-      command.type === "addMemoryItem"
+      command.type === "addMemoryItem" ||
+      command.type === "listProfileItems" ||
+      command.type === "changeProfileItem" ||
+      command.type === "addProfileItem"
     ) {
       sent.push(command);
-      if (command.type !== "listMemoryItems" && !state.connection.canManage)
+      const reads = command.type === "listMemoryItems" || command.type === "listProfileItems";
+      if (!reads && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
@@ -2208,11 +2228,13 @@ export function createFixtureBridge(
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
       }
-      // Paired devices: one phone, connected, unless `paired=` says otherwise. A scene with its own
-      // list answers these itself.
+      // Paired devices: one phone, connected unless no phone can reach the engine, or as `paired=`
+      // says. A scene with its own list answers these itself.
       case "pairedDevices": {
         sent.push({ ...command });
         const now = Date.now();
+        const { tunnel, lan } = state.connection;
+        const connected = tunnel?.on !== false || lan?.listening === true;
         const read: PairedDevicesRead = {
           kind: "listed",
           stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
@@ -2224,8 +2246,8 @@ export function createFixtureBridge(
                     id: "device-iphone",
                     name: options.paired === "mac" ? "Studio-Mac" : "iPhone",
                     createdAt: now - 3 * 86_400_000,
-                    lastSeenAt: now,
-                    connected: true,
+                    lastSeenAt: connected ? now : now - 86_400_000,
+                    connected,
                   },
                 ],
           self: null,
@@ -2233,7 +2255,8 @@ export function createFixtureBridge(
         return read as unknown as BridgeResultFor<C>;
       }
       case "pairedDeviceRename":
-      case "pairedDeviceRemove": {
+      case "pairedDeviceRemove":
+      case "pairedDeviceMark": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
       }

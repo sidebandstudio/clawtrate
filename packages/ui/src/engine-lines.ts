@@ -2,7 +2,7 @@
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
 import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
-import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";
+import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";
 import { blockedWords } from "./bots/rule-words.ts";
 import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";
 
@@ -49,17 +49,24 @@ export function skillLineWords(
   return made ? `Learned a skill: ${line.name}` : `Updated the skill ${line.name}`;
 }
 
-/** What a bot runs on, as its line says it: "Opus 4.6 on your Claude plan · Work". */
-export function runsOnWords(side: RunsOnSide): string {
-  const where = subscriptionNameOf(side.agent, side.subscription, "inside");
-  return side.model === null
-    ? `${where}, with ${ENGINE_AGENT_NAMES[side.agent] ?? side.agent}'s own choice of model`
-    : `${side.model} on ${where}`;
-}
+/**
+ * What a line calls a subscription: of its agent, by the last part of its name as the line keeps
+ * it, in its place in the sentence, and by its id where the line has one. `subscriptionNameOf` where
+ * a screen gives none; the Mac gives its own (`programNames`).
+ */
+export type LineNames = (
+  agent: string,
+  name: string | null,
+  place: NamePlace,
+  id?: string,
+) => string;
 
-/** What a bot goes back to, as Undo says it: "your ChatGPT plan", or "GPT-5 on your ChatGPT plan". */
-function backToWords(side: RunsOnSide): string {
-  const where = subscriptionNameOf(side.agent, side.subscription, "inside");
+const sideName = (side: RunsOnSide, named: LineNames): string =>
+  named(side.agent, side.subscription, "inside", side.subscriptionId);
+
+/** What a bot runs on, as its line says it: "your ChatGPT plan", or "GPT-5 on your ChatGPT plan". */
+function runsOnWords(side: RunsOnSide, named: LineNames): string {
+  const where = sideName(side, named);
   return side.model === null ? where : `${side.model} on ${where}`;
 }
 
@@ -195,19 +202,27 @@ export function runsOnLineWords(
   line: Extract<EngineLine, { kind: "runs-on-changed" }>,
   bot: { id: string; name: string },
   working = false,
+  named: LineNames = subscriptionNameOf,
 ): string {
   const itself = line.botId === bot.id;
   if (line.undone)
     return itself
-      ? `${bot.name} moved back to ${backToWords(line.from)}.`
-      : `${bot.name} moved ${line.bot} back to ${backToWords(line.from)}.`;
-  if (working) return `Putting back ${backToWords(line.from)}…`;
-  return `${bot.name} moved ${itself ? "itself" : line.bot} to ${runsOnWords(line.to)}.`;
+      ? `${bot.name} moved back to ${runsOnWords(line.from, named)}.`
+      : `${bot.name} moved ${line.bot} back to ${runsOnWords(line.from, named)}.`;
+  if (working) return `Putting back ${runsOnWords(line.from, named)}…`;
+  // With no model chosen, its agent's program picks one: said of the bot that moved.
+  const picks =
+    line.to.model === null
+      ? `, and ${itself ? "" : `${line.bot} `}now uses the model ${ENGINE_AGENT_NAMES[line.to.agent] ?? line.to.agent} picks`
+      : "";
+  return `${bot.name} moved ${itself ? "itself" : line.bot} to ${runsOnWords(line.to, named)}${picks}.`;
 }
 
 /** A line's Undo, whole: "Undo: back to GPT-5 on your ChatGPT plan". */
-export const runsOnUndoWords = (line: Extract<EngineLine, { kind: "runs-on-changed" }>) =>
-  `Undo: back to ${backToWords(line.from)}`;
+export const runsOnUndoWords = (
+  line: Extract<EngineLine, { kind: "runs-on-changed" }>,
+  named: LineNames = subscriptionNameOf,
+) => `Undo: back to ${runsOnWords(line.from, named)}`;
 
 /**
  * A subscription the person signed in on the page a bot opened, or whose models the bot read again,
@@ -216,13 +231,14 @@ export const runsOnUndoWords = (line: Extract<EngineLine, { kind: "runs-on-chang
 export function subscriptionLineWords(
   line: Extract<EngineLine, { kind: "subscription-checked" }>,
   bot: string,
+  named: LineNames = subscriptionNameOf,
 ): string {
   const { agent, subscription } = line;
   const models = `${line.models} ${line.models === 1 ? "model" : "models"}`;
   if (line.check === "models")
-    return `${bot} read the models for ${subscriptionNameOf(agent, subscription, "inside")} again: ${models} listed.`;
+    return `${bot} read the models for ${named(agent, subscription, "inside")} again: ${models} listed.`;
   // None counted: the program listed none just then, which is not said as none there.
-  return `${subscriptionNameOf(agent, subscription, "start")} is signed in.${line.models === 0 ? "" : ` ${models} available.`}`;
+  return `${named(agent, subscription, "start")} is signed in.${line.models === 0 ? "" : ` ${models} available.`}`;
 }
 
 /**
@@ -234,9 +250,11 @@ export function addedLineWords(
   line: Extract<EngineLine, { kind: "subscription-added" }>,
   bot: string,
   working = false,
+  named: LineNames = subscriptionNameOf,
 ): string {
-  if (line.undone) return `${subscriptionNameOf(line.agent, line.name, "start")} was removed.`;
-  const where = subscriptionNameOf(line.agent, line.name, "inside");
+  const { agent, name, subscriptionId } = line;
+  if (line.undone) return `${named(agent, name, "start", subscriptionId)} was removed.`;
+  const where = named(agent, name, "inside", subscriptionId);
   if (working) return `Removing ${where}…`;
   return `${bot} added ${where}.`;
 }

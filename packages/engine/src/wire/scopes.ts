@@ -91,6 +91,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file": "read",
   // A bot's memory items in every scope, the person's profile among them, with who saved each.
   "bot.memory": "read",
+  // The person's profile alone, with who saved each item.
+  "profile.memory": "read",
   // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
   "bot.memory.change": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
@@ -152,6 +154,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // The skills bots share: the list, one skill's files and text, and who changed or switched it.
   "library.skills": "read",
   "library.skill": "read",
+  "library.files": "read",
   "library.history": "read",
   // Each bot's own skills, none of them a copy of a shared one.
   "library.own": "read",
@@ -187,6 +190,20 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.disconnect": "owner",
   "connection.forget": "owner",
   "connection.refresh": "owner",
+  // Slack and Discord (`chat/service.ts`), which also asks whose device it is: the original owner's
+  // or an Owner's, and for a link that is there, the person's who made it.
+  "serviceLinks.start": "manage",
+  "serviceLinks.finish": "manage",
+  "serviceLinks.confirm": "manage",
+  "serviceLinks.cancel": "manage",
+  "serviceLinks.bot": "manage",
+  "serviceLinks.unlink": "manage",
+  "serviceLinks.retry": "manage",
+  "serviceLinks.waiting": "manage",
+  "serviceLinks.run": "manage",
+  "serviceLinks.post": "manage",
+  "serviceLinks.dismiss": "manage",
+  "serviceLinks.again": "manage",
   ...MAC_CALLS,
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
@@ -197,6 +214,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
+  // One item of the person's profile changed or removed, or added, with no bot named.
+  "profile.memory.item": "manage",
+  "profile.memory.add": "manage",
   // A file of the person's given to a bot to use, or taken out of its files again (#3857).
   "bot.reference.add": "manage",
   "bot.reference.remove": "manage",
@@ -213,6 +233,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "library.switch": "manage",
   "library.delete": "manage",
   "library.restore": "manage",
+  "library.undo": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
   "bot.setting.undo": "manage",
   "task.name.again": "operate",

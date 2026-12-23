@@ -58,7 +58,7 @@ describe("official credits and third-party notices", () => {
 
   it("gives the engine notices for every runtime package of it and the workspace packages it bundles", () => {
     expect(engineWorkspaces(REPO_ROOT).sort()).toEqual(
-      ["packages/agents", "packages/engine", "packages/import"].sort(),
+      ["packages/agents", "packages/core", "packages/engine", "packages/import"].sort(),
     );
     const shipped = new Set(
       buildEngineNotices(REPO_ROOT).flatMap((notice) =>

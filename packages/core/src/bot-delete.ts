@@ -66,6 +66,11 @@ export type BotDeleteRead = BotDeleteReview & {
   listed: boolean;
   /** The gateway's default bot, Clawtrate's Main Bot: never deleted from Clawtrate. */
   main: boolean;
+  /**
+   * On an engine that keeps bot teams, those the bot leads now, and how many of each one's chats
+   * are its tasks and leave the app with it. Shown only: a delete isn't held to them.
+   */
+  leads?: { team: string; chats: number }[];
 };
 
 export type DeletedPath = { path: string; method: "trash" | "missing" };

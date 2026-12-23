@@ -155,7 +155,7 @@
     - region "Where it works":
       - heading "Where it works" [level=3]
       - 'button "Works on: This Mac"': Works on This Mac
-      - button "Runs on, Your ChatGPT plan. Open.": Runs on Your ChatGPT plan
+      - button "Runs on, Codex. Open.": Runs on Codex
       - dialog "Move Otto to MacBook Air?":
         - heading "Move Otto to MacBook Air?" [level=2]
         - button "Close"

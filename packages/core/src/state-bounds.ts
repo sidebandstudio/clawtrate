@@ -271,6 +271,9 @@ import type {
   ConnectionsState,
   GoogleAccount,
   GoogleOffer,
+  ServiceLink,
+  ServiceLinking,
+  ServiceLinksState,
   EngineUpdateState,
   EngineLine,
   ProposalReceipt,
@@ -288,6 +291,7 @@ import type {
   TaskAsking,
   TaskAskingAction,
   TaskContext,
+  TaskRoutine,
   TaskStarter,
   TaskCreation,
   ToolResult,
@@ -310,6 +314,15 @@ import type {
   BriefSummary,
   RoutineBrief,
 } from "./types.ts";
+import {
+  BOT_TEAM_GOAL_MAX_CHARS,
+  BOT_TEAM_MAX_BOTS,
+  BOT_TEAM_NAME_MAX_CHARS,
+  BOT_TEAM_ROLE_MAX_CHARS,
+  MAX_BOT_TEAMS,
+  type BotTeam,
+  type BotTeamMember,
+} from "./bot-teams.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
 
@@ -559,6 +572,8 @@ export const MAX_QUEUE_ALIAS_COUNT = 16;
 export const MAX_BOTS = 32;
 /** Google accounts the owner's Settings lists. */
 export const MAX_GOOGLE_ACCOUNTS = 32;
+/** Slack and Discord links Settings lists, everyone's together. */
+export const MAX_SERVICE_LINKS = 64;
 export const MAX_LISTED_TASKS = 500;
 /** Approvals no followed task shows (also `MAX_UNROUTED_APPROVALS`). */
 export const MAX_UNROUTED = 16;
@@ -927,6 +942,8 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
   stopAsking: ENUM,
+  you: json(MAX_RECORD_CHARS),
+  canAnswer: json(MAX_RECORD_CHARS),
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,
@@ -1460,11 +1477,14 @@ const connection = object<ConnectionState>()({
   canOperate: FLAG,
   replyQuotes: FLAG,
   pushKinds: FLAG,
+  botTeams: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
   virtualScreen: FLAG,
+  googleAccounts: FLAG,
+  phoneCodes: FLAG,
   calls: FLAG,
   briefs: FLAG,
   briefRoutines: FLAG,
@@ -1475,6 +1495,7 @@ const connection = object<ConnectionState>()({
   queueSends: FLAG,
   handTo: FLAG,
   library: FLAG,
+  libraryOwn: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
@@ -1540,6 +1561,7 @@ const connection = object<ConnectionState>()({
     files: NUMBER,
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
+  tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: object<JoinWait>()({
     expiresAt: NUMBER,
@@ -1768,6 +1790,14 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   cutOff: FLAG,
   waitsFor: ID,
+  activityAt: NUMBER,
+  routine: object<TaskRoutine>()({
+    id: ID,
+    name: text(MAX_TASK_LINE_CHARS),
+    at: NUMBER,
+    deleted: FLAG,
+    named: FLAG,
+  }),
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2449,6 +2479,17 @@ export const HELP: Bound = object<HelpState>()({
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
+/** Where a Slack or Discord link answers (`ServiceLinkPlace`). */
+const SERVICE_LINK_PLACE = {
+  service: ENUM,
+  workspaceId: ID,
+  workspace: NAME,
+  placeId: ID,
+  place: NAME,
+  direct: FLAG,
+  audience: ENUM,
+};
+
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
   botHomeId: ID,
@@ -2551,6 +2592,82 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       }),
     ),
   }),
+  serviceLinks: object<ServiceLinksState>()({
+    reviewed: NUMBER,
+    offered: list(2, ENUM),
+    reachable: FLAG,
+    links: list(
+      MAX_SERVICE_LINKS,
+      object<ServiceLink>()({
+        id: ID,
+        ...SERVICE_LINK_PLACE,
+        botId: ID,
+        by: NAME,
+        linkedAt: NUMBER,
+        use: ENUM,
+        read: ENUM,
+        trouble: ENUM,
+      }),
+    ),
+    cannotLink: list(
+      MAX_BOTS,
+      object<ServiceLinksState["cannotLink"][number]>()({ botId: ID, why: ENUM }),
+    ),
+    linking: union<ServiceLinking, "step">("step")({
+      browser: object<Extract<ServiceLinking, { step: "browser" }>>()({
+        step: ENUM,
+        service: ENUM,
+      }),
+      command: object<Extract<ServiceLinking, { step: "command" }>>()({
+        step: ENUM,
+        service: ENUM,
+        person: NAME,
+      }),
+      confirm: object<Extract<ServiceLinking, { step: "confirm" }>>()({
+        step: ENUM,
+        request: ID,
+        ...SERVICE_LINK_PLACE,
+        chosenAt: NUMBER,
+        laterIgnored: FLAG,
+      }),
+      linking: object<Extract<ServiceLinking, { step: "linking" }>>()({
+        step: ENUM,
+        service: ENUM,
+        botId: ID,
+      }),
+      linked: object<Extract<ServiceLinking, { step: "linked" }>>()({
+        step: ENUM,
+        service: ENUM,
+        linkId: ID,
+      }),
+      ended: object<Extract<ServiceLinking, { step: "ended" }>>()({
+        step: ENUM,
+        service: ENUM,
+        why: ENUM,
+      }),
+    }),
+  }),
+  botTeams: list(
+    MAX_BOT_TEAMS,
+    object<BotTeam>()({
+      id: ID,
+      name: text(BOT_TEAM_NAME_MAX_CHARS),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS),
+      leadBotId: ID,
+      example: text(BOT_TEAM_GOAL_MAX_CHARS),
+      revision: NUMBER,
+      chatKey: ID,
+      members: list(
+        BOT_TEAM_MAX_BOTS,
+        object<BotTeamMember>()({
+          botId: ID,
+          role: text(BOT_TEAM_ROLE_MAX_CHARS),
+          removed: NAME,
+          unreachable: ENUM,
+        }),
+      ),
+    }),
+  ),
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,

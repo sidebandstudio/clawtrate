@@ -1,0 +1,62 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Slack":
+  - button "Back to Connections": Connections
+  - heading "Slack" [level=3]
+  - button "Manage Slack"
+  - text: Harbour Press Slack workspace
+  - group "Links":
+    - heading "Links" [level=4]
+    - text: Your direct messages with Clawtrate Goes to Otto.
+    - button "Change bot, Your direct messages with Clawtrate": Change bot
+    - button "Unlink, Your direct messages with Clawtrate": Unlink
+    - text: Let Otto use its tools and accounts
+    - button "About Let Otto use its tools and accounts"
+    - text: It asks on your own device before a change, a command, a web address or an email.
+    - switch "Let Otto use its tools and accounts"
+    - text: "#desk Goes to Quartermaster of the Family Calendar and Errands."
+    - 'button "Change bot, #desk"': Change bot
+    - 'button "Unlink, #desk"': Unlink
+    - text: Read channel
+    - button "About Read channel"
+    - text: "The last messages in #desk, only when you ask something that needs them."
+    - switch "Read channel"
+    - 'button "Choose channel #desk"': "Choose channel Only this channel is linked. #desk"
+    - paragraph: To link a channel, mention Clawtrate there, then choose the bot here.
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Its answers go to Slack. Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send and get files Up to 32 MB each, both ways. Use its own name Answers in Slack carry the bot's name and one of Clawtrate's pictures. Post a reply You alone see each answer first, with Post and Don't post, in Slack and in Clawtrate.
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - dialog "Which channel should Quartermaster of the Family Calendar and Errands answer in?":
+    - heading "Which channel should Quartermaster of the Family Calendar and Errands answer in?" [level=2]
+    - paragraph: Mention Clawtrate in the channel you want, then choose the bot here.
+    - button "Done"
+  - status
+- status

@@ -97,7 +97,7 @@ function cardWords(
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
-    ...(subscription && { subscriptionName: subscriptionName(state, subscription, "inside") }),
+    ...(subscription && { subscriptionName: subscriptionName(subscription) }),
     ...(task?.botId === botId && { taskTitle: task.title }),
   });
 }

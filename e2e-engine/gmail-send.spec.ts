@@ -122,12 +122,12 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
       await expect(letter).toContainText(words);
     await expect(letter.getByRole("heading", { level: 3 })).toHaveText(EMAIL.subject);
 
-    // The paired app shows the same email, says where it can be sent from, and offers no Send:
-    // only Don't send.
+    // The paired app, on a computer nobody said is theirs, shows the same email, says who can send
+    // it, and offers no Send: only Don't send.
     const away = transcript(second).getByTestId("mail-card");
     await expect(away.getByRole("heading", { level: 2 })).toHaveText("Waiting for approval");
     await expect(away).toContainText(
-      `Only Clawtrate on ${COMPUTER}, where ${DESK} was connected, can send this email.`,
+      `Only the person who connected ${DESK} can send this email. If that's you, use Clawtrate on ${COMPUTER}, or mark this device as yours there.`,
     );
     await expect(away.getByRole("button")).toHaveText(["Don’t send"]);
     expect(google.fake.sent).toEqual([]);
@@ -213,6 +213,57 @@ test("#4177: after a press on Send or Don't send, by keyboard or mouse, focus is
     await expect(last).toContainText("It was declined.");
     await expect(last.locator(".mail-line")).toBeFocused();
     expect(google.fake.sent).toHaveLength(1);
+  } finally {
+    await second.close();
+    await engine.remove();
+    await google.close();
+  }
+});
+
+test("#4146: once the owner says another computer is theirs, a card already open there offers Send, and it sends that email once", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { google, engine, send } = await withAccount();
+  const second = await browser.newPage();
+  try {
+    await send("ask");
+    await engine.openAsOwner(page);
+    await botRow(page, "Wren").click();
+    await engine.openPaired(second);
+    await botRow(second, "Wren").click();
+    await say(page, SEND);
+    const here = transcript(page).getByTestId("mail-card");
+    const there = transcript(second).getByTestId("mail-card");
+    await expect(there.getByRole("button")).toHaveText(["Don’t send"]);
+
+    const devices = (await engine.owner.read("devices.list", {})) as { id: string }[];
+    expect(devices).toHaveLength(1);
+    await engine.owner.call("device.owner.set", { deviceId: devices[0]!.id, ownerDevice: true });
+    await expect(there.getByRole("heading", { level: 2 })).toHaveText("Send this email?");
+    await expect(there.getByRole("button")).toHaveText(["Send", "Don’t send"]);
+    expect(google.fake.sent).toEqual([]);
+
+    await there.getByRole("button", { name: "Send", exact: true }).click();
+    for (const card of [there, here])
+      await expect(card.getByRole("heading", { level: 2 })).toHaveText("Sent");
+    await expect(transcript(page).getByText(ASKED, { exact: true })).toBeVisible();
+    expect(google.fake.sent).toHaveLength(1);
+    const letter = await there.getByRole("article", { name: "The email" }).innerText();
+    const [head, body] = raw(google.fake.sent[0]!).split("\r\n\r\n");
+    for (const words of [DESK, "ferry@example.com", "keeper@example.com", EMAIL.subject]) {
+      expect(letter).toContain(words);
+      expect(head).toContain(words);
+    }
+    expect(letter).toContain(EMAIL.body);
+    expect(Buffer.from(body!, "base64").toString("utf8")).toBe(EMAIL.body);
+
+    await engine.close();
+    expect(recorded(engine)).toEqual(["sent"]);
+    expect(engine.record("SELECT outcome, item_count FROM connection_log ORDER BY id")).toEqual([
+      { outcome: "ok", item_count: 1 },
+    ]);
   } finally {
     await second.close();
     await engine.remove();

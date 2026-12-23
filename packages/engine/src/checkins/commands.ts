@@ -8,9 +8,9 @@ import {
   whyNotRunnable,
 } from "../turns/commands.ts";
 import { routinePastLimit, runsUsedLine } from "../turns/run-limit.ts";
-import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
+import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import { carriedRoutine, chatOfRoutine, SENDER } from "../turns/speaker.ts";
+import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -20,6 +20,7 @@ import type {
   NewEvent,
   Payload,
   StateView,
+  Task,
 } from "../types.ts";
 import {
   BOT_MIN_EVERY_MS,
@@ -67,15 +68,21 @@ export const CHECKIN_TEXT_MAX_BYTES = 64 * 1024;
 const ready = (state: StateView, botId: string): boolean => state.bot(botId)?.status === "ready";
 
 /**
+ * The task a check-in's runs go on in, while it is open and nothing in it came from Slack or
+ * Discord: those words are only ever answered, and a check-in's run does more, with nobody there.
+ */
+function openTask(state: StateView, taskId: string | null): Task | undefined {
+  const task = taskId === null ? undefined : state.task(taskId);
+  if (task === undefined || task.archivedAt !== null) return undefined;
+  return state.chatService(task.id) === undefined ? task : undefined;
+}
+
+/**
  * Why the check-in's bot can't run it now, as `message.send` refuses a message, or undefined: the
  * task it keeps, while open, with that task's own model; else a new task, which has none.
  */
 function whyNotRun(state: StateView, checkIn: CheckIn): string | undefined {
-  const kept =
-    checkIn.target === "one-task" && checkIn.taskId !== null
-      ? state.task(checkIn.taskId)
-      : undefined;
-  const open = kept !== undefined && kept.archivedAt === null ? kept : undefined;
+  const open = checkIn.target === "one-task" ? openTask(state, checkIn.taskId) : undefined;
   return (
     whyNotRunnable(state, { botId: checkIn.botId, model: open?.model ?? null }) ??
     whyCommandRefused(state, checkIn.botId, checkIn.text)
@@ -179,14 +186,15 @@ function run(
     : slot === null
       ? (state.lastRunWithTask(checkIn.id)?.taskId ?? null)
       : null;
-  // A task deleted or archived since is left as it is; the run makes a new one.
-  const open = reuse === null ? undefined : state.task(reuse);
-  let taskId = open !== undefined && open.archivedAt === null ? open.id : null;
+  // A task deleted, archived or written in from Slack or Discord since is left as it is; the run
+  // makes a new one.
+  let taskId = openTask(state, reuse)?.id ?? null;
   const task = (): string => {
     if (taskId !== null) return taskId;
     const made = newId();
     const from = chatOfRoutine(state, state.checkInSpeaker(checkIn.id));
-    const payload = { botId: checkIn.botId, title: checkIn.name, ...from };
+    const titled = { title: checkIn.name, titleSource: "routine" };
+    const payload = { botId: checkIn.botId, ...titled, ...from };
     events.push({ kind: "task.created", taskId: made, payload });
     // A run of a check-in a bot made is that bot's start, one deeper than where it was scheduled.
     if (checkIn.madeBy === "bot" && checkIn.startedByTask !== null) {
@@ -408,13 +416,15 @@ const CHAT_GONE = "That chat no longer exists.";
 const CHAT_OTHER_BOT = "That chat is another bot's.";
 const CHAT_ARCHIVED = "That chat is archived.";
 const CHAT_STARTED_BY_BOT = "A bot started that chat. Briefs go to chats you started.";
+const chatFromService = (service: ChatService): string =>
+  `That chat is from ${SERVICE_NAMES[service]}. Briefs go to chats you started in Clawtrate.`;
 const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
 const CHAT_FIXED = "A routine's chat is chosen when it is made.";
 
 /**
  * The task a new brief routine's runs go to (`taskId`), or why it is refused: only a brief whose
  * runs stay in one task names one, and only the person's own open task of the same bot that no
- * other brief routine goes to. An imported routine whose runs stayed in one task keeps it, while it
+ * other brief routine goes to and nothing came to from Slack or Discord. An imported routine whose runs stayed in one task keeps it, while it
  * is an open task of the same bot. Anything else is refused.
  */
 function chatOf(
@@ -432,6 +442,8 @@ function chatOf(
   if (task === undefined) return { refused: CHAT_GONE };
   if (task.botId !== botId) return { refused: CHAT_OTHER_BOT };
   if (task.archivedAt !== null) return { refused: CHAT_ARCHIVED };
+  const service = state.chatService(task.id);
+  if (service !== undefined) return { refused: chatFromService(service) };
   if (!brief) return task.id;
   if (task.startedBy !== null) return { refused: CHAT_STARTED_BY_BOT };
   if (state.briefOfTask(task.id) !== undefined) return { refused: CHAT_HAS_BRIEF };

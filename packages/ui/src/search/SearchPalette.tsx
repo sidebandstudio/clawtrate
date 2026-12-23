@@ -52,7 +52,9 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
+import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -234,11 +236,47 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["your plan", "usage", null],
   ["app access", "access", null],
   ["quiet hours", "notifications", "quiet-hours-switch"],
+  ["sound", "notifications", null],
   ["dictate", "voice", "dictate-switch"],
   ["dictation", "voice", "dictate-switch"],
   ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", "settings-your-phone"],
   ["your iPhone", "gateway", "settings-your-phone"],
+];
+
+/**
+ * Each page's own headings and rows, found by their names, as the page draws them on this
+ * engine's own computer. A row named by the computer itself names the computer: "This Mac".
+ */
+const PAGE_AT: typeof FOUND_AT = [
+  ["conversation", "general", null],
+  ["stop a reply that runs longer than", "general", null],
+  ["themes", "appearance", null],
+  ["studio", "appearance", null],
+  ["your messages", "appearance", null],
+  ["sidebar pictures", "appearance", null],
+  ...NOTIFICATIONS_DEVICE_LABELS.map((label): [string, SettingsSection, null] => [
+    label,
+    "notifications",
+    null,
+  ]),
+  ["privacy", "voice", null],
+  ["where speech goes", "voice", null],
+  ["show microphone", "voice", "dictate-switch"],
+  ["plan limits", "usage", null],
+  ["by bot", "usage", null],
+  ["connected apps", "access", null],
+  ["let bots use this Mac", "computer-use", null],
+  ["bots on this Mac", "computer-use", null],
+  ["Mac permissions", "computer-use", null],
+  ["during a session", "computer-use", null],
+  ["stop a session", "computer-use", null],
+  ["Clawtrate on this device", "updates", null],
+  ["your computers", "updates", null],
+  ["inside a run", "advanced", null],
+  ["show thinking", "advanced", null],
+  ["show commands", "advanced", null],
+  ["about Clawtrate", "advanced", null],
 ];
 
 /** Voice's rows of spoken replies, found by their own words where the page has them. */
@@ -254,7 +292,7 @@ const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];
 /** The row a section opens at for the words searched, when they are a row's words. */
 export function settingRow(engine: boolean, section: SettingsSection, query: string) {
   if (!engine && section === "gateway") return null;
-  return [...FOUND_AT, ...REPLIES_AT, ...LANGUAGE_AT].find(
+  return [...FOUND_AT, ...(engine ? PAGE_AT : []), ...REPLIES_AT, ...LANGUAGE_AT].find(
     ([word, at, row]) => at === section && row && findIn(word, query),
   )?.[2];
 }
@@ -262,6 +300,7 @@ export function settingRow(engine: boolean, section: SettingsSection, query: str
 const NONE_SHOWN: SettingsShown = {
   access: false,
   computerUse: false,
+  teams: false,
   skills: false,
   notifications: false,
   voice: false,
@@ -270,14 +309,20 @@ const NONE_SHOWN: SettingsShown = {
 /**
  * The Settings sections search offers, as Settings lists them here, each with the line it shows
  * and matches, if any, and the other words it is found by. On the engine, Computers stands in the
- * Gateway's place.
+ * Gateway's place. General is found by About you where it has that row (`aboutYou`).
  */
 export function settingEntries(
   engine: boolean,
   shown: SettingsShown = NONE_SHOWN,
+  aboutYou = false,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   const before = (section: SettingsSection) =>
-    [...FOUND_AT, ...(shown.replies ? REPLIES_AT : []), ...(shown.languages ? LANGUAGE_AT : [])]
+    [
+      ...FOUND_AT,
+      ...(engine ? PAGE_AT : []),
+      ...(shown.replies ? REPLIES_AT : []),
+      ...(shown.languages ? LANGUAGE_AT : []),
+    ]
       .filter(([, at]) => at === section && (engine || at !== "gateway"))
       .map(([word]) => word);
   if (!engine)
@@ -298,19 +343,24 @@ export function settingEntries(
           section,
           sectionNameOn(true, section, name),
           ENGINE_NAME_ONLY.has(section) || line === "" ? null : line,
-          section === "general"
-            ? GENERAL_FOUND_BY
-            : section === "allowed"
-              ? ALLOWED_FOUND_BY
-              : section === "computer-use"
-                ? COMPUTER_USE_FOUND_BY
-                : before(section),
+          [
+            ...(section === "general"
+              ? [...GENERAL_FOUND_BY, ...(aboutYou ? ABOUT_YOU_FOUND_BY : [])]
+              : section === "allowed"
+                ? ALLOWED_FOUND_BY
+                : section === "computer-use"
+                  ? COMPUTER_USE_FOUND_BY
+                  : []),
+            ...before(section),
+          ],
         ],
   );
 }
 
 /** General's long-reply row went by Turn time limit: those words still find it. */
 const GENERAL_FOUND_BY = ["time limit", "turn"];
+/** General's row about the person, and where that list was: on a bot's Memory page. */
+const ABOUT_YOU_FOUND_BY = ["about you", "memory about you", "remember"];
 /** The button on an approval that puts a row there. */
 const ALLOWED_FOUND_BY = ["always allow"];
 /** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
@@ -1001,6 +1051,7 @@ export function SearchPalette({
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
   const computerUse = computerUseShown(state);
+  const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1184,15 +1235,25 @@ export function SearchPalette({
     if (routinesAsked) out.push(routinesGroup());
 
     const engineHere = state.connection.engine === true;
-    const settingRows: Row[] = settingEntries(engineHere, {
-      access: connectionsListed(engineHere, state.connection.google, state.connections?.accounts),
-      computerUse,
-      skills: state.connection.library === true,
-      notifications: bridge.notifications !== undefined,
-      voice: bridge.speech?.choice !== undefined || replies,
-      replies,
-      languages,
-    })
+    const settingRows: Row[] = settingEntries(
+      engineHere,
+      {
+        access: connectionsListed(
+          engineHere,
+          state.connection.google,
+          state.connections?.accounts,
+          state.serviceLinks?.offered,
+        ),
+        computerUse,
+        teams: state.connection.botTeams === true,
+        skills: state.connection.library === true,
+        notifications: bridge.notifications !== undefined,
+        voice: bridge.speech?.choice !== undefined || replies,
+        replies,
+        languages,
+      },
+      aboutYou,
+    )
       .filter(
         ([, name, line, also = []]) =>
           findIn(name, query) ||
@@ -1490,9 +1551,12 @@ export function SearchPalette({
     state.discovery,
     state.connection.engine,
     state.connection.google,
+    state.connection.botTeams,
     state.connection.library,
     state.connections?.accounts,
+    state.serviceLinks?.offered,
     computerUse,
+    aboutYou,
     bridge.notifications,
     bridge.speech?.choice,
     replies,

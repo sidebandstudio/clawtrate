@@ -169,6 +169,8 @@ export interface DevicesOptions {
   joinsChanged?(): void;
   /** Read by `redeem` alone. "never" by default. */
   waitForYes?: WaitForYes;
+  /** The owner said a device is theirs, or no longer is. */
+  marked?(id: string): void;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -252,10 +254,14 @@ export interface Devices {
   }[];
   /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
   dropPush(id: string, address: string): void;
-  /** Only the local owner sees which devices they marked. Machines are listed separately. */
+  /**
+   * Only the local owner sees which devices they marked, and which they may mark, `team` with a
+   * team. Machines are listed separately.
+   */
   list(
     connected: (id: string) => boolean,
     view?: "devices" | "owner" | "machines",
+    team?: boolean,
   ): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
@@ -270,6 +276,13 @@ export interface Devices {
 
 /** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * An iPhone: the only app that gives an address for notifications, and by its first name, the one
+ * the app gave it as it paired. One renamed with notifications off isn't known as one.
+ */
+const isIPhone = ({ name, pushAddress }: Session): boolean =>
+  pushAddress !== null || /^iPhone\b/.test(name);
 
 export const isMachine = (session: { scopes: readonly Scope[] }): boolean =>
   session.scopes.includes("work");
@@ -579,8 +592,10 @@ export function createDevices(options: DevicesOptions): Devices {
     setOwnerDevice(id, ownerDevice) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
-      if (session.ownerDevice !== ownerDevice) session.markVersion = (session.markVersion ?? 0) + 1;
+      const changed = session.ownerDevice !== ownerDevice;
+      if (changed) session.markVersion = (session.markVersion ?? 0) + 1;
       session.ownerDevice = ownerDevice;
+      if (changed) options.marked?.(id);
       return true;
     },
     ownerApproval(id) {
@@ -626,7 +641,7 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = null;
       rows.setPush(id, null, null, null);
     },
-    list: (connected, view = "devices") =>
+    list: (connected, view = "devices", team = false) =>
       live()
         .filter((session) => isMachine(session) === (view === "machines"))
         .map((session) => ({
@@ -637,7 +652,13 @@ export function createDevices(options: DevicesOptions): Devices {
           connected: connected(session.id),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
-          ...(view === "owner" && session.ownerDevice && { ownerDevice: true as const }),
+          ...(view === "owner" &&
+            (session.ownerDevice
+              ? { ownerDevice: true as const }
+              : session.personId === null && {
+                  mayMark: team ? ("team" as const) : ("alone" as const),
+                  ...(isIPhone(session) && { iphone: true as const }),
+                })),
         })),
     offs: () => offs,
     off() {
@@ -679,6 +700,8 @@ export interface Caller {
   host: string;
   /** What the connection that asks is allowed, and whether it is the original owner's own. */
   from?: From;
+  /** It came in by the owner's own hosts, here or through a forward: no phone can use its host. */
+  ownHost?: true;
 }
 
 type Answered = ReturnType<DirectRequest>;
@@ -690,6 +713,7 @@ const LET_IN_ELSEWHERE = "To let it in, answer on another device.";
 const NO_SUCH_MACHINE = "No such machine.";
 const SHARING_TURNED_OFF = "Sharing was turned off. No code was made.";
 const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
+const NO_PHONE_HOST = "No phone can reach this computer yet.";
 const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
 const PUSH_BAD_ADDRESS = "That push address can't be used.";
@@ -718,6 +742,8 @@ export interface DevicesLan {
  * pin. A work code is made by the same rules for its host. Each answer names the engine's `key`,
  * for a device to check. With no key to show there is no code but one for this computer itself:
  * what brings a client to its loopback, SSH among them, has told the computer already.
+ * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
+ * with no host, or refused with none.
  */
 export function deviceCalls(
   devices: Devices,
@@ -733,7 +759,8 @@ export function deviceCalls(
     (work: boolean): DeviceCall =>
     (payload, caller) => {
       const names = Object.keys(payload);
-      if (names.some((name) => name !== "host" && name !== "lan")) {
+      const phone = payload.phone === true && names.length === 1 && !work;
+      if (!phone && names.some((name) => name !== "host" && name !== "lan")) {
         return { refused: "Only a host may be given." };
       }
       if (payload.lan !== undefined && (payload.lan !== true || payload.host !== undefined)) {
@@ -773,8 +800,9 @@ export function deviceCalls(
         host = hostName(payload.host) ?? null;
         if (host === null) return { refused: "The host is not a name or address with a port." };
       }
-      // A device lets others in only by the host it came in by itself.
-      if (caller.deviceId !== undefined) {
+      // A device lets others in only by the host it came in by itself. One on this computer that asks
+      // for a phone's code gets what the owner would: no phone could use its own host.
+      if (caller.deviceId !== undefined && !(phone && caller.ownHost)) {
         if (caller.host === LAN_HOST) {
           return host === null ? makeLan(lan?.shown()) : { refused: DEVICE_OWN_HOST };
         }
@@ -787,13 +815,15 @@ export function deviceCalls(
       const lanOrNone = (): Answered => {
         const shown = lan?.shown();
         if (shown !== undefined && shown.addresses.length > 0) return makeLan(shown);
-        return noKeyOf(key) ?? make(null);
+        return noKeyOf(key) ?? (phone ? { refused: NO_PHONE_HOST } : make(null));
       };
       if (ownHost === undefined) return lanOrNone();
       // Sharing turned off while the tunnel's host was looked up: no code turns it on again.
       const asked = devices.offs();
       return ownHost().then((own) => {
         if (devices.offs() !== asked) return { refused: SHARING_TURNED_OFF };
+        // A device removed meanwhile gets none: one made would also push out the oldest live code.
+        if (caller.removed?.()) return { refused: NO_SUCH_DEVICE };
         return own === undefined ? lanOrNone() : make(own);
       });
     };

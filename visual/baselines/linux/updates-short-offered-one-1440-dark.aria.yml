@@ -9,7 +9,7 @@
   - group:
     - text: What's new in Beta · 0.2.4
     - list:
-      - listitem: Settings shows the build's date and commit (#438)
+      - listitem: Settings shows the build's date and commit
   - group: What's new in Beta · 0.2.3
   - group: Build details Beta
   - group: What's new in this build

@@ -15,6 +15,7 @@ import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
@@ -139,6 +140,8 @@ export interface RunEngineOptions {
   computer?: Computer;
   /** The notifications' sender; none sends nothing. */
   pushUrl?: string;
+  /** The service for Slack and Discord; none offers neither. */
+  chat?: ChatServiceConfig;
   /** What lets the engine listen on the local network once the owner's app turns it on. */
   lan?: LanSetUp;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
@@ -157,7 +160,7 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash, update } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, chat, lan, trash, update } = options;
   const google = options.google?.(home);
   const engine = await startEngine({
     home,
@@ -168,6 +171,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
+    ...(chat && { chat }),
     ...(lan && { lan }),
     ...(trash && { trash }),
     ...(update && { update }),

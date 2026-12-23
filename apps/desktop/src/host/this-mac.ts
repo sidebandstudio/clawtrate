@@ -326,12 +326,20 @@ const unspokenAs = (version: string | null, app: string): HereEngine =>
     : { state: "too-old", version };
 
 /** What the windows are told of it: nothing of where it is, or of the app's session there. */
-function shownOf({ engine, offer }: HereStatus, on: boolean): BackgroundEngine | undefined {
+function shownOf(
+  { engine, offer }: HereStatus,
+  on: boolean,
+  /** The program's link on the person's `PATH` is there: what a command in Terminal names. */
+  launcher: boolean,
+): BackgroundEngine | undefined {
   if (engine.state === "none") return undefined;
   const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
   if ("version" in engine && engine.version !== null) shown.version = engine.version;
   if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
-  if (engine.state === "open") shown.sharing = engine.sharing;
+  if (engine.state === "open") {
+    shown.sharing = engine.sharing;
+    if (launcher) shown.launcher = true;
+  }
   if (engine.state === "stopped") {
     shown.service = engine.service;
     shown.launcher = engine.launcher;
@@ -515,6 +523,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const status: HereStatus = { engine: { state: "no-answer" }, joined: false, offer: null };
   /** The engine this start is about, once known: another one in its place is never followed. */
   let engineId: string | null = null;
+  /** Whether the program's link on the person's `PATH` was there at the last look. */
+  let launcher = false;
   /**
    * The one session there this module holds, out of the list the rest of the app gets: the app
    * opens on it, or the person opened without it, or it was made once the list was handed. Null:
@@ -544,7 +554,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   let said = "";
   /** Tells the follower, when what it is told of changed. */
   const tell = () => {
-    const now = JSON.stringify([shownOf(status, on), engineId]);
+    const now = JSON.stringify([shownOf(status, on, launcher), engineId]);
     if (now === said) return;
     said = now;
     told();
@@ -821,6 +831,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   /** Looks, and puts what it found on `status.engine`: null for another engine in its place. */
   const seen = async () => {
     const found = await lookAt(home, platform, lookMs);
+    launcher = existsSync(launcherFile(options.personHome));
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
       status.engine =
@@ -832,7 +843,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
                 state: "stopped",
                 // Whether each file is there, and nothing more: neither is opened or run.
                 service: existsSync(macServiceFile(options.personHome)),
-                launcher: existsSync(launcherFile(options.personHome)),
+                launcher,
               }
             : { state: "gone" };
     else if (found.state === "open" && engineId !== null && found.engineId !== engineId) {
@@ -1005,7 +1016,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
    */
   const refreshed = () => inLook(() => looked(null).finally(tell));
   const drawnNow = (drawn: BackgroundEngineDrawn) => {
-    const now = shownOf(status, on);
+    const now = shownOf(status, on, launcher);
     return now?.state === drawn.state && now.offer === drawn.offer && now.app === drawn.app;
   };
   /** The app's own engine holds nothing, as `holdsNothing` read it, and nothing came since. */
@@ -1223,7 +1234,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (!on && !markHere()) held = null;
     return {
       status: () => ({ ...status }),
-      shown: () => shownOf(status, on),
+      shown: () => shownOf(status, on, launcher),
       get engineId() {
         return engineId;
       },

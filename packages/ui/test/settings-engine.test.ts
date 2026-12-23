@@ -25,6 +25,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { settingEntries, settingRow } from "../src/search/SearchPalette.tsx";
 import { findIn } from "../src/search/match.ts";
 import { offersLanguage } from "../src/speech-languages.ts";
+import { settingsGroupsOn } from "../src/settings-meta.ts";
 import { focusAtRow, Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -390,6 +391,27 @@ describe("Settings on the engine", () => {
   });
 });
 
+describe("#4322: Bot teams in Settings", () => {
+  const names = (engine: boolean, teams: boolean) =>
+    settingsGroupsOn(engine, { ...ALL_SHOWN, teams }).map(([group, entries]) => [
+      group,
+      entries.map(([id]) => id),
+    ]);
+
+  it("#4322: the page is listed in Bots between Usage and Skills, only on an engine that keeps teams", () => {
+    expect(names(true, true)).toContainEqual(["Bots", ["accounts", "usage", "teams", "skills"]]);
+    expect(names(true, false)).toContainEqual(["Bots", ["accounts", "usage", "skills"]]);
+    expect(names(false, true)).toContainEqual(["Bots", ["accounts", "usage"]]);
+  });
+
+  it("#4322: search offers Bot teams by its name, only where Settings lists it", () => {
+    const found = (teams: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, teams }).filter(([, name]) => findIn(name, "bot team"));
+    expect(found(true).map(([section]) => section)).toEqual(["teams"]);
+    expect(found(false)).toEqual([]);
+  });
+});
+
 describe("#3737: Settings in plain words", () => {
   it("#3737: General says when a reply stops", () => {
     for (const engine of [true, false]) {
@@ -479,11 +501,29 @@ describe("#3737: Settings in plain words", () => {
 const ALL_SHOWN = {
   access: true,
   computerUse: true,
+  teams: true,
   skills: true,
   notifications: true,
   voice: true,
   languages: true,
 };
+
+it.each(["about you", "memory about you", "remember"])(
+  "#4658: searching %s finds General, only where it has its About you row",
+  (query) => {
+    const found = (aboutYou: boolean) =>
+      settingEntries(true, ALL_SHOWN, aboutYou)
+        .filter(
+          ([, name, line, also = []]) =>
+            findIn(name, query) ||
+            (line !== null && findIn(line, query)) ||
+            also.some((word) => findIn(word, query)),
+        )
+        .map(([section]) => section);
+    expect(found(true)).toEqual(["general"]);
+    expect(found(false)).toEqual([]);
+  },
+);
 
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>
@@ -517,6 +557,41 @@ describe("#4654: what has moved is found by its old words", () => {
     const html = draw(section, true, [CODEX], info, undefined, macWith());
     expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
     expect(html).toContain(row);
+  });
+
+  it("#4654: every heading and row a page draws on the engine is found by its own name, at that page", () => {
+    // A row's title, past the tags it starts with.
+    const titles = (html: string) =>
+      [...html.matchAll(/id="[^"]*-title">(?:<[a-z][^>]*>)*([^<]+)/g)].map(([, title]) => title!);
+    const plain = (text = "") =>
+      text.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").trim();
+    // What the page lists, not the page's own: the subscription and the computer drawn here.
+    const listed = new Set(["Codex", "This Mac"]);
+    const missing: string[] = [];
+    const walked: string[] = [];
+    for (const [section, title] of settingEntries(true, ALL_SHOWN)) {
+      const html = draw(section, true, [CODEX], info, LIMITS, macWith());
+      // The page from its title on, where it is the one drawn: not every page has its state here.
+      const at = html.indexOf(`<h3 id="b-section-title" tabindex="-1">${title}`);
+      if (at === -1) continue;
+      walked.push(section);
+      const page = html.slice(at);
+      for (const name of new Set([...groups(page), ...titles(page)].map(plain)))
+        if (!listed.has(name) && !found(true, name).some(([at]) => at === section))
+          missing.push(`${section}: ${name}`);
+    }
+    expect(missing).toEqual([]);
+    // Every page but Skills and Bot teams, which the engine drawn here keeps none of.
+    expect(walked).toEqual(
+      settingEntries(true, ALL_SHOWN)
+        .map(([section]) => section)
+        .filter((section) => section !== "skills" && section !== "teams"),
+    );
+  });
+
+  it("#4654: limit finds Plan limits under Usage, and sound finds Notifications", () => {
+    expect(found(true, "limit")).toContainEqual(["usage", null]);
+    expect(found(true, "sound")).toEqual([["notifications", null]]);
   });
 
   it("#4658: spoken replies, their speed and their sample are found at their rows, only where Voice has them", () => {

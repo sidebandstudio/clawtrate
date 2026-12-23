@@ -11,6 +11,11 @@
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, waiting for you, 3 tasks, unread, research": Juniper research
+          - button "More for Juniper"
+          - button "New task with Juniper"
+        - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, done with failures, 14 tasks, unread, home server operations": Otto home server operations
           - button "More for Otto"
@@ -35,11 +40,6 @@
               - button "Show 11 more"
             - listitem:
               - button "Settled"
-        - listitem:
-          - button "Juniper's chats"
-          - button "Juniper, waiting for you, 3 tasks, unread, research": Juniper research
-          - button "More for Juniper"
-          - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
           - button "Marlow, blocked, editing": Marlow editing

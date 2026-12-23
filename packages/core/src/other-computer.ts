@@ -36,7 +36,8 @@ export type BackgroundEngine = {
   sharing?: boolean;
   /**
    * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
-   * agent), and the program's link on the person's `PATH`. Only that each file is there.
+   * agent), and the program's link on the person's `PATH`. Only that each file is there. Open: the
+   * link alone, and only while it is there.
    */
   service?: boolean;
   launcher?: boolean;

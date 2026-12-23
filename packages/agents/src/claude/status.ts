@@ -47,6 +47,10 @@ export const KEYCHAIN_LIST_MAX_CHARS = 4096;
 /** The plans' short names Claude Code is known to report; any other is not passed on. */
 export const CLAUDE_PLANS: readonly string[] = ["pro", "max", "team", "enterprise"];
 
+/** The version in what `claude --version` printed: its first word. */
+export const versionIn = (printed: string): string | undefined =>
+  printed.trim().split(/\s+/)[0] || undefined;
+
 /** Asks the program sessions start, the path `findClaude` gives, so both describe the same one. */
 export async function readClaudeStatus(
   claudePath: string,
@@ -56,7 +60,7 @@ export async function readClaudeStatus(
   const version = await run(claudePath, ["--version"]).catch(() => null);
   if (version === null || version.exitCode !== 0) return { installed: false, signedIn: null };
   const status = await run(claudePath, ["auth", "status", "--json"]).catch(() => null);
-  const number = version.stdout.trim().split(/\s+/)[0];
+  const number = versionIn(version.stdout);
   const answer = status === null ? null : signedInAs(status);
   const list =
     answer === false && platform === "darwin"

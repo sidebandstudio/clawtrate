@@ -77,7 +77,8 @@ const withCommandIds = (messages: readonly Message[]): Message[] =>
 
 /**
  * A record from a snapshot; streamed text the snapshot does not hold yet is kept. Its calls are
- * the snapshot's, which says what each is now; an engine before calls sends none.
+ * the snapshot's, which says what each is now; an engine before calls sends none. One sent on top of
+ * everything before it (`upToDate`) leaves the older messages loaded here as they are.
  */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   const { sequence, task, turns, items, requests, earlier } = frame;
@@ -86,7 +87,7 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
   const calls = frame.calls === undefined ? {} : { calls: keptCalls(frame.calls) };
-  return settleLive({
+  const now = settleLive({
     sequence,
     task,
     messages,
@@ -98,6 +99,7 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
     ...begun,
     ...calls,
   });
+  return frame.upToDate && held?.task && task ? withEarlier(now, held) : now;
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */

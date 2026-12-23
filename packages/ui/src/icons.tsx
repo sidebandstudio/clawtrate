@@ -484,6 +484,13 @@ export const UsageIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A number sign: a channel. */
+export const HashIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 6h10.5M2.75 10h10.5M6.6 2.75 5.4 13.25M10.6 2.75 9.4 13.25" />
+  </Icon>
+);
+
 export const LinkIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.75.75M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.75-.75" />
@@ -731,4 +738,33 @@ export const ArrowBackIcon = (props: IconProps) => (
     <path d="m12 19-7-7 7-7" />
     <path d="M19 12H5" />
   </Icon24>
+);
+
+/** Two speech bubbles, one behind the other: several bots talking together. */
+export const ChatsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9.5 6.75c0 .7-.6 1.25-1.35 1.25H4.4L2 10V3.25C2 2.55 2.6 2 3.35 2h4.8C8.9 2 9.5 2.55 9.5 3.25Z" />
+    <path d="M12.15 6h.5C13.4 6 14 6.55 14 7.25V14l-2.4-2H7.85c-.75 0-1.35-.55-1.35-1.25v-.25" />
+  </Icon>
+);
+
+/** One speech bubble with words in it: how messages go. */
+export const MessageIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 13.1A5.75 5.75 0 1 0 2.9 10.75L2 14ZM5.4 8h.01M8 8h.01M10.6 8h.01" />
+  </Icon>
+);
+
+/** Two sparks: an example to try. */
+export const SparkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M7 2.5 8.3 6.2 12 7.5 8.3 8.8 7 12.5 5.7 8.8 2 7.5 5.7 6.2ZM12.75 10.75v3M11.25 12.25h3" />
+  </Icon>
+);
+
+/** Try something in a chat: an outline, where `PlayIcon` plays a sound. */
+export const TryIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.5 3v10l8-5Z" />
+  </Icon>
 );

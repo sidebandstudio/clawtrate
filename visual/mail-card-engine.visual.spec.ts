@@ -1,12 +1,12 @@
 // An email a bot asks to send, on the engine (#4108): the exact email in one card, and each state
 // the engine records for it, at 1440 and at phone width, dark then light. The transcript is the
 // engine client's fold of a made-up record (packages/engine-client/src/fold/transcript.ts). Send is
-// offered only to the owner's own app, and its press names the email the card shows; a paired
-// device sees where it can be sent from, with Don't send alone. Every address is a stand-in at
-// example.com.
+// offered to the owner's own app and to a device the engine says may send, and its press names the
+// email the card shows; any other device sees who can send it, with Don't send alone. Every address
+// is a stand-in at example.com.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, Transcript } from "../packages/core/src/index.ts";
-import type { MailSend, Message, Turn } from "../packages/engine/src/wire/frames.ts";
+import type { AgentRequest, MailSend, Message, Turn } from "../packages/engine/src/wire/frames.ts";
 import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import { contextFor, expect, NOW, openFixture, picture, SIZES } from "./fixture.ts";
@@ -26,12 +26,15 @@ const MAIL: MailSend = {
   state: "waiting",
 };
 
+type Says = Pick<AgentRequest, "you" | "canAnswer">;
+
 /** Otto's record of one turn that asks to send `mail`, its card as `status` and `state` say. */
 function record(
   status: string,
   state: MailSend["state"],
   answer: unknown = null,
   mail: MailSend = MAIL,
+  says: Says = {},
 ): TaskRecord {
   const running = state === "waiting" || state === "sending";
   const turn: Turn = {
@@ -93,6 +96,7 @@ function record(
           mail: { ...mail, state, ...(state === "sent" && { sentAt: AT - 40_000 }) },
         },
         ...(answer === null ? {} : { answeredAt: AT - 45_000 }),
+        ...says,
       },
     ],
     earlier: false,
@@ -167,6 +171,7 @@ const MANY: MailSend = {
 
 const OWNER = ["read", "operate", "manage", "owner"];
 const DEVICE = ["read", "operate", "manage"];
+const MAY_DECLINE = { answer: false, decline: true };
 
 const STATES = [
   {
@@ -177,8 +182,38 @@ const STATES = [
     line: `Otto asks to send it from ${FROM}.`,
   },
   {
+    name: "waiting-mine",
+    held: () => record("open", "waiting", null, MAIL, { you: { answer: true, decline: true } }),
+    scopes: DEVICE,
+    title: "Send this email?",
+    line: `Otto asks to send it from ${FROM}.`,
+  },
+  {
+    name: "waiting-nobodys",
+    held: () => record("open", "waiting", null, MAIL, { you: MAY_DECLINE }),
+    scopes: DEVICE,
+    title: "Waiting for approval",
+    line: `Only the person who connected ${FROM} can send this email. If that's you, use Clawtrate on Studio, or mark this device as yours there.`,
+  },
+  {
+    name: "waiting-someones",
+    held: () =>
+      record("open", "waiting", null, MAIL, {
+        you: MAY_DECLINE,
+        canAnswer: [{ name: "Noor", owner: true }],
+      }),
+    scopes: DEVICE,
+    title: "Waiting for approval",
+    line: "Only Noor can send this email.",
+  },
+  // An account from before the engine kept who connected it, on the owner's own device.
+  {
     name: "waiting-elsewhere",
-    held: () => record("open", "waiting"),
+    held: () =>
+      record("open", "waiting", null, MAIL, {
+        you: MAY_DECLINE,
+        canAnswer: [{ owner: true, you: true }],
+      }),
     scopes: DEVICE,
     title: "Waiting for approval",
     line: `Only Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
@@ -226,7 +261,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const theme of ["dark", "light"] as const) {
       for (const state of STATES) {
-        test(`#4108: the email card ${state.name}, in ${theme}`, async ({ page }) => {
+        const issue = /mine|nobodys|someones/.test(state.name) ? "#4146" : "#4108";
+        test(`${issue}: the email card ${state.name}, in ${theme}`, async ({ page }) => {
           const card = await show(page, state.held(), [...state.scopes], theme);
           await expect(card.getByRole("heading", { level: 2 })).toHaveText(state.title);
           await expect(card.locator(".mail-line")).toHaveText(state.line);
@@ -237,8 +273,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(letter.getByRole("heading", { level: 3 })).toHaveText(MAIL.subject);
           await expect(letter).toContainText("The next check is on Monday.");
           const buttons = card.locator(".request-actions button");
-          if (state.name === "waiting") await expect(buttons).toHaveText(["Send", "Don’t send"]);
-          else if (state.name === "waiting-elsewhere")
+          if (state.name === "waiting" || state.name === "waiting-mine")
+            await expect(buttons).toHaveText(["Send", "Don’t send"]);
+          else if (state.name.startsWith("waiting-"))
             await expect(buttons).toHaveText(["Don’t send"]);
           else await expect(buttons).toHaveCount(0);
           await picture(card, `mail-card-${state.name}-${theme}-${size.name}.png`);

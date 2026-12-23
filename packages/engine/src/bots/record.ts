@@ -18,6 +18,7 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
+import { forgetBotChat } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { closedByChange } from "./stop-asking.ts";
@@ -83,8 +84,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
-import { ownPartOf } from "../subscriptions/record.ts";
-import { subscriptionNameOf } from "../wire/subscription-name.ts";
+import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
@@ -745,7 +745,10 @@ function withRunsOnLine(
     to: now,
     undone: false,
   };
-  const text = `${row.name} now runs on ${subscriptionNameOf(now.agent, now.subscription, "inside")}${now.model ? `, ${now.model}` : ""}.`;
+  // On another machine it runs on the sign-in there: the agent's own.
+  const found = away ? undefined : state.subscription(to.subscription);
+  const where = found === undefined ? AGENT_NAMES[to.agent] : subscriptionName(found);
+  const text = `${row.name} now runs on ${where}${now.model ? `, ${now.model}` : ""}.`;
   return [...events, line(state, taskId, text, newId, shown)];
 }
 
@@ -1873,8 +1876,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const is = payload.status;
     if ((is !== undefined && is !== was) || payload.unverified)
       db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
-    if (is === "removed" || payload.failure === "missing" || payload.unverified)
+    if (is === "removed" || payload.failure === "missing" || payload.unverified) {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
+      forgetBotChat(db, id);
+    }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
     // A copy's files the person gave its source: given to it in the commit it is ready in.

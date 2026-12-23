@@ -3,8 +3,15 @@
 
 import type { ApprovalCard as Approval, ApprovalMail } from "@clawtrate/core";
 
-/** Whether this connection is the one that may send: only the account's owner, on their app. */
-export const maySend = (scopes: readonly string[]): boolean => scopes.includes("owner");
+/** What the engine says of this device on an open email: whether it may send it, and who can. */
+type Whose = Pick<Approval, "you" | "canAnswer">;
+
+/**
+ * Whether this connection may send: as the engine says on the card, or from an engine that doesn't,
+ * only the account's owner, on their app.
+ */
+export const maySend = (scopes: readonly string[], card: Whose = {}): boolean =>
+  card.you?.answer ?? scopes.includes("owner");
 
 /** The card's state: the engine's, with an unanswered email whose request ended as not sent. */
 export type MailShown = ApprovalMail["state"] | "ended";
@@ -23,9 +30,21 @@ const knownMachine = (machine: string | undefined): string | undefined =>
     ? undefined
     : machine;
 
+/** Who can send an email that waits, to a device that can't. */
+function whoSends(from: string, machine: string, { you, canAnswer }: Whose): string {
+  const who = canAnswer?.[0];
+  // An engine that doesn't say, or this person's own device and an account from before the engine
+  // kept who connected it.
+  if (you === undefined || who?.you)
+    return `Only Clawtrate on ${machine}, where ${from} was connected, can send this email.`;
+  if (who !== undefined) return `Only ${who.name ?? "the owner"} can send this email.`;
+  return `Only the person who connected ${from} can send this email. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
+}
+
 /**
  * Each state's title and its one grey line. `machine` is the engine's computer as the app names it,
- * where the person who connected the account sends from.
+ * where the person who connected the account sends from; `card` is what the engine says of this
+ * device, where the app reads it.
  */
 export function mailWords(
   shown: MailShown,
@@ -33,6 +52,7 @@ export function mailWords(
   bot: string,
   mine: boolean,
   machine?: string,
+  card: Whose = {},
 ): { title: string; line: string } {
   const { from } = mail;
   switch (shown) {
@@ -41,7 +61,7 @@ export function mailWords(
         ? { title: "Send this email?", line: `${bot} asks to send it from ${from}.` }
         : {
             title: "Waiting for approval",
-            line: `Only Clawtrate on ${knownMachine(machine) ?? "this bot's computer"}, where ${from} was connected, can send this email.`,
+            line: whoSends(from, knownMachine(machine) ?? "this bot's computer", card),
           };
     case "sending":
       return { title: "Sending…", line: "Waiting for Gmail to confirm it." };

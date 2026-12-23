@@ -9,13 +9,14 @@
 // current one 30 days after it was deleted. When the next change would put the library past 1 GB,
 // the same versions go early, the oldest first. The version rows stay, with their name, who and when.
 import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { folded } from "../bots/skills.ts";
 import { skillHash } from "../bots/skill-files.ts";
 import type { From } from "../turns/speaker.ts";
-import { libraryLeftKey } from "./forget.ts";
+import { libraryLeftKey, libraryOwnKey } from "./forget.ts";
 
 /** How many skills the library holds, deleted ones aside. */
 export const LIBRARY_SKILLS_MAX = 200;
@@ -41,6 +42,11 @@ export const LIBRARY_TEXT_GONE =
   "This skill's files are no longer kept, so it can't be brought back.";
 export const NO_SUCH_SKILL = "No such skill.";
 export const SKILL_DELETED = "This skill was deleted.";
+export const LIBRARY_NOTHING_TO_UNDO = "There is nothing to undo.";
+export const LIBRARY_COPY_GONE =
+  "Turn this skill on for that bot and send it a message first, then undo.";
+export const LIBRARY_SHARE_CHANGED =
+  "This skill changed after it was shared, so Undo would lose that. It was left as it is.";
 
 /** A person's sentence for refusing a change; nothing of it is written. */
 export class LibraryRefusal extends Error {}
@@ -83,8 +89,56 @@ export interface ShareSkill {
   fromBotId?: string;
   /** The bots it is switched on for. */
   botIds: readonly string[];
+  /** Those of them whose own skill of that name gives way. */
+  gives?: readonly string[];
   from?: From;
   at: number;
+}
+
+/** A bot's changed copy, for the version `versionId` of the skill. */
+export interface TakeCopy {
+  skillId: string;
+  versionId: string;
+  botId: string;
+  name: string;
+  files: readonly LibraryFile[];
+  main?: LibraryFile;
+  from?: From;
+  at: number;
+}
+
+/**
+ * What stands aside in a bot's archive for a shared skill, kept in `meta` for the bot. One rule, for
+ * each folder by its own name (`staysAside`): it stands aside only while the shared one is on for the
+ * bot under that name. Off, deleted, renamed or undone, it goes back to exactly where it was, and
+ * leaves this record only once it has. A changed copy of the shared skill goes back by Undo alone.
+ */
+export interface OwnMove {
+  /**
+   * `out`: a person agreed, and the bot's next run moves it. `away`: that run did. `back`: undone
+   * with the skill still on, and the next run puts back what gave way last.
+   */
+  move: "out" | "away" | "back";
+  /** The shared skill's name as a person last agreed: only a skill of that name gives way. */
+  name: string;
+  /** The skill was on already then, so Undo leaves it on. */
+  wasOn: boolean;
+  /** Whether the bot had the shared one under that name before what gave way last did. */
+  had?: boolean;
+  entries: OwnAside[];
+  /** Where each of them stood, those that went back since too, until all have. */
+  places: string[];
+}
+/** One folder that stands aside, written before it moves. */
+export interface OwnAside {
+  /** Where it was in the bot's folder. */
+  at: string;
+  /** Its name in `archive/skills`. */
+  as: string;
+  /** For a changed copy of the shared skill: the version it was a copy of. */
+  copy?: string;
+  /** It gave way as a person last agreed: what Undo puts back. */
+  last?: true;
 }
 
 /** A version as a bot's copy is held to it: the name of its folder and its `versionHash`. */
@@ -104,6 +158,25 @@ export interface BotCopy {
   has: CopyVersion | null;
   placing: CopyVersion | null;
 }
+
+/** Whether what a person agreed to was for the name the shared skill has now. */
+export const agreedNow = (own: OwnMove, { now }: Pick<BotCopy, "now">): boolean =>
+  folded(own.name) === folded(now.name);
+/** Whether the bot's next run moves what a person agreed gives way. */
+export const givesWay = (own: OwnMove | undefined, copy: Pick<BotCopy, "on" | "now">): boolean =>
+  own?.move === "out" && copy.on && (own.wasOn || agreedNow(own, copy));
+/** What an Undo that leaves the skill on puts back at the bot's next run. */
+export const comingBack = (own: OwnMove | undefined): OwnAside[] =>
+  own?.move === "back" ? own.entries.filter((entry) => entry.last) : [];
+/** Whether one that stands aside does so as the skill is now. */
+export const staysAside = (
+  own: OwnMove,
+  entry: OwnAside,
+  { on, now }: Pick<BotCopy, "on" | "now">,
+): boolean =>
+  on &&
+  !comingBack(own).includes(entry) &&
+  (entry.copy !== undefined || folded(basename(entry.at)) === folded(now.name));
 
 /** What a run began with of a skill: the version in the folder, and whether the copy differs from it. */
 export interface CopyRan {
@@ -135,11 +208,33 @@ export interface LibraryRows {
     from: From | undefined,
     at: number,
   ): { versionId: string };
-  switchBot(skillId: string, botId: string, on: boolean, from: From | undefined, at: number): void;
+  /**
+   * The skill as the bot `botId` changed its copy: `files`, every one of them, under `name` as its
+   * folder has it, and `main` with the skill's own name where that is another by now.
+   */
+  take(taken: TakeCopy): { versionId: string };
+  /**
+   * Undoes that: the skill is as it was before `versionId`, and the bot's copy its own again. Refused
+   * while the record names no such copy for the bot, which would lose what the bot had changed.
+   */
+  undoTake(skillId: string, versionId: string, from: From | undefined, at: number): void;
+  switchBot(
+    skillId: string,
+    botId: string,
+    on: boolean,
+    from: From | undefined,
+    at: number,
+    gives?: boolean,
+  ): void;
+  /** Undoes a switch for which the bot's own skill gave way: both are as they were. */
+  undoSwitch(skillId: string, botId: string, from: From | undefined, at: number): void;
+  /** Undoes a share of a bot's own skill nothing was done with since: each bot has its own again. */
+  undoShare(skillId: string, from: From | undefined, at: number): void;
   remove(skillId: string, from: From | undefined, at: number): void;
   restore(skillId: string, from: From | undefined, at: number): void;
   /** The current files of a skill that isn't deleted, with its name and version. */
   current(skillId: string): { name: string; versionId: string; files: LibraryFile[] };
+  /** Each skill with its current version; the deleted ones, but for a share that was undone. */
   list(deleted: boolean): ListedSkill[];
   /** The bots each skill is on for by the newest switch of each, or was when it was deleted. */
   switchedOn(): Map<string, string[]>;
@@ -151,7 +246,14 @@ export interface LibraryRows {
   clean(now: number, adding?: readonly LibraryFile[]): boolean;
   /** Whether a version's files hold the bytes with this hash. */
   used(hash: string): boolean;
-  /** The skills on for the bot or with a copy in its folder, those that leave it first. */
+  /** What stands aside in the bot's archive, by the id of the shared skill. */
+  owns(botId: string): Record<string, OwnMove>;
+  /** Keeps how it stands now, or undefined once nothing stands aside. */
+  setOwn(skillId: string, botId: string, own: OwnMove | undefined): void;
+  /**
+   * The skills on for the bot, with a copy in its folder or with one of its own standing aside,
+   * those that leave it first.
+   */
   copyIds(botId: string): string[];
   copy(skillId: string, botId: string): BotCopy;
   files(versionId: string): LibraryFile[];
@@ -330,6 +432,43 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(skillId, botId, nextSequence(skillId), on ? 1 : 0, who.person, who.allowed, at);
   };
+  const ownsOf = (botId: string): Record<string, OwnMove> =>
+    JSON.parse(readMeta(db, libraryOwnKey(botId)) ?? "{}");
+  const setOwn = (skillId: string, botId: string, own: OwnMove | undefined) => {
+    const owns = ownsOf(botId);
+    if (own === undefined && owns[skillId] === undefined) return;
+    if (own === undefined) delete owns[skillId];
+    else owns[skillId] = own;
+    const key = libraryOwnKey(botId);
+    if (Object.keys(owns).length > 0) writeMeta(db, key, JSON.stringify(owns));
+    else db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+  };
+  const setCopy = (skillId: string, botId: string, versionId: string) =>
+    db
+      .prepare(
+        `INSERT INTO library_copies (skill_id, bot_id, version_id) VALUES (?, ?, ?)
+         ON CONFLICT (skill_id, bot_id) DO UPDATE SET version_id = excluded.version_id,
+           placing_id = NULL, archived_as = NULL, ran_changed = NULL`,
+      )
+      .run(skillId, botId, versionId);
+  /** A person agreed that what the bot has at the name gives way, at its next run. */
+  const giveWay = (skillId: string, botId: string, name: string, wasOn: boolean) => {
+    const own = ownsOf(botId)[skillId];
+    // Agreed again before a run did or undid the last one: still that one, to undo as a whole.
+    const { had, entries = [], places = [] } = own ?? {};
+    const again = own !== undefined && own.move !== "away";
+    setOwn(skillId, botId, {
+      move: "out",
+      name,
+      wasOn: wasOn && (own?.move !== "out" || own.wasOn),
+      ...(again && had !== undefined && { had }),
+      // Undo is of the last one: an earlier changed copy stays in the archive for good.
+      entries: again
+        ? entries
+        : entries.filter((each) => !each.copy).map(({ at, as }) => ({ at, as })),
+      places,
+    });
+  };
   const live = (skillId: string) => {
     const skill = skillRow(skillId);
     if (skill.deleted) throw new LibraryRefusal(SKILL_DELETED);
@@ -356,7 +495,7 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
     dropEmpty(skillId, botId);
   };
   return {
-    share({ name, files, fromBotId, botIds, from, at }) {
+    share({ name, files, fromBotId, botIds, gives, from, at }) {
       return transaction(db, () => {
         roomFor(1);
         nameFree(name, null, libraryNameTaken);
@@ -369,7 +508,10 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         const change = fromBotId === undefined ? "made" : "shared";
         const versionId = addVersion(skillId, change, name, files, who, at, fromBotId ?? null);
         const on = new Set([...(fromBotId === undefined ? [] : [fromBotId]), ...botIds]);
-        for (const botId of on) addSwitch(skillId, botId, true, who, at);
+        for (const botId of on) {
+          addSwitch(skillId, botId, true, who, at);
+          if (gives?.includes(botId)) giveWay(skillId, botId, name, false);
+        }
         // The bot it came from holds this version already, in its own folder.
         if (fromBotId !== undefined) {
           // A deleted skill of that name may have left it there: it is this one's copy now.
@@ -401,10 +543,84 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         return { versionId: made };
       });
     },
-    switchBot(skillId, botId, on, from, at) {
+    take({ skillId, versionId, botId, name, files, main, from, at }) {
+      return transaction(db, () => {
+        const skill = live(skillId);
+        if (skill.versionId !== versionId) throw new LibraryRefusal(LIBRARY_STALE);
+        const who = whoOf(db, from);
+        // The bot's folder holds this one as it is, which its next run brings to the next if any.
+        let made = addVersion(skillId, "edited", name, files, who, at, botId);
+        setCopy(skillId, botId, made);
+        if (main !== undefined) {
+          const next = files.map((file) => (file.path === main.path ? main : file));
+          made = addVersion(skillId, "renamed", skill.name, next, who, at, botId);
+        }
+        return { versionId: made };
+      });
+    },
+    undoTake(skillId, versionId, from, at) {
+      transaction(db, () => {
+        if (live(skillId).versionId !== versionId) throw new LibraryRefusal(LIBRARY_STALE);
+        const [made, ...earlier] = db
+          .prepare("SELECT * FROM library_versions WHERE skill_id = ? ORDER BY sequence DESC")
+          .all(skillId);
+        const isTaken = made!.change === "edited" || made!.change === "renamed";
+        if (!made!.from_bot_id || !isTaken) throw new LibraryRefusal(LIBRARY_NOTHING_TO_UNDO);
+        const botId = String(made!.from_bot_id);
+        const taken = [made!, ...(made!.change === "renamed" ? earlier.splice(0, 1) : [])];
+        const before = earlier[0]!;
+        const files = filesOf(String(before.id));
+        if (files.length === 0) throw new LibraryRefusal(LIBRARY_TEXT_GONE);
+        const copy = db
+          .prepare("SELECT version_id FROM library_copies WHERE skill_id = ? AND bot_id = ?")
+          .get(skillId, botId);
+        const has = taken.find((version) => version.id === copy?.version_id);
+        if (has === undefined) throw new LibraryRefusal(LIBRARY_COPY_GONE);
+        addVersion(skillId, "edited", String(before.name), files, whoOf(db, from), at);
+        // Held to one it isn't, under its folder's name: a copy the bot changed, as it was.
+        const given = earlier.find((version) => version.name === has.name) ?? before;
+        setCopy(skillId, botId, String(given.id));
+      });
+    },
+    switchBot(skillId, botId, on, from, at, gives) {
+      transaction(db, () => {
+        const skill = live(skillId);
+        const wasOn = isOn(skillId, botId);
+        if (gives) giveWay(skillId, botId, skill.name, wasOn);
+        if (wasOn !== on) addSwitch(skillId, botId, on, whoOf(db, from), at);
+      });
+    },
+    undoSwitch(skillId, botId, from, at) {
       transaction(db, () => {
         live(skillId);
-        if (isOn(skillId, botId) !== on) addSwitch(skillId, botId, on, whoOf(db, from), at);
+        const own = ownsOf(botId)[skillId];
+        const on = isOn(skillId, botId);
+        const some = own?.wasOn
+          ? on && (own.move === "out" || own.entries.some((entry) => entry.last))
+          : own !== undefined;
+        if (own === undefined || !some) throw new LibraryRefusal(LIBRARY_NOTHING_TO_UNDO);
+        if (own.wasOn) setOwn(skillId, botId, { ...own, move: "back" });
+        else if (on) addSwitch(skillId, botId, false, whoOf(db, from), at);
+      });
+    },
+    undoShare(skillId, from, at) {
+      transaction(db, () => {
+        const { name, versionId } = live(skillId);
+        const made = db.prepare("SELECT * FROM library_versions WHERE id = ?").get(versionId)!;
+        if (made.change !== "shared" || made.from_bot_id === null)
+          throw new LibraryRefusal(LIBRARY_SHARE_CHANGED);
+        const switches = db
+          .prepare("SELECT at FROM library_switches WHERE skill_id = ?")
+          .all(skillId);
+        if (switches.some((row) => row.at !== made.at))
+          throw new LibraryRefusal(LIBRARY_SHARE_CHANGED);
+        const fromBotId = String(made.from_bot_id);
+        // The bot it came from keeps its folder, as its own again; the others get theirs back, as
+        // from any skill that is deleted.
+        gone(skillId, fromBotId);
+        const files = filesOf(versionId);
+        addVersion(skillId, "deleted", name, files, whoOf(db, from), at, fromBotId);
+        db.prepare("UPDATE library_skills SET deleted = 1 WHERE id = ?").run(skillId);
       });
     },
     remove(skillId, from, at) {
@@ -444,8 +660,11 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         () =>
           db
             .prepare(
+              // Deleted back to the bot it came from is a share undone: nothing to bring back.
               `SELECT s.id, s.name, s.version_id, v.at, v.size, v.hash FROM library_skills s
-               JOIN library_versions v ON v.id = s.version_id WHERE s.deleted = ? ORDER BY s.name`,
+               JOIN library_versions v ON v.id = s.version_id
+               WHERE s.deleted = ? AND NOT (s.deleted = 1 AND v.from_bot_id IS NOT NULL)
+               ORDER BY s.name`,
             )
             .all(deleted ? 1 : 0)
             .map((row) => ({
@@ -524,7 +743,8 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
               name: String(row.name),
               size: Number(row.size),
               textKept: row.kept === 1,
-              ...(row.from_bot_id !== null && { fromBotId: String(row.from_bot_id) }),
+              // Empty for a bot deleted since, of a share undone (`forgetLibraryBot`).
+              ...(row.from_bot_id && { fromBotId: String(row.from_bot_id) }),
               ...byOf(db, row),
               at: Number(row.at),
             }));
@@ -559,10 +779,14 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
                ORDER BY w.sequence DESC LIMIT 1), 0) AS is_on,
              EXISTS (SELECT 1 FROM library_copies c WHERE c.skill_id = s.id AND c.bot_id = ?1
                AND (c.version_id IS NOT NULL OR c.placing_id IS NOT NULL)) AS held
-             FROM library_skills s) WHERE is_on = 1 OR held = 1 ORDER BY is_on, name`,
+             FROM library_skills s)
+           WHERE is_on = 1 OR held = 1 OR id IN (SELECT value FROM json_each(?2))
+           ORDER BY is_on, name`,
         )
-        .all(botId)
+        .all(botId, JSON.stringify(Object.keys(ownsOf(botId))))
         .map((row) => String(row.id)),
+    owns: ownsOf,
+    setOwn: (skillId, botId, own) => transaction(db, () => setOwn(skillId, botId, own)),
     copy(skillId, botId) {
       const skill = skillRow(skillId);
       const row = db
@@ -589,11 +813,11 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
       });
     },
     placed(skillId, botId, versionId) {
-      db.prepare(
-        `INSERT INTO library_copies (skill_id, bot_id, version_id) VALUES (?, ?, ?)
-         ON CONFLICT (skill_id, bot_id) DO UPDATE SET version_id = excluded.version_id,
-           placing_id = NULL, archived_as = NULL, ran_changed = NULL`,
-      ).run(skillId, botId, versionId);
+      transaction(db, () => {
+        setCopy(skillId, botId, versionId);
+        const own = ownsOf(botId)[skillId];
+        if (own?.move === "out") setOwn(skillId, botId, { ...own, move: "away" });
+      });
     },
     archiving(skillId, botId, archivedAs) {
       db.prepare("UPDATE library_copies SET archived_as = ? WHERE skill_id = ? AND bot_id = ?").run(

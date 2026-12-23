@@ -1,0 +1,17 @@
+- status
+- region "Discord":
+  - button "Back to Connections": Connections
+  - heading "Discord" [level=3]
+  - button "Manage Discord"
+  - text: Riverside Rowing Discord server
+  - group "Links":
+    - heading "Links" [level=4]
+    - text: "#rota Goes to Pip."
+    - 'button "Change bot, #rota"': Change bot
+    - 'button "Unlink, #rota"': Unlink
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Its answers go to Discord. Ask my bot On a message in Discord, open its menu, then Apps. You alone see the answer. Send and get files Up to 20 MB each, both ways. Use its own name Answers in Discord come from Clawtrate and say the bot's name. Answer in a channel Mention Clawtrate in a channel, and it answers in a thread. You alone see each answer first.
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - status
+- status

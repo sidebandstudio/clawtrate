@@ -29,6 +29,11 @@ export interface AgentCapabilities {
    * gives back on the done item (`WorkItemEvent.engineReceipt`). Not given: no receipts.
    */
   readonly engineReceipts?: boolean;
+  /**
+   * A session can be held to answer from what it is given alone (`OpenSessionInput.answersOnly`),
+   * by a program recent enough. Not given: it can't.
+   */
+  readonly answersOnly?: true;
 }
 
 export interface ToolServer {
@@ -69,6 +74,16 @@ export interface OpenSessionInput {
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
+  /**
+   * The session answers from what it is given alone: `instructions` are all its instructions, and a
+   * turn's text reaches it as written. Its program gets no tool of any kind, no tool server, skill
+   * or plugin, and nothing of the person's own hooks, settings, instructions or memory, in `cwd`, an
+   * empty folder of the caller's. Hooks an administrator set for the computer still run. It saves
+   * nothing, so the session says no id to resume. A turn is one answer, and none is given where the
+   * program says it was started with more. Only for an agent whose capabilities say `answersOnly`:
+   * opening fails with `CantAnswerOnlyError` when its program, as it is then, can't be held to it.
+   */
+  readonly answersOnly?: true;
   /**
    * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
    * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them. One about the

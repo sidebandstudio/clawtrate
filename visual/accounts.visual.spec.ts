@@ -151,7 +151,7 @@ test.describe("1440 dark", () => {
         .getByRole("textbox", { name: "What is it for?" })
         .fill("Keeps my notes in order.");
       await dialog.getByRole("button", { name: "Next" }).click();
-      await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+      await dialog.getByRole("radio", { name: /^Codex/ }).click();
       await dialog.getByTestId("create").click();
       if (said === null) {
         await expect(dialog.getByTestId("create")).toHaveText("Creating…");

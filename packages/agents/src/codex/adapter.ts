@@ -85,6 +85,9 @@ const CAPABILITIES: AgentCapabilities = {
   hasSpeedOption: true,
 };
 
+/** The sign-ins `account/read` names that have no ChatGPT plan, so Codex gives no limits for them. */
+const NO_PLAN: readonly string[] = ["apiKey", "amazonBedrock", "gcp"];
+
 export class CodexAdapter implements AgentAdapter {
   readonly kind = "codex";
   readonly reportsFirstOutput = true;
@@ -157,13 +160,14 @@ export class CodexAdapter implements AgentAdapter {
     const stopped = new Promise<null>((resolve) =>
       input.signal.addEventListener("abort", () => resolve(null), { once: true }),
     );
+    let asked = false;
     try {
       const account = await Promise.race([
         readCodexAccount(
           process.transport,
           this.#options.version,
           this.#options.clock,
-          () => input.readLimits?.() === true,
+          () => (asked = input.readLimits?.() === true),
         ).catch(() => null),
         stopped,
       ]);
@@ -173,7 +177,9 @@ export class CodexAdapter implements AgentAdapter {
         account.account?.type === "chatgpt" ? account.account.planType : undefined;
       // A name from the protocol's own list, or none: never an object, never other text.
       const plan = typeof given === "string" && CODEX_PLANS.includes(given) ? given : undefined;
-      const limits = account.limits === null ? undefined : codexLimits(account.limits);
+      const read = account.limits === null ? undefined : codexLimits(account.limits);
+      const none = asked && NO_PLAN.includes(account.account?.type ?? "");
+      const limits = read ?? (none ? { windows: [], none: true as const } : undefined);
       return {
         found: true,
         signedIn: account.signedIn,

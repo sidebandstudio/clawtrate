@@ -35,6 +35,8 @@ on:
       - "apps/desktop/src/main/update/whats-new.ts"
       - "apps/desktop/src/main/update/windows-feed.ts"
       - "packages/engine/scripts/computer-build.ts"
+      - "packages/engine/src/address.ts"
+      - "packages/engine/src/chat/service-config.ts"
       - "packages/engine/src/desktop-transfer.ts"
       - "packages/engine/src/update-keys.ts"
       - "packages/engine/src/version.ts"

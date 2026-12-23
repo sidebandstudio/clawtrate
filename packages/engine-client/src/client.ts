@@ -492,19 +492,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     });
   };
 
-  // The Google accounts belong to one connection: any change that takes the client out of
-  // `connected` (a drop and its redial, a reattach, another engine) takes them too, so none is
-  // drawn, or guards a write, before the next connection's own first shell says them.
+  // The Google accounts and the links to Slack and Discord belong to one connection: any change
+  // that takes the client out of `connected` (a drop and its redial, a reattach, another engine)
+  // takes them too, so none is drawn, or guards a write, before the next connection's own first
+  // shell says them.
   const update = (change: (state: ClawtrateState) => ClawtrateState) =>
     store.update((state) => {
       const next = change(state);
       if (
         state.connection.status !== "connected" ||
         next.connection.status === "connected" ||
-        next.connections === undefined
+        (next.connections === undefined && next.serviceLinks === undefined)
       )
         return next;
-      const { connections: _leftConnection, ...rest } = next;
+      const { connections: _leftAccounts, serviceLinks: _leftLinks, ...rest } = next;
       return rest;
     });
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
@@ -677,7 +678,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (device && !saidHere) sayHere(frame.engineId);
         joinWaiting = false;
         sayCarries();
-        send({ t: "follow", stream: "shell" });
+        send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));

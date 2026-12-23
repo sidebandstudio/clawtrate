@@ -786,6 +786,14 @@ export function queueTurn(
   ).run(messageId);
 }
 
+/** The event's task keeps no conversation of its agent to go on with. */
+function forgetConversation(db: DatabaseSync, { taskId }: StoredEvent): void {
+  db.prepare(
+    `UPDATE tasks SET agent_session_id = NULL, agent_subscription = NULL, agent_home = NULL
+     WHERE id = ?`,
+  ).run(taskId);
+}
+
 /** Each changes its rows, then the task's status. */
 const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
   "turn.queued"(db, event) {
@@ -832,6 +840,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.fastUnavailable === true ? 1 : 0,
       event.taskId,
     );
+    if (event.payload.apart === true) forgetConversation(db, event);
     beginAttempt(db, event);
   },
   /** What a restart did to a turn, told on its own: a put-back turn its agent took again. */
@@ -869,10 +878,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
    */
   "turn.afresh"(db, event) {
     const turnId = value(event, "turnId");
-    db.prepare(
-      `UPDATE tasks SET agent_session_id = NULL, agent_subscription = NULL, agent_home = NULL
-       WHERE id = ?`,
-    ).run(event.taskId);
+    forgetConversation(db, event);
     attemptTo(db, turnId, "ended", event.occurredAt);
     db.prepare(
       `INSERT INTO turn_attempts (turn_id, generation, phase, started_at, subscription_id, model,

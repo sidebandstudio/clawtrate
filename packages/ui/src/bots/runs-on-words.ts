@@ -1,10 +1,11 @@
 // On the engine, what a bot runs on and the subscriptions it can run on: a bot's Runs on row, the
-// sheet that moves it, and Settings › Providers. A subscription is named by the plan a person
-// pays for ("Your Claude plan"), and by its own name beside that ("Your Claude plan · Work"); the
-// program it runs through goes in the grey line.
+// sheet that moves it, and Settings › Providers. The Mac names a subscription by its agent's
+// program and the name a person gave it ("Claude Code · Work", `providerName`), with its plan in the
+// grey line; the iPhone by the plan a person pays for ("Your Claude plan · Work", `subscriptionName`).
 
 import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
 import {
+  DEFAULT_NAME,
   ownPart,
   planWordOf,
   subscriptionNameOf,
@@ -57,9 +58,9 @@ export const RUNS_ON_WORDS = {
   },
   startsHere: "New bots start here",
   homeChanged: "Its folder has moved or changed.",
-  /** "Your Claude plan · Personal is used up until 4:20 PM." */
+  /** "Claude Code · Personal is used up until 4:20 PM." */
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
-  /** "Your Claude plan · Max is used up for now.": the agent gave no time it resets. */
+  /** "Claude Code is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
@@ -69,12 +70,12 @@ export const RUNS_ON_WORDS = {
   turnUsageLimit: "This turn hit a usage limit.",
   /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */
   reportedReset: (time: string) => `The reported reset time is ${time}.`,
-  /** "Move to your ChatGPT plan · Plus" */
+  /** "Move to Codex · Work" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
-  /** "Otto now runs on your ChatGPT plan · Plus." */
+  /** "Otto now runs on Codex · Work." */
   nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
-  /** "Juniper moves to your Claude plan · Personal.", "Juniper and Otto move to …" */
+  /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
     `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
   done: "Done",
@@ -87,8 +88,8 @@ export const RUNS_ON_WORDS = {
   namePlaceholder: "Work",
   /** The page's grey line: what comes after Add, and what it leaves alone. */
   addLine: "You sign in next. Your other subscriptions stay as they are.",
-  /** Under the name, refused for one another of that plan has: "You already have a Claude plan …". */
-  nameTaken: (plan: string, name: string) => `You already have a ${plan} called ${name}.`,
+  /** Under the name, refused for one its agent has already: "You already have Codex · Work." */
+  nameTaken: (subscription: string) => `You already have ${subscription}.`,
   nameEmpty: "Give it a name.",
   nameLong: (max: number) => `Up to ${max} characters.`,
 } as const;
@@ -112,19 +113,20 @@ export function namesInLine(names: readonly string[]): string {
 const ENGINE_NAME_IN_USE = "Another subscription of that agent has that name.";
 
 /**
- * Why Add was refused. A name in use, whatever its case, is said with the plan and the name as the
- * list has it, from `listed`, the names of that plan's; any other refusal is the engine's own.
+ * Why Add was refused. A name in use, whatever its case, is said with its agent's `program` and the
+ * name as the list has it, from `listed`, the names of that agent's; any other refusal is the
+ * engine's own.
  */
 export function addRefusedWords(
   said: string,
-  plan: string,
+  program: string,
   name: string,
   listed: readonly string[],
 ): string {
   if (!said.includes(ENGINE_NAME_IN_USE)) return said;
   const key = name.trim().toLowerCase();
   const same = listed.find((each) => each.trim().toLowerCase() === key);
-  return same === undefined ? said : RUNS_ON_WORDS.nameTaken(plan, same);
+  return same === undefined ? said : RUNS_ON_WORDS.nameTaken(titled(program, same));
 }
 
 /** Why a name can't be kept, in the app's own words; null for one that can. */
@@ -149,7 +151,7 @@ export const agentName = (account: GatewayAccount): string =>
 export const servicePlan = (agent: "claude" | "codex"): string => `${PLAN_SERVICES[agent]} plan`;
 
 /**
- * A subscription's one name, everywhere it is shown (`subscriptionNameOf`): "Your Claude plan", or
+ * A subscription's name as the iPhone shows it (`subscriptionNameOf`): "Your Claude plan", or
  * "Your Claude plan · Work" for a named one; "your Claude plan · Work" `inside` a sentence.
  */
 export const subscriptionName = (
@@ -173,19 +175,42 @@ const asNamed = (account: GatewayAccount): NamedSubscription => ({
 });
 
 /**
- * A subscription as Providers and the Runs on sheet name it: its agent's program, then the name a
- * person gave it ("Codex · Work"), never one given for them. Where two would read alike, the name
- * `subscriptionName` gives it.
+ * A subscription's one name on the Mac, the same at a sentence's start and inside one: its agent's
+ * program, then the name a person gave it ("Codex · Work"), never one given for them. Where two
+ * would read alike, the name `subscriptionName` gives it.
  */
 export function providerName(account: GatewayAccount, accounts: readonly GatewayAccount[]): string {
   const title = (each: GatewayAccount) =>
     isAgentsOwn(each) || each.label === null
       ? agentName(each)
-      : `${agentName(each)}\u00a0·\u00a0${each.label}`;
+      : titled(agentName(each), each.label);
   const mine = title(account);
   return accounts.some((each) => each.id !== account.id && title(each) === mine)
     ? subscriptionName(account, accounts)
     : mine;
+}
+
+/** "Codex · Work": no-break spaces, so a sentence never breaks a name there. */
+const titled = (program: string, name: string): string => `${program}\u00a0·\u00a0${name}`;
+
+/**
+ * The same name for a line in a chat, from what the line kept. A line with the subscription's id
+ * tells the agent's own by it. One without has only the last part of its name: "Default" or a
+ * plan's word is the agent's own, unless one of its agent's has that name now.
+ */
+export function programNames(accounts: readonly GatewayAccount[]) {
+  return (agent: string, name: string | null, _place?: NamePlace, id?: string): string => {
+    const program = ENGINE_AGENT_NAMES[agent] ?? agent;
+    const given =
+      name !== null &&
+      (id === undefined
+        ? !(name === DEFAULT_NAME || planWordOf(name.toLowerCase()) === name) ||
+          accounts.some(
+            (each) => each.provider === agent && !isAgentsOwn(each) && each.label === name,
+          )
+        : id !== agent);
+    return given ? titled(program, name) : program;
+  };
 }
 
 /** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */

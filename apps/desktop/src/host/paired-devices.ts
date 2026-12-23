@@ -1,6 +1,6 @@
 // Settings › Machines › Paired devices, on the desktop host: the devices let in to the engine in
-// use, read with `devices.list`, and one of them renamed or removed (`device.rename`,
-// `device.revoke`). A rename or remove is sent only on the list it was pressed on: the same client,
+// use, read with `devices.list`, and one of them renamed, removed or marked as the owner's own
+// (`device.rename`, `device.revoke`, `device.owner.set`). A change is sent only on the list it was pressed on: the same client,
 // engine, target and connection (its welcome's count), the latest list read there, and a device
 // that list had, while this app's session there still manages devices. A reconnect, another
 // machine, a list read since, or a lost grant takes that away, and nothing is sent. This app's own
@@ -61,6 +61,13 @@ export interface PairedDevicesHost {
     caller: () => boolean,
   ): Promise<PairedDeviceChange>;
   remove(stamp: DevicesStamp, deviceId: string, caller: () => boolean): Promise<PairedDeviceChange>;
+  /** Only the engine says whether this app may: it is the owner's, on the engine's own computer. */
+  mark(
+    stamp: DevicesStamp,
+    deviceId: string,
+    mine: boolean,
+    caller: () => boolean,
+  ): Promise<PairedDeviceChange>;
 }
 
 /** Where `client` is: its engine, target and connection, while it is connected; else null. */
@@ -79,11 +86,21 @@ const manages = (client: EngineClient) => client.state.connection.canManage;
 /** A device as the list gives it, every field checked; null for anything else. */
 function listedOf(value: unknown): ListedDevice | null {
   if (typeof value !== "object" || value === null) return null;
-  const { id, name, createdAt, lastSeenAt, connected } = value as Record<string, unknown>;
+  const { id, name, createdAt, lastSeenAt, connected, ownerDevice, mayMark, iphone } =
+    value as Record<string, unknown>;
   if (typeof id !== "string" || id === "" || typeof name !== "string") return null;
   if (typeof createdAt !== "number" || typeof lastSeenAt !== "number") return null;
   if (typeof connected !== "boolean") return null;
-  return { id, name, createdAt, lastSeenAt, connected };
+  return {
+    id,
+    name,
+    createdAt,
+    lastSeenAt,
+    connected,
+    ...(ownerDevice === true && { mine: true }),
+    ...((mayMark === "alone" || mayMark === "team") && { mayMark }),
+    ...(iphone === true && { iphone }),
+  };
 }
 
 /** Paired devices on the client `on` gives, as it is at each press. */
@@ -168,5 +185,9 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
         client.call("device.revoke", { deviceId }),
       );
     },
+    mark: (stamp, deviceId, mine, caller) =>
+      change(stamp, deviceId, caller, (client) =>
+        client.call("device.owner.set", { deviceId, ownerDevice: mine }),
+      ),
   };
 }

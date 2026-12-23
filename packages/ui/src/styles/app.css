@@ -1170,6 +1170,17 @@ textarea {
   margin-top: var(--chat-gap, var(--space-4));
 }
 
+/* And what the bot does after the person's message, as far from it: every card of the family, a
+   question's and an approval's among them (#4731). */
+.turn[data-role="user"] + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + .history-section
+  > :is(.action, .thought, .run-line, .card, .messaged, .peer-line):first-child {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
 .history-section:has(> .card:last-child)
   + .history-section
   > .turn[data-role="assistant"]:first-child,
@@ -5043,6 +5054,11 @@ button.settings-card-open:hover {
 
 .task-list .task-more {
   font-size: var(--text-sm);
+}
+
+/* A routine's runs start under its name, past its clock. */
+.task-list > li[data-run] > .task {
+  padding-left: 33px;
 }
 
 .task-list .archived-group {

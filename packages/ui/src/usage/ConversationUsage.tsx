@@ -6,6 +6,7 @@
 
 import { BUDGET_WARN_PERCENT, LIMIT_NOTE_PERCENT, type Bot } from "@clawtrate/core";
 import { memo, useState } from "react";
+import { providerName } from "../bots/runs-on-words.ts";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { requestUsagePage } from "./navigation.ts";
@@ -36,8 +37,12 @@ const providerOf = (bot: Bot) => (bot.model?.includes("/") ? bot.model.split("/"
 
 /** Notes above the composer: the budget reached, and a provider's reported limit near or reached. */
 export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
-  const { usage, bindings } = useClawtrateSelector(
-    (state) => ({ usage: state.usage, bindings: state.accounts.bindings }),
+  const { usage, bindings, accounts } = useClawtrateSelector(
+    (state) => ({
+      usage: state.usage,
+      bindings: state.accounts.bindings,
+      accounts: state.accounts.accounts,
+    }),
     shallowEqual,
   );
   const now = useNow();
@@ -73,11 +78,13 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
     .map(({ provider: each, window }) => {
       const key = windowKey(each.provider, window.label, window.resetAt);
       // The window in the app's words ("its weekly limit"), never the gateway's label.
+      const account = accounts.find((one) => one.id === each.account);
       const words = limitNoteWords(
-        each.displayName,
+        account ? providerName(account, accounts) : each.displayName,
         window,
         asOf(limits?.updatedAt ?? null),
         window.resetAt ? day(window.resetAt) : null,
+        account !== undefined,
       );
       return { key, percent: window.usedPercent, words };
     })

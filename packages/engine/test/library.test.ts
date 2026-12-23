@@ -516,10 +516,10 @@ describe("shared skills", () => {
   });
 
   it("#4321: the library's calls need what changing a bot's own skill needs, and its reads what reading one needs", async () => {
-    for (const kind of ["share", "edit", "rename", "switch", "delete", "restore"]) {
+    for (const kind of ["share", "edit", "rename", "switch", "delete", "restore", "undo"]) {
       expect(callScope(`library.${kind}`)).toBe(callScope("bot.skill.add"));
     }
-    for (const kind of ["skills", "skill", "history", "own"]) {
+    for (const kind of ["skills", "skill", "files", "history", "own"]) {
       expect(readScope(`library.${kind}`)).toBe(readScope("bot.skill"));
     }
     // Who asks is the connection's, whatever the payload says.
@@ -546,7 +546,7 @@ describe("shared skills", () => {
     const server = await serve(record, { readers: library.readers, callers: library.callers });
     const peer = await connect(server.port);
     peer.send(hello);
-    expect((await peer.next()).library).toBe(true);
+    expect(await peer.next()).toMatchObject({ library: true, libraryOwn: true });
     const payload = { name: "notes", description: "x", text: "x", botIds: ["bot-1"] };
     peer.send({ t: "call", id: "share", kind: "library.share", payload });
     expect(await peer.next()).toEqual({

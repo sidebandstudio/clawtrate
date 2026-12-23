@@ -758,7 +758,7 @@ describe("a bot behind a subscription", () => {
     const failed = {
       status: "failed",
       failureMessage:
-        "Your ChatGPT plan\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
+        "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -800,7 +800,7 @@ describe("a bot behind a subscription", () => {
     await e.turn(onOld);
     const failed = (name: string) => ({
       status: "failed",
-      failureMessage: homeChangedLine(`Your ChatGPT plan\u00a0·\u00a0${name}`, true),
+      failureMessage: homeChangedLine(`Codex\u00a0·\u00a0${name}`, true),
     });
     expect(e.record.snapshot(onWork).turns.at(-1)).toMatchObject(failed("Work"));
     expect(e.record.snapshot(onOld).turns.at(-1)).toMatchObject(failed("Old"));
@@ -821,7 +821,7 @@ describe("a bot behind a subscription", () => {
     const last = () => e.record.snapshot(taskId).turns.at(-1);
     const failed = {
       status: "failed",
-      failureMessage: homeChangedLine("Your ChatGPT plan\u00a0·\u00a0Work", true),
+      failureMessage: homeChangedLine("Codex\u00a0·\u00a0Work", true),
     };
     const { dev, ino } = statSync(work.home, { bigint: true });
 
@@ -872,7 +872,7 @@ describe("a bot behind a subscription", () => {
       id,
     );
     await e.turn(taskId);
-    const shown = `Your ChatGPT plan\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
+    const shown = `Codex\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
       failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it in Settings.`,
@@ -1028,7 +1028,7 @@ describe("the subscription a failed turn ran on", () => {
     expect(failed).toMatchObject({
       status: "failed",
       failureKind: "home-changed",
-      failureMessage: homeChangedLine("Your ChatGPT plan\u00a0·\u00a0Work", true),
+      failureMessage: homeChangedLine("Codex\u00a0·\u00a0Work", true),
       subscriptionId: work.id,
     });
     expect(carried(e, taskId, failed.id)).toEqual([
@@ -1157,13 +1157,16 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      // Migration 35's, 45's and 55's columns, at their defaults, come with them.
+      // Migration 35's, 45's and 55's columns and `CHAT_MIGRATION`'s, at their defaults, come with
+      // them.
       before.map((row) => ({
         ...row,
         subscription_id: null,
         failure_choice: null,
         works_on: null,
         recovery_json: null,
+        read_service: 0,
+        used_account: 0,
       })),
     );
     after

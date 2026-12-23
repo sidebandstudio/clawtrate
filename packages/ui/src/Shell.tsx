@@ -180,6 +180,7 @@ import {
   type WayBack,
 } from "./return-place.ts";
 import { onComposerSent } from "./Composer.tsx";
+import { addLinkWords } from "./link-words.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
 import { CoveredBot } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
@@ -228,6 +229,9 @@ function canFocus(element: HTMLElement | null): element is HTMLElement {
 /** How long "Access granted" stays on the strip. */
 export const GRANTED_FOR_MS = 4000;
 
+/** Opens a bot's conversation, or one of its tasks with `words` for its message box. */
+export type OpenBot = (botId: string, task?: { key: string; words?: string | undefined }) => void;
+
 export function Shell({
   state: read,
   info,
@@ -260,7 +264,7 @@ export function Shell({
   /** Set to what opens a bot's routines, for Settings. */
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
   /** Set to what opens a bot's own conversation, for Settings. */
-  botLinkRef?: RefObject<((botId: string) => void) | null>;
+  botLinkRef?: RefObject<OpenBot | null>;
   /**
    * What stands where a chat would be while there are no bots to show (another computer that
    * can't be reached, or let this one go); in one pane, under the rail's top. The app's frame
@@ -1557,12 +1561,20 @@ export function Shell({
   useEffect(() => {
     if (!botLinkRef) return;
     // Settings' "Message <Bot>" (#1657): that bot's conversation, with the cursor in its message
-    // field, as after first-run setup, once Settings is closed and the conversation is shown.
-    botLinkRef.current = (botId) => {
+    // field, as after first-run setup, once Settings is closed and the conversation is shown. Or
+    // one of its tasks, with words for its message box: nothing is sent.
+    botLinkRef.current = (botId, task) => {
       setRoutines(null);
       focusCreatedComposer.current = { botId, target: firstTarget };
       setComposerAsks((n) => n + 1);
-      selection.selectBot(botId);
+      if (task) selection.selectTask(botId, task.key);
+      else selection.selectBot(botId);
+      if (task?.words && state.connection.gatewayId !== null)
+        addLinkWords({
+          gatewayId: state.connection.gatewayId,
+          taskKey: task.key,
+          text: task.words,
+        });
       if (onePane) setView("detail");
     };
     return () => {

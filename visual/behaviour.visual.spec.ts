@@ -121,7 +121,11 @@ test.describe("the rail", () => {
         return { ...state, tasksByBot: { ...state.tasksByBot, pip: [newer, ...pip] } };
       }) as never);
     });
-    await expect(page.getByRole("list", { name: "Pip's tasks" })).toContainText("A newer task");
+    // Under the pointer the rows keep their places: the new one counts in "Show more" until it leaves.
+    const tasks = page.getByRole("list", { name: "Pip's tasks" });
+    await expect(tasks.locator(".show-all")).toHaveText("Show 2 more");
+    await page.mouse.move(900, 400);
+    await expect(tasks).toContainText("A newer task");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan the week");
   });
 

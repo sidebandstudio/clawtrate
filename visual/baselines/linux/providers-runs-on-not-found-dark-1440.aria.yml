@@ -154,7 +154,7 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Your Claude plan · Max, Not on this Mac. Open.": Runs on Your Claude plan · Max Not on this Mac
+      - button "Runs on, Claude Code, Not on this Mac. Open.": Runs on Claude Code Not on this Mac
       - 'button "Model: Claude Code picks"': Claude Code picks
     - region "Routines":
       - button "Routines"

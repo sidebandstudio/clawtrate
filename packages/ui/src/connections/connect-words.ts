@@ -21,6 +21,9 @@ export const CONNECT_WORDS = {
   addApp: "Add app",
   addAnApp: "Add an app",
   connect: "Connect",
+  manage: "Manage",
+  findApp: "Find an app",
+  noApp: (term: string) => `No app matches "${term}".`,
   addAccount: "Add account",
   addAnother: "Add another account",
   connectGoogle: "Connect Google",
@@ -181,13 +184,16 @@ export function goesWithout(
   return `Signing in again without ${gone.map((group) => GROUP_NAME[group]).join(" and ")} takes ${them} off this account.${used ? ` Bots lose their access to ${them}.` : ""}`;
 }
 
+/** The ways a sign-in ends with nothing connected. One that `moved` never started. */
+export type SignInEnd = Exclude<GoogleSignIn["kind"], "connected" | "already-connected" | "moved">;
+
 /**
  * How a sign-in that connected nothing ended: its sentence, and its one next step: pressing again,
  * or the list the account is in already. `cancelled` never says who said no: it may have been
  * Google.
  */
 export function signInEnded(
-  kind: Exclude<GoogleSignIn["kind"], "connected" | "already-connected">,
+  kind: SignInEnd,
   ask: GoogleSignInAsk,
 ): { text: string; again: boolean; listed?: true } {
   switch (kind) {

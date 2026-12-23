@@ -9,6 +9,7 @@ import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
 import { mailWords } from "../src/cards/mail-words.ts";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
+import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import { fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 
@@ -115,6 +116,98 @@ it.each([
   expect(alertsIn(view.root).map((node) => node.children)).toEqual([[words]]);
   await act(() => view.unmount());
 });
+
+it.each([
+  ["this device is theirs", { you: { answer: true, decline: true } }, ["Send", "Don’t send"], null],
+  [
+    "the device is nobody's",
+    { you: { answer: false, decline: true } },
+    ["Don’t send"],
+    "Only the person who connected desk@example.com can send this email. If that's you, use Clawtrate on Studio, or mark this device as yours there.",
+  ],
+  [
+    "it is someone else's",
+    { you: { answer: false, decline: false }, canAnswer: [{ owner: true, name: "Noor" }] },
+    [],
+    "Only Noor can send this email.",
+  ],
+  [
+    "it is someone else's, who gave no name",
+    { you: { answer: false, decline: true }, canAnswer: [{ owner: true }] },
+    ["Don’t send"],
+    "Only the owner can send this email.",
+  ],
+  [
+    "the account is from before",
+    { you: { answer: false, decline: true }, canAnswer: [{ owner: true, you: true }] },
+    ["Don’t send"],
+    "Only Clawtrate on Studio, where desk@example.com was connected, can send this email.",
+  ],
+  [
+    "the engine doesn't say",
+    {},
+    ["Don’t send"],
+    "Only Clawtrate on Studio, where desk@example.com was connected, can send this email.",
+  ],
+] as const)(
+  "#4146: on a paired device the card offers what the engine says and names who can send: %s",
+  async (_, says, buttons, line) => {
+    const card = approvalCard(
+      {
+        id: "mail-1",
+        turnId: "turn-1",
+        taskId: "t1",
+        kind: "approval",
+        prompt: "Send this email from desk@example.com?",
+        options: [],
+        status: "open",
+        answer: null,
+        createdAt: 12,
+        action: { kind: "access", mail: MAIL },
+        ...(says as Pick<ApprovalCard, "you" | "canAnswer">),
+      },
+      "ada",
+    );
+    const env = {
+      taskKey: "t1",
+      bot: undefined,
+      connection: {
+        ...initialState.connection,
+        status: "connected",
+        scopes: ["read", "operate", "manage"],
+        engine: true,
+        computer: "Studio",
+        canApprove: true,
+      },
+      connected: true,
+      invoke: async () => {},
+    } as unknown as CardEnv;
+    let view!: Renderer;
+    await act(() => {
+      view = create(
+        createElement(
+          CardEnvContext.Provider,
+          { value: env },
+          createElement(MailCardView, { card, mail: MAIL, domId: "mail", ...AROUND }),
+        ),
+      );
+    });
+    const { root } = view;
+    expect(root.findAll((node) => node.type === "button").map((node) => node.children[0])).toEqual(
+      buttons,
+    );
+    const [title, words] = [
+      root.findAll((node) => node.type === "h2")[0]!.children,
+      root.findAll((node) => String(node.props.className).includes("mail-line"))[0]!.children,
+    ];
+    expect([title, words]).toEqual(
+      line === null
+        ? [["Send this email?"], ["The bot asks to send it from desk@example.com."]]
+        : [["Waiting for approval"], [line]],
+    );
+    await act(() => view.unmount());
+  },
+);
 
 it("#4348: a card the engine's restart closed unanswered reads Not sent, with nothing to press", async () => {
   // As the engine serves it once it starts again: the turn not taken up yet, the request closed,

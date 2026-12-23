@@ -1,3 +1,4 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,9 +7,18 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
+import type { Scope } from "../src/wire/frames.ts";
 
+/** Before theirs (`CHAT_SERVICE_MIGRATION`), no record kept the channel service's rows. */
+export const BEFORE_CHAT_SERVICE = `DROP TABLE chat_cards; DROP TABLE chat_posts;
+  DROP TABLE chat_offers; DROP TABLE chat_files; DROP TABLE chat_service_links;
+  ALTER TABLE chat_events DROP COLUMN others; ALTER TABLE chat_events DROP COLUMN audience;`;
+/** Before their migration (`CHAT_MIGRATION`), no record kept Slack or Discord chats. */
+export const BEFORE_CHATS = `${BEFORE_CHAT_SERVICE} DROP TABLE chat_events; DROP TABLE chat_threads; DROP TABLE chat_links;
+  DROP INDEX messages_by_service; ALTER TABLE messages DROP COLUMN via;
+  ALTER TABLE turns DROP COLUMN read_service; ALTER TABLE turns DROP COLUMN used_account;`;
 /** No bot team was kept before its migration (`BOT_TEAMS_MIGRATION`). */
-export const BEFORE_BOT_TEAMS = `
+export const BEFORE_BOT_TEAMS = `${BEFORE_CHATS}
   DROP TABLE bot_team_chats; DROP TABLE bot_team_members; DROP TABLE bot_teams;`;
 /** Before migration 99, no record kept when a waiting call was given its reply. */
 export const BEFORE_GIVEN_AT = `${BEFORE_BOT_TEAMS} ALTER TABLE handoffs DROP COLUMN given_at;`;
@@ -27,6 +37,38 @@ export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt
     role,
     addedAt,
   );
+}
+/** A device the record holds as `person`'s or nobody's, and its token: a stand-in, served after. */
+export function addDevice(
+  record: EngineRecord,
+  db: DatabaseSync,
+  person: string | null,
+  scopes: Scope[],
+  ownerDevice = false,
+): string {
+  const token = randomBytes(32).toString("base64url");
+  const id = randomUUID();
+  const rows = record.deviceRows();
+  rows.setSharing(true);
+  rows.insert({
+    id,
+    name: "Phone",
+    scopes,
+    tokenHash: createHash("sha256").update(token).digest("hex"),
+    host: null,
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+    claimed: true,
+    pushAddress: null,
+    pushChoices: null,
+    pushKey: null,
+  });
+  db.prepare("UPDATE devices SET person_id = ?, owner_device = ? WHERE id = ?").run(
+    person,
+    ownerDevice ? 1 : 0,
+    id,
+  );
+  return token;
 }
 /**
  * Before migration 96, every hand-off had the turn whose call made it, and no message was handed
@@ -129,7 +171,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_TEAMS;
+export const BEFORE_LAST_MIGRATION = BEFORE_CHAT_SERVICE;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

@@ -1,0 +1,10 @@
+- status
+- region "About you":
+  - button "Back to General": General
+  - heading "About you" [level=3]
+  - paragraph: Shared with every bot that uses your profile.
+  - alert:
+    - text: Couldn't read this. The file is too large.
+    - button "Try again"
+  - status
+- status

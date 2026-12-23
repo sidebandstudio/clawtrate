@@ -34,7 +34,9 @@ import { RULED_OUT, sendGmail } from "../src/tools/google-send.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import type { AgentRequest, MailSend } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
-import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
+import { createEngineClient, type EngineSocket } from "../../engine-client/src/index.ts";
+import { WebSocket } from "ws";
 import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
@@ -58,6 +60,34 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
 
 /** The computer the engine says it runs on. */
 const STUDIO = "studio";
+/** What a device that is nobody's is told of a Send. */
+const NOBODYS = `Only the person who connected ${DESK} can send this email. If that's you, use Clawtrate on ${STUDIO}, or mark this device as yours there.`;
+
+/** Its app shows emails, as the engine's client says before it follows a task. */
+async function readsMail(peer: Peer) {
+  const id = "reads-mail";
+  peer.send({ t: "call", id, kind: "connection.understands", payload: { mail: true } });
+  let frame: Frame;
+  do frame = await peer.next();
+  while (frame.id !== id);
+  expect(frame).toMatchObject({ ok: true, value: { mail: true } });
+}
+
+/** What `peer` is sent next of the task's newest request, in a snapshot or as the card opens. */
+async function told(peer: Peer) {
+  for (;;) {
+    const frame = await peer.next();
+    const request =
+      frame.t === "task.snapshot"
+        ? (frame.requests as Frame[]).at(-1)
+        : (frame.events as { kind: string; payload: Frame }[] | undefined)?.find(
+            (event) => event.kind === "request.changed",
+          )?.payload;
+    if (request === undefined) continue;
+    const { you, canAnswer } = request;
+    return { you, ...(canAnswer !== undefined && { canAnswer }) };
+  }
+}
 
 /**
  * An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. `use`
@@ -132,6 +162,7 @@ async function setup(
 
   // The owner connects the account, through the owner's own socket, as the desktop app does.
   const me = await owner(server.port);
+  await readsMail(me);
   let calls = 0;
   const engine = {
     async call(kind: string, payload: Frame) {
@@ -341,6 +372,7 @@ async function setup(
       t: "welcome",
       scopes: ["read", "operate", "manage"],
     });
+    await readsMail(device);
     return device;
   };
   const phone = async () => {
@@ -585,13 +617,255 @@ for (const away of ["connection.connect", "connection.finish"] as const) {
     const opened = s.asked(taskId);
     const reply = call(note);
     const request = await opened;
-    expect(await mine.approve(request)).toMatchObject({ ok: false });
+    // The card says the same: theirs, and from that computer.
+    mine.peer.send({ t: "follow", stream: "task", taskId });
+    expect(await told(mine.peer)).toEqual({
+      you: MAY_DECLINE,
+      canAnswer: [{ owner: true, you: true }],
+    });
+    expect(await mine.approve(request)).toMatchObject({
+      ok: false,
+      reason: mailNotYours(DESK, STUDIO),
+    });
     expect(await s.send(request)).toMatchObject({ ok: true });
     expect((await reply).error).toBe(false);
     expect(s.fake.sent).toHaveLength(1);
     expect(s.history().map((row) => row.outcome)).toEqual(["ok", "blocked"]);
   });
 }
+
+const MAY = { answer: true, decline: true };
+const MAY_DECLINE = { answer: false, decline: true };
+
+it("#4146: an open email says to each device whether it may send it, and again as the owner marks one", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const phone = await s.phone();
+  const { taskId, call } = await s.working();
+  for (const { peer } of [{ peer: s.me }, phone])
+    peer.send({ t: "follow", stream: "task", taskId });
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  expect(await told(s.me)).toEqual({ you: MAY });
+  // Nothing says who can: that may be the person holding it.
+  expect(await told(phone.peer)).toEqual({ you: MAY_DECLINE });
+  expect(await phone.approve(request)).toMatchObject({ ok: false, reason: NOBODYS });
+  await phone.mark(true);
+  expect(await told(phone.peer)).toEqual({ you: MAY });
+  await phone.mark(false);
+  expect(await told(phone.peer)).toEqual({ you: MAY_DECLINE });
+  await phone.mark(true);
+  expect(await told(phone.peer)).toEqual({ you: MAY });
+  expect(await phone.approve(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+});
+
+it("#4146: on a device that belongs to someone else the card says only the owner can send the email, and so does a Send", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const db = new DatabaseSync(s.path);
+  onTestFinished(() => db.close());
+  addPerson(db, "noor", "owner");
+  const credential = addDevice(s.record, db, "noor", ["read", "operate", "manage"]);
+  const { port } = await serve(s.record, { clock: s.clock });
+  const theirs = await connect(port);
+  theirs.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+  await readsMail(theirs);
+  theirs.send({ t: "follow", stream: "task", taskId });
+  expect(await told(theirs)).toEqual({ you: MAY_DECLINE, canAnswer: [{ owner: true }] });
+  const { digest } = (request.payload.action as { mail: MailSend }).mail;
+  const press = (optionId: string) =>
+    s.answer(theirs, "request.answer", request, { answer: { optionId }, digest });
+  expect(await press("send")).toMatchObject({
+    ok: false,
+    reason: "Only the owner can send this email.",
+  });
+  expect(await press("decline")).toMatchObject({ ok: true });
+  await reply;
+  expect(s.fake.sent).toEqual([]);
+});
+
+/** The app's own client on a device it pairs, with its connection in the test's hands. */
+async function app(s: Awaited<ReturnType<typeof setup>>) {
+  const { code } = (await s.engine.call("device.code.create", {})) as { code: string };
+  const sockets: WebSocket[] = [];
+  const timers = new Set<() => void>();
+  const client = createEngineClient({
+    pair: { code, name: "Laptop" },
+    onPaired: () => {},
+    clock: {
+      now: s.clock.now,
+      after: (_ms, run) => {
+        timers.add(run);
+        return () => timers.delete(run);
+      },
+    },
+    open: (url) => {
+      const socket = new WebSocket(url);
+      sockets.push(socket);
+      return socket as unknown as EngineSocket;
+    },
+  });
+  onTestFinished(() => client.stop());
+  /** Once the client's state is so. */
+  const once = (so: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        if (!so()) return;
+        stop();
+        resolve();
+      };
+      const stop = client.store.subscribe(check);
+      check();
+    });
+  const connected = () => client.state.connection.status === "connected";
+  await client.connect({ url: `ws://127.0.0.1:${s.server.port}/ws` });
+  await once(connected);
+  const { id: deviceId } = s.record
+    .deviceRows()
+    .all()
+    .find((row) => row.name === "Laptop")!;
+  /** Answered after everything the engine sent before it. */
+  const heard = () => client.read("tasks.archived", { botId: "ada" }).then(() => undefined);
+  return {
+    client,
+    once,
+    heard,
+    mark: (ownerDevice: boolean) => s.engine.call("device.owner.set", { deviceId, ownerDevice }),
+    /** Loses its connection, runs `away`, then connects again and has what the engine sends. */
+    async offline(away: () => Promise<unknown>) {
+      sockets.at(-1)!.terminate();
+      await once(() => !connected());
+      await away();
+      for (const run of [...timers]) {
+        timers.delete(run);
+        run();
+      }
+      await once(connected);
+      await heard();
+    },
+  };
+}
+
+it.each([
+  ["marked", true],
+  ["unmarked", false],
+])(
+  "#4146: a device %s as the owner's while offline has the right card right after it reconnects with the chat open",
+  async (_what, mine) => {
+    const s = await setup();
+    s.grant("ask");
+    const device = await app(s);
+    if (!mine) await device.mark(true);
+    const { taskId, call } = await s.working();
+    device.client.follow(taskId);
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    await device.heard();
+    const you = () => device.client.record(taskId)!.requests.at(-1)!.you;
+    expect(you()).toEqual(mine ? MAY_DECLINE : MAY);
+    await device.offline(() => device.mark(mine));
+    expect(you()).toEqual(mine ? MAY : MAY_DECLINE);
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
+    await reply;
+  },
+);
+
+it("#4146: the older messages a person loaded stay as an email's card is sent again", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const device = await app(s);
+  const { taskId, call } = await s.working();
+  for (let i = 0; i < 180; i++) s.commit("message.send", { taskId, text: `Note ${i}` });
+  const { messages } = s.record.snapshot(taskId);
+  expect(messages.length).toBeGreaterThan(150);
+  device.client.follow(taskId);
+  await device.once(() => device.client.record(taskId) !== undefined);
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await device.heard();
+  const held = () => device.client.record(taskId)!;
+  expect(held().messages.length).toBeLessThan(messages.length);
+  while (held().earlier) await device.client.loadEarlier(taskId);
+  const ids = () => held().messages.map(({ id }) => id);
+  const all = messages.map(({ id }) => id);
+  expect(ids()).toEqual(all);
+  await device.mark(true);
+  await device.heard();
+  expect(held().requests.at(-1)!.you).toEqual(MAY);
+  expect(ids()).toEqual(all);
+  // One taken away meanwhile, older than what the engine sends again, is gone here too.
+  const gone = messages[1]!.id;
+  await device.offline(async () => {
+    await device.mark(false);
+    expect(s.commit("queued.cancel", { messageId: gone }).receipt.status).toBe("accepted");
+  });
+  expect(held().requests.at(-1)!.you).toEqual(MAY_DECLINE);
+  expect(held().messages.map(({ id, status }) => ({ id, status }))).toEqual(
+    s.record.snapshot(taskId).messages.map(({ id, status }) => ({ id, status })),
+  );
+  expect(held().earlier).toBe(false);
+  await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
+  await reply;
+});
+
+it("#4146: an app that isn't sent the whole email can't approve it, the owner's own included, and may decline", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const phone = await s.phone();
+  await phone.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const older = await owner(s.server.port);
+  phone.peer.send({
+    t: "call",
+    id: "older",
+    kind: "connection.understands",
+    payload: { mail: false },
+  });
+  const { digest } = (request.payload.action as { mail: MailSend }).mail;
+  const refused = {
+    ok: false,
+    reason: "Update Clawtrate on this device to see the whole email before you send it.",
+  };
+  for (const peer of [older, phone.peer, older, phone.peer])
+    expect(
+      await s.answer(peer, "request.answer", request, { answer: { optionId: "send" }, digest }),
+    ).toMatchObject(refused);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("waiting");
+  expect(
+    await s.answer(older, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+  expect(s.fake.sent).toHaveLength(0);
+  // One entry for each, however often they press.
+  expect(s.history().map((row) => row.outcome)).toEqual(["denied", "blocked", "blocked"]);
+});
+
+it("#4146: the same account signed in again while an email waits leaves its Send as it was", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const phone = await s.phone();
+  await phone.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await s.rename(DESK);
+  expect(await phone.approve(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+});
 
 it("#4108: the email shows whole in one card, and Send sends that exact email once, Sent only on Gmail's receipt", async () => {
   const s = await setup();
@@ -736,7 +1010,7 @@ it("#4124: the app joined to its Mac's background engine by that engine's socket
       answer: { optionId: "send" },
       digest: (request.payload.action as { mail: MailSend }).mail.digest,
     }),
-  ).toMatchObject({ ok: false, reason: mailNotYours(DESK, STUDIO) });
+  ).toMatchObject({ ok: false, reason: NOBODYS });
   expect(s.fake.sent).toEqual([]);
   expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("waiting");
   await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
@@ -757,7 +1031,7 @@ it("#4509: a refused Send names the computer without .local", async () => {
       answer: { optionId: "send" },
       digest: mail.digest,
     }),
-  ).toMatchObject({ ok: false, reason: mailNotYours(DESK, STUDIO) });
+  ).toMatchObject({ ok: false, reason: NOBODYS });
   await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
   await reply;
 });
@@ -778,10 +1052,7 @@ it("#4108: only the person who connected the account sends: a paired device, ope
       answer: { optionId: "send" },
       digest: mail.digest,
     }),
-  ).toMatchObject({
-    ok: false,
-    reason: `Only Clawtrate on ${STUDIO}, where ${DESK} was connected, can send this email.`,
-  });
+  ).toMatchObject({ ok: false, reason: NOBODYS });
   // The rule itself: only the owner's own credential, never a device or a narrower scope.
   expect(connectedAccounts(["read", "operate"], undefined)).toBe(false);
   expect(connectedAccounts(["read", "operate", "manage"], "device-1")).toBe(false);

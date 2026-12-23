@@ -810,7 +810,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await command(me, "bot.update", { botId, model: "gpt-x" })).toMatchObject({ ok: true });
     expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
       error: false,
-      text: "Pip now runs on your ChatGPT plan, Codex's own choice of model.",
+      text: "Pip now runs on Codex, with the model Codex picks.",
     });
     expect(
       await call("set_bot_model", { bot: "Pip", subscription: "codex", model: "default" }),
@@ -836,7 +836,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
     expect(
       (await call("set_bot_model", { bot: "Ada", subscription: "codex", model: "default" })).text,
-    ).toMatch(/^Ada now runs on your ChatGPT plan, Codex's own choice of model\./);
+    ).toMatch(/^Ada now runs on Codex, with the model Codex picks\./);
   });
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
@@ -1515,7 +1515,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const reply = "w".repeat(256 * 1024);
     const replies = KEPT_A_TURN / reply.length + 2;
     const program = scripted(
-      Array.from({ length: replies }, () => ({ type: "say", pieces: [reply] }) as const),
+      // Each its own: the same words right after themselves are written once.
+      Array.from(
+        { length: replies },
+        (_, at) => ({ type: "say", pieces: [`${at} ${reply}`] }) as const,
+      ),
     );
     let closed = false;
     const agent: AgentAdapter = {

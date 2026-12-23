@@ -2,6 +2,8 @@
 const one = (names: string, count: number, single: string, several: string) =>
   `${names} ${count === 1 ? single : several}`;
 const their = (count: number) => (count === 1 ? "its" : "their");
+/** At the start of a line: "the shared one" is "The shared one". */
+export const capital = (words: string) => words.slice(0, 1).toUpperCase() + words.slice(1);
 
 export const SKILLS_WORDS = {
   loading: "Loading skills…",
@@ -44,6 +46,67 @@ export const SKILLS_WORDS = {
   turnedOff: (bot: string) => `Off for ${bot} from its next run`,
   offChanged: (name: string, bot: string) =>
     `${name} is off for ${bot}. Its changes go to its archive at its next run.`,
+
+  which: (name: string, bot: string) => `Which ${name} should ${bot} use?`,
+  whichText: (bot: string, other: string) =>
+    `${bot} has its own, and a bot has one skill of each name. If it uses ${other}, its own goes to its archive.`,
+  others: (bot: string) => `${bot}'s`,
+  takeOf: (other: string) => `Use ${other}`,
+  keep: (bot: string) => `Keep ${bot}'s own`,
+  kept: (bot: string, name: string) => `${bot} keeps its own ${name}`,
+  uses: (bot: string, other: string) =>
+    `${bot} uses ${other} from its next run. Its own goes to its archive.`,
+
+  changedItself: (bot: string) => `${bot} changed this for itself`,
+  see: "See what's different",
+  different: "What's different",
+  comparing: "Comparing…",
+  followsAgain: (bot: string) =>
+    `${bot} follows the shared one from its next run. Its own goes to its archive.`,
+  useEvery: "Use for every bot",
+  everyFoot: (names: string, count: number, bot: string, script: boolean) =>
+    `Use it for every bot, and ${one(names, count, "follows", "follow")} ${bot}'s from ${their(count)} next run${script ? ", with the changed script" : ""}.`,
+  noOther: "No other bot is on this skill.",
+  usesNow: (names: string, count: number, bot: string) =>
+    count === 0
+      ? "This is the shared one now."
+      : `${one(names, count, "follows", "follow")} ${bot}'s from ${their(count)} next run.`,
+  clashFoot: (bot: string, other: string) =>
+    `If ${bot} uses ${other}, its own goes to its archive.`,
+  settings: "Its other settings",
+  onlyIn: (side: string) => `Only in ${side}.`,
+  runsOnlyIn: (side: string) => `Only ${side} can run it.`,
+  cantShow: "It can't be shown here.",
+  numbersToo: "List numbers and spacing differ too.",
+  numbersOnly: "Only list numbers and spacing differ.",
+  nothing: "Nothing differs.",
+  sameWords: "The words are the same. Only the spacing differs.",
+  tooMuch: "Too much of it differs to show line by line.",
+
+  join: "Join them",
+  joinOf: (name: string, names: string) => `Join ${name} on ${names}`,
+  joined: (name: string, names: string) => `${names} follow one ${name} now.`,
+
+  delete: "Delete skill",
+  deleteAsk: (name: string) => `Delete ${name}?`,
+  deleteIt: "Delete",
+  stops: (names: string, count: number) =>
+    count === 0
+      ? "No bot uses it."
+      : `${one(names, count, "stops", "stop")} using it from ${their(count)} next run.`,
+  canUndo: "You can undo this.",
+  changesGo: (names: string, count: number) =>
+    `${names}'s own changes go to ${their(count)} archive${count === 1 ? "" : "s"}.`,
+  deletedNow: (name: string) => `Deleted ${name}.`,
+  deleted: "Deleted",
+  keptFor: "Kept for up to 30 days.",
+  wasOn: (names: string) => (names === "" ? "Not on a bot here." : `Was on ${names}`),
+  nameTaken: (name: string) =>
+    `There's another shared skill named ${name} now. Delete that one first.`,
+  bringBack: "Bring back",
+  bringBackOf: (name: string) => `Bring back ${name}`,
+  isBack: (name: string, names: string) =>
+    names === "" ? `${name} is back.` : `${name} is back on ${names}.`,
 
   openSkills: (bot: string) => `Open ${bot}'s skills`,
   undo: "Undo",

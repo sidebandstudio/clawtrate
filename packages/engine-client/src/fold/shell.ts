@@ -16,7 +16,9 @@ import type {
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
+import { botTeamsOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
+import { serviceLinksOf } from "./service-links.ts";
 import {
   offeredBy,
   type Shell,
@@ -198,9 +200,28 @@ function openRequestsOf(task: ShellTask): Pick<Task, "openRequests"> {
   };
 }
 
+/** The routine whose run made the task, only in the shape this app knows. */
+function routineOf({ routine, title, titleSource }: ShellTask): Pick<Task, "routine"> {
+  if (routine === undefined || !words(routine.id) || !words(routine.name)) return {};
+  if (!Number.isFinite(routine.at)) return {};
+  const { id, name, at } = routine;
+  const named = titleSource !== "routine" && title !== name;
+  return {
+    routine: {
+      id,
+      name,
+      at,
+      ...(routine.deleted === true && { deleted: true as const }),
+      ...(named && { named: true as const }),
+    },
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
+  // The list goes by a task's last message, as the engine orders it.
+  const updatedAt = task.lastMessageAt ?? task.updatedAt;
   return {
     key: task.id,
     botId: task.botId,
@@ -208,8 +229,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     title: titleOf(task.title),
     preview: task.previewPlain ? task.preview : plainPreview(task.preview),
     ...(task.missedRun && { missedRun: task.missedRun }),
-    // The list goes by a task's last message, as the engine orders it.
-    updatedAt: task.lastMessageAt ?? task.updatedAt,
+    updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
     unread: task.unread,
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
@@ -224,6 +244,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
+    ...(task.activityAt !== undefined &&
+      task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...routineOf(task),
   };
 }
 
@@ -382,10 +405,20 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
+  // Tailscale, once the engine could look: before, and when a look failed, it isn't known.
+  const { on = false, available = false, reason } = shell.tunnel ?? {};
+  const looked = available || (reason !== undefined && reason !== "failed");
+  const tunnel = looked ? { on, available } : undefined;
+  const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
+  const serviceLinks = serviceLinksOf(state, shell);
+  const botTeams = botTeamsOf(shell);
+  const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
   if (
+    serviceLinks === state.serviceLinks &&
     connections === state.connections &&
+    sameTeams &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -393,18 +426,22 @@ export function foldShell(
     sameAgents &&
     sameImport &&
     sameLan &&
+    sameTunnel &&
     sameMachines &&
     sameWork &&
     sameJoining
   )
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
-  const { connections: _accounts, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, engineWork: _work, joining: _joins, ...rest } = base;
-  const { lan: _gone, ...connection } = state.connection;
+  const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
+  const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
+  const { botTeams: _teams, ...rest } = others;
+  const { lan: _gone, tunnel: _tunnel, ...connection } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
+    ...(serviceLinks && { serviceLinks }),
+    ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
@@ -414,6 +451,8 @@ export function foldShell(
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
-    ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
+    ...(sameLan && sameTunnel
+      ? {}
+      : { connection: { ...connection, ...(lan && { lan }), ...(tunnel && { tunnel }) } }),
   };
 }

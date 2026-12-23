@@ -1,5 +1,6 @@
 export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
+export * from "./bot-teams.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";
 export * from "./host.ts";
@@ -63,6 +64,7 @@ export {
 } from "./accounts-engine.ts";
 export * from "./sidebar.ts";
 export * from "./main-conversation.ts";
+export * from "./routine-runs.ts";
 export * from "./usage.ts";
 export * from "./usage-history.ts";
 export * from "./gateway-settings.ts";

@@ -43,6 +43,7 @@ import {
 import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
+  AGENT_NAMES,
   AGENTS,
   isKnown,
   NOT_OFFERED_LINE,
@@ -875,13 +876,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
   /** Why another sign-in is refused while the one for `target` runs or its program still exits. */
   const heldLine = ({ agent, id }: Target): string =>
-    signingInLine(
-      agent,
-      record.view((state) => {
-        const found = state.subscription(id);
-        return found && subscriptionName(state, found, "inside");
-      }),
-    );
+    record.view((state) => {
+      const found = state.subscription(id);
+      return signingInLine(found === undefined ? AGENT_NAMES[agent] : subscriptionName(found));
+    });
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
   const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
   const listeners = new Set<() => void>();
@@ -1213,9 +1211,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (subscription.home === null) return defaultTarget(subscription.agent);
     // The program never starts on a home that is no longer the folder that was added.
     if (!checkHome(subscription, reportHome(id)))
-      return homeChangedLine(
-        record.view((state) => subscriptionName(state, subscription, "start")),
-      );
+      return homeChangedLine(subscriptionName(subscription));
     // The identity the check left in the record: what this look is of.
     const identity = currentFolder(id)?.identity ?? null;
     return { id, agent: subscription.agent, home: subscription.home, identity };

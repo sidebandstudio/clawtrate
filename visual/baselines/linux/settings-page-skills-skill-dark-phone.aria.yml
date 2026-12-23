@@ -2,6 +2,8 @@
 - region "trip-costs":
   - button "Back to Skills": Skills
   - heading "trip-costs" [level=3]
+  - text: Marlow changed this for itself
+  - 'button "See what''s different: Marlow"': See what's different
   - group "On these bots":
     - heading "On these bots" [level=4]
     - text: Juniper
@@ -41,5 +43,6 @@
           - cell "Staying"
     - paragraph: Say what you left out, and why.
     - paragraph: scripts/convert.py, a script it can run
+  - button "Delete skill"
   - status
 - status
