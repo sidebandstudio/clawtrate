@@ -12,7 +12,7 @@ import type {
   GoogleRemovalQuestion,
   HelloStamp,
 } from "@clawtrate/core";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
@@ -22,10 +22,10 @@ import {
   AccountPage,
   AccountsDialog,
   DraftsOffConfirm,
-  landOnTab,
   MoreButton,
   MoreDialog,
   RemoveConfirm,
+  useLanding,
   type SendChoice,
 } from "./AccountPage.tsx";
 import { ActivityPage, ActivityFilter } from "./ActivityPage.tsx";
@@ -109,6 +109,7 @@ export function useConnectionsSection({
   shown: boolean;
 }): SectionView {
   const bridge = useBridge();
+  const land = useLanding();
   const state = useClawtrateState();
   const accounts = state.connections?.accounts ?? NO_ACCOUNTS;
   const reviewed = state.connections?.reviewed ?? 0;
@@ -177,10 +178,13 @@ export function useConnectionsSection({
 
   // A question that goes by itself takes with it what opened it, at times: once it has tried to
   // give the keyboard back, on the next frame, a keyboard left nowhere goes where Remove's does.
-  const closeGone = (accountId: string | null) => {
-    setOver(null);
-    requestAnimationFrame(() => landOnTab(accountId));
-  };
+  const closeGone = useCallback(
+    (accountId: string | null) => {
+      setOver(null);
+      requestAnimationFrame(() => land(accountId));
+    },
+    [land],
+  );
   // A dialog stays only while what it acts on is there: a Remove whose bot no longer holds
   // anything on its account goes, sending nothing.
   const removeAsked =
@@ -190,7 +194,7 @@ export function useConnectionsSection({
     accounts.some((each) => each.id === removeAsked.accountId && holds(each, removeAsked.botId));
   useEffect(() => {
     if (removeAsked && !removeHeld) closeGone(removeAsked.accountId);
-  }, [removeAsked, removeHeld]);
+  }, [removeAsked, removeHeld, closeGone]);
 
   // The same for drafts and sending: only while both are still on there.
   const draftsAsked =
@@ -203,7 +207,7 @@ export function useConnectionsSection({
     sendOf(draftsAccount, draftsAsked.botId) === "ask";
   useEffect(() => {
     if (draftsAsked && !draftsHeld) closeGone(draftsAsked.accountId);
-  }, [draftsAsked, draftsHeld]);
+  }, [draftsAsked, draftsHeld, closeGone]);
 
   // The same for all of a bot's access: only the accounts the question names, and only while the
   // bot holds something on one of them.
@@ -215,7 +219,7 @@ export function useConnectionsSection({
   const allGone = allAsked !== null && allHeld.length === 0;
   useEffect(() => {
     if (allGone) closeGone(null);
-  }, [allGone]);
+  }, [allGone, closeGone]);
 
   // A disconnected account can take with it what opened the question, "…" too, which has the keyboard
   // back by then: the list has the account so only after the answer. Once it does, and the question
@@ -226,8 +230,8 @@ export function useConnectionsSection({
   useEffect(() => {
     if (!endedListed) return;
     setEndedAt(null);
-    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(endedAt)));
-  }, [endedAt, endedListed]);
+    requestAnimationFrame(() => requestAnimationFrame(() => land(endedAt)));
+  }, [endedAt, endedListed, land]);
 
   // A bot that's gone takes its page with it: the list, with the keyboard on its title if the page
   // held it.
@@ -316,6 +320,7 @@ export function useConnectionsSection({
       setOver({ draftsOff: { accountId: connectionId, botId: to, reviewed } });
       return;
     }
+    const pressed = document.activeElement;
     void run(
       () =>
         bridge.invoke({
@@ -330,8 +335,13 @@ export function useConnectionsSection({
       `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
       { accountId: connectionId, botId: to },
     ).then(() =>
-      // A switch that can't come back on is disabled as it goes off, and lets the keyboard go.
-      requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(connectionId))),
+      // A switch that can't come back on is disabled as it goes off, and lets the keyboard go. One
+      // that left the page leaves the keyboard where it fell.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (pressed?.isConnected) land(connectionId);
+        }),
+      ),
     );
   };
   const draftsOff = () => {
@@ -379,7 +389,7 @@ export function useConnectionsSection({
     setOver(null);
     // The question gives the keyboard back to what opened it on the next frame; once that and the
     // button that opened it have gone with the access, the keyboard goes to the bot's tab.
-    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(accountId)));
+    requestAnimationFrame(() => requestAnimationFrame(() => land(accountId)));
     void run(
       () =>
         bridge.invoke({
@@ -403,7 +413,7 @@ export function useConnectionsSection({
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
     const asked = allHeld.map(({ id, address }) => ({ id, address }));
     setOver(null);
-    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(null)));
+    requestAnimationFrame(() => requestAnimationFrame(() => land(null)));
     setBusy(true);
     setAnswers((held) =>
       Object.fromEntries(Object.entries(held).filter(([id]) => !asked.some((of) => of.id === id))),
