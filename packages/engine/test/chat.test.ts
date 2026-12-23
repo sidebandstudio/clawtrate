@@ -734,6 +734,22 @@ it("#4187: a person has at most twenty open messages on all their links, and nob
   expect(f.chat.receive(f.undated(last))).toEqual({ result: "full" });
 });
 
+it("#4187: a message that goes unanswered takes a chat with nothing else in it along, and the next one there starts anew", async () => {
+  const f = await open();
+  const link = f.link();
+  const tasks = f.count("tasks");
+  f.chat.dismiss(SAM, await f.take(f.undated(link, { threadId: "100.5" })));
+  expect([f.count("tasks"), f.count("messages")]).toEqual([tasks, 0]);
+
+  await f.take(f.message(link, { threadId: "100.5", text: "And now?" }));
+  const words = ["And now?", "The light is on."];
+  expect(f.words(f.taskOf(link))).toEqual(words);
+  // One with more in it stays, with all of that.
+  f.chat.dismiss(SAM, await f.take(f.undated(link, { threadId: "100.5" })));
+  expect(f.words(f.taskOf(link))).toEqual(words);
+  expect(f.count("tasks")).toBe(tasks + 1);
+});
+
 it("#4187: a link takes at most sixty messages in an hour, however soon each is over", async () => {
   const f = await open();
   const link = f.link();
