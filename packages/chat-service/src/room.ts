@@ -136,11 +136,14 @@ export interface InstallationPort {
     /** Slack's sign-in. Discord gives none that is kept. */
     token?: string;
     botUserId?: string;
+    appId?: string | null;
     senderId: string;
     workspaceId: string;
     engineId: string;
     request: string;
     until: number;
+    /** To turn Read channel on, and not to link a place. */
+    reads?: true;
   }): Promise<ChatServicePlace | null>;
   /** Holds it for one more request of someone whose own link here is this engine's; else false. */
   hold(given: {

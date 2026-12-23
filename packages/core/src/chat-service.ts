@@ -279,7 +279,10 @@ export type ChatCall =
   | ChatReadCall
   | ChatSend;
 
-/** One read, for one question the linked person asked there. The service checks each part itself. */
+/**
+ * One read, for one question the linked person asked there. That it is for one is the engine's to
+ * keep. The service checks the link, that its channel may be read, and the form of each part.
+ */
 export interface ChatReadCall {
   t: "call";
   id: string;

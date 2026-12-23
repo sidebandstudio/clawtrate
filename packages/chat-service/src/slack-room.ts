@@ -74,6 +74,7 @@ const CHANNEL_PAGES = 10;
 interface SignIn {
   sealed: string;
   botUserId: string;
+  appId?: string;
   workspaceId: string;
   at: number;
   /** The last link is gone and Slack hasn't confirmed the end yet: how often it was asked. */
@@ -144,7 +145,7 @@ export class SlackRoom extends InstallationRoom {
   async install(
     given: Parameters<InstallationPort["install"]>[0],
   ): Promise<ChatServicePlace | null> {
-    const { token, botUserId, senderId, workspaceId, engineId, request, until } = given;
+    const { token, botUserId, appId, senderId, workspaceId, engineId, request, until } = given;
     if (token === undefined || botUserId === undefined) return null;
     const sealed = await this.parts.seal.close(token, this.id);
     const { kept } = this.host;
@@ -153,12 +154,14 @@ export class SlackRoom extends InstallationRoom {
     kept.put("sign-in", {
       sealed,
       botUserId,
+      ...(appId && { appId }),
       workspaceId,
       at: this.parts.now(),
       ...(waits !== undefined && { waits }),
       ...(read && { read }),
     } satisfies SignIn);
-    this.keepHold(request, { engineId, senderId, workspaceId, until });
+    const reads = given.reads && { reads: given.reads };
+    this.keepHold(request, { engineId, senderId, workspaceId, until, ...reads });
     return this.place(workspaceId, senderId, senderId, "private");
   }
   protected override ready(): boolean {
@@ -1038,7 +1041,7 @@ export class SlackRoom extends InstallationRoom {
     });
     return readOf(asked.slice(0, CHAT_READ_MAX), {
       you: link.senderId,
-      app: signIn.botUserId,
+      app: { user: signIn.botUserId, id: signIn.appId },
       more: thread !== null && has_more === true,
     });
   }

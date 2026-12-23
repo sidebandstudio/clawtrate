@@ -52,6 +52,8 @@ export interface Hold {
   until: number;
   /** Their own link that proved who they are, when they didn't sign in again. */
   through?: string;
+  /** It keeps the sign-in while Read channel is turned on, and chooses no place. */
+  reads?: true;
   /** Where the person first mentioned the app while linking. */
   shared?: { placeId: string; workspaceId: string; at: number };
 }
@@ -305,7 +307,7 @@ export abstract class InstallationRoom implements InstallationPort {
     const now = this.parts.now();
     const found = this.host.kept
       .list<Hold>("hold:")
-      .filter(([, one]) => one.senderId === senderId && one.until > now)
+      .filter(([, one]) => one.senderId === senderId && one.until > now && !one.reads)
       .toSorted(([, a], [, b]) => b.until - a.until)[0];
     return found && [found[0].slice("hold:".length), found[1]];
   }

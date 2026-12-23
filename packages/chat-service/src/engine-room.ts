@@ -839,8 +839,8 @@ export class EngineRoom implements EnginePort {
   ): Promise<ChatReadsOn> {
     const { senderId, scopes, workspaceId } = signIn;
     const room = this.#parts.installation(`slack:${workspaceId}`);
-    if (!(await room.install({ ...signIn, engineId: this.#id, request: name, until })))
-      throw new Refused("refused");
+    const given = { ...signIn, engineId: this.#id, request: name, until, reads: true as const };
+    if (!(await room.install(given))) throw new Refused("refused");
     try {
       if (installationId !== `slack:${workspaceId}`) throw new Refused("not-yours");
       const found = READ_SCOPES.every((one) => scopes.includes(one));

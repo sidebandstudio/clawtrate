@@ -291,12 +291,12 @@ describe("#4187: Slack and Discord in Connections", () => {
     );
   });
 
-  it("#4187: why Read channel is still off after a try is said in a sentence that says nothing changed", () => {
+  it("#4187: why Read channel is still off after a try is said, and only a page nobody used changed nothing", () => {
     expect(SERVICE_WORDS.readEnded).toEqual({
       expired: "The time ran out. Nothing changed.",
       admin: "Your Slack admin has to approve Clawtrate first.",
-      refused: "Couldn't turn it on. Nothing changed.",
-      "other-account": "That was another Slack account. Nothing changed.",
+      refused: "Couldn't turn it on.",
+      "other-account": "That was another Slack account, so it's still off.",
     });
   });
 

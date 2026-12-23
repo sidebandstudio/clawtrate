@@ -658,7 +658,8 @@ export class Chat {
     return (
       row && {
         on: this.#mayRead(Number(row.seq), turnId) !== undefined,
-        // A thread goes by its first message, which the message itself may be.
+        // A thread goes by its first message, which the message itself may be. One chosen with "Ask
+        // my bot" is older than what was asked about it, so it always counts as in one.
         inThread: Number(row.thread_id) * 1000 < Number(row.provider_at),
       }
     );

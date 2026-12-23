@@ -182,6 +182,22 @@ describe("turning it on", () => {
     }
   });
 
+  it("#4187: a mention while it is being turned on goes to the bot, and chooses no channel", async () => {
+    const engine = await world.engine();
+    await linked(engine);
+    const release = world.slack.hold("users.conversations");
+    const on = turnsOn(engine);
+    await expect.poll(() => world.slack.of("users.conversations").length).toBe(1);
+    const places = engine.frames.filter(({ t }) => t === "place").length;
+    await world.post(world.event(world.mention("Which lamp?")));
+    expect(await engine.seen("event")).toMatchObject({ kind: "message", text: "Which lamp?" });
+    release();
+    expect(await on).toMatchObject({ ok: true, value: { reading: "link-1" } });
+    await world.host.settled();
+    expect(engine.frames.filter(({ t }) => t === "place")).toHaveLength(places);
+    expect(world.host.everything()).not.toContain("hold:");
+  });
+
   it("#4187: a private or archived channel and a person's own conversation can't be read", async () => {
     const engine = await world.engine();
     await linked(engine);
@@ -401,6 +417,17 @@ describe("what is passed on of a message", () => {
       { at: at(6), by: 1, text: "", files: ["plan.pdf"] },
     ]);
     expect(JSON.stringify(messages)).not.toMatch(/U0|C0|S0|B0|F0|eyes|Ben|preview/);
+  });
+
+  it("#4187: the app's own posts are its own when Slack names no user for them", async () => {
+    const post = { user: undefined, subtype: "bot_message", bot_id: "B0APP", username: "Otto" };
+    writes(
+      { ...post, app_id: "A0CLAWTRATE", text: "The light is on." },
+      { ...post, app_id: "A0ELSE", bot_id: "B0ELSE", text: "Built." },
+      { text: "Thanks." },
+    );
+    const { messages } = await given(reads(engine));
+    expect(messages.map(({ by }) => by)).toEqual(["app", 1, 2]);
   });
 
   it("#4187: a long message is cut, and of too many words the oldest go", async () => {

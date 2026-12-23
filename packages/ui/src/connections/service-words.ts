@@ -100,8 +100,8 @@ export const SERVICE_WORDS = {
   readEnded: {
     expired: `${EXPIRED.title}. Nothing changed.`,
     admin: `${ADMIN}.`,
-    refused: "Couldn't turn it on. Nothing changed.",
-    "other-account": "That was another Slack account. Nothing changed.",
+    refused: "Couldn't turn it on.",
+    "other-account": "That was another Slack account, so it's still off.",
   },
   readOff: (bot: string, place: string) => `${bot} no longer reads ${place}`,
   chooseName: "Choose channel",
