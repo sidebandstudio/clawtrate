@@ -406,7 +406,7 @@ describe("a new sign-in after a removed device's", () => {
     await settle();
     e.clock.advance(SIGN_IN_END_WAIT_MS);
     expect(await next).toEqual({
-      line: "Claude Code is already signing in for your Claude plan. Finish that first.",
+      line: "Claude Code is already signing in. Finish that first.",
     });
     expect(e.claude.starts).toBe(1);
   });

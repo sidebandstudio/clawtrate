@@ -69,9 +69,9 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - region "Subscription":
-      - status: Otto added your ChatGPT plan · Side.
-      - 'button "Sign in: Your ChatGPT plan · Side"': Sign in
-      - 'button "Undo: Otto added your ChatGPT plan · Side."': Undo
+      - status: Otto added Codex · Side.
+      - 'button "Sign in: Codex · Side"': Sign in
+      - 'button "Undo: Otto added Codex · Side."': Undo
     - status
   - button "Attach files"
   - textbox "Message Otto"

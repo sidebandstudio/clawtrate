@@ -14,7 +14,7 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Select } from "./parts.tsx";
 import { requestBotSettings } from "./settings-request.ts";
-import { openLabel, RUNS_ON_WORDS } from "./runs-on-words.ts";
+import { openLabel, providerName, RUNS_ON_WORDS } from "./runs-on-words.ts";
 import {
   agentWord,
   machineNote,
@@ -168,6 +168,7 @@ function MoveSheet({
     accounts,
     connection,
     picked,
+    nameOf: providerName,
   });
   const canMove = sheet.canMove && !busy;
   const move = async () => {

@@ -11,7 +11,6 @@ import {
   type EngineLine,
   type LimitLowered,
 } from "@clawtrate/core";
-import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
@@ -36,7 +35,7 @@ import {
   type LineUndo,
 } from "./line-words.ts";
 import { requestProvidersPage } from "./providers-page.ts";
-import { botsOn } from "./runs-on-words.ts";
+import { botsOn, programNames } from "./runs-on-words.ts";
 
 /**
  * A bot's move to another model. Undo is offered while the line isn't undone and this connection
@@ -54,6 +53,7 @@ export function RunsOnLine({
   const state = useClawtrateState();
   const bridge = useBridge();
   const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  const named = programNames(state.accounts.accounts);
   const shows = skillLineShows(
     line,
     pressed?.changeId === line.changeId ? pressed : null,
@@ -86,13 +86,13 @@ export function RunsOnLine({
       data-testid="engine-line"
     >
       <p className="name-line-words" role="status">
-        {runsOnLineWords(line, bot, shows.undoing)}
+        {runsOnLineWords(line, bot, shows.undoing, named)}
         {shows.refused !== null && <span>{` ${UNDO_REFUSED} ${shows.refused}`}</span>}
       </p>
       {shows.undo && (
         <div className="name-line-actions">
           <button type="button" className="button" data-size="sm" onClick={undo}>
-            <span>{runsOnUndoWords(line)}</span>
+            <span>{runsOnUndoWords(line, named)}</span>
           </button>
         </div>
       )}
@@ -138,7 +138,8 @@ export function AddedLine({
           setPressed({ addId, refused: error instanceof Error ? error.message : String(error) }),
       );
   };
-  const words = addedLineWords(line, bot, shows.undoing);
+  const named = programNames(accounts.accounts);
+  const words = addedLineWords(line, bot, shows.undoing, named);
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -157,7 +158,7 @@ export function AddedLine({
               type="button"
               className="button"
               data-size="sm"
-              aria-label={`${FIRST_RUN_WORDS.signIn}: ${subscriptionNameOf(line.agent, line.name, "start")}`}
+              aria-label={`${FIRST_RUN_WORDS.signIn}: ${named(line.agent, line.name, "start", line.subscriptionId)}`}
               onClick={() => requestProvidersPage(account!.id)}
             >
               {FIRST_RUN_WORDS.signIn}
@@ -188,6 +189,7 @@ export function SubscriptionLine({
   line: Extract<EngineLine, { kind: "subscription-checked" }>;
   bot: string;
 }) {
+  const named = programNames(useClawtrateState().accounts.accounts);
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -196,7 +198,7 @@ export function SubscriptionLine({
       data-testid="engine-line"
     >
       <p className="name-line-words" role="status">
-        {subscriptionLineWords(line, bot)}
+        {subscriptionLineWords(line, bot, named)}
       </p>
     </section>
   );

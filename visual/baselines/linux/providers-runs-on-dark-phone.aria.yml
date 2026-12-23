@@ -100,7 +100,7 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Your Claude plan · Max, 62% left, resets in 2 h 14 min. Open.": Runs on Your Claude plan · Max 62% left, resets in 2 h 14 min
+      - button "Runs on, Claude Code, 62% left, resets in 2 h 14 min. Open.": Runs on Claude Code 62% left, resets in 2 h 14 min
       - 'button "Model: Claude Code picks"': Claude Code picks
     - region "Routines":
       - button "Routines"

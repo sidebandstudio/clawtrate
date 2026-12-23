@@ -620,11 +620,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const tab = page.getByTestId("bot-settings");
       const row = tab.locator('[data-bs="subscription"]');
       const name = row.locator(".b-open-value > span:not(.agent-tile)");
-      // The agent's own, with no plan reported: Default.
-      await expect(name).toHaveText("Your ChatGPT plan · Default");
+      // The agent's own: its program's name alone.
+      await expect(name).toHaveText("Codex");
       // Beside it, its agent's logo; the row's name is its own.
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row).toHaveAccessibleName("Runs on, Your ChatGPT plan · Default. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Codex. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -651,7 +651,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           },
         }));
       }, long);
-      await expect(name).toHaveText(`Your ChatGPT plan · ${long}`);
+      await expect(name).toHaveText(`Codex · ${long}`);
       expect(
         await name.evaluate((each) => {
           const box = each.getBoundingClientRect();
@@ -735,9 +735,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, true);
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
-        "Your ChatGPT plan · Default",
-      );
+      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText("Codex");
       await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });
   });

@@ -306,7 +306,7 @@ describe("a card for one of the engine's tools", () => {
 
   it("#4425: a move's card names the subscription as the engine gives it, never its id", () => {
     const input = { bot: "Bo", subscription: "5f0c", model: "gpt-b" };
-    const subscriptionName = "your ChatGPT plan\u00a0·\u00a0Work";
+    const subscriptionName = "Codex\u00a0·\u00a0Work";
     expect(engineToolPrompt("set_bot_model", input, { subscriptionName })).toBe(
       `Change what "Bo" runs on: gpt-b on ${subscriptionName}`,
     );

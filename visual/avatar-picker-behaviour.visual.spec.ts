@@ -953,7 +953,7 @@ test("F-034: switching engines disables Create and keeps the draft for reopening
   await page.getByRole("textbox", { name: "Name" }).fill("First");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await page.getByRole("radio", { name: /^Codex/ }).click();
   const create = page.getByTestId("create");
   await expect(create).toBeEnabled();
   await identify(page, "gateway-b", true);

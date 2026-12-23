@@ -144,7 +144,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await dialog.getByRole("button", { name: "Next" }).click();
       await dialog
         .getByRole("radiogroup", { name: "Subscriptions" })
-        .getByRole("radio", { name: /^Your ChatGPT plan/ })
+        .getByRole("radio", { name: /^Codex/ })
         .click();
       await dialog.getByTestId("create").click();
       await refusedUnder(page, name, "pip");
@@ -192,7 +192,7 @@ test.describe("Another refusal on the engine at 1440", () => {
     await dialog.getByRole("button", { name: "Next" }).click();
     await dialog
       .getByRole("radiogroup", { name: "Subscriptions" })
-      .getByRole("radio", { name: /^Your ChatGPT plan/ })
+      .getByRole("radio", { name: /^Codex/ })
       .click();
     const create = dialog.getByTestId("create");
     await create.click();

@@ -1,5 +1,5 @@
 // A named subscription a bot added in its task on the engine, against approved records, at 1440 and
-// at phone width, dark and light: "Otto added your ChatGPT plan · Side." with Sign in and Undo, then removed,
+// at phone width, dark and light: "Otto added Codex · Side." with Sign in and Undo, then removed,
 // as the record says it; Undo's own words while it runs and after a refusal; and no Undo once Settings' list says
 // it is signed in or a bot is on it. The items are the engine client's
 // (packages/engine-client/src/fold/transcript.ts); Undo's answer is the fixture's.
@@ -140,13 +140,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       test("#4119: a bot's added subscription, with Undo", async ({ page }) => {
         const shown = await withLine(page, false, { theme });
-        await expect(shown.getByRole("status")).toHaveText("Otto added your ChatGPT plan · Side.");
+        await expect(shown.getByRole("status")).toHaveText("Otto added Codex · Side.");
         await expect(shown.getByRole("button")).toHaveText(["Sign in", "Undo"]);
         await expect(shown.getByRole("button").nth(0)).toHaveAccessibleName(
-          "Sign in: Your ChatGPT plan · Side",
+          "Sign in: Codex · Side",
         );
         await expect(shown.getByRole("button").nth(1)).toHaveAccessibleName(
-          "Undo: Otto added your ChatGPT plan · Side.",
+          "Undo: Otto added Codex · Side.",
         );
         await shown.scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
@@ -156,7 +156,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       test("#4119: the added subscription removed, as the record says", async ({ page }) => {
         const shown = await withLine(page, true, { theme });
-        await expect(shown.getByRole("status")).toHaveText("Your ChatGPT plan · Side was removed.");
+        await expect(shown.getByRole("status")).toHaveText("Codex · Side was removed.");
         await expect(shown.getByRole("button")).toHaveCount(0);
         await shown.scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
@@ -177,20 +177,20 @@ test.describe("Undo on an added subscription's line", () => {
   }) => {
     const shown = await withLine(page, false);
     await undoAnswers(page, null);
-    await shown.getByRole("button", { name: "Undo: Otto added your ChatGPT plan · Side." }).click();
-    await expect(shown.getByRole("status")).toHaveText("Removing your ChatGPT plan · Side…");
+    await shown.getByRole("button", { name: "Undo: Otto added Codex · Side." }).click();
+    await expect(shown.getByRole("status")).toHaveText("Removing Codex · Side…");
     await expect(shown.getByRole("button")).toHaveCount(0);
     const sent = await page.evaluate(() => (window as unknown as { undos: unknown[] }).undos);
     expect(sent).toEqual([{ type: "undoSubscriptionAdd", addId: "a1" }]);
 
     const refusal =
-      "Your ChatGPT plan · Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
+      "Codex · Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
       "Settings instead.";
     const again = await withLine(page, false);
     await undoAnswers(page, refusal);
     await again.getByRole("button", { name: /^Undo/ }).click();
     await expect(again.getByRole("status")).toHaveText(
-      `Otto added your ChatGPT plan · Side. Undo didn't go through: ${refusal}`,
+      `Otto added Codex · Side. Undo didn't go through: ${refusal}`,
     );
     await expect(again.getByRole("button")).toHaveText(["Sign in"]);
   });
@@ -199,7 +199,7 @@ test.describe("Undo on an added subscription's line", () => {
     page,
   }) => {
     const signedIn = await withLine(page, false, { ownSignIn: "ready" });
-    await expect(signedIn.getByRole("status")).toHaveText("Otto added your ChatGPT plan · Side.");
+    await expect(signedIn.getByRole("status")).toHaveText("Otto added Codex · Side.");
     await expect(signedIn.getByRole("button")).toHaveCount(0);
     const used = await withLine(page, false, { onIt: true });
     await expect(used.getByRole("button")).toHaveText(["Sign in"]);
@@ -210,7 +210,7 @@ test.describe("Undo on an added subscription's line", () => {
   }) => {
     const shown = await withLine(page, false);
     await shown.getByRole("button", { name: /^Sign in/ }).click();
-    await expect(page.locator("#b-section-title")).toHaveText("Your ChatGPT plan · Side");
+    await expect(page.locator("#b-section-title")).toHaveText("Codex · Side");
     const sent = await page.evaluate(() =>
       (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.map(
         ({ type }) => type as string,

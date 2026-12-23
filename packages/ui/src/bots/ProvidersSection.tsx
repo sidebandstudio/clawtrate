@@ -41,7 +41,7 @@ import {
   servicePlan,
   signedOut,
   subscriptionGroups,
-  subscriptionName,
+  providerName,
   usedUpLine,
 } from "./runs-on-words.ts";
 import { readWhen } from "../usage/words.ts";
@@ -418,7 +418,7 @@ export function useProvidersSection({
         const listed = accounts.accounts.flatMap((each) =>
           each.provider === agent && each.label ? [each.label] : [],
         );
-        failed(addRefusedWords(said, servicePlan(agent), name, listed));
+        failed(addRefusedWords(said, ENGINE_AGENT_NAMES[agent]!, name, listed));
       } finally {
         setBusy(false);
       }
@@ -451,9 +451,9 @@ export function useProvidersSection({
                     {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
                     <span className="b-choice-text">
                       <span className="b-choice-title">
-                        <span className="b-choice-name">{servicePlan(each.agent)}</span>
+                        <span className="b-choice-name">{ENGINE_AGENT_NAMES[each.agent]}</span>
                       </span>
-                      <span className="b-choice-sub">{ENGINE_AGENT_NAMES[each.agent]}</span>
+                      <span className="b-choice-sub">{servicePlan(each.agent)}</span>
                     </span>
                     <CheckIcon className="b-tick" />
                   </button>
@@ -777,7 +777,7 @@ export function useProvidersSection({
               <div className="settings-card-row">
                 <span className="settings-card-text">
                   <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, subscriptionName(to, accounts.accounts, "inside"))}
+                    {W.movesTo(on, providerName(to, accounts.accounts))}
                   </small>
                 </span>
                 {removeButton("b-subscription-moves")}
@@ -786,11 +786,11 @@ export function useProvidersSection({
           ))}
         {asking && (
           <Confirm
-            title={W.removeTitle(subscriptionName(account, accounts.accounts, "inside"))}
+            title={W.removeTitle(providerName(account, accounts.accounts))}
             text={
               to === undefined
                 ? W.keepsFolders(where)
-                : `${W.movesTo(on, subscriptionName(to, accounts.accounts, "inside"))} ${W.keepsFolders(where)}`
+                : `${W.movesTo(on, providerName(to, accounts.accounts))} ${W.keepsFolders(where)}`
             }
             action={W.remove}
             busy={busy}
@@ -820,7 +820,7 @@ export function useProvidersSection({
       );
     }
     return {
-      title: subscriptionName(account, accounts.accounts),
+      title: providerName(account, accounts.accounts),
       back: (
         <button
           type="button"
