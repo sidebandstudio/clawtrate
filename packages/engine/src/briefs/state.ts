@@ -14,6 +14,9 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { nextRun, type Schedule } from "../checkins/schedule.ts";
 import type { EngineRecord } from "../record.ts";
+import type { ToolContext } from "../tools/tool.ts";
+import { turnAsks } from "../turns/speaker.ts";
+import { memberWrote } from "../turns/task-result.ts";
 import type { Payload, Projector, Reader } from "../types.ts";
 import { BRIEF_READS, type BriefRead } from "../checkins/state.ts";
 import type { BriefCount, BriefSection, BriefSummary } from "../wire/frames.ts";
@@ -262,9 +265,12 @@ const briefTurn = (alias: string) => `(
     JOIN check_ins AS run_routine ON run_routine.id = run_message.check_in_id
     WHERE run_message.id = ${alias}.message_id AND run_routine.purpose = 'brief'))`;
 
+/** Whether a chat other than the run's own holds a Member's words, which `unasked` leaves out. */
+const LEFT_OUT = `(:unasked = 1 AND tasks.id <> :task AND ${memberWrote("tasks.id")})`;
 const OVERNIGHT = `FROM turns JOIN tasks ON tasks.id = turns.task_id JOIN bots ON bots.id = tasks.bot_id
   WHERE turns.status = 'finished' AND turns.ended_at >= :since AND tasks.archived_at IS NULL
     AND tasks.id <> :task AND NOT ${briefTurn("turns")} AND ${OPEN_BOT}`;
+const shown = (from: string): string => `${from} AND NOT ${LEFT_OUT}`;
 const QUESTIONS = `FROM requests JOIN tasks ON tasks.id = requests.task_id
     JOIN bots ON bots.id = tasks.bot_id
   WHERE requests.status = 'open' AND requests.kind = 'question' AND tasks.archived_at IS NULL
@@ -355,6 +361,7 @@ export function briefMaterial(
   taskId: string,
   turnId: string,
   asked?: { timeZone: string },
+  unasked = false,
 ): BriefMaterial | undefined {
   const kept = briefView(db).briefHandoff(turnId);
   const ofRoutine = kept === undefined ? asked === undefined : kept.checkInId !== null;
@@ -399,6 +406,7 @@ export function briefMaterial(
     started,
     midnight: endOfDay(started, timeZone),
     limit: MAX_BRIEF_LISTED,
+    unasked: Number(unasked),
   };
   // node:sqlite refuses a named parameter a statement does not use.
   const all = (sql: string) =>
@@ -441,7 +449,7 @@ export function briefMaterial(
     );
     out.overnight = all(
       `SELECT tasks.id, tasks.title, tasks.bot_id, bots.name, MAX(turns.ended_at) AS ended
-       ${OVERNIGHT}
+       ${shown(OVERNIGHT)}
          AND (:handedWork IS NULL OR tasks.id IN (SELECT value FROM json_each(:handedWork)))
        GROUP BY tasks.id ORDER BY ended DESC, tasks.id LIMIT :limit`,
     ).map((row) => {
@@ -460,13 +468,13 @@ export function briefMaterial(
           .map((file) => ({ fileId: String(file.id), name: String(file.name) })),
       };
     });
-    out.read.overnight = counted(out.overnight, count("DISTINCT tasks.id", OVERNIGHT));
+    out.read.overnight = counted(out.overnight, count("DISTINCT tasks.id", shown(OVERNIGHT)));
   }
   if (reads.includes("questions")) {
     out.questions = all(
       `SELECT requests.turn_id, requests.id, requests.prompt, requests.options_json,
          tasks.id AS task_id, tasks.title, tasks.bot_id, bots.name
-       ${QUESTIONS}
+       ${shown(QUESTIONS)}
          AND (:handedQuestions IS NULL OR (requests.turn_id, requests.id) IN (
            SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(:handedQuestions)))
        ORDER BY requests.created_at, requests.id LIMIT :limit`,
@@ -482,7 +490,7 @@ export function briefMaterial(
       botId: String(row.bot_id),
       bot: String(row.name),
     }));
-    out.read.questions = counted(out.questions, count("*", QUESTIONS));
+    out.read.questions = counted(out.questions, count("*", shown(QUESTIONS)));
   }
   if (reads.includes("tasks")) {
     out.tasks = all(
@@ -494,7 +502,7 @@ export function briefMaterial(
            AND kind = 'approval' ORDER BY rowid LIMIT 1) AS prompt,
          (SELECT failure_message FROM turns WHERE task_id = tasks.id
            ORDER BY rowid DESC LIMIT 1) AS failure
-       ${NEEDING}
+       ${shown(NEEDING)}
          AND (:handedTasks IS NULL OR tasks.id IN (SELECT value FROM json_each(:handedTasks)))
        -- Approvals first, so failures never crowd one out of the list; then the newest.
        ORDER BY (tasks.status = 'waiting') DESC, tasks.updated_at DESC, tasks.id LIMIT :limit`,
@@ -520,10 +528,13 @@ export function briefMaterial(
     });
     // Approvals waiting and failed tasks are counted apart, each of its own total.
     const waiting = out.tasks.filter((entry) => entry.why === "approval");
-    out.read.approvals = counted(waiting, count("*", `${NEEDING} AND tasks.status = 'waiting'`));
+    out.read.approvals = counted(
+      waiting,
+      count("*", `${shown(NEEDING)} AND tasks.status = 'waiting'`),
+    );
     out.read.failed = counted(
       out.tasks.filter((entry) => entry.why === "failed"),
-      count("*", `${NEEDING} AND tasks.status = 'failed'`),
+      count("*", `${shown(NEEDING)} AND tasks.status = 'failed'`),
     );
   }
   if (reads.includes("routines")) {
@@ -542,6 +553,15 @@ export function briefMaterial(
     }));
     out.read.routines = counted(out.routines, count("*", ROUTINES));
   }
+  const lists = { overnight: OVERNIGHT, questions: QUESTIONS, tasks: NEEDING };
+  const leftOut = new Set(
+    Object.entries(lists).flatMap(([kind, from]) =>
+      unasked && reads.includes(kind as BriefRead["kind"])
+        ? all(`SELECT DISTINCT tasks.id ${from} AND ${LEFT_OUT}`).map((row) => row.id)
+        : [],
+    ),
+  ).size;
+  if (leftOut > 0) out.read.leftOut = leftOut;
   // The bots behind what was handed, each once, whatever the kinds.
   out.read.bots = new Set(
     [
@@ -566,7 +586,27 @@ export const handPayload = (material: BriefMaterial, turnId: string) => ({
   read: material.read,
 });
 
-type RunIds = { botId: string; taskId: string; turnId: string };
+/** A run, and whether its session is opened to ask before changes (`ToolContext.asksChanges`). */
+export type RunIds = {
+  botId: string;
+  taskId: string;
+  turnId: string;
+  asksChanges: NonNullable<ToolContext["asksChanges"]>;
+};
+
+/**
+ * `brief.material`, without a Member's chats for a run that makes changes without asking: one that
+ * began so, or whose bot has been set to since.
+ */
+export function readMaterial(
+  record: EngineRecord,
+  { asksChanges, ...ids }: RunIds & { askedIn?: string },
+) {
+  const unasked = record.view(
+    (state) => state.team() && !(asksChanges === true && turnAsks(state, ids.botId, ids.turnId)),
+  );
+  return record.readers()["brief.material"]?.({ ...ids, ...(unasked && { unasked }) });
+}
 
 /**
  * Freezes what a brief routine's run may read as its turn begins, before its session opens: works
@@ -575,7 +615,7 @@ type RunIds = { botId: string; taskId: string; turnId: string };
  * Does nothing for a turn that is not a brief routine's run as it begins.
  */
 export function freezeBrief(record: EngineRecord, ids: RunIds, commit: (payload: Payload) => void) {
-  const read = record.readers()["brief.material"]?.(ids);
+  const read = readMaterial(record, ids);
   if (read === undefined || !("value" in read)) return;
   commit(handPayload(read.value as BriefMaterial, ids.turnId));
 }
@@ -588,7 +628,7 @@ export function freezeBrief(record: EngineRecord, ids: RunIds, commit: (payload:
 export function handedBrief(record: EngineRecord, ids: RunIds): BriefMaterial | undefined {
   const handoff = record.view((state) => state.briefHandoff(ids.turnId));
   if (handoff === undefined) return undefined;
-  const read = record.readers()["brief.material"]?.(ids);
+  const read = readMaterial(record, ids);
   if (read === undefined || !("value" in read)) return undefined;
   return asHanded(read.value as BriefMaterial, handoff);
 }
@@ -648,16 +688,17 @@ export const BRIEF_READERS: Record<string, Reader> = {
    * The engine's own, never in the scope table: what the running turn `turnId` of `botId`'s task
    * `taskId` may read now for a brief, with its summary: a brief routine's run, or a turn handed a
    * brief with no routine; with `askedIn`, a time zone (`start_brief`'s), any running turn of the
-   * bot's task not yet handed one, as one with no routine. Refused for any other turn.
+   * bot's task not yet handed one, as one with no routine; with `unasked`, no chat with a Member's
+   * words but its own. Refused for any other turn.
    */
   "brief.material"(db, payload) {
-    const { botId, taskId, turnId, askedIn } = payload;
+    const { botId, taskId, turnId, askedIn, unasked } = payload;
     if (typeof botId !== "string" || typeof taskId !== "string" || typeof turnId !== "string") {
       return { refused: "Bad read." };
     }
     if (askedIn !== undefined && typeof askedIn !== "string") return { refused: "Bad read." };
     const asked = askedIn === undefined ? undefined : { timeZone: askedIn };
-    const material = briefMaterial(db, botId, taskId, turnId, asked);
+    const material = briefMaterial(db, botId, taskId, turnId, asked, unasked === true);
     return material === undefined ? { refused: NOT_A_BRIEF_RUN } : { value: material };
   },
 };
