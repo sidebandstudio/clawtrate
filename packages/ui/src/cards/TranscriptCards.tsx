@@ -27,6 +27,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { markJump } from "../folds.ts";
 import { scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
@@ -228,6 +229,8 @@ export function CardScope({
       queueMicrotask(() => {
         element.open = true;
         flushSync(() => element.dispatchEvent(new Event("toggle")));
+        // A transcript that follows its end leaves the view here.
+        markJump(element);
         scrollToMessage(element, "center");
         element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
       });
