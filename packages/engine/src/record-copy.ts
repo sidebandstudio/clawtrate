@@ -14,6 +14,7 @@ import {
   closeSync,
   constants,
   copyFileSync,
+  fstatSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -28,6 +29,7 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { flushToDrive } from "./schema.ts";
+import { birthTimesOwn } from "./subscriptions/home.ts";
 
 /** The record in a home. */
 export const RECORD = "record.sqlite";
@@ -177,29 +179,22 @@ function idOf(home: string, name: string): string | undefined {
 /**
  * A temporary file's identity, whose bytes change as it is written: its device, inode and when it
  * was made, a file of one name unless `alone` is false. Undefined where the system does not say
- * when a file was made: one whose owner can't be told is left alone.
+ * when a file was made: one whose owner can't be told is left alone. Linux without `statx` gives
+ * the change time in its place, which moves as the file is written, so there none counts
+ * (`birthTimesOwn`).
  */
 function tempIdOf(home: string, name: string, alone = true): string | undefined {
   try {
     const found = lstatSync(join(home, name), { bigint: true });
-    if (!found.isFile() || (alone && found.nlink !== 1n) || found.birthtimeNs === 0n) {
+    if (
+      !found.isFile() ||
+      (alone && found.nlink !== 1n) ||
+      found.birthtimeNs === 0n ||
+      (process.platform === "linux" && !birthTimesOwn())
+    ) {
       return undefined;
     }
     return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * A file as it was made, whatever is written in it since: its device, inode and when it was made,
- * as the system says them. For a file this run made, looked at again within the run: undefined for
- * none, or not a file.
- */
-function bornOf(home: string, name: string): string | undefined {
-  try {
-    const found = lstatSync(join(home, name), { bigint: true });
-    return found.isFile() ? `${found.dev}:${found.ino}:${found.birthtimeNs}` : undefined;
   } catch {
     return undefined;
   }
@@ -499,23 +494,27 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   // killed then leaves that empty file, which is never removed, as its owner can't be told. Each
   // name is made exclusively, failing on a file there already, so nothing that was there before is
   // ever taken for one.
-  // The temporary file as this run made it (`bornOf`): only that file is removed by its name.
-  let born: string | undefined;
+  // The temporary file as this run made it, held open to the end of the run (`holdMade`): only
+  // that file is removed by its name.
+  let made: Made | undefined;
   // The copy whole and flushed: what each of its names, listed before it is given, is.
   let id: string | undefined;
   try {
-    // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
-    closeSync(openSync(temp, "wx", 0o600));
-    const made = bornOf(home, tempName);
-    if (made === undefined) throw new Error(NOT_MADE);
-    born = made;
-    noteWritten(home, [tempEntry(home, tempName, until)]);
-    // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
-    db.prepare("VACUUM INTO ?").run(temp);
-    chmodSync(temp, 0o600);
-    flushFile(temp);
+    // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file. Made
+    // to write, flushed through that handle, which is closed before any name is given.
+    const fd = openSync(temp, "wx", 0o600);
+    try {
+      made = holdMade(fd, temp);
+      noteWritten(home, [tempEntry(home, tempName, until)]);
+      // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
+      db.prepare("VACUUM INTO ?").run(temp);
+      chmodSync(temp, 0o600);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     const whole = idOf(home, tempName);
-    if (whole === undefined || bornOf(home, tempName) !== born) throw new Error(NOT_MADE);
+    if (whole === undefined || !ofMade(home, made, tempName)) throw new Error(NOT_MADE);
     id = whole;
     // Its second names, the private one first so the copy is never there without it.
     noteWritten(home, [
@@ -524,24 +523,34 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     ]);
     linkSync(temp, join(home, link));
     linkSync(temp, join(home, name));
-    if (!ofMade(home, tempName, born, link) || !ofMade(home, tempName, born, name)) {
+    if (!ofMade(home, made, tempName) || !ofMade(home, made, link) || !ofMade(home, made, name)) {
       throw new Error(NOT_MADE);
     }
     flushFolder(home);
   } catch (error) {
-    if (born !== undefined) unmake(home, tempName, born, id, [name, link]);
+    if (made !== undefined) {
+      try {
+        unmake(home, tempName, made, id, [name, link]);
+      } finally {
+        closeSync(made.fd);
+      }
+    }
     throw error;
   }
   // The copy is whole by both its names. Its temporary name goes, and comes off the list only once
   // it has: one that can't go yet, as on Windows while another program holds the file open, stays
   // on it, and goes once it is that file's one name.
   let gone = true;
-  if (born !== undefined && ofMade(home, tempName, born, link)) {
-    try {
-      rmSync(temp, { force: true });
-    } catch {
-      gone = false;
+  try {
+    if (ofMade(home, made, tempName) && ofMade(home, made, link)) {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        gone = false;
+      }
     }
+  } finally {
+    closeSync(made.fd);
   }
   if (gone) {
     try {
@@ -564,22 +573,52 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
 
 const NOT_MADE = "The copy's file is not the one made.";
 
-/** Whether `name` in `home` is the file this run made as `tempName`, still that file (`born`). */
-const ofMade = (home: string, tempName: string, born: string, name: string): boolean =>
-  bornOf(home, tempName) === born && oneFile(home, name, tempName);
+/** The temporary file a copy made, by its device and inode, and a handle that holds it open. */
+interface Made {
+  dev: bigint;
+  ino: bigint;
+  fd: number;
+}
+
+/**
+ * Holds the file just made at `path` through `made`, its handle, open by a handle of its own to
+ * read, and gives it. While a handle holds it, its inode is never given to another file, so a name
+ * with its device and inode is that file (`ofMade`). By the ids as bigints, as `oneFile` compares.
+ * Not by when it was made: Linux without `statx` gives the change time for that, which writing the
+ * file moves.
+ */
+function holdMade(made: number, path: string): Made {
+  const { dev, ino } = fstatSync(made, { bigint: true });
+  const fd = openSync(path, "r");
+  const held = fstatSync(fd, { bigint: true });
+  if (held.dev !== dev || held.ino !== ino) {
+    closeSync(fd);
+    throw new Error(NOT_MADE);
+  }
+  return { dev, ino, fd };
+}
+
+/** Whether `name` in `home`, not followed if a link, is the file `made` holds. */
+function ofMade(home: string, made: Made, name: string): boolean {
+  try {
+    const found = lstatSync(join(home, name), { bigint: true });
+    return found.isFile() && found.dev === made.dev && found.ino === made.ino;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Takes back what a copy that failed made, each name on its own: each of `names`, the copy's own
- * and its private one, only while it is still the file made, by its temporary file `tempName` (as
- * it was made, `born`) or by its identity listed (`id`), and that temporary file only while it is
- * still the one made. Each comes off the list once gone; one that can't go stays on it, to go at
- * the next removal. A name not that file, never given or another's, comes off the list and stays.
- * The temporary name last.
+ * and its private one, only while it is still the file made, the one `made` holds, or by its
+ * identity listed (`id`), and its temporary name `tempName` only while it is still that file. Each
+ * comes off the list once gone; one that can't go stays on it, to go at the next removal. A name
+ * not that file, never given or another's, comes off the list and stays. The temporary name last.
  */
 function unmake(
   home: string,
   tempName: string,
-  born: string,
+  made: Made,
   id: string | undefined,
   names: readonly string[],
 ): void {
@@ -593,10 +632,10 @@ function unmake(
     }
   };
   for (const each of id === undefined ? [] : names) {
-    if (ofMade(home, tempName, born, each) || idOf(home, each) === id) remove(each);
+    if (ofMade(home, made, each) || idOf(home, each) === id) remove(each);
     else off.push(each);
   }
-  if (bornOf(home, tempName) === born) remove(tempName);
+  if (ofMade(home, made, tempName)) remove(tempName);
   else off.push(tempName);
   try {
     noteWritten(home, [], off);

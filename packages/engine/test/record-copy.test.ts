@@ -859,6 +859,138 @@ describe("#312: a copy whose file another program holds open, as on Windows", ()
 });
 
 /**
+ * Has the system say, for when a file was made, when it last changed, as Node does on Linux where
+ * `statx` can't be used, and has that time move at every look, as writing a file moves it, with no
+ * wait for the clock. Counts the handles open to a copy's temporary file.
+ */
+function birthIsChange(): { open: () => number } {
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "linux" } }));
+  const { lstatSync: look, openSync, closeSync } = fs;
+  let moved = 0n;
+  const held = new Set<number>();
+  fs.lstatSync = ((path: NodeFs.PathLike, options?: NodeFs.StatSyncOptions) => {
+    const found = look(path, options);
+    if (found !== undefined && options?.bigint === true) {
+      const changed = (found as NodeFs.BigIntStats).ctimeNs + (moved += 1000n);
+      Object.assign(found, { ctimeNs: changed, birthtimeNs: changed });
+    }
+    return found;
+  }) as typeof look;
+  fs.openSync = (...args: Parameters<typeof openSync>) => {
+    const fd = openSync(...args);
+    if (TEMP.test(basename(String(args[0])))) held.add(fd);
+    return fd;
+  };
+  fs.closeSync = (fd: number) => {
+    closeSync(fd);
+    held.delete(fd);
+  };
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    Object.assign(fs, { lstatSync: look, openSync, closeSync });
+    syncBuiltinESMExports();
+    vi.unstubAllGlobals();
+  });
+  return { open: () => held.size };
+}
+
+/** The copies' temporary files in `folder`. */
+const temps = (folder: string) => readdirSync(folder).filter((name) => TEMP.test(name));
+
+describe("#312: a copy where the system says a file was made when it last changed", () => {
+  it("is made each time, and the next leaves one copy and nothing of its own off the list", () => {
+    const changes = birthIsChange();
+    const { folder, kept, theirs } = keptHome();
+    expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+    const again = copyRecord(folder, MADE + DAY);
+    expect(isCopyOf(folder, again.name, again.link)).toBe(true);
+    expect(files(folder)).toEqual([again.name, "record.sqlite", ...theirs].sort());
+    expect(links(folder)).toEqual([again.link]);
+    expect(list(folder).map((entry) => entry.name)).toEqual([again.link, again.name]);
+    expect(unlisted(folder)).toEqual(theirs);
+    expect(changes.open()).toBe(0);
+    removeExpired(folder, MADE + 365 * DAY);
+    expect(list(folder)).toEqual([]);
+    expect(files(folder)).toEqual(["record.sqlite", ...theirs].sort());
+    theirsKept(folder, theirs);
+  });
+
+  it.each([
+    "its own file can't be flushed",
+    "the list that names it can't be saved",
+    "a file takes its name just as it is given",
+  ])(
+    "that fails as %s takes back every name it gave, and never a file put in the place of one",
+    (way) => {
+      const changes = birthIsChange();
+      const { folder, kept, theirs } = keptHome();
+      const name = copyName(50, MADE + DAY + KEPT_MS);
+      let failing = true;
+      if (way.startsWith("its own")) diskSteps((file) => failing && TEMP.test(file));
+      else if (way.startsWith("the list")) {
+        diskSteps((file) => failing && namesCopy(folder, file, name));
+      } else {
+        const { linkSync } = fs;
+        fs.linkSync = (from: NodeFs.PathLike, to: NodeFs.PathLike) => {
+          linkSync(from, to);
+          if (failing && basename(String(to)) === name) {
+            rmSync(join(folder, name));
+            writeFileSync(join(folder, name), "theirs");
+          }
+        };
+        syncBuiltinESMExports();
+        onTestFinished(() => {
+          fs.linkSync = linkSync;
+          syncBuiltinESMExports();
+        });
+      }
+      const foreign = way.startsWith("a file") ? [name] : [];
+      expect(() => copyRecord(folder, MADE + DAY)).toThrow(
+        foreign.length > 0 ? "The copy's file is not the one made." : "EIO",
+      );
+      expect(changes.open()).toBe(0);
+      expect(temps(folder)).toEqual([]);
+      expect(isCopyOf(folder, kept.name, kept.link)).toBe(true);
+      expect(links(folder)).toEqual([kept.link]);
+      expect(unlisted(folder)).toEqual([...theirs, ...foreign].sort());
+      failing = false;
+      // A later copy, and the dates, leave the file put in its place and every other of another's.
+      const again = copyRecord(folder, MADE + 2 * DAY);
+      expect(files(folder)).toEqual([again.name, "record.sqlite", ...theirs, ...foreign].sort());
+      removeExpired(folder, MADE + 365 * DAY);
+      expect(list(folder)).toEqual([]);
+      expect(files(folder)).toEqual(["record.sqlite", ...theirs, ...foreign].sort());
+      theirsKept(folder, [...theirs, ...foreign]);
+    },
+  );
+
+  it("lists a temporary name it can't remove with no identity, so a file put in its place is never removed", () => {
+    const changes = birthIsChange();
+    const { folder, theirs } = keptHome();
+    const refused = refuseRemoving(TEMP);
+    const copy = copyRecord(folder, MADE + DAY);
+    expect(isCopyOf(folder, copy.name, copy.link)).toBe(true);
+    expect(changes.open()).toBe(0);
+    const [temp] = temps(folder);
+    const listed = (
+      JSON.parse(readFileSync(join(folder, WRITTEN_FILE), "utf8")) as {
+        written: Record<string, unknown>[];
+      }
+    ).written.find((entry) => entry.name === temp);
+    expect(listed).toMatchObject({ kind: "temp" });
+    expect(listed).not.toHaveProperty("id");
+    refused.stop();
+    rmSync(join(folder, temp!));
+    writeFileSync(join(folder, temp!), "theirs");
+    copyRecord(folder, MADE + 2 * DAY);
+    removeExpired(folder, MADE + 365 * DAY);
+    expect(list(folder)).toEqual([]);
+    expect(files(folder)).toEqual(["record.sqlite", temp!, ...theirs].sort());
+    theirsKept(folder, [...theirs, temp!]);
+  });
+});
+
+/**
  * A process of its own that copies the record in a home, and kills itself (SIGKILL) just after the
  * `step`th change it makes on the disk: a file made where there was none, a name given, a rename
  * or a removal. It says "killed" just before, or "done" when the copy ends first.
