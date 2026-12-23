@@ -35,6 +35,7 @@ import { MAX_TASKS_PER_TURN, type ToolPrograms } from "../src/tools/tool.ts";
 import { MAX_TASKS_PER_MESSAGE } from "../src/turns/first-message.ts";
 import { NAME_CHARS } from "../src/tools/server.ts";
 import { recordPath, testRecord } from "./helpers.ts";
+import { MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import { manualClock, serve, type Frame } from "./socket.ts";
 
 const NOT_YOUR_ROUTINE =
@@ -982,6 +983,18 @@ describe("#4320: a tool a bot asks about before each use", () => {
       { status: "answered", ruleAsked: true },
       { status: "answered", ruleAsked: true },
     ]);
+  });
+
+  it("#4320: a file the task has no room for is refused with no card", async () => {
+    const e = await asksAbout(["send_file"], "full");
+    const { taskId } = e;
+    for (const name of ["a", "b"]) {
+      const most = { taskId, name, type: "text/plain", size: MAX_TASK_FILE_BYTES / 2, hash: name };
+      expect(e.commit("file.send", most).receipt.status).toBe("accepted");
+    }
+    const full = refused("This task has no room for more files.");
+    expect(await e.call("send_file", { path: "tides.txt" })).toEqual(full);
+    expect(e.cards()).toEqual([]);
   });
 
   it("#4320: a tool the bot can't use stays refused with no card, and so does one it can't use once the card is up", async () => {

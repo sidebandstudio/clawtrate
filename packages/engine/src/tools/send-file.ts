@@ -85,6 +85,10 @@ export const sendFile = defineTool({
     const file = { name, type: typeOf(bytes, name), size: bytes.byteLength, hash: hashText(bytes) };
     return Promise.resolve([file]);
   },
+  refusal(_, context) {
+    const { size, hash } = context.approved![0]!;
+    return context.refusal("file.send", { taskId: context.taskId, size, hash });
+  },
   run({ path, caption, document }, context) {
     const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
