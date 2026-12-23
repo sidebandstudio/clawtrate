@@ -551,6 +551,7 @@ function rowsOf(
   run: Run | undefined,
   botName: string,
   botId: string,
+  machine: string | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
@@ -568,7 +569,7 @@ function rowsOf(
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
-    const words = shownEngineLine(line, botName);
+    const words = shownEngineLine(line, botName, machine);
     if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
     return rows;
   }
@@ -825,6 +826,7 @@ export function chatRows(
       transcript.workspaceRoot,
       botName,
       task.botId,
+      ends.on,
       ...steps,
     ];
     rows.push(
@@ -841,6 +843,7 @@ export function chatRows(
           thoughtRun,
           botName,
           task.botId,
+          ends.on,
         ),
       ),
     );

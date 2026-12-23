@@ -1,7 +1,7 @@
-// The engine's lines in a chat on iPhone: what a step on the bot's skills left as it was, and a
-// subscription a bot checked, in the desktop's words, a path in the code face; a line the phone
-// doesn't draw yet, or a kind this build doesn't know, draws nothing. Every name and path is
-// invented.
+// The engine's lines in a chat on iPhone: what a step on the bot's skills left as it was, a
+// subscription a bot checked, and the end of the owner's connected accounts in a chat, in the
+// desktop's words, a path in the code face; a line the phone doesn't draw yet, or a kind this build
+// doesn't know, draws nothing. Every name and path is invented.
 
 import {
   emptyActivity,
@@ -54,7 +54,7 @@ const whole = (words: ReturnType<typeof shownEngineLine>) =>
   words && words.before + (words.path ?? "") + words.after;
 
 /** The chat rows of Ada's task whose items are `lines`, each by its place, stamps left out. */
-function rowsFor(lines: readonly Line[]) {
+function rowsFor(lines: readonly Line[], on?: string) {
   const task: Task = {
     key: "agent:ada:beds",
     botId: "ada",
@@ -85,9 +85,9 @@ function rowsFor(lines: readonly Line[]) {
     live: null,
     loadedAt: 1,
   };
-  return chatRows(task, transcript, "Ada", 0, { connected: true, closed: false }).filter(
-    (row) => row.kind !== "stamp",
-  );
+  return chatRows(task, transcript, "Ada", 0, { connected: true, closed: false }, undefined, {
+    on,
+  }).filter((row) => row.kind !== "stamp");
 }
 
 describe("the engine's lines on iPhone", () => {
@@ -133,6 +133,26 @@ describe("the engine's lines on iPhone", () => {
       { kind: "bot-line", id: "1", line: MADE, maker: "Ada", makerId: "ada" },
       { kind: "bot-line", id: "2", line: RENAMED, maker: "Ada", makerId: "ada" },
       { kind: "engine-line", id: "4", ...shownEngineLine(MORE, "Ada") },
+    ]);
+  });
+
+  it("#5010: draws the line that ended the owner's connected accounts in a chat, in the Mac's words, naming the engine's computer", () => {
+    const wrote: Line = { kind: "accounts-ended", name: "Noor" };
+    expect(whole(shownEngineLine(wrote, "Ada"))).toBe(
+      "Noor wrote here, so this chat can't use the owner's connected accounts any more. A new chat can.",
+    );
+    const unmarked: Line = { kind: "accounts-ended", device: "Phone", mark: "can" };
+    expect(rowsFor([wrote, unmarked], "Studio")).toEqual([
+      { kind: "engine-line", id: "0", ...shownEngineLine(wrote, "Ada") },
+      {
+        kind: "engine-line",
+        id: "1",
+        before:
+          "Phone isn't marked as yours, so Ada can't use your connected accounts in this chat. " +
+          "Mark it on Studio, then start a new chat.",
+        path: null,
+        after: "",
+      },
     ]);
   });
 
