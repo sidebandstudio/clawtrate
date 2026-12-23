@@ -65,10 +65,10 @@ export interface ToolServer {
   /**
    * A ticket for one call of the engine's tool, made for the work item `itemId` of the turn
    * `turnId` as the adapter reports it, to send with that call alone (`ENGINE_TICKET`). The engine
-   * takes it once, at its handler, and marks that item as its own call. None from an engine that
-   * marks no calls.
+   * takes it once, at its handler, and marks that item as its own call. `within` is as on a
+   * request (`RequestEvent.within`). None from an engine that marks no calls.
    */
-  readonly ticket?: (turnId: string, itemId: string) => string;
+  readonly ticket?: (turnId: string, itemId: string, within?: string) => string;
 }
 
 export interface OpenSessionInput {
@@ -568,6 +568,8 @@ export interface WorkItemEvent {
   readonly kind: WorkItemKind;
   readonly status: WorkItemStatus;
   readonly title: string;
+  /** The work item it was made in, by its id: a helper's own call names the call that started it. */
+  readonly within?: string;
   readonly detail?: string;
   /** The call as the program gave it: Claude Code's tool input, Codex's command and folder. */
   readonly input?: unknown;
@@ -638,6 +640,11 @@ export interface RequestEvent {
    */
   readonly itemId?: string;
   /**
+   * The work item a helper's own call was made in. A program may show no item for the call of a
+   * helper's helper: this is then the nearest one shown that waits for it.
+   */
+  readonly within?: string;
+  /**
    * The whole of the text the prompt shows only the first words of, exactly as the call gives it,
    * up to `CARD_TEXT_MAX_CHARS`; `textCut` when the call's is longer.
    */
@@ -647,6 +654,11 @@ export interface RequestEvent {
   readonly ownerOnly?: true;
   /** An approval of a tool the bot asks about before each use (`OpenSessionInput.askFirst`). */
   readonly ruleAsked?: true;
+  /**
+   * An approval its turn's end closed, so what it asked for never ran. None on one the program
+   * took back itself: it may have settled that another way.
+   */
+  readonly unanswered?: true;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */

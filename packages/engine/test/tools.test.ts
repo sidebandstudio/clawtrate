@@ -5754,6 +5754,35 @@ describe("proof that a call is the engine's own", () => {
     );
   });
 
+  it.each([
+    { call: "a helper's call", shown: true },
+    { call: "a call that isn't shown, of a helper's helper,", shown: false },
+  ])(
+    "#4320: a run waits while $call of an engine's tool does, and works beside another helper",
+    async ({ shown }) => {
+      const e = await engine();
+      e.commit("settings.set", { turnLimitMinutes: 3 });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp } = await e.client(token);
+      report({ id: "helper", status: "running", title: "Agent" });
+      report({ id: "second", status: "running", title: "Agent", within: "helper" });
+      if (shown) report({ id: "call", status: "running", within: "second" });
+      const ticket = input.toolServer!.ticket!(turnId, "call", "second");
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const given = { question: "Which day?", [ENGINE_TICKET_ARGUMENT]: ticket };
+      void mcp.callTool({ name: "ask_question", arguments: given }).catch(() => undefined);
+      await asked;
+      const turn = () => e.record.snapshot(taskId).turns[0];
+      e.clock.advance(10 * 60_000);
+      expect(turn()).toMatchObject({ status: "running", stopRequested: false });
+      report({ id: "other", status: "running", title: "Agent" });
+      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      await vi.waitFor(() => expect(turn()).toMatchObject({ stopReason: "limit" }));
+    },
+  );
+
   it("marks a call that waited on the person's approval once it reaches the handler, with its title, as one row", async () => {
     const e = await engine();
     const { taskId, input, token } = await e.working();

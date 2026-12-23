@@ -455,6 +455,77 @@ describe("the turn limit", () => {
     });
   });
 
+  const HELPER = { type: "work", kind: "tool_call", title: "Agent", status: "running" } as const;
+  it.each<{ who: string; steps: ScriptStep[]; within?: string; waits: boolean }>([
+    {
+      who: "a helper's call",
+      steps: [
+        { ...HELPER, id: "one" },
+        { ...HELPER, id: "call", within: "one" },
+      ],
+      waits: true,
+    },
+    {
+      who: "a call of a helper's helper",
+      steps: [
+        { ...HELPER, id: "one" },
+        { ...HELPER, id: "two", within: "one" },
+        { ...HELPER, id: "call", within: "two" },
+      ],
+      waits: true,
+    },
+    {
+      who: "a helper's call beside a helper at work",
+      steps: [
+        { ...HELPER, id: "one" },
+        { ...HELPER, id: "other" },
+        { ...HELPER, id: "call", within: "one" },
+      ],
+      waits: false,
+    },
+    {
+      who: "a helper's call beside another call of its own",
+      steps: [
+        { ...HELPER, id: "one" },
+        { ...HELPER, id: "make", within: "one" },
+        { ...HELPER, id: "call", within: "one" },
+      ],
+      waits: false,
+    },
+    {
+      who: "a call that isn't shown, of a helper's helper",
+      steps: [
+        { ...HELPER, id: "one" },
+        { ...HELPER, id: "two", within: "one" },
+      ],
+      within: "two",
+      waits: true,
+    },
+    {
+      who: "a call that isn't shown, beside a helper at work",
+      steps: [
+        { ...HELPER, id: "one" },
+        { ...HELPER, id: "two", within: "one" },
+        { ...HELPER, id: "other", within: "one" },
+      ],
+      within: "two",
+      waits: false,
+    },
+  ])("#4320: a run whose card asks about $who waits: $waits", async ({ steps, within, waits }) => {
+    const options = [{ id: "once", label: "Allow once" }];
+    const card = { kind: "approval", prompt: "Look?", options, itemId: "call" } as const;
+    const e = engine([[...steps, { type: "ask", id: "a-1", ...card, ...(within && { within }) }]]);
+    e.command("settings.set", { turnLimitMinutes: 3 });
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    const requests = () => e.record.snapshot(e.taskId).requests;
+    await vi.waitFor(() => expect(requests()).toHaveLength(1));
+    e.clock.advance(10 * MINUTE);
+    const shown = waits ? { status: "running" } : { status: "stopped", stopReason: "limit" };
+    await vi.waitFor(() => expect(turns(e.record, e.taskId)).toMatchObject([shown]));
+    expect(turns(e.record, e.taskId)[0]!.stopRequested).toBe(!waits);
+    expect(requests()).toMatchObject([{ status: waits ? "open" : "closed" }]);
+  });
+
   it("#4259: stops a turn at the limit when it begins to wait on a person past it, before the next check", async () => {
     const done: ScriptStep = {
       type: "work",

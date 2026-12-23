@@ -342,11 +342,28 @@ export class Asks {
         },
       };
     }
-    const asks = says === "ask" || (found === "unchecked" && this.#asking);
-    if (event === "PreToolUse" && (asks || this.#ruleAsks(input.tool_name))) {
-      return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
-    }
-    return {};
+    if (event !== "PreToolUse") return {};
+    const asks =
+      says === "ask" || (found === "unchecked" && this.#asking) || this.#ruleAsks(input.tool_name);
+    const updatedInput = this.#waitsForHelper(input.tool_name, toolInput);
+    if (!asks && updatedInput === undefined) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: event,
+        ...(asks && { permissionDecision: "ask" }),
+        ...(updatedInput && { updatedInput }),
+      },
+    };
+  }
+
+  /**
+   * For a bot that asks about a connected tool: the input that starts a helper in the foreground,
+   * so the turn goes on while the helper's card waits. None for any other call.
+   */
+  #waitsForHelper(tool: string, given: object): Record<string, unknown> | undefined {
+    if (this.#askFirst.length === 0 || !HELPER_TOOLS.has(tool)) return undefined;
+    if ("run_in_background" in given && given.run_in_background === false) return undefined;
+    return { ...given, run_in_background: false };
   }
 
   /**
@@ -417,6 +434,8 @@ export class Asks {
     toolName: string,
     input: Record<string, unknown>,
     options: ToolOptions,
+    /** The call shown that waits for this one, a helper's (`RequestEvent.within`). */
+    within?: string,
   ): Promise<PermissionResult> {
     const toolUseID = options.toolUseID;
     if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
@@ -497,6 +516,7 @@ export class Asks {
               // Kept to the bot's folder, nothing can be allowed for good, by the app either.
               action: { ...does, ...(exact && !this.#kept && { exact }) },
               itemId: toolUseID,
+              ...(within !== undefined && { within }),
               ...(ruleAsked && { ruleAsked }),
             },
           )
@@ -506,7 +526,11 @@ export class Asks {
             "approval",
             engineCard(this.#engine!, engineTool, input),
             choices,
-            { itemId: toolUseID, ...cardDetails(engineTool, input) },
+            {
+              itemId: toolUseID,
+              ...(within !== undefined && { within }),
+              ...cardDetails(engineTool, input),
+            },
           );
     const answer = await this.#wait(event, false, options.signal);
     if (this.#working && this.#refusal(turnId, toolName, input, cwd) !== undefined)
@@ -762,7 +786,7 @@ function request(
   options: readonly RequestOption[],
   extra: Pick<
     RequestEvent,
-    "action" | "itemId" | "text" | "textCut" | "ownerOnly" | "ruleAsked"
+    "action" | "itemId" | "within" | "text" | "textCut" | "ownerOnly" | "ruleAsked"
   > = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };

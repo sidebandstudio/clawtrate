@@ -2261,6 +2261,7 @@ const RUNNER: Record<string, Decider> = {
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
+      ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
       ...(stopAsking === "asked" && { stopAsking }),

@@ -435,6 +435,13 @@ export interface EngineCall {
   readonly startedTaskId?: string;
 }
 
+/** The call a card or a question is for, by its work item, and the one that waits for that call. */
+export type AskedCall = {
+  readonly itemId?: string | undefined;
+  /** `RequestEvent.within`. */
+  readonly within?: string | undefined;
+};
+
 /** What the session's grant is told and keeps of its calls of the engine's tools. */
 export interface GrantCalls {
   /** Told of each call its handler took with the ticket the adapter got for the call's item. */
@@ -445,8 +452,8 @@ export interface GrantCalls {
   tickets?: boolean;
   /** The session runs on a machine bots work on (`ToolContext.elsewhere`). */
   elsewhere?: boolean;
-  /** Told as each of its calls starts and stops waiting on a person's answer to a request. */
-  waiting?: (turnId: string, requestId: string, waits: boolean) => void;
+  /** Told as each of its calls, by its work item where known, starts and stops waiting on a person. */
+  waiting?: (turnId: string, requestId: string, waits: boolean, item?: AskedCall) => void;
   /** The engine asks the person about its calls itself: its adapter is told which (`engineAsks`). */
   asks?: boolean;
   /**
@@ -878,13 +885,13 @@ interface Running {
   /** The session whose conversation was too long, to be closed before the turn goes on. */
   left?: Held | undefined;
   /** The agent's requests it is waiting on, each with the work item it names. */
-  readonly asking: Map<string, string | undefined>;
-  /** The agent's work items under way. */
-  readonly going: Set<string>;
+  readonly asking: Map<string, AskedCall>;
+  /** The agent's work items under way, each with the one it was made in (`WorkItemEvent.within`). */
+  readonly going: Map<string, string | undefined>;
   /** It said something since it last asked: at work, not waiting. */
   stirred: boolean;
-  /** The requests its calls of the engine's tools wait on a person's answer to. */
-  readonly waits: Set<string>;
+  /** The requests its calls of the engine's tools wait on an answer to, each with the call's item. */
+  readonly waits: Map<string, AskedCall>;
   /** Since when it has waited on a person, by the runner's clock, while it does. */
   waitingSince?: number | undefined;
   /** How long it waited on a person before that: its time limit doesn't count it. */
@@ -972,9 +979,9 @@ function newRunning(id: string, taskId: string): Running {
     opening: new AbortController(),
     ended: false,
     asking: new Map(),
-    going: new Set(),
+    going: new Map(),
     stirred: false,
-    waits: new Set(),
+    waits: new Map(),
     waited: 0,
     skillLines: 0,
     beside: new Set(),
@@ -1666,15 +1673,25 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /**
    * Starts or ends the turn's wait on a person. It waits while it asks (its program's requests, and
    * its calls of the engine's tools that ask: an approval or a question) and does nothing else: no
-   * work under way but the items its requests name and one for each call that asks, and no words
-   * since it last asked. Its time limit doesn't count the wait, and meanwhile its lane takes no
-   * place among the worker's.
+   * work under way but the items its requests and those calls name, the ones each of these was made
+   * in, all the way out, and one for each such call whose item isn't known, and no words since it
+   * last asked. Its time limit doesn't count the wait, and meanwhile its lane takes no place among
+   * the worker's.
    */
   const noteWait = (turn: Running): void => {
-    const named = new Set(turn.asking.values());
-    const others = [...turn.going].filter((itemId) => !named.has(itemId)).length;
+    const ids = ({ itemId, within }: AskedCall) => [itemId, within];
+    const named = new Set([...turn.asking.values(), ...turn.waits.values()].flatMap(ids));
+    const unknown = [...turn.waits.values()].filter(
+      (item) => !ids(item).some((id) => id !== undefined && turn.going.has(id)),
+    );
+    // A call a helper made holds the helper up with it, and the one that started that helper.
+    for (const id of named) {
+      const outer = id === undefined ? undefined : turn.going.get(id);
+      if (outer !== undefined && turn.going.has(outer)) named.add(outer);
+    }
+    const others = [...turn.going.keys()].filter((itemId) => !named.has(itemId)).length;
     const asks = turn.asking.size + turn.waits.size > 0;
-    const waits = asks && !turn.stirred && others <= turn.waits.size;
+    const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
     if (waits !== (since !== undefined)) {
       if (since === undefined) turn.waitingSince = clock.now();
@@ -2100,7 +2117,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       case "work_item": {
         markAnswered(turn);
         const { id: itemId, kind, status } = event;
-        if (status === "running") turn.going.add(itemId);
+        if (status === "running") turn.going.set(itemId, event.within);
         else turn.going.delete(itemId);
         noteWait(turn);
         // A program may send a thought piece by piece, all of it so far each time. It is stored as
@@ -2194,7 +2211,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       case "request": {
         const { id: requestId, kind, prompt, options: choices, status, action, itemId } = event;
         if (status === "open") {
-          turn.asking.set(requestId, itemId);
+          turn.asking.set(requestId, event);
           turn.stirred = false;
         } else turn.asking.delete(requestId);
         noteWait(turn);
@@ -2210,6 +2227,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.textCut === true ? { textCut: true } : {}),
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
+          ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;
       }
@@ -2372,11 +2390,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(proves?.engineReceipts === true && { receipts: true }),
       ...(proves?.engineTickets === true && { tickets: true }),
       elsewhere,
-      waiting(turnId, requestId, waits) {
+      waiting(turnId, requestId, waits, item = {}) {
         const turn = active.get(task.id);
         if (turn?.id !== turnId) return;
         if (waits) {
-          turn.waits.add(requestId);
+          turn.waits.set(requestId, item);
           turn.stirred = false;
         } else turn.waits.delete(requestId);
         noteWait(turn);

@@ -2067,6 +2067,8 @@ export interface AgentRequest {
   ownerOnly?: true;
   /** It was asked because the bot asks about this tool before each use (`ShellBot.askFirst`). */
   ruleAsked?: true;
+  /** An approval nobody answered before its run ended, so what it asked for never ran. */
+  unanswered?: true;
   /**
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
    * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't

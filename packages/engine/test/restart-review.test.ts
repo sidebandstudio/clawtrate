@@ -9,7 +9,7 @@ import { EVENT_RETENTION_MS, type EngineRecord } from "../src/index.ts";
 import { MAX_RECOVERIES, RECOVERY_WINDOW_MS } from "../src/turns/recovery.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import type { Payload } from "../src/types.ts";
-import { fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { resolvedView } from "../../ui/src/cards/model.ts";
 import { viewHeld } from "../src/older-view.ts";
@@ -446,6 +446,34 @@ describe("from the record to the card", () => {
     recover(record, T0 + MINUTE);
     expect(record.snapshot(taskId).requests[0]).not.toHaveProperty("closedByRestart");
     expect(sentenceOf(record, taskId, T0 + MINUTE)).not.toBe("Closed when the engine restarted.");
+  });
+
+  it("#4320: an approval nobody answered before its run ended says it was not done, live and read again", () => {
+    const { record, taskId, turnId } = begun();
+    commit(record, "turn.hand", { turnId }, T0 + 1);
+    const before = record.snapshot(taskId);
+    // Words of the program's own in the action mark nothing. It took the second one back itself.
+    const action = { kind: "tool", tool: "mcp__mail__send", unanswered: true };
+    for (const [requestId, mark] of [
+      ["r1", { unanswered: true }],
+      ["r2", {}],
+    ] as const) {
+      const card = { ...request(turnId), requestId, action };
+      commit(record, "turn.request", { ...card, status: "open" }, T0 + 2);
+      commit(record, "turn.request", { ...card, status: "dismissed", ...mark }, T0 + 3);
+    }
+    commit(record, "turn.end", { turnId, status: "finished" }, T0 + 4);
+    const read = (from: object) => fromSnapshot({ ...from, t: "task.snapshot", taskId } as never);
+    const events = record.eventsAfter(before.sequence, { taskId });
+    for (const shown of [
+      read(record.snapshot(taskId)),
+      applyEvents(read(before), events as never),
+    ]) {
+      const { approvals, runs } = transcriptOf(taskId, shown, T0 + 5, undefined, [], {});
+      const said = approvals.map((card) => resolvedView(card, [], undefined, runs[0]).sentence);
+      expect(said[0]).toBe("The run ended before this was answered. The request was not done.");
+      expect(said[1]).not.toContain("not done");
+    }
   });
 
   it("an approval asked after the turn went again, closed by a person's Stop, keeps its own words", () => {

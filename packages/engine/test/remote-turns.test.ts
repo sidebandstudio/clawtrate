@@ -3417,15 +3417,16 @@ describe("the home's remote adapter", () => {
     const long = "p".repeat(LINE_CHARS * 2);
     at.event({ ...request, id: "r2", prompt: long, options: options(16) });
     const item = { type: "work_item", turnId: "t1", kind: "command", status: "running" };
-    at.event({ ...item, id: "i1", title: long, detail: "d".repeat(DETAIL_CHARS + 1) });
+    const within = "i0";
+    at.event({ ...item, id: "i1", within, title: long, detail: "d".repeat(DETAIL_CHARS + 1) });
     // An option is its id and label, whatever else the machine puts in it.
     const extra = { id: "o1", label: "Choose", style: "danger", extra: "x".repeat(LINE_CHARS) };
-    at.event({ ...request, id: "r3", prompt: "Which?", options: [extra] });
+    at.event({ ...request, id: "r3", within, prompt: "Which?", options: [extra] });
     const kept = at.seen.filter((each) => each.type === "request" || each.type === "work_item");
     expect(kept).toMatchObject([
       { id: "r2", prompt: "p".repeat(LINE_CHARS) },
-      { id: "i1", title: "p".repeat(LINE_CHARS), detail: "d".repeat(DETAIL_CHARS) },
-      { id: "r3" },
+      { id: "i1", within, title: "p".repeat(LINE_CHARS), detail: "d".repeat(DETAIL_CHARS) },
+      { id: "r3", within },
     ]);
     expect((kept[2] as { options: unknown }).options).toEqual([{ id: "o1", label: "Choose" }]);
   });
@@ -3503,15 +3504,18 @@ describe("the home's remote adapter", () => {
   it("#2531: swaps only the ticket in a tool call, and leaves the rest of the call as the program wrote it", async () => {
     const endpoint = await standInEndpoint();
     const ours = "home-ticket-0123456789";
+    const made: unknown[] = [];
     const toolServer = {
       url: endpoint.url,
       bearerToken: "home-token-value",
-      ticket: () => ours,
+      ticket: (...item: unknown[]) => (made.push(item), ours),
     };
     const at = await opened({ toolServer });
     await at.start("t1");
     const theirs = "machine-ticket-0123456789";
-    at.link.receive({ kind: "ticket", sid: at.sid, ticket: theirs, turnId: "t1", itemId: "c1" });
+    const item = { turnId: "t1", itemId: "c1", within: "c0" };
+    at.link.receive({ kind: "ticket", sid: at.sid, ticket: theirs, ...item });
+    expect(made).toEqual([["t1", "c1", "c0"]]);
     const params = {
       name: "rename_bot",
       arguments: { name: theirs, [ENGINE_TICKET_ARGUMENT]: theirs },

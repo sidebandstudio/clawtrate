@@ -1090,7 +1090,11 @@ export const PROJECT: Record<string, Projector> = {
     if (status !== "answered" && status !== "dismissed") return next;
     return editRequest(next, payload, (request) =>
       request.status === "open" && (status === "answered" || request.kind === "approval")
-        ? { ...request, status: status === "answered" ? "answered" : "closed" }
+        ? {
+            ...request,
+            status: status === "answered" ? "answered" : "closed",
+            ...(payload.unanswered === true ? { unanswered: true as const } : {}),
+          }
         : request,
     );
   },

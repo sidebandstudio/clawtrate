@@ -16,7 +16,7 @@ export class OpenWork {
 
   /**
    * The events that close what the turn left open: a streaming message stops streaming, a running
-   * work item is interrupted, an open request is dismissed.
+   * work item is interrupted, an open request is dismissed, an approval as `unanswered`.
    */
   settle(turnId: string): AgentEvent[] {
     const closing: AgentEvent[] = [];
@@ -25,7 +25,10 @@ export class OpenWork {
       this.#open.delete(key);
       if (event.type === "message") closing.push({ ...event, streaming: false });
       else if (event.type === "work_item") closing.push({ ...event, status: "interrupted" });
-      else closing.push({ ...event, status: "dismissed" });
+      else {
+        const unanswered = event.kind === "approval" && { unanswered: true as const };
+        closing.push({ ...event, status: "dismissed", ...unanswered });
+      }
     }
     return closing;
   }
