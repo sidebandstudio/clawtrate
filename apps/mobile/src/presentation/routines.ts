@@ -1,5 +1,6 @@
 import {
   gatewayStamp,
+  type Bot,
   type BotRoutines,
   type BridgeCommand,
   type BridgeResultFor,
@@ -14,6 +15,8 @@ import {
   scheduleLine,
   nextRunWords,
   nextRunZoneWords,
+  folderWaitWords,
+  waitingSince,
 } from "../../../../packages/ui/src/routines/words.ts";
 import { viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -81,6 +84,7 @@ export function routineList(
 
 export function routineRow(
   routine: Routine,
+  owner: Pick<Bot, "name" | "missingFolder">,
   now: number,
   redact: (text: string) => string,
   redactExcerpt: (text: string) => string,
@@ -90,13 +94,17 @@ export function routineRow(
   const schedule = redact(scheduleLine(routine, on).text);
   const next = redact(nextRunWords(routine, now));
   const status = !routine.enabled ? "Paused" : null;
+  const since = waitingSince(routine, owner, now);
+  const waits = since === null ? null : redact(folderWaitWords(since, owner.name));
   return {
     title,
     schedule,
     next,
     nextZone: nextRunZoneWords(routine, now, on),
     status,
-    spoken: [title, status, schedule, routine.enabled ? `Next run, ${next}` : next]
+    /** While it waits for its bot's folder, what that says in place of its next run. */
+    waits,
+    spoken: [title, status, schedule, waits ?? (routine.enabled ? `Next run, ${next}` : next)]
       .filter(Boolean)
       .join(", "),
   };

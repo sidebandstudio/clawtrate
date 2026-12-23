@@ -1169,6 +1169,7 @@ function Screens({
           nav.dispatch(StackActions.replace("routines", { ...allRoutines, id }));
         else push({ ...allRoutines, id });
       }}
+      onTask={(task) => push({ name: "task", ...task, from: "routines", routine: allRoutines })}
     />
   ) : (
     <VerticalBarScope active={listBarActive && !settingsInline}>
