@@ -697,7 +697,9 @@ test("F-351: Run now runs it and reads Running while its turn goes on, and one w
   await expect(view(page).getByRole("button", { name: "Run once now" })).toBeVisible();
   // Its turn is stopped, so nothing is left running.
   await page.getByTestId("bot-list").getByTestId("bot").filter({ hasText: "Clematis" }).click();
-  await page.getByRole("list", { name: "Clematis's tasks" }).getByTestId("task").first().click();
+  const tasks = page.getByRole("list", { name: "Clematis's tasks" });
+  await tasks.getByTestId("routine-runs").click();
+  await tasks.locator("li[data-run]").getByTestId("task").first().click();
   await page.getByRole("button", { name: "Stop Clematis" }).click();
   await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("stopped");
 });

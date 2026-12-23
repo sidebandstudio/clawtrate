@@ -656,8 +656,26 @@ export type Task = {
   cutOff?: true;
   /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
   waitsFor?: string;
+  /**
+   * On the engine, when a message last came that was no routine's run's; null when none ever did.
+   * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
+   */
+  activityAt?: number | null;
+  /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
+  routine?: TaskRoutine;
   /** Paths of fields cut to their bound. */
   cut?: string[];
+};
+
+/** The routine a run's task belongs to (`Task.routine`), also once the routine is deleted. */
+export type TaskRoutine = {
+  id: string;
+  name: string;
+  /** When the run began. */
+  at: number;
+  deleted?: true;
+  /** The task has a name of its own, not the routine's. */
+  named?: true;
 };
 
 /** Who started a task, as the gateway recorded it (`Task.startedBy`). */

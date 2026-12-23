@@ -52,9 +52,10 @@ test("#3733: a person's routine runs with the note to lead with what needs them,
 
   // Its run's task, a task of its own, unread once the whole reply has come: what the bot said on
   // the way and its last line, and no run line follows them (#3888).
-  const ran = tasksOf(page, "Plover").locator('[data-testid="task"][data-unread="true"]');
-  await expect(ran).toHaveCount(1);
-  await ran.click();
+  const runs = tasksOf(page, "Plover").locator('[data-testid="routine-runs"][data-unread="true"]');
+  await expect(runs).toHaveCount(1);
+  await runs.click();
+  await tasksOf(page, "Plover").locator("li[data-run]").getByTestId("task").click();
   const bubbles = transcript(page).locator('.msg[data-role="assistant"] .bubble');
   await expect(bubbles).toHaveText([SAID.narrationFirst, SAID.narrationMiddle, SAID.narrationLast]);
   await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
