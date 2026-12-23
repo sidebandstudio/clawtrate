@@ -1,0 +1,36 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google , desk@example.com No access": Google , desk@example.com desk@example.com No access
+    - button "Google , club@example.com No access": Google , club@example.com club@example.com · Waiting to confirm No access
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Set up a task": Set up a task Choose a job and review the access it needs.
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - dialog "Prepare email drafts":
+    - heading "Prepare email drafts" [level=2]
+    - button "Close"
+    - text: Bot
+    - combobox "Bot":
+      - option "main"
+      - option "Juniper"
+      - option "Marlow"
+      - option "Otto" [selected]
+      - option "Pip"
+      - option "Quartermaster of the Family Calendar and Errands"
+    - text: Account
+    - combobox "Account":
+      - option "desk@example.com" [selected]
+      - option "club@example.com · Waiting to confirm" [disabled]
+    - paragraph: This only adds missing permissions. You can review and adjust them individually.
+    - button "Back"
+    - button "Review access"
+  - status
+- status

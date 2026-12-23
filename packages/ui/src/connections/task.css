@@ -15,20 +15,30 @@
   height: 22px;
 }
 
-/* A long name or address ends in "…" inside its menu. */
+.cx-task .sp-line {
+  text-wrap: pretty;
+}
+
+/* A menu beside its row's name, which stays whole: a long bot or address ends in "…". */
+.cx-task .sp-row:has(.cx-mode) .sp-words {
+  flex: none;
+}
+
 .cx-task .sp-value:has(> .cx-mode) {
-  flex: 0 1 auto;
+  flex: 1;
+  justify-content: flex-end;
   min-width: 0;
-  max-width: 74%;
+  max-width: none;
 }
 
-.cx-task .cx-mode,
-.cx-task .cx-mode select {
+.cx-task .cx-mode {
+  flex: 0 1 236px;
   min-width: 0;
-  max-width: 100%;
 }
 
 .cx-task .cx-mode select {
+  width: 100%;
+  min-width: 0;
   text-overflow: ellipsis;
 }
 

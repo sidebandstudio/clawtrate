@@ -97,6 +97,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         // The chat open behind Settings is Otto's.
         await expect(select(page, "Bot")).toHaveValue("otto");
         await expect(select(page, "Account")).toHaveValue("account-desk");
+        // Each row's name stays on one line beside its menu.
+        const [botName, accountName] = await card(page)
+          .locator(".sp-title")
+          .evaluateAll((titles) => titles.map((each) => each.getBoundingClientRect().height));
+        expect(accountName).toBe(botName);
         await picture(page, name("pick"));
 
         await press(page, "Review access");
