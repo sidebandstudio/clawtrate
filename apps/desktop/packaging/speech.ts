@@ -30,7 +30,7 @@ const LIBRARIES = new Set([
   "/usr/lib/libobjc.A.dylib",
   "/usr/lib/libSystem.B.dylib",
 ]);
-/** Speech stays on this Mac. The helper must never import a way to the network. */
+/** Only the app sends a recording anywhere. The helper must never import a way to the network. */
 const NETWORK =
   /^_(?:socket|connect|getaddrinfo|sendto|OBJC_CLASS_\$_NSURL(?:Session|Connection))$/;
 
@@ -81,6 +81,7 @@ export function buildSpeech(helpers: string): void {
         join(import.meta.dirname, "mac", "speech.m"),
         join(import.meta.dirname, "mac", "speech-words.m"),
         join(import.meta.dirname, "mac", "speech-session.m"),
+        join(import.meta.dirname, "mac", "speech-sound.m"),
         join(import.meta.dirname, "mac", "speech-voice.m"),
         "-o",
         join(helpers, SPEECH_FILE),

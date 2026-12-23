@@ -8,6 +8,7 @@
 //   words+error <t>  words that come with an error     fail <why>         listening stopped on its own
 //   refused <what>   the system said no                flood <n> <bytes>  n different words lines at once
 //   mark             notes {"mark":true}: every event before it was taken
+//   sound <base64>   a recording's piece ("sound": one that couldn't be turned)
 //   time <seconds>   move the call's clock           turns <n> <bytes>  n final results at once
 // The stand-in microphone writes {"capture":"stopped","queued":<lines queued so far>} to standard
 // error when it is turned off, and {"piece":true} when a new piece starts.
@@ -44,6 +45,8 @@ static void event(NSString *line) {
     else if ([kind isEqualToString:@"words+error"]) [session recognized:text final:NO error:other nextPiece:piece];
     else if ([kind isEqualToString:@"fail"]) [session fail:text];
     else if ([kind isEqualToString:@"refused"]) [session refused:text];
+    else if ([kind isEqualToString:@"sound"])
+        [session sound:text.length ? [[NSData alloc] initWithBase64EncodedString:text options:0] : nil];
     else if ([kind isEqualToString:@"mark"]) note(@{@"mark": @YES});
     else if ([kind isEqualToString:@"flood"] || [kind isEqualToString:@"turns"]) {
         BOOL turns = [kind isEqualToString:@"turns"];
@@ -68,6 +71,10 @@ int main(int argc, char **argv) {
             [session callWithClock:^NSTimeInterval { return now; }
                             settle:^{ note(@{@"settle": @YES}); }
                          recognize:^(BOOL on) { note(@{@"recognizing": @(on)}); }];
+        if (argc == 2 && !strcmp(argv[1], "--record")) [session recordSound:^{
+            // Two bytes the microphone's turning still held.
+            return [NSData dataWithBytes:"\x03\x00" length:2];
+        }];
         [session watchParent];
         [session readCommands:STDIN_FILENO];
         NSMutableData *pending = [NSMutableData new];
