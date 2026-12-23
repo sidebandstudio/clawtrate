@@ -1,14 +1,16 @@
 // The app quit and started again, a fresh host on the same test folders, on the machine it was
 // using: its last view is there at once, from the copy it kept, while the machine answers. Real
 // engines in this process stand in for the machine reached over SSH and for a computer paired by a
-// setup code; a made-up sealing stands in for secure storage. Times are measured and printed.
+// setup code; a made-up sealing stands in for secure storage, and a refused rename or removal for
+// a file another program holds open on Windows. Times are measured and printed.
 import { isTerminal, type BotHome, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
 import type { Transport } from "@clawtrate/machines";
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import type * as Files from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -17,6 +19,7 @@ import { throughSocket } from "../../src/host/machine-socket.ts";
 import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
 import {
   listOf,
+  REMOVED,
   SAVE_FAILED,
   sealedComputerStore,
   withOtherComputer,
@@ -32,6 +35,40 @@ import {
 } from "../../src/main/secret-box.ts";
 import { resolveSetupLaunch } from "../../src/setup/sandbox.ts";
 import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-box.ts";
+
+/**
+ * The disk as Windows answers while another program holds a file open without sharing its
+ * removal: a rename onto a path in `rename`, or a removal of one in `rm`, is refused, and each
+ * refused path is added to `refusals`. Every other call goes to the real one.
+ */
+const held = vi.hoisted(() => ({
+  rename: new Set<string>(),
+  rm: new Set<string>(),
+  refusals: [] as string[],
+}));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof Files>();
+  const refuse = (path: string) => {
+    held.refusals.push(path);
+    return Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+  };
+  return {
+    ...fs,
+    rename: async (from: string, to: string) => {
+      if (held.rename.has(to)) throw refuse(to);
+      return fs.rename(from, to);
+    },
+    rm: async (path: string, options?: Parameters<typeof fs.rm>[1]) => {
+      if (held.rm.has(path)) throw refuse(path);
+      return fs.rm(path, options);
+    },
+  };
+});
+afterEach(() => {
+  held.rename.clear();
+  held.rm.clear();
+  held.refusals.length = 0;
+});
 
 /** A stand-in for the system's secure storage: what it seals isn't the text. */
 const testBox = (): SecretBox => ({
@@ -1092,6 +1129,37 @@ const keptTokens = async (kept: Profile) =>
     (each) => each.device.token,
   );
 
+/** The sessions of the computers the profile keeps: each one's device id and token. */
+const keptDevices = async (kept: Profile) =>
+  listOf(JSON.parse(await kept.box.decrypt(readFileSync(kept.computer))) as Computers).map(
+    ({ device }) => ({ id: device.id, token: device.token }),
+  );
+
+/**
+ * Alder and Birch paired by code on `kept`, a chat kept of each, then a quit: their engines, their
+ * homes here, the device id of this app's session on each, and where Birch's view is kept.
+ */
+async function pairedTwo(local: Awaited<ReturnType<typeof thisMac>>, kept: Profile) {
+  const alder = await computerWith("Alder");
+  const birch = await computerWith("Birch");
+  const first = await host(local, kept, nowhere, undefined, kept.box);
+  expect(await first.connect(await alder.link())).toEqual({ kind: "connected" });
+  await chatIn(first, "Alder");
+  const a = first.client.state.botHomeId!;
+  expect(await first.connect(await birch.link())).toEqual({ kind: "connected" });
+  await chatIn(first, "Birch");
+  const b = first.client.state.botHomeId!;
+  await first.close();
+  const [onAlder] = await alder.devices();
+  const [onBirch] = await birch.devices();
+  const birchView = join(kept.views, pairingId({ kind: "computer", device: onBirch! }));
+  expect(existsSync(birchView)).toBe(true);
+  return { alder, birch, a, b, onAlder: onAlder!, onBirch: onBirch!, birchView };
+}
+
+/** The ids of the homes the app lists. */
+const homeIds = (runtime: Host) => runtime.client.state.botHomes?.map((home) => home.id) ?? [];
+
 /** The homes listed with `ids`, once each is there with its bots; none of the others. */
 const homesOf = (runtime: Host, ids: string[]) =>
   until(runtime.client.store, (state) => {
@@ -1221,5 +1289,66 @@ describe("#654: a person's own launch on Windows", () => {
     expect(ids).not.toContain(d);
     await fifth.close();
     expectNothingPlain(kept, tokens);
+  });
+
+  it("a removal Windows refuses while another program holds the list's file says it failed and changes nothing; tried again once the file is let go, it lands and ends that session there", async () => {
+    const local = await thisMac();
+    const kept = windowsProfile(windowsSafeStorage());
+    const { alder, birch, a, b, onAlder, onBirch, birchView } = await pairedTwo(local, kept);
+    const before = await keptDevices(kept);
+    const listed = readFileSync(kept.computer);
+
+    const second = await host(local, kept, nowhere, undefined, kept.box);
+    await homesOf(second, [a, b]);
+    // Held: the new list can't take the old one's place.
+    held.rename.add(kept.computer);
+    expect(await second.forget(b)).toEqual(SAVE_FAILED);
+    expect(held.refusals).toContain(kept.computer);
+    expect(readFileSync(kept.computer).equals(listed)).toBe(true);
+    expect(await birch.devices()).toEqual([onBirch]);
+    expect(await alder.devices()).toEqual([onAlder]);
+    expect(homeIds(second)).toEqual(expect.arrayContaining([a, b]));
+    expect(existsSync(birchView)).toBe(true);
+
+    // Let go: the same removal lands. Birch's session there ends and its view goes; Alder's stays.
+    held.rename.clear();
+    expect(await second.forget(b)).toEqual(REMOVED);
+    expect(await birch.devices()).toEqual([]);
+    expect(await alder.devices()).toEqual([onAlder]);
+    expect(await keptDevices(kept)).toEqual(before.filter(({ id }) => id !== onBirch));
+    await vi.waitFor(() => expect(existsSync(birchView)).toBe(false));
+    await second.close();
+
+    const third = await host(local, kept, nowhere, undefined, kept.box);
+    await homesOf(third, [a]);
+    expect(homeIds(third)).not.toContain(b);
+    await third.close();
+    expectNothingPlain(kept, [...before.map(({ token }) => token), QUESTION]);
+  });
+
+  it("a view the disk won't let go doesn't hold its computer's removal back: the computer is gone for good, and the view stays on disk, sealed and never read again", async () => {
+    const local = await thisMac();
+    const kept = windowsProfile(windowsSafeStorage());
+    const { alder, birch, a, b, onAlder, birchView } = await pairedTwo(local, kept);
+    const tokens = await keptTokens(kept);
+
+    const second = await host(local, kept, nowhere, undefined, kept.box);
+    await homesOf(second, [a, b]);
+    held.rm.add(birchView);
+    expect(await second.forget(b)).toEqual(REMOVED);
+    expect(await birch.devices()).toEqual([]);
+    expect(await alder.devices()).toEqual([onAlder]);
+    await vi.waitFor(() => expect(held.refusals).toContain(birchView));
+    await second.close();
+    expect(existsSync(birchView)).toBe(true);
+
+    // No list names Birch again, so nothing reads its view: only the views' size bound removes it.
+    held.rm.clear();
+    const third = await host(local, kept, nowhere, undefined, kept.box);
+    await homesOf(third, [a]);
+    expect(homeIds(third)).not.toContain(b);
+    await third.close();
+    expect(existsSync(birchView)).toBe(true);
+    expectNothingPlain(kept, [...tokens, QUESTION]);
   });
 });
