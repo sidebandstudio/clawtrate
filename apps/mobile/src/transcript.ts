@@ -115,7 +115,14 @@ export type ChatRow =
       streaming?: true;
       cut?: "local" | "gateway";
     }
-  | { kind: "thought"; id: string; thought: Thought; revision: number }
+  | {
+      kind: "thought";
+      id: string;
+      thought: Thought;
+      revision: number;
+      /** The run its history item names, for a thought whose step the run hasn't matched. */
+      runId?: string;
+    }
   /** The files a bot handed over, under the message that carried them (F-115). */
   | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
@@ -617,6 +624,7 @@ function rowsOf(
         id: value.id,
         thought: value,
         revision: run?.reasoningRevision ?? 0,
+        ...(item.runId ? { runId: item.runId } : {}),
       });
   };
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {

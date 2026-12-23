@@ -267,6 +267,7 @@ export function withRunActivity(
       segments.forEach(({ id }) => drawnThoughts.add(id));
       const run =
         [...ids, ...segments.map(({ id }) => id)].map((id) => owner.get(id)).find(Boolean) ??
+        transcript.runs.find((each) => row.kind === "thought" && each.id === row.runId) ??
         prompts.get(turn);
       const target = block(run?.id ?? `history:${turn}`, at);
       // A fold from history may straddle a step that is still held only in the stream.
