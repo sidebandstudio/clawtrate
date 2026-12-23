@@ -29,6 +29,8 @@ export const CHAT_SIGNS_MIGRATION = 107;
 export const DEVICE_MARK_MIGRATION = 108;
 /** The migration that made the record of bots' calls to T3 Code and its switch (`t3code/record.ts`). */
 export const T3_CODE_MIGRATION = 109;
+/** Which limit a one-time routine that didn't run came at (`checkins/state.ts`). Its number is here alone. */
+export const DAY_SKIPPED_MIGRATION = 110;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2172,6 +2174,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX t3_calls_by_task ON t3_calls (task_id);
       ALTER TABLE settings ADD COLUMN t3_code INTEGER;
     `,
+  },
+  {
+    version: DAY_SKIPPED_MIGRATION,
+    // The time of a one-time routine that didn't run (`week_skipped_slot`) came at its bot's daily
+    // run limit, 1, rather than its weekly one. Null for one from before, which came at the weekly.
+    sql: "ALTER TABLE check_ins ADD COLUMN skipped_daily INTEGER;",
   },
 ];
 

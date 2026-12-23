@@ -132,10 +132,10 @@ export type Routine = {
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
   lastSkip?: RoutineSkip;
   /**
-   * On the engine: one-time, its time came at its bot's weekly limit and it hasn't run since. It is
-   * off and stays, and Run now runs it.
+   * On the engine: one-time, its time came at its bot's weekly limit, or its daily run limit
+   * (`run-limit`), and it hasn't run since. It is off and stays, and Run now runs it.
    */
-  notRun?: "week-limit";
+  notRun?: "week-limit" | "run-limit";
   /** On the engine, when its last run failed: why, by kind. Absent elsewhere and on a gateway. */
   lastFailure?: RoutineFailure;
   /**

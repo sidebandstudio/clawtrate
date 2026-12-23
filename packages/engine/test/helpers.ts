@@ -9,8 +9,10 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** Every one-time routine that didn't run came at the weekly limit before `DAY_SKIPPED_MIGRATION`. */
+export const BEFORE_DAY_SKIPPED = "ALTER TABLE check_ins DROP COLUMN skipped_daily;";
 /** No call to T3 Code was kept, nor its switch, before its migration (`T3_CODE_MIGRATION`). */
-export const BEFORE_T3_CODE = `
+export const BEFORE_T3_CODE = `${BEFORE_DAY_SKIPPED}
   DROP TABLE t3_calls; ALTER TABLE settings DROP COLUMN t3_code;`;
 /** No account's access log had a device's lines before their migration (`DEVICE_MARK_MIGRATION`). The table keeps what it allows. */
 export const BEFORE_DEVICE_MARKS = `${BEFORE_T3_CODE} DELETE FROM connection_log WHERE device_id IS NOT NULL;`;
@@ -199,7 +201,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_T3_CODE;
+export const BEFORE_LAST_MIGRATION = BEFORE_DAY_SKIPPED;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

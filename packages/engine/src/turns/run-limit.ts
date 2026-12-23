@@ -115,18 +115,24 @@ export function startPastLimit(
 }
 
 /**
- * Why a routine's run that came due is skipped for its bot's limit; undefined when it may run. A
- * one-time routine a person asked for is their own message at a set time, so it always runs.
+ * Why a routine's run that came due is skipped for its bot's limit, and the line its bot's main
+ * chat gets in the same commit; undefined when it may run. A one-time routine a person asked for is
+ * their own message at a set time, so it always runs.
  */
 export function routinePastLimit(
   state: StateView,
   checkIn: CheckIn,
   at: number,
-): string | undefined {
+  newId: () => string,
+): { reason: string; lines: NewEvent[] } | undefined {
   const bot = state.bot(checkIn.botId);
   if (bot === undefined || !usedUp(state, bot, at)) return undefined;
-  if (checkIn.schedule.kind === "once" && state.checkInAskedFor(checkIn.id)) return undefined;
-  return `Its bot had used its ${runs(bot)} for the day.`;
+  const once = checkIn.schedule.kind === "once";
+  if (once && state.checkInAskedFor(checkIn.id)) return undefined;
+  return {
+    reason: `Its bot had used its ${runs(bot)} for the day.`,
+    lines: runsUsedLine(state, bot, at, newId, once ? checkIn : undefined),
+  };
 }
 
 /**
@@ -143,26 +149,30 @@ export function personBegan(state: StateView, turn: Turn | undefined): boolean {
 
 /**
  * The line in the bot's main chat that says its runs are used, the first time that stops something
- * in a day, and once more when a limit raised since is used too. `runsUsed` tells an app what the
- * line is; `line` stays empty, since an app from before hides a kind it doesn't know.
+ * in a day, and once more when a limit raised since is used too. A one-time routine skipped there
+ * (`once`) has no other run, so each has a line of its own that names it, as at the weekly limit,
+ * and that line counts as the day's. `runsUsed` tells an app what the line is; `line` stays empty,
+ * since an app from before hides a kind it doesn't know.
  */
 export function runsUsedLine(
   state: StateView,
   bot: BotRow,
   at: number,
   newId: () => string,
+  once?: CheckIn,
 ): NewEvent[] {
   const main = state.mainTask(bot.id);
   if (bot.runsADay === null || main === undefined) return [];
-  if (state.runsUsedTold(bot.id, bot.runsADay, dayOf(at).from)) return [];
+  if (!once && state.runsUsedTold(bot.id, bot.runsADay, dayOf(at).from)) return [];
   const payload = {
     messageId: newId(),
     role: "system",
     status: "whole",
     ordinal: (state.messages(main.id).at(-1)?.ordinal ?? 0) + 1,
-    text:
-      `${bot.name} has used its ${runs(bot)} for today. ` +
-      "Routines and other bots can start it again tomorrow.",
+    text: once
+      ? `${bot.name} reached its daily run limit, so ${once.name} didn't run.`
+      : `${bot.name} has used its ${runs(bot)} for today. ` +
+        "Routines and other bots can start it again tomorrow.",
     runsUsed: bot.runsADay,
   };
   return [{ kind: "message.sent", taskId: main.id, payload }];
