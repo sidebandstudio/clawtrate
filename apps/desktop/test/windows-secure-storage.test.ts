@@ -2,7 +2,9 @@
 // process seals through the public async calls the app's box makes (`safeStorageBox`) opens in the
 // next process on the same profile, after a normal quit. With that box, the app's own stores keep
 // two computers paired by code, a machine and each computer's saved view through restarts, and a
-// removal keeps the others. The lists' files copied alone into a fresh profile, which makes a key
+// removal keeps the others. With one of two made-up computers removed, no list or view the
+// profile's key opens names it, and the other keeps its session, engine id and view, read again by
+// two more launches. The lists' files copied alone into a fresh profile, which makes a key
 // of its own, stay locked and unchanged there; copied with the profile's `Local State`, where that
 // key is kept, the same Windows account opens them. A process stopped just after saving, on a
 // profile whose key a normal quit kept, leaves what it saved to reopen. On a fresh profile the
@@ -39,6 +41,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { KeptMachine } from "../src/host/machines.ts";
 import type { KeptComputer } from "../src/host/other-computer.ts";
+import { pairingId } from "../src/host/saved-view.ts";
 
 const DESKTOP = resolve(import.meta.dirname, "..");
 const PREFIX = "clawtrate-restart-";
@@ -82,8 +85,8 @@ it.runIf(process.env.CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS === "1")(
 const PROBE = String.raw`
 const { app, safeStorage } = require("electron");
 const { createHash } = require("node:crypto");
-const { existsSync, readFileSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { join, relative, sep } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { isDeepStrictEqual } = require("node:util");
 const jobPath = process.argv[process.argv.length - 1];
@@ -185,6 +188,7 @@ async function stores(job) {
       id: each.device.id,
       token: digest(each.device.token),
       current: each.current,
+      ...(each.engineId === undefined ? {} : { engine: digest(each.engineId) }),
     }));
   };
   if (job.step === "held") {
@@ -231,7 +235,41 @@ async function stores(job) {
     computers: await read(keptComputers, paths.computers),
     machines: await read(keptMachines, paths.machines),
     views: sidebars,
+    ...(job.forgotten && { sealed: await sealedFiles(box, job.userData, job.forgotten) }),
   });
+}
+/**
+ * Each file of the app's lists and views the box opens, by its path in the profile, and whether
+ * any text in it is one of the values hashed in forgotten. Chromium's own files are left alone.
+ */
+async function sealedFiles(box, userData, forgotten) {
+  const found = {};
+  const walk = async (path) => {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) throw new Error("a link in the profile");
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(path).sort()) await walk(join(path, name));
+      return;
+    }
+    const text = await box.decrypt(readFileSync(path)).catch(() => null);
+    if (text === null) return;
+    const texts = [];
+    const collect = (value) => {
+      if (typeof value === "string") texts.push(value);
+      else if (value !== null && typeof value === "object") Object.values(value).forEach(collect);
+    };
+    try {
+      collect(JSON.parse(text));
+    } catch {
+      texts.push(text);
+    }
+    found[relative(userData, path).split(sep).join("/")] = texts.some((each) =>
+      forgotten.includes(digest(each)),
+    );
+  };
+  for (const name of readdirSync(userData).sort())
+    if (/^(other-computer|machine)/.test(name)) await walk(join(userData, name));
+  return found;
 }
 async function run(job) {
   if (job.hostDir) return stores(job);
@@ -311,6 +349,7 @@ const entries = (list: (KeptComputer | KeptMachine)[]) =>
     id: each.device.id,
     token: sha256(each.device.token),
     current: each.current,
+    ...("engineId" in each && each.engineId !== undefined ? { engine: sha256(each.engineId) } : {}),
   }));
 
 /** A view as a stores step reads it. */
@@ -538,6 +577,7 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
     step: "write" | "interrupt" | "read" | "held",
     devices: string[],
     plan?: Plan,
+    forgotten?: string[],
   ) {
     if (plan) {
       const words = [
@@ -556,6 +596,7 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
       hostDir: join(DESKTOP, "src", "host"),
       coreModule: createRequire(join(DESKTOP, "package.json")).resolve("@clawtrate/core"),
       devices,
+      ...(forgotten && { forgotten }),
     });
     visitFiles(root, (file) => {
       const bytes = readFileSync(file);
@@ -614,6 +655,92 @@ describe.skipIf(!electron)("Electron's safeStorage on Windows across a restart",
       };
       expect(await storesStep(profile, "write", devices, second)).toEqual(after);
       expect(await storesStep(profile, "read", devices)).toEqual(after);
+    },
+  );
+
+  it(
+    "#654: one of two computers removed: nothing the profile's key opens names it, through restarts, and the other keeps its own session, engine id and view",
+    { timeout: 300_000 },
+    async () => {
+      const profile = newProfile("stores-forgotten");
+      // Two made-up computers, each kept as a pairing by code keeps it, its engine's id included.
+      const withEngine = ({ kept, view }: ReturnType<typeof computer>) => ({
+        kept: { ...kept, engineId: `engine-${randomUUID()}` },
+        view,
+      });
+      const [a, b] = [withEngine(computer(true)), withEngine(computer(false))];
+      const machine: KeptMachine = { name: "studio", device: device(), current: false };
+      const devices = [a, b].map(({ kept }) => kept.device.id);
+      const first: Plan = {
+        computers: [a.kept, b.kept],
+        machines: [machine],
+        views: [a.view, b.view],
+        forget: [],
+      };
+      // B's session, its engine's id and its view's words, hashed: what no file may hold once B
+      // is removed.
+      const forgotten = [
+        b.kept.device.id,
+        b.kept.device.token,
+        b.kept.engineId,
+        b.view.bot,
+        b.view.task,
+      ].map(sha256);
+      const ownFolder = (each: KeptComputer) =>
+        `machine-views/${pairingId({ kind: "computer", device: each.device.id })}/`;
+      const both = await storesStep(profile, "write", devices, first, forgotten);
+      expect(both).toMatchObject({
+        computers: entries(first.computers),
+        machines: entries([machine]),
+        views: { [a.view.device]: sidebar(a.view), [b.view.device]: sidebar(b.view) },
+      });
+      // The check finds B while it is kept: in the computers' list and in its own view.
+      const before = both.sealed as Record<string, boolean>;
+      expect(before["other-computer"]).toBe(true);
+      expect(before["machine"]).toBe(false);
+      expect(Object.keys(before).some((path) => path.startsWith(ownFolder(b.kept)))).toBe(true);
+
+      // B removed with its view, and A's entry saved again as it was; A's view is the one the
+      // first process kept.
+      const second: Plan = {
+        computers: [a.kept],
+        machines: [machine],
+        views: [],
+        forget: [b.view.device],
+      };
+      const after = {
+        computers: entries([a.kept]),
+        machines: entries([machine]),
+        views: { [a.view.device]: sidebar(a.view), [b.view.device]: null },
+      };
+      const { sealed: written, ...removed } = await storesStep(
+        profile,
+        "write",
+        devices,
+        second,
+        forgotten,
+      );
+      expect(removed).toEqual(after);
+      const saved = recordDigests(profile);
+      // Two more launches read the same, and nothing either opens names B.
+      for (let launch = 0; launch < 2; launch += 1) {
+        const { sealed, ...read } = await storesStep(
+          profile,
+          "read",
+          devices,
+          undefined,
+          forgotten,
+        );
+        expect(read).toEqual(after);
+        expect(sealed).toEqual(written);
+        expect(recordDigests(profile)).toEqual(saved);
+      }
+      const files = written as Record<string, boolean>;
+      expect(Object.values(files).some(Boolean), JSON.stringify(files)).toBe(false);
+      expect(Object.keys(files)).toEqual(expect.arrayContaining(["machine", "other-computer"]));
+      expect(Object.keys(files).some((path) => path.startsWith(ownFolder(a.kept)))).toBe(true);
+      expect(Object.keys(files).some((path) => path.startsWith(ownFolder(b.kept)))).toBe(false);
+      expect(copiesAside(profile)).toEqual({});
     },
   );
 
