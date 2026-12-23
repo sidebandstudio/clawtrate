@@ -1,9 +1,9 @@
-import type { ChatStarted } from "@clawtrate/core";
+import type { ChatBegun, ChatStarted } from "@clawtrate/core";
 import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
-import { PAGES } from "../src/words.ts";
-import { connectEngine, engineKey, slackRequest } from "./stand-ins.ts";
+import { LINES, PAGES } from "../src/words.ts";
+import { connectEngine, engineKey, slackRequest, type StandInEngine } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
 
 let world: World;
@@ -33,6 +33,13 @@ describe("an engine's socket", () => {
     ).rejects.toThrow(refused);
     // The one that was let in is still there: none of these took its place.
     expect(await first.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+  });
+
+  it("#4187: an engine of another version of what the two say to each other doesn't get in", async () => {
+    const refused = `closed ${CLOSED.refused}`;
+    await expect(connectEngine(world.host.port, engineKey(), { protocol: 1 })).rejects.toThrow(
+      refused,
+    );
   });
 
   it("#4187: a newer socket of the same engine takes over", async () => {
@@ -266,6 +273,141 @@ describe("linking", () => {
     expect(await engine.call({ kind: "cancel", request })).toMatchObject({ ok: true });
     expect(world.slack.of("auth.revoke")).toHaveLength(1);
     expect(world.host.everything()).not.toMatch(/sign-in|hold:|request:/);
+  });
+
+  it("#4187: the page behind 'Open Clawtrate' says the way in words and leaves a link being made alone", async () => {
+    const page = await world.get("/open/slack");
+    expect(page.status).toBe(200);
+    // What the browser needs for a link that is being made there.
+    expect(page.headers.get("set-cookie")).toBeNull();
+    const html = await page.text();
+    expect(html).toContain('<a href="clawtrate://connections/slack">Open Clawtrate</a>');
+    expect(html).toContain("Settings › Connections › Slack");
+    expect((await world.get("/open/slack?team=T0TEAM")).status).toBe(200);
+    expect((await world.post({ path: "/open/slack", init: { method: "POST" } })).status).toBe(405);
+    expect((await world.get("/open/other")).status).toBe(404);
+  });
+
+  describe("a channel, by the link of one's own conversation", () => {
+    const begin = async (engine: StandInEngine, linkId = "link-1") =>
+      (await engine.call({ kind: "channel", linkId })) as { value: ChatBegun };
+    const channel = (request: string, linkId = "link-2", placeId = "C0GENERAL") => ({
+      kind: "link",
+      linkId,
+      request,
+      placeId,
+      face: FACE,
+    });
+
+    it("#4187: needs no new sign-in, only the mention there", async () => {
+      const engine = await world.engine();
+      await world.link(engine);
+      world.slack.calls.length = 0;
+      const { value } = await begin(engine);
+      expect(value).toEqual({
+        request: expect.any(String),
+        until: expect.closeTo(world.now() + 10 * 60_000, -4),
+      });
+      await world.post(world.event(world.mention("here")));
+      expect(await engine.seen("place")).toMatchObject({
+        request: value.request,
+        place: { placeId: "C0GENERAL", senderId: ANA, workspaceId: TEAM, audience: "shared" },
+      });
+      // Their own conversation isn't what this is for.
+      const own = channel(value.request, "link-3", ANA);
+      expect(await engine.call(own)).toMatchObject({ ok: false, why: "refused" });
+      expect(await engine.call(channel(value.request))).toMatchObject({ ok: true });
+      await world.post(world.event(world.mention("what now?")));
+      expect(await engine.seen("event")).toMatchObject({ linkId: "link-2", text: "what now?" });
+      expect(world.slack.of("oauth.v2.access")).toEqual([]);
+    });
+
+    it("#4187: is refused for a link that isn't this engine's own conversation at Slack", async () => {
+      const engine = await world.engine();
+      const other = await world.engine();
+      await world.link(engine);
+      const { value } = await begin(engine);
+      await world.post(world.event(world.mention("here")));
+      await engine.seen("place");
+      await engine.call(channel(value.request));
+      await world.linkDiscord(other, "800000000000000001");
+      const refused = { ok: false, why: "refused" };
+      expect(await other.call({ kind: "channel", linkId: "link-9" })).toMatchObject(refused);
+      expect(await other.call({ kind: "channel", linkId: "link-1" })).toMatchObject(refused);
+      expect(await engine.call({ kind: "channel", linkId: "link-2" })).toMatchObject(refused);
+      expect(await engine.call({ kind: "channel" })).toMatchObject(refused);
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+    });
+
+    it("#4187: is over with that link, and with it the sign-in", async () => {
+      const engine = await world.engine();
+      await world.link(engine);
+      const { value } = await begin(engine);
+      await world.post(world.event(world.mention("here")));
+      await engine.seen("place");
+      await engine.call({ kind: "end", linkId: "link-1" });
+      expect(world.slack.of("auth.revoke")).toHaveLength(1);
+      expect(await engine.call(channel(value.request))).toMatchObject({
+        ok: false,
+        why: "expired",
+      });
+    });
+
+    it("#4187: given up, it holds nothing any more", async () => {
+      const engine = await world.engine();
+      await world.link(engine);
+      const { value } = await begin(engine);
+      expect(world.host.everything()).toContain("hold:");
+      expect(await engine.call({ kind: "cancel", request: value.request })).toMatchObject({
+        ok: true,
+      });
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+      expect(world.slack.of("auth.revoke")).toEqual([]);
+    });
+
+    it("#4187: begun twice, the mention is for the newest, also from another engine", async () => {
+      const engine = await world.engine();
+      const other = await world.engine();
+      await world.link(engine);
+      const first = (await begin(engine)).value.request;
+      const second = (await begin(engine)).value.request;
+      expect(world.host.everything().match(/hold:/g)).toHaveLength(1);
+      await world.post(world.event(world.mention("here")));
+      expect((await engine.seen("place")).request).toBe(second);
+      expect(await engine.call(channel(first))).toMatchObject({ ok: false });
+      await engine.call({ kind: "cancel", request: second });
+      for (let i = 0; i < 6; i += 1) {
+        await begin(engine);
+        world.pass(1_000);
+        const { request } = await world.signIn(other);
+        await world.post(world.event(world.mention("here")));
+        expect(await other.seen("place", (one) => one.request === request)).toBeDefined();
+        await other.call({ kind: "cancel", request });
+      }
+    });
+
+    it("#4187: counts as a link begun", async () => {
+      const engine = await world.engine();
+      await world.link(engine);
+      for (let i = 1; i < STARTS_A_DAY; i += 1)
+        expect(await begin(engine), `${i}`).toMatchObject({ ok: true });
+      expect(await begin(engine)).toMatchObject({ ok: false, why: "full" });
+    });
+
+    it("#4187: begun again once the day's are used up, it leaves nothing to finish", async () => {
+      const engine = await world.engine();
+      await world.link(engine);
+      for (let i = 1; i < STARTS_A_DAY; i += 1) await begin(engine);
+      expect(world.host.everything()).toMatch(/hold:/);
+      expect(await begin(engine)).toMatchObject({ ok: false, why: "full" });
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+      // So a mention there says what is missing, not to finish in Clawtrate.
+      await world.post(world.event(world.mention("here")));
+      await world.host.settled();
+      expect(world.slack.of("chat.postEphemeral").map(({ body }) => body.text)).toEqual([
+        LINES.channelNotLinked(),
+      ]);
+    });
   });
 
   it("#4187: refusing at Slack links nothing", async () => {

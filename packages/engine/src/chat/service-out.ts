@@ -2,7 +2,12 @@
 // each at most once. Every post has an id of its own, written down before it is sent, and the
 // service takes an id once. So after a cut or a restart each post is known to be there, known not
 // to be, or uncertain, and an uncertain one is never sent again.
-import { CHAT_PART_MAX, type ChatSend, type ChatSendOutcome } from "@clawtrate/core/chat-service";
+import {
+  CHAT_PART_MAX,
+  chatLength,
+  type ChatSend,
+  type ChatSendOutcome,
+} from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { transaction } from "../schema.ts";
@@ -11,6 +16,7 @@ import type { ChatOutcome, ChatPost, ChatReply } from "./chat.ts";
 import { filesGoing, staysLine, type ChatFiles, type HandedOver } from "./service-files.ts";
 import type { ChatCallResult, ChatSocket } from "./service-socket.ts";
 import { splitAnswer } from "./service-split.ts";
+import { withoutTables } from "./service-tables.ts";
 
 /** An answer ready while the service can't be reached waits this long for it to come back. */
 export const CHAT_HOLD_MS = 10 * 60_000;
@@ -81,11 +87,13 @@ function piecesOf(reply: ChatReply, alone: boolean): Piece[] {
   const { go, stay } = filesGoing(reply.service, alone, reply.files);
   // Said to its person alone; for a place others read, the card said it.
   const said = stay.length > 0 && (alone || reply.audience === "private") ? staysLine(stay) : "";
-  const text = [reply.text, said].filter(Boolean).join("\n\n");
+  const text = [withoutTables(reply.text), said].filter(Boolean).join("\n\n");
+  const { service } = reply;
+  const parts = splitAnswer(text, CHAT_PART_MAX[service], (part) => chatLength(service, part));
   return [
-    ...splitAnswer(text, CHAT_PART_MAX[reply.service]).map((part) => ({ text: part })),
+    ...parts.map((part) => ({ text: part })),
     // Slack shows them in one post; Discord takes each with its own.
-    ...(reply.service === "discord"
+    ...(service === "discord"
       ? go.map((file) => ({ files: [file] }))
       : go.length > 0
         ? [{ files: go }]
@@ -161,7 +169,7 @@ export class ChatOut {
   };
 
   async #parts(
-    { linkId, service, taskId, threadId }: ChatReply,
+    { eventId, linkId, service, taskId, threadId }: ChatReply,
     seq: number,
     pieces: readonly Piece[],
     holds: () => boolean,
@@ -231,6 +239,7 @@ export class ChatOut {
         put(sendId, "sending");
         sent = await this.send({
           ...to,
+          eventId,
           linkId,
           ...(reply && { reply: reply.token }),
           what: what!,

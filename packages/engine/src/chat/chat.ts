@@ -23,7 +23,7 @@ import { stateView } from "../state.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
-import type { ChatService, TaskFile } from "../wire/frames.ts";
+import type { ChatService, TaskFile, Turn } from "../wire/frames.ts";
 import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import { forgetRemovedPeople } from "./tables.ts";
@@ -806,6 +806,23 @@ export class Chat {
       this.#end(Number(row.seq));
   }
 
+  /**
+   * The same Stop, pressed while this engine was away: an answer that is ready doesn't go either. One
+   * whose card they have already seen still waits for them.
+   */
+  stopped(linkId: string, threadId: string): void {
+    for (const row of this.#db
+      .prepare(
+        `SELECT seq, state FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE link_id = ? AND thread_id IS ?
+           AND (state IN ('running', 'claimed') OR (state = 'waiting' AND begun = 1)
+             OR (state = 'asking' AND seq NOT IN (SELECT seq FROM chat_cards)))`,
+      )
+      .all(linkId, threadId))
+      if (row.state === "claimed") this.#posting(Number(row.seq), "ended");
+      else this.#end(Number(row.seq));
+  }
+
   /** The link, when it is there, this is its place and its person's, and they may still have it. */
   hears(place: ChatPlace, linkId: string): ChatLink | undefined {
     const link = this.#on() ? this.#linkOf(linkId) : undefined;
@@ -857,6 +874,31 @@ export class Chat {
   outcome(seq: number): ChatOutcome | undefined {
     const row = this.#db.prepare("SELECT outcome FROM chat_events WHERE seq = ?").get(seq);
     return (row?.outcome ?? undefined) as ChatOutcome | undefined;
+  }
+
+  /**
+   * Why the person of a settled message reads no answer there, while its link is the one it came by.
+   * `kept`: some of the answer is in Clawtrate alone. Else its run ended without one, and not by a
+   * Stop. Undefined for every other end.
+   */
+  unanswered(seq: number): "kept" | Turn | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT e.outcome, e.turn_id, ifnull(e.audience, l.audience) AS heard_as
+         FROM chat_events e JOIN chat_links l ON l.id = e.link_id AND l.linked_at <= e.received_at
+         WHERE e.seq = ?`,
+      )
+      .get(seq);
+    if (row === undefined || row.turn_id === null) return undefined;
+    // One for a place others read was on its card.
+    if (row.outcome === "failed" || row.outcome === "uncertain")
+      return row.heard_as === "private" ? "kept" : undefined;
+    const turn = this.#state.turn(String(row.turn_id));
+    if (row.outcome !== "ended" || turn === undefined) return undefined;
+    if (turn.failureKind === "engine-restarted") return turn;
+    if (turn.stopRequested) return undefined;
+    const answered = this.#answerOf(turn.id) !== undefined;
+    return turn.status === "failed" || (turn.status === "finished" && !answered) ? turn : undefined;
   }
 
   /**

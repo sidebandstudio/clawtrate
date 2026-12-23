@@ -7,7 +7,8 @@
 // who it is by signing the service's first frame, so knowing an engine's id gives nothing.
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
-export const CHAT_PROTOCOL = 1;
+/** Raised with every change that one side alone would misread. An unknown one never signs in. */
+export const CHAT_PROTOCOL = 2;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -15,8 +16,12 @@ export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
 export const CHAT_SIGN_MS = 2_500;
 /** The engine has recorded a delivery by then, or the person is told it won't run. */
 export const CHAT_GOT_MS = 2_000;
-/** One post's text, in the characters each service takes. */
-export const CHAT_PART_MAX = { slack: 11_500, discord: 1_900 } as const;
+/** One post's text, by `chatLength`. Slack itself cuts a post after about 4,000, wherever that is. */
+export const CHAT_PART_MAX = { slack: 3_500, discord: 1_900 } as const;
+/**
+ * The text of a card, by `chatLength`. It is shown whole or not at all, as its press is for all of it.
+ */
+export const CHAT_CARD_MAX = { slack: 11_500, discord: 1_900 } as const;
 export const CHAT_FILE_MAX_BYTES = { slack: 32 * 1024 * 1024, discord: 20 * 1024 * 1024 } as const;
 export const CHAT_FILES_MAX = 10;
 /**
@@ -26,6 +31,18 @@ export const CHAT_FILES_MAX = 10;
 export const CHAT_SEND_MAX_AGE_MS = 12 * 60 * 60_000;
 
 export type ChatServiceName = "slack" | "discord";
+
+/**
+ * How long a bot's words are at most as the service sends them. Slack counts `&`, `<` and `>` as
+ * they are sent, `&amp;` and so on, and an address stands between two signs there.
+ */
+export function chatLength(service: ChatServiceName, text: string): number {
+  let length = text.length;
+  if (service === "slack")
+    for (const [sign] of text.matchAll(/[&<>]|https?:\/\//g))
+      length += sign === "&" ? 4 : sign === "<" || sign === ">" ? 3 : 2;
+  return length;
+}
 
 /**
  * A place and the one person heard there, each by the service's own stable id. A private Slack
@@ -41,13 +58,32 @@ export interface ChatServicePlace {
   audience: "private" | "shared";
 }
 
-/** A file named by a delivery. The engine may fetch it, by `id`, for ten minutes. */
+/**
+ * A file named by a delivery. The engine may fetch it, by `id`, for ten minutes, when the linked
+ * person attached it themselves. One of someone else's has only its name told.
+ */
 export interface ChatServiceFile {
   id: string;
   name: string;
   type: string;
   size: number;
+  /** Someone else put it there, though the message is the linked person's. It is never fetched. */
+  others?: true;
+  /**
+   * Only its name is told, and "" when not even that is known: the message quotes the one it is on,
+   * or the service was given none of its details. It is never fetched.
+   */
+  unreadable?: true;
 }
+
+/**
+ * Whether the linked person attached the file themselves, the only one that is ever fetched. Where
+ * they ask about a message that isn't theirs, no file on it is. Both ends hold to this.
+ */
+export const chatFileIsTheirs = (
+  on: { kind: "message" } | { kind: "ask"; own: boolean },
+  file: Pick<ChatServiceFile, "others">,
+): boolean => !file.others && (on.kind === "message" || on.own);
 
 /** How a bot looks on its replies: a name, and one of the pictures on Clawtrate's website. */
 export interface ChatFace {
@@ -102,6 +138,11 @@ export interface ChatReady {
   links: string[];
   /** Links that ended while the engine was away, in the last day, with the reason. */
   ended: { linkId: string; why: ChatEnded }[];
+  /**
+   * The threads where their person pressed Stop while the engine was away. Before it sends anything
+   * it ends what it has there, an answer that is ready included. Said again until its next frame.
+   */
+  stopped: { linkId: string; threadId: string }[];
 }
 /**
  * After the last link of a workspace went: Slack never confirmed the end of the app's sign-in there.
@@ -135,6 +176,15 @@ export type ChatCall =
    */
   | { t: "call"; id: string; kind: "start"; service: ChatServiceName }
   /**
+   * The person of `linkId`, whose direct messages are linked, wants a channel of that workspace too.
+   * No page is opened: answered with `ChatBegun`, and `place` follows once that same person
+   * mentions the app in a channel. Person and workspace are the link's own, as the service holds
+   * them. It lasts ten minutes, takes the place of the person's request before it, ends with that
+   * link, and only a shared place can be linked with it. A service that can't do it answers
+   * `refused`, and the person signs in as for a first link.
+   */
+  | { t: "call"; id: string; kind: "channel"; linkId: string }
+  /**
    * The one-use `code` that browser brought back to the device. Answered with who it was and which
    * places they may link. Another engine's code, or a second use, is refused.
    */
@@ -163,10 +213,13 @@ export type ChatCall =
 export interface ChatRevoking {
   revoking: true;
 }
-export interface ChatStarted {
+/** A request that is under way, for ten minutes. */
+export interface ChatBegun {
   request: string;
-  url: string;
   until: number;
+}
+export interface ChatStarted extends ChatBegun {
+  url: string;
 }
 export interface ChatFinished {
   workspace: string;
@@ -255,6 +308,14 @@ export interface ChatLate {
   eventId: string;
 }
 
+/**
+ * While something runs the service asks now and then whether the engine is still there, and the
+ * engine answers with the same frame: a computer that fell asleep closes no connection.
+ */
+export interface ChatHere {
+  t: "here";
+}
+
 // --- Files ----------------------------------------------------------------------------------------
 
 // A file travels over HTTPS beside the socket, streamed through and never kept. Each request is
@@ -307,6 +368,11 @@ export interface ChatSend {
   at: number;
   linkId: string;
   threadId: string;
+  /**
+   * The delivery this is about. The service has one that was answered with `running` as open until a
+   * card or a `status` other than `working` comes for it.
+   */
+  eventId?: string;
   reply?: string;
   what:
     /** To everyone in the place. For a shared one the engine has its person's yes. */
@@ -331,8 +397,26 @@ export interface ChatSend {
      * The service does nothing with `posted`, except for a line with "See it".
      */
     | { as: "card-gone"; card: string; text?: string; posted?: boolean }
-    /** The working line and its Stop, or that it waits for the person in Clawtrate, or neither. */
-    | { as: "status"; status: "working" | "waiting" | "done" };
+    /** The working line and its Stop, or that it waits for the person in Clawtrate. */
+    | { as: "status"; status: "working" | "waiting" }
+    /**
+     * `done` takes either away. `restarted` too, and the person is told to ask again, as the run
+     * ended with an engine that stopped. `alone` is its event's id, when only the address that came
+     * with it may be used: this engine no longer has that one, and the service may.
+     */
+    | { as: "status"; status: "done" | "restarted"; alone?: string }
+    /** The run ended with no answer there, and the person is told what they can do. */
+    | ({ as: "status"; status: "failed"; alone?: string } & ChatFailed);
+}
+/**
+ * Why an answer isn't there, for the service's fixed words. `limit`: a usage limit is reached, until
+ * `until` when that is known. `signed-out`: the bot's agent program is. `model`: its model isn't
+ * available. `look`: Clawtrate says what to change first. `again`: asking again may do. `kept`:
+ * there is an answer, and all of it is in Clawtrate.
+ */
+export interface ChatFailed {
+  why: "limit" | "signed-out" | "model" | "look" | "again" | "kept";
+  until?: number;
 }
 export type ChatSendOutcome =
   | { outcome: "posted" }
@@ -358,7 +442,7 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: true;
-      value: ChatStarted | ChatFinished | ChatSendOutcome | ChatRevoking | null;
+      value: ChatStarted | ChatBegun | ChatFinished | ChatSendOutcome | ChatRevoking | null;
     }
   | {
       t: "answer";
@@ -374,7 +458,8 @@ export type ChatFromService =
   | ChatPlaceSeen
   | ChatDelivery
   | ChatLate
+  | ChatHere
   | ChatRevoked
   | ChatUnrevoked
   | ChatAnswer;
-export type ChatFromEngine = ChatSignIn | ChatGot | ChatCall;
+export type ChatFromEngine = ChatSignIn | ChatGot | ChatHere | ChatCall;

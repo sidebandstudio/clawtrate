@@ -301,8 +301,8 @@ export function buildSituation(facts: SituationFacts): string {
   return lines.join("\n");
 }
 
-/** The date, the time to the minute and the zone, as the note says them. */
-function when(now: number, timeZone: string): string {
+/** The date, the time to the minute and the zone, as a bot is told them. */
+export function when(now: number, timeZone: string): string {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone,

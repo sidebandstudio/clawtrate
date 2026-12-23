@@ -76,12 +76,14 @@ export interface OpenSessionInput {
   readonly permissionMode?: PermissionMode;
   /**
    * The session answers from what it is given alone: `instructions` are all its instructions, and a
-   * turn's text reaches it as written. Its program gets no tool of any kind, no tool server, skill
-   * or plugin, and nothing of the person's own hooks, settings, instructions or memory, in `cwd`, an
-   * empty folder of the caller's. Hooks an administrator set for the computer still run. It saves
-   * nothing, so the session says no id to resume. A turn is one answer, and none is given where the
-   * program says it was started with more. Only for an agent whose capabilities say `answersOnly`:
-   * opening fails with `CantAnswerOnlyError` when its program, as it is then, can't be held to it.
+   * turn's text reaches it as written. A picture sent with a turn goes in its message; any other
+   * file is named there and nothing more, never by its path. Its program gets no tool of any kind,
+   * no tool server, skill or plugin, and nothing of the person's own hooks, settings, instructions
+   * or memory, in `cwd`, an empty folder of the caller's. Hooks an administrator set for the
+   * computer still run. It saves nothing, so the session says no id to resume. A turn is one
+   * answer, and none is given where the program says it was started with more. Only for an agent
+   * whose capabilities say `answersOnly`: opening fails with `CantAnswerOnlyError` when its
+   * program, as it is then, can't be held to it.
    */
   readonly answersOnly?: true;
   /**

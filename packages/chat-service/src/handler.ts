@@ -43,6 +43,10 @@ const COOKIE = "__Host-clawtrate-link";
 
 export type Handler = (request: Request, client: string) => Promise<Response>;
 
+/** A page with the way to where a bot is linked in Clawtrate. It says nothing of who asks. */
+export const OPEN_PATH = "/open/slack";
+const OPEN_ADDRESS = "clawtrate://connections/slack";
+
 /** The engine a socket request is for, or null when it is no such request. */
 export function engineIdOf(pathname: string): string | null {
   const id = /^\/engine\/([A-Za-z0-9_-]{43})$/.exec(pathname)?.[1];
@@ -142,7 +146,12 @@ function fileSend(value: string): ChatFileSend | null {
       typeof at === "number" &&
       typeof threadId === "string" &&
       (reply === undefined || typeof reply === "string")
-      ? { sendId, at, threadId, ...(reply !== undefined && { reply }) }
+      ? {
+          sendId,
+          at,
+          threadId,
+          ...(reply !== undefined && { reply }),
+        }
       : null;
   } catch {
     return null;
@@ -369,6 +378,13 @@ export function createHandler(parts: Parts): Handler {
         return method === (fileId === undefined ? "POST" : "GET")
           ? await file(linkId, fileId ?? null, request)
           : answer(405);
+      if (pathname === OPEN_PATH) {
+        if (method !== "GET") return answer(405);
+        const open = page(200, PAGES.open, OPEN_ADDRESS);
+        // Whoever is linking right now goes on with that afterwards.
+        open.headers.delete("set-cookie");
+        return open;
+      }
       const name = /^\/link\/([A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{1,64})$/.exec(pathname)?.[1];
       const returning = pathname === "/slack/return" || pathname === "/discord/return";
       if (name === undefined && !returning) return answer(404);

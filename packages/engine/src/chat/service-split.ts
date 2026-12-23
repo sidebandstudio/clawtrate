@@ -27,14 +27,46 @@ function after(line: string, open: Fence | undefined): Fence | undefined {
   return marks.startsWith(open.marks) && info.trim() === "" ? undefined : open;
 }
 
-/** The last place at or before `room` where `text` may be cut: more than 0. */
-function cutOf(text: string, room: number, open: Fence | undefined): number {
+/** How long a text is where it goes: a sign there can count for more than one. */
+type Measure = (text: string) => number;
+
+/** How much of the beginning of `text` is no longer than `room`. */
+function within(text: string, room: number, length: Measure): number {
+  let [fits, over] = [0, Math.min(text.length, room) + 1];
+  while (over - fits > 1) {
+    const at = (fits + over) >> 1;
+    if (length(text.slice(0, at)) <= room) fits = at;
+    else over = at;
+  }
+  return fits;
+}
+
+/** Whether the code block that begins on the line after `from` ends within `room`. */
+function fitsAfter(text: string, from: number, room: number): boolean {
+  let open: Fence | undefined;
+  for (let at = from + 1; at <= from + room;) {
+    const end = text.indexOf("\n", at);
+    const to = end === -1 ? text.length : end;
+    const before = open;
+    open = after(text.slice(at, to), open);
+    if (end === -1 || (before !== undefined && open === undefined)) return to - from <= room;
+    at = to + 1;
+  }
+  return false;
+}
+
+/** The last place where the beginning of `text`, up to it, is no longer than `max`: more than 0. */
+function cutOf(text: string, max: number, length: Measure, open: Fence | undefined): number {
+  const room = within(text, max, length);
   const whole = [...text.slice(0, room + 4096).matchAll(WHOLE)].map(
     (each) => [each.index, each.index + each[0].length] as const,
   );
   const free = (at: number): boolean => !whole.some(([from, to]) => from < at && at < to);
   // The ends of lines, and which of them end a paragraph outside code.
   let [paragraph, line, sentence, word] = [0, 0, 0, 0];
+  // The last end of a line outside code, and whether the cut falls in the code block after it.
+  let outside = 0;
+  let inCode = false;
   let fence = open;
   for (let from = 0; from < text.length && from <= room;) {
     const end = text.indexOf("\n", from);
@@ -42,6 +74,7 @@ function cutOf(text: string, room: number, open: Fence | undefined): number {
     const before = fence;
     fence = after(text.slice(from, to), fence);
     if (to > room) {
+      inCode = before !== undefined;
       if (fence === undefined && before === undefined) {
         const said = text.slice(from, room + 1);
         for (const each of said.matchAll(/[.!?…][)"'”’\]*_]*(?=\s)|[。！？]/g)) {
@@ -60,11 +93,15 @@ function cutOf(text: string, room: number, open: Fence | undefined): number {
     // Never just after a code block's first line, which would leave one with nothing in it.
     if (!(before === undefined && fence !== undefined) && to > 0) {
       line = to;
+      if (fence === undefined) outside = to;
       if (fence === undefined && /^\n[ \t]*(\n|$)/.test(text.slice(to, to + 200))) paragraph = to;
     }
     from = to + 1;
   }
   const enough = room / 4;
+  if (inCode && paragraph < enough && outside > 0) {
+    if (fitsAfter(text, outside, within(text.slice(outside), max, length))) return outside;
+  }
   for (const at of [paragraph, Math.max(line, sentence), word]) if (at >= enough) return at;
   const best = Math.max(paragraph, line, sentence, word);
   if (best > 0) return best;
@@ -77,14 +114,18 @@ function cutOf(text: string, room: number, open: Fence | undefined): number {
   return at > 0 ? at : room;
 }
 
-/** `text` in posts of at most `max` UTF-16 units each; the same text always gives the same ones. */
-export function splitAnswer(text: string, max: number): string[] {
+/** `text` in posts of at most `max` each, by `length`; the same text always gives the same ones. */
+export function splitAnswer(
+  text: string,
+  max: number,
+  length: Measure = (each) => each.length,
+): string[] {
   const parts: string[] = [];
   let rest = text.trim();
   let open: Fence | undefined;
   while (rest !== "") {
     const head = open === undefined ? "" : `${open.line}\n`;
-    if (head.length + rest.length <= max) {
+    if (rest.length <= max && length(head + rest) <= max) {
       parts.push(head + rest);
       break;
     }
@@ -94,7 +135,7 @@ export function splitAnswer(text: string, max: number): string[] {
       ...[...rest.matchAll(/^ {0,3}([`~]{3,})/gm)].map((m) => m[1]!.length),
     );
     const closing = 1 + Math.min(marks, FENCE_LINE_MAX);
-    const cut = cutOf(rest, max - head.length - closing, open);
+    const cut = cutOf(rest, max - length(head) - closing, length, open);
     const piece = rest.slice(0, cut);
     for (const line of piece.split("\n")) open = after(line, open);
     parts.push(`${head}${piece.trimEnd()}${open === undefined ? "" : `\n${open.marks}`}`);

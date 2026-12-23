@@ -126,16 +126,18 @@ export async function createServer({ origin = ORIGIN } = {}) {
       ),
     /**
      * A press on a button that stands in a thread, and what the person sees at once. `message` is
-     * for one on a message that everyone there sees.
+     * for one on a message that everyone there sees, or the message itself.
      */
-    async press(custom_id: string, thread: string, user = BEA, message?: string) {
+    async press(custom_id: string, thread: string, user = BEA, message?: string | object) {
       const answer = await world.post(
         server.interaction(
           {
             type: 3,
             channel_id: thread,
             channel: { id: thread, parent_id: CHANNEL },
-            ...(message && { message: { id: message, flags: 4 } }),
+            ...(message && {
+              message: typeof message === "string" ? { id: message, flags: 4 } : message,
+            }),
             data: { component_type: 2, custom_id },
           },
           user,
@@ -176,6 +178,7 @@ export async function createServer({ origin = ORIGIN } = {}) {
         sendId: world.sendId(),
         linkId: delivery.linkId,
         threadId: delivery.threadId,
+        eventId: delivery.eventId,
         at: world.now(),
         what,
         ...more,

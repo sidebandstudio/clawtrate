@@ -17,35 +17,38 @@ import {
 import { digest } from "./crypto.ts";
 import {
   answersPath,
+  cardText,
   commandToken,
   createDiscord,
   DISCORD_FILES,
+  discordTime,
+  MESSAGE_MAX,
   PRIVATE,
   quiet,
+  toDiscordText,
   type Discord,
 } from "./discord.ts";
 import {
   cardId,
+  endedLine,
   InstallationRoom,
   outcome,
   pressOf,
-  type Hold,
   type Link,
+  type Sign,
 } from "./installation-room.ts";
-import { Mentions } from "./listener/mentions.ts";
+import { isBefore, Mentions } from "./listener/mentions.ts";
 import type { Heard } from "./listener/protocol.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId } from "./slack.ts";
-import { LINES } from "./words.ts";
+import { failedLine, LINES } from "./words.ts";
 
 /** Discord takes answers to a command this long. */
 const TOKEN_MS = 15 * MINUTE;
 const FILE_MS = 10 * MINUTE;
 /** Once a person's day is used up, how often one thread's Stop still goes through. */
 const LATE_STOPS = 3;
-/** Discord's own bound on one message. */
-const MESSAGE_MAX = 2_000;
 
 /** What stands in the first answer of a command: Discord's own "thinking", our line or a post. */
 interface First {
@@ -112,13 +115,7 @@ export class DiscordRoom extends InstallationRoom {
     given: Parameters<InstallationPort["install"]>[0],
   ): Promise<ChatServicePlace | null> {
     const { senderId, workspaceId, engineId, request, until } = given;
-    this.host.kept.put(`hold:${request}`, {
-      engineId,
-      senderId,
-      workspaceId,
-      until,
-    } satisfies Hold);
-    this.plan(until);
+    this.keepHold(request, { engineId, senderId, workspaceId, until });
     return this.place(workspaceId, senderId, senderId, "private");
   }
 
@@ -161,11 +158,19 @@ export class DiscordRoom extends InstallationRoom {
     const pressed = this.#mentions.pressed(action);
     if (pressed === "not-yours") return say(LINES.notYours());
     if (pressed === "over") return say(LINES.settled());
-    const link = pressed?.link ?? this.at(channel, user) ?? this.at(user, user);
+    const custom = action.type === 3 && typeof data.custom_id === "string" ? data.custom_id : "";
+    const press = pressOf(custom.split(" ")[0]);
+    if (pressed === "ended") return say(endedLine(press!));
+    // An answer that waits for Post is for a place others read, so never the private link's.
+    const placed = workspace !== "@me" && (press === "post" || press === "dont");
+    const link =
+      pressed?.link ?? this.at(channel, user) ?? (placed ? undefined : this.at(user, user));
+    if (press && (!link || (!pressed && isBefore(link, action.message))))
+      return say(endedLine(press));
     // Nothing is written for someone who has no link.
     if (!link) return say(LINES.notLinked());
     // A press on a card is about an answer that is there already.
-    const begins = action.type !== 3 || String(data.custom_id).startsWith("new-chat ");
+    const begins = action.type !== 3 || press === "new-chat";
     const came = this.taken(user, id, full && begins);
     if (came === "before") return null;
     // On a used up day too a stop goes through.
@@ -178,16 +183,16 @@ export class DiscordRoom extends InstallationRoom {
     // A stop always goes through.
     if (what.kind !== "stop" && !this.events(link.linkId)) return say(LINES.busy(bot));
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
-      return say(LINES.refused(bot));
+      return say(LINES.tooLong(bot));
     const until = now + TOKEN_MS;
     // First: what a press plans itself is never due before this, so it plans nothing anew.
     this.plan(until);
     pressed?.heeded?.();
     // "See it" is answered with a new message to this person alone, as a command is.
-    const press = what.kind === "stop" || (what.kind === "press" && what.press !== "see");
+    const quietly = what.kind === "stop" || (what.kind === "press" && what.press !== "see");
     this.#stands(token, {
       at: now,
-      shows: press ? "post" : "thinking",
+      shows: quietly ? "post" : "thinking",
       ...(what.kind === "press" && { card: what.card }),
     });
     this.host.background(
@@ -204,7 +209,7 @@ export class DiscordRoom extends InstallationRoom {
       }),
     );
     // "Thinking", to this person alone. A press changes nothing yet.
-    return press ? { type: 6 } : { type: 5, data: { flags: PRIVATE } };
+    return quietly ? { type: 6 } : { type: 5, data: { flags: PRIVATE } };
   }
 
   #what(action: Record<string, unknown>, data: Record<string, unknown>) {
@@ -270,7 +275,12 @@ export class DiscordRoom extends InstallationRoom {
     if (result === "not-linked") this.drop(link);
     if (result === "duplicate" && delivery.kind !== "press") return;
     // Whatever the engine says to a stop, what ran there has stopped.
-    if (delivery.kind === "stop" && result !== "away" && result !== "silent") return;
+    if (delivery.kind === "stop") {
+      if (result !== "away" && result !== "silent") return;
+      const { threadId } = delivery;
+      // Nobody is there to end the working line.
+      await this.turn(`${link.linkId} ${threadId}`, () => this.#mentions.done(link, threadId));
+    }
     const line = {
       waiting: LINES.waiting,
       refused: LINES.refused,
@@ -283,6 +293,21 @@ export class DiscordRoom extends InstallationRoom {
       spent: LINES.today,
     }[result];
     await this.#toThem(link, token, "line", line(link.face.name));
+  }
+
+  protected async showAway(link: Link, { reply, threadId }: Sign): Promise<void> {
+    if (reply === undefined) return this.#mentions.away(link, threadId);
+    await this.#toThem(link, reply, "line", LINES.awayAlone(link.face.name));
+  }
+  /** What stands in a thread or a direct conversation goes with `leave`. */
+  protected override unlinked(link: Link, signs: Sign[]): void {
+    for (const { reply, threadId } of signs)
+      if (reply !== undefined)
+        this.host.background(
+          this.turn(`${link.linkId} ${threadId}`, () =>
+            this.#toThem(link, reply, "line", LINES.unlinked()),
+          ),
+        );
   }
 
   /**
@@ -344,27 +369,24 @@ export class DiscordRoom extends InstallationRoom {
         if (typeof what.text !== "string" || what.text.trim() === "")
           return { outcome: "failed", why: "refused" };
         if (what.text.length > CHAT_PART_MAX.discord) return { outcome: "failed", why: "too-long" };
+        const text = toDiscordText(what.text);
         if (link.audience === "private")
-          return outcome(await this.#toThem(link, token, "post", what.text));
+          return outcome(await this.#toThem(link, token, "post", text));
         const kept = await this.#clear(token, stands);
         if (kept) return kept;
         // Taking "thinking" away may have waited for Discord, and the link may have ended since.
         if (this.over(link)) return { outcome: "failed", why: "not-linked" };
-        const answer = await this.once(link, () => this.#answer("follow", token, quiet(what.text)));
+        const answer = await this.once(link, () => this.#answer("follow", token, quiet(text)));
         if (answer.ok !== false) await this.#mentions.posted(link, send.threadId);
         return outcome(answer);
       }
       case "card": {
         if (!cardId(what.card) || typeof what.text !== "string")
           return { outcome: "failed", why: "refused" };
-        const note = typeof what.note === "string" && what.note ? `\n-# ${what.note}` : "";
-        if (
-          what.text.length > CHAT_PART_MAX.discord ||
-          what.text.length + note.length > MESSAGE_MAX
-        )
-          return { outcome: "failed", why: "too-long" };
+        const text = cardText(what.text, what.note);
+        if (text === null) return { outcome: "failed", why: "too-long" };
         return outcome(
-          await this.#toThem(link, token, "post", `${what.text}${note}`, {
+          await this.#toThem(link, token, "post", text, {
             id: what.card,
             presses: ["post", "dont"],
           }),
@@ -393,10 +415,16 @@ export class DiscordRoom extends InstallationRoom {
             : this.#answer("remove", token)),
         );
       case "status": {
-        if (what.status === "waiting")
-          return outcome(await this.#toThem(link, token, "line", LINES.waiting(link.face.name)));
+        const { status } = what;
+        const bot = link.face.name;
+        if (what.status === "failed") {
+          const line = failedLine(bot, what, this.parts.now(), discordTime);
+          return outcome(await this.#toThem(link, token, "line", line));
+        }
+        if (status === "waiting" || status === "restarted")
+          return outcome(await this.#toThem(link, token, "line", LINES[status](bot)));
         // Discord shows "thinking" by itself. Done without an answer takes it away.
-        if (what.status === "done" && stands.shows !== "post") {
+        if (status === "done" && stands.shows !== "post") {
           this.#stands(token, { at: stands.at, shows: "post" });
           return outcome(await this.#answer("remove", token));
         }
