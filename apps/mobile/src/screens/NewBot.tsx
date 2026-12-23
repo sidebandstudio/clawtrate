@@ -67,7 +67,7 @@ import {
 import { modelName } from "../presentation/task-model.ts";
 import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
-import { accessibilitySize, FONTS, stacked, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, useTheme } from "../theme/index.ts";
 
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
@@ -163,7 +163,6 @@ function NewBot({
   const importButton = onImport && (
     <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
   );
-  const largeText = stacked(fontScale);
   const runtime = useRuntime();
   const { send, client, redact, engine, simulator } = runtime;
   const machine = sharedMachineLabel(runtime);
@@ -603,7 +602,7 @@ function NewBot({
                 testID="new-bot-name"
                 accessibilityLabel="Name"
                 // At accessibility text sizes the keyboard can cover the picker's scroll area.
-                autoFocus={draft.name.length === 0 && !largeText}
+                autoFocus={draft.name.length === 0 && !atAccessibilitySize}
                 placeholder="Name"
                 placeholderTextColor={c["text-faint"]}
                 keyboardAppearance={scheme}
