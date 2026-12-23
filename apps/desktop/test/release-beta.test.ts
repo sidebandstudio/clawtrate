@@ -2087,7 +2087,7 @@ describe("publishing", () => {
   });
 
   /** The release's public files, and each feed address as `pages` says. */
-  const serving = (pages: Record<string, () => Response>) =>
+  const serving = (pages: Record<string, () => Promise<Response> | Response>) =>
     site({
       ...Object.fromEntries(
         releaseFiles(VERSION).map((name) => [
@@ -2289,6 +2289,101 @@ describe("publishing", () => {
 
   const DISPATCH = "gh workflow run site.yml --repo sidebandstudio/clawtrate --ref main";
   const dispatched = (calls: string[][]) => calls.filter((call) => call.join(" ") === DISPATCH);
+
+  it("#4738: only the failed public download repeats before the feed updates", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const hub = github(dir);
+    const name = ZIPS[1]!;
+    const bytes = readFileSync(join(dir, name));
+    const reads: string[] = [];
+    const get = net.get;
+    net.get = async (url, signal, follow) => {
+      if (follow) reads.push(url);
+      if (url === releaseFolder(TAG) + name) {
+        switch (reads.filter((read) => read === url).length) {
+          case 1:
+            return new Response(bytes, { status: 503 });
+          case 2:
+            return new Response(bytes.subarray(0, 2));
+          case 3:
+            return new Response(
+              new ReadableStream({
+                start: (stream) => stream.enqueue(bytes.subarray(0, 3)),
+                pull() {
+                  throw new Error("private redirect");
+                },
+              }),
+            );
+        }
+      }
+      return get(url, signal, follow);
+    };
+    const started = publish(hub.runner, VERSION, record, net, place.staging, null);
+    await vi.advanceTimersByTimeAsync(105_000 - 1);
+    expect(dispatched(hub.calls)).toEqual([]);
+    expect(reads.filter((url) => url.endsWith(name))).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    expect(reads).toEqual(
+      releaseFiles(VERSION).flatMap((file) => {
+        const url = releaseFolder(TAG) + file;
+        return file === name ? [url, url, url, url] : [url];
+      }),
+    );
+    expect(output).toContain(
+      `  ${name}: HTTP 503, ${bytes.length} of ${bytes.length} bytes, request failed.`,
+    );
+    expect(output).toContain(`  ${name}: HTTP 200, 2 of ${bytes.length} bytes, size differs.`);
+    expect(output).toContain(
+      `  ${name}: HTTP 200, 3 of ${bytes.length} bytes, download interrupted.`,
+    );
+    expect(output.join("\n")).not.toContain("private redirect");
+    expect(hub.releases).toHaveLength(1);
+    expect(hub.calls.filter((call) => call.includes("--draft=false"))).toHaveLength(1);
+    expect(dispatched(hub.calls)).toHaveLength(1);
+  });
+
+  it("#4738: a public file of the right length with the wrong digest never reaches the feed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const hub = github(dir);
+    const name = ZIPS[0]!;
+    const size = readFileSync(join(dir, name)).length;
+    const broken = serving({ [releaseFolder(TAG) + name]: () => new Response(Buffer.alloc(size)) });
+    const result = stopped(() => publish(hub.runner, VERSION, record, broken, place.staging, null));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await result).toBe(
+      `The public ${name} is not the prepared file. Withdraw ${VERSION} and investigate.`,
+    );
+    expect(
+      output.filter(
+        (line) => line === `  ${name}: HTTP 200, ${size} of ${size} bytes, SHA-512 differs.`,
+      ),
+    ).toHaveLength(4);
+    expect(hub.releases).toHaveLength(1);
+    expect(hub.calls.filter((call) => call.includes("--draft=false"))).toHaveLength(1);
+    expect(dispatched(hub.calls)).toEqual([]);
+  });
+
+  it("#4738: time spent on a failed download counts against the two minutes for retries", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const hub = github(dir);
+    const name = ZIPS[0]!;
+    const read = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 90_000));
+      throw new Error("private redirect");
+    });
+    const broken = serving({ [releaseFolder(TAG) + name]: read });
+    const result = stopped(() => publish(hub.runner, VERSION, record, broken, place.staging, null));
+    await vi.advanceTimersByTimeAsync(90_000 + 120_000);
+    expect(await result).toContain(`The public ${name} is not the prepared file.`);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(output.filter((line) => line.includes("no HTTP response, 0 of"))).toHaveLength(2);
+    expect(output.join("\n")).not.toContain("private redirect");
+    expect(dispatched(hub.calls)).toEqual([]);
+  });
 
   it("starts the Site workflow on main once GitHub lists the release public, never before", async () => {
     const hub = github(dir);
