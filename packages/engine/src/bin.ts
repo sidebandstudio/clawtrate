@@ -43,6 +43,7 @@ import {
   runService,
   serviceStateOf,
   stableProgram,
+  typedProgram,
   type ServiceStarter,
 } from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -239,6 +240,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
+  const program = typedProgram(ownProgramRoot(), personHome);
   if (command === "serve") {
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());
@@ -271,7 +273,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     await closed.catch(fail);
   } else if (command === "pair") {
     const euid = process.geteuid?.() ?? -1;
-    await runPair({ argv, personHome, platform, stdout, euid }).catch(fail);
+    await runPair({ argv, personHome, platform, stdout, euid, program }).catch(fail);
   } else if (command === "status") {
     // When no engine answers, whether its service is installed and down, read only.
     const serviceState = (home: string) =>
@@ -284,20 +286,22 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
         },
         home,
       );
-    process.exit(await runStatus({ argv, personHome, platform, stdout, serviceState }).catch(fail));
+    process.exit(
+      await runStatus({ argv, personHome, platform, stdout, program, serviceState }).catch(fail),
+    );
   } else if (command === "tunnel" && argv[0] === "on") {
-    await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runTunnelOn({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (command === "lan" && argv[0] === "on") {
-    await runLanOn({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runLanOn({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (command === "lan" && argv[0] === "off") {
-    await runLanOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runLanOff({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (argv[0] !== "off") {
     const which = command === "tunnel" || command === "lan" ? "on|off" : "off";
     fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
   } else if (command === "tunnel") {
-    await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runTunnelOff({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else {
-    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout }).catch(fail);
+    await runSharingOff({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   }
   process.exit(0);
 }
@@ -323,6 +327,7 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
     argv,
     platform,
     personHome,
+    program: typedProgram(ownProgramRoot(), personHome),
     node: process.execPath,
     entry: import.meta.filename,
     version: ENGINE_VERSION,
@@ -355,6 +360,7 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
     platform,
     arch,
     euid: process.geteuid?.() ?? -1,
+    program: typedProgram(ownProgramRoot(), homedir()),
     node: process.execPath,
     entry: import.meta.filename,
     version: ENGINE_VERSION,

@@ -1,34 +1,35 @@
 // The engine's own key, which devices check, is gone or can't be read: what a screen that needs it
 // says, and Make a new key, which asks first. Only the person at this computer has one made here;
 // for another computer the sentence names it, and how a new one is made there.
-import type { ConnectionState, HostInfo, KeyMissing } from "@clawtrate/core";
+import type { BotHome, ConnectionState, HostInfo, KeyMissing } from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { useEffect, useRef, useState } from "react";
+import { backgroundShown, ENGINE_PROGRAM } from "./background-engine.ts";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useBridge } from "./bridge.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 
-const THERE =
-  "make a new key there, in Clawtrate or with clawtrate-engine pair --new-key in Terminal";
-const IN_TERMINAL = "make a new key with clawtrate-engine pair --new-key in Terminal";
+/** Each page that says these words makes the code itself, once there is a key. */
+const THERE = `make a new key there, in Clawtrate or with ${ENGINE_PROGRAM} pair --new-key in Terminal. Then make a new code here.`;
 /** This Mac's own app stays connected: it knows its engine without the key. */
-const OTHERS = "Phones and other computers that check the old one must then be connected again.";
+const IN_TERMINAL =
+  "make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.";
 
 export const KEY_WORDS = {
   here: { gone: KEY_GONE, unreadable: KEY_UNREADABLE },
   there: {
     gone: (name: string) =>
-      `${name} lost the key your devices check. To add a device, ${THERE}. Devices that check the old one must then be connected again.`,
+      `${name} lost the key your devices check. To add a device, ${THERE} Devices that check the old key must then be connected again.`,
     unreadable: (name: string) =>
-      `Clawtrate can't read the key your devices check on ${name}. Restart ${name} first. If that doesn't help, ${THERE}; every device then has to be added again.`,
+      `Clawtrate can't read the key your devices check on ${name}. Restart ${name} first. If that doesn't help, ${THERE} Every device then has to be added again.`,
   },
   /** This Mac's background engine: the app isn't its owner, so only Terminal makes its key again. */
-  background: {
-    gone: () =>
-      `This Mac lost the key your devices check. To add a device, ${IN_TERMINAL}. ${OTHERS}`,
+  background: (program: string) => ({
+    gone: () => `This Mac lost the key your devices check. To add a device, ${IN_TERMINAL}`,
     unreadable: () =>
-      `Clawtrate can't read the key your devices check on this Mac. Restart this Mac first. If that doesn't help, ${IN_TERMINAL}. ${OTHERS}`,
-  },
+      `Clawtrate can't read the key your devices check on this Mac. Restart this Mac first. If that doesn't help, ${IN_TERMINAL}`,
+    command: `${program} pair --new-key`,
+  }),
   make: "Make a new key",
   title: "Make a new key?",
   line: "Devices that check the old key stop connecting. Each needs a new setup code.",
@@ -40,6 +41,23 @@ export const KEY_WORDS = {
   tryAgain: "Try again",
   cancel: "Cancel",
 } as const;
+
+/**
+ * What a screen says of a key gone or unreadable, given the computer's name, and the command that
+ * makes a new one: a screen shows it under the sentence, in a box with its copy button.
+ */
+export type KeyWords = Record<KeyMissing["why"], (name: string) => string> & { command?: string };
+
+/** The words for the computer the bots in use are on, where this app isn't its engine's owner. */
+export const keyWordsOf = (
+  connection: ConnectionState,
+  botHomes: readonly BotHome[] | undefined,
+): KeyWords => {
+  if (!backgroundShown(connection, botHomes)) return KEY_WORDS.there;
+  const engine = connection.backgroundEngine;
+  const launcher = engine?.state === "open" && engine.launcher === true;
+  return KEY_WORDS.background(launcher ? ENGINE_PROGRAM : "clawtrate-engine");
+};
 
 /** Whether the bots are on this computer's own engine, with the desktop app as its owner. */
 export const ownsEngine = (

@@ -366,6 +366,11 @@ export interface ServerOwner {
   tunnelHost(): Promise<string | undefined>;
   /** The engine on the local network; undefined for an engine that cannot listen there. */
   lan(): ShellLan | undefined;
+  /**
+   * Whether a device that gives a code made now for the control socket will wait for a yes that a
+   * device already connected may give.
+   */
+  codeWaits(): boolean;
   /** Why the engine has no key for a device to check; undefined while it has one. */
   noKey(): string | undefined;
   /** Talks with `pair --mine` on the administrator's own socket until it ends (`devices/mark.ts`). */
@@ -3113,6 +3118,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tunnel: () => tunnel?.shell(),
       tunnelHost: async () => tunnel?.freshHost(),
       lan: () => lan?.shell(true),
+      codeWaits: () => devices.waits({ door: true }) && !nobodyLetsIn(),
       noKey: () => noKeyOf(options.key)?.refused,
       markFromTerminal: (talk) =>
         void markFromTerminal(talk, marks, devices).catch((error: unknown) => {
