@@ -158,7 +158,11 @@ export abstract class InstallationRoom implements InstallationPort {
       at: this.parts.now(),
     } satisfies Link);
     kept.delete(`hold:${request}`);
-    if (before && before.linkId !== linkId) this.tellEnded(before, "moved");
+    if (before && before.linkId !== linkId) {
+      this.tellEnded(before, "moved");
+      // What the one before it showed there is over too.
+      await this.leave();
+    }
     return true;
   }
 
