@@ -1,0 +1,56 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Connections":
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - button "Slack": Slack Ask a bot from your Slack direct messages.
+    - button "Discord": Discord Ask a bot privately from Discord.
+    - dialog "Link Pip here?":
+      - heading "Link Pip here?" [level=2]
+      - text: Pip
+      - button "Change"
+      - term: Discord server
+      - definition: Riverside Rowing
+      - term: Place
+      - definition: "#rota"
+      - term: Where you used /clawtrate link
+      - definition: 9:02 AM
+      - term: Who sees the answers
+      - definition: Only you, until you post one
+      - paragraph: Pip can answer from its own files. Its answers go to Discord.
+      - button "Cancel"
+      - button "Link"
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - status
+- status

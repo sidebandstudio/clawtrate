@@ -1,0 +1,23 @@
+- status
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - button "Slack": Slack Ask a bot from your Slack direct messages.
+    - button "Discord": Discord Ask a bot privately from Discord. Waiting for /clawtrate link in Discord
+    - dialog "Use /clawtrate link in Discord":
+      - heading "Use /clawtrate link in Discord" [level=2]
+      - paragraph: Type it in the channel or direct message where you want to ask main.
+      - text: main
+      - button "Change"
+      - term: Signed in to Discord as
+      - definition: sam.rows
+      - status: Waiting for /clawtrate link
+      - button "Cancel"
+    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+  - status
+- status
