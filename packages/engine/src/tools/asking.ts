@@ -15,6 +15,8 @@ import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
+import type { ComputerRequests } from "../computer-requests.ts";
+import { COMPUTERS_WORDS } from "./computers.ts";
 import { botNamed } from "./message-bot.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
@@ -57,14 +59,20 @@ export const asksFirst = (tool: Tool, count?: number): boolean =>
 /**
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
  * whose effort changes, the subscription a bot moves to, or the bot's own routine a change is for or
- * task a message goes to; or the subscription whose sign-in opens.
+ * task a message goes to; or the subscription whose sign-in opens, or the computer connected again.
  */
 function cardWords(
   state: StateView,
   botId: string,
   tool: string,
   input: Record<string, unknown>,
+  computers: ComputerRequests | undefined,
 ): string {
+  if (tool === "connect_computer_again") {
+    // An id no list gave was refused before this.
+    const name = computers?.nameOf(String(input.computer));
+    if (name !== undefined) return COMPUTERS_WORDS.card(name);
+  }
   if (tool === "sign_in_agent" && isOffered(input.agent)) {
     // One the record doesn't have was refused before this.
     const target = signInFor(state, input.agent, input.subscription);
@@ -134,7 +142,7 @@ export async function askPerson(
     const refused = tool.refusal?.(input, asked);
     if (refused !== undefined) return refuse(refused);
     return record.view((state) => ({
-      prompt: cardWords(state, botId, tool.name, input),
+      prompt: cardWords(state, botId, tool.name, input, context.computers),
       meant: standsFor(state, botId, tool.name, input),
     }));
   };

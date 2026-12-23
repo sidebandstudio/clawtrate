@@ -1,7 +1,7 @@
 - status
-- region "Subscriptions":
+- region "Providers":
   - button "Back to settings"
-  - heading "Subscriptions" [level=3]
+  - heading "Providers" [level=3]
   - status:
     - text: Subscription removed. Clawtrate kept the folder on this Mac because it may contain your files. Sign-in data may still be there.
     - code: /srv/clawtrate/subscriptions/w

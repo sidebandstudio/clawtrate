@@ -1,7 +1,7 @@
 - status
-- region "Subscriptions":
+- region "Providers":
   - button "Back to settings"
-  - heading "Subscriptions" [level=3]
+  - heading "Providers" [level=3]
   - list:
     - listitem:
       - button "Your Claude plan · Max, Used up until 7:40 PM, Signed in. Open.": Your Claude plan · Max Used up until 7:40 PM Signed in

@@ -1,6 +1,6 @@
 - status
 - region "Your Claude plan · Garden":
-  - button "Back to Subscriptions"
+  - button "Back to Providers"
   - heading "Your Claude plan · Garden" [level=3]
   - term: Name
   - definition:

@@ -298,8 +298,8 @@ function BotTabs({
   );
 }
 
-/** A button that goes with what it acts on: the keyboard on it goes to the bot's tab. */
-function useLandOnTab(ref: RefObject<HTMLButtonElement | null>) {
+/** A control that goes with what it acts on: the keyboard on it goes to the bot's tab. */
+export function useLandOnTab(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {

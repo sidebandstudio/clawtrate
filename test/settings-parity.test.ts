@@ -14,6 +14,7 @@ import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
+import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/computers.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
@@ -59,13 +60,15 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 52;
+const NOT_YET = 50;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
   // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off.
   readonly tools: Readonly<Record<string, string>>;
+  /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
+  readonly hostTools: Readonly<Record<string, string>>;
   readonly notYet: readonly string[];
   readonly reads: readonly string[];
   readonly person: readonly string[];
@@ -82,6 +85,7 @@ const parity = JSON.parse(readFileSync(join(ROOT, LIST), "utf8")) as Parity;
 /** Every action the lists sort. */
 const LISTED = [
   ...Object.keys(parity.tools),
+  ...Object.keys(parity.hostTools),
   ...parity.notYet,
   ...parity.reads,
   ...parity.person,
@@ -291,9 +295,9 @@ const DEVICE = [
     type: "createAppearanceStore",
   },
 ] as const;
-// The host's other parts on the bridge, which change no setting: what the host is, and what a call
-// listens and speaks with.
-const NOT_SETTINGS = ["callSpeech", "info", "voice"];
+// The host's other parts on the bridge, which change no setting: what the host is, what a call
+// listens and speaks with, and what macOS has given the app, which only the person changes there.
+const NOT_SETTINGS = ["callSpeech", "info", "macPermissions", "voice"];
 // How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
 const DEVICE_NOT_YET = 16;
 
@@ -374,8 +378,17 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
   it("#4093: every engine tool is a Settings tool or one listed as something else", () => {
     const settingsTools = SETTINGS_TOOLS.map((tool) => tool.name);
     expect(sorted(TOOLS.map((tool) => tool.name))).toEqual(
-      sorted([...settingsTools, ...parity.otherTools]),
+      sorted([...settingsTools, ...Object.values(parity.hostTools), ...parity.otherTools]),
     );
+  });
+
+  it("#3873: each action the Mac app carries out for a bot has a Computers tool, and no engine answers it", () => {
+    const computers = COMPUTERS_TOOLS.map((tool) => tool.name);
+    for (const [action, tool] of Object.entries(parity.hostTools)) {
+      expect(computers, action).toContain(tool);
+      expect(action in ANSWERED, action).toBe(false);
+    }
+    expect(sorted(new Set(Object.values(parity.hostTools)))).toEqual(sorted(computers));
   });
 
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {

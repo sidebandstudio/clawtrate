@@ -1,10 +1,12 @@
-// A queued message sent ahead of its turn, and what a follower of its task sees of it.
+// A queued message sent ahead of its turn, and what a follower of its task sees of it; a message
+// sent to wait beside a turn that could take it.
 import { randomUUID } from "node:crypto";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createTurnRunner,
+  ENGINE_PROTOCOL,
   Live,
   type BotSetup,
   type EngineRecord,
@@ -12,7 +14,7 @@ import {
 } from "../src/index.ts";
 import type { TaskFiles } from "../src/turns/files.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, serve, type Frame } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 
@@ -263,5 +265,50 @@ describe("queued.send-now", () => {
       status: "refused",
       error: "Only a message you wrote can be sent now.",
     });
+  });
+});
+
+describe("#4635: a message sent to wait", () => {
+  it("#4635: waits for a turn of its own beside a running turn that takes a message, runs after it in order, and Send now still steers it", async () => {
+    const e = engine({ canSteer: true });
+    const first = e.send("Plan the release");
+    const began = until(e.record, (event) => event.kind === "turn.began");
+    const worker = e.run();
+    await began;
+    const { taskId } = e;
+    const sent = (payload: Record<string, unknown>) =>
+      command(e.record, "message.send", { taskId, ...payload }).events[0]?.payload;
+
+    const later = sent({ text: "Then the changelog", queue: true });
+    const after = sent({ text: "And the tests", queue: true });
+    expect(later).not.toHaveProperty("status");
+    expect(later?.startsTurn).toBeTypeOf("string");
+    // Any other value is a message as before: it steers the turn that takes one.
+    expect(sent({ text: "Use the new date", queue: "yes" })).toMatchObject({
+      status: "steered",
+      turnId: first.turnId,
+    });
+    expect(e.record.snapshot(taskId).turns.map((turn) => [turn.id, turn.status])).toEqual([
+      [first.turnId, "running"],
+      [later?.startsTurn, "queued"],
+      [after?.startsTurn, "queued"],
+    ]);
+
+    const now = command(e.record, "queued.send-now", { messageId: String(after?.messageId) });
+    expect(now.receipt.status).toBe("accepted");
+    e.release();
+    await worker.drain();
+    expect(e.agent.steered).toEqual(["Use the new date", "And the tests"]);
+    expect(e.agent.started.map((turn) => turn.text)).toEqual([
+      "Plan the release",
+      "Then the changelog",
+    ]);
+  });
+
+  it("#4635: the welcome says the engine takes `queue`", async () => {
+    const { port } = await serve(testRecord());
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", queueSends: true });
   });
 });

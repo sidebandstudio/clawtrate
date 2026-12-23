@@ -75,9 +75,9 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
+    - paragraph: keep-list.txt 2 KB
     - group "You":
       - paragraph: Also keep anything from this month.
-    - paragraph: keep-list.txt 2 KB
     - toolbar "Actions for your message":
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"

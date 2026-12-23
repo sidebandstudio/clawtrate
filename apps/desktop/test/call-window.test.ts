@@ -11,9 +11,10 @@ import {
   type CallView,
 } from "../../../packages/ui/src/call-session.ts";
 import { listenCall, type CallReport } from "../src/main/call-listen.ts";
-import { macVoice } from "../src/main/call-voice.ts";
-import { bindCall } from "../src/main/call-window.ts";
+import { bindCall, callCheck, callsHere, type CallCheck } from "../src/main/call-window.ts";
+import type { StartSpeech } from "../src/main/dictate.ts";
 import { desktopCall } from "../src/preload/call.ts";
+import { sandboxCalls } from "../src/setup/call.ts";
 
 const AWAY = "This Mac was locked or went to sleep.";
 const problem = { kind: "failed", message: "Speech recognition ran into a problem." };
@@ -192,21 +193,157 @@ describe("a call's listening on the Mac", () => {
   });
 });
 
-// The real handlers on both sides, with synchronous delivery in both directions.
-async function windowCheck() {
+describe("the launch's check for calls", () => {
+  it("#3665: finds calls only where this Mac recognizes speech and has a voice, asking for nothing; a microphone can come later", async () => {
+    const able = { available: true };
+    for (const [access, voice, offered] of [
+      [granted, able, true],
+      [{ ...granted, microphone: "not-determined", speech: "denied" }, able, true],
+      [{ ...granted, input: false }, able, true],
+      [{ ...granted, onDevice: false }, able, false],
+      [granted, { available: false }, false],
+      ["?", able, false],
+    ] as const) {
+      const modes: string[] = [];
+      const start: StartSpeech = (mode) => {
+        modes.push(mode);
+        const child = new Fake();
+        queueMicrotask(() => {
+          child.say(mode === "--voice" ? voice : access);
+          child.emit("close", 0);
+        });
+        return child;
+      };
+      const found = await callsHere(start, new AbortController().signal);
+      expect(found !== null, JSON.stringify([access, voice])).toBe(offered);
+      expect(modes).toEqual(["--call-probe", "--voice"]);
+    }
+  });
+
+  it("#3665: quitting during its checks ends both, and it offers no calls", async () => {
+    const started: Fake[] = [];
+    const quit = new AbortController();
+    const found = callsHere(() => {
+      started.push(new Fake());
+      return started.at(-1)!;
+    }, quit.signal);
+    quit.abort();
+    expect(await found).toBeNull();
+    expect(started.map((child) => child.released)).toEqual([true, true]);
+  });
+
+  it("#3665: a window that is up before the check ends shows Call once it has passed, and nothing checks before a window is shown", async () => {
+    const modes: string[] = [];
+    const held: Fake[] = [];
+    const start: StartSpeech = (mode) => {
+      modes.push(mode);
+      held.push(new Fake());
+      return held.at(-1)!;
+    };
+    const page = bound(callCheck(start, new AbortController().signal), false);
+    const told = vi.fn();
+    page.speech.offered!.subscribe(told);
+    expect(modes).toEqual([]);
+    page.win.isVisible = () => true;
+    page.win.emit("show");
+    expect(modes).toEqual(["--call-probe", "--voice"]);
+    // The window is up, and Call waits for the check.
+    await Promise.resolve();
+    expect(page.speech.offered!.on()).toBe(false);
+    const [probe, voice] = held;
+    voice!.say({ available: true });
+    voice!.emit("close", 0);
+    probe!.say(granted);
+    probe!.emit("close", 0);
+    await vi.waitFor(() => expect(page.speech.offered!.on()).toBe(true));
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("#3665: a Mac that can't recognize the language on the device or has no voice never offers Call, and no press starts one", async () => {
+    for (const can of ["language", "voice"] as const) {
+      const helper = launchHelper();
+      if (can === "language") helper.allow({ ...granted, onDevice: false });
+      else helper.voiced({ available: false });
+      const calls = callCheck(helper.start, new AbortController().signal);
+      const page = bound(calls);
+      const told = vi.fn();
+      page.speech.offered!.subscribe(told);
+      expect(await calls.ask()).toBe(false);
+      await Promise.resolve();
+      expect(page.speech.offered!.on()).toBe(false);
+      expect(told).not.toHaveBeenCalled();
+      const report = heard();
+      page.speech.listen(report);
+      page.renderer.send("clawtrate:call", "start", 7);
+      page.renderer.send("clawtrate:call", "speak", 8, "Hello", null, 1);
+      expect(report.mock.calls).toEqual([[notStarted]]);
+      expect(helper.ears).toHaveLength(0);
+      expect(helper.mouths).toHaveLength(0);
+      expect(page.awake).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#3665: one check in a launch, for a second window and a reloaded page too", async () => {
+    const helper = launchHelper();
+    const calls = callCheck(helper.start, new AbortController().signal);
+    const first = bound(calls);
+    first.speech.offered!.subscribe(() => {});
+    first.speech.offered!.subscribe(() => {});
+    await vi.waitFor(() => expect(first.speech.offered!.on()).toBe(true));
+    const again = desktopCall(first.renderer as unknown as IpcRenderer, () => true);
+    again.speech.offered!.subscribe(() => {});
+    const second = bound(calls);
+    second.speech.offered!.subscribe(() => {});
+    await vi.waitFor(() => expect(second.speech.offered!.on()).toBe(true));
+    expect(again.speech.offered!.on()).toBe(true);
+    expect(helper.modes).toEqual(["--call-probe", "--voice"]);
+  });
+
+  it("#3665: only a Mac setup sandbox with the test switch gets the stand-in for a call", () => {
+    expect(sandboxCalls("darwin", "production", true)).toBeUndefined();
+    expect(sandboxCalls("darwin", "refused", true)).toBeUndefined();
+    expect(sandboxCalls("darwin", "sandbox", false)).toBeUndefined();
+    expect(sandboxCalls("win32", "sandbox", true)).toBeUndefined();
+    expect(sandboxCalls("darwin", "sandbox", true)).toBeTypeOf("function");
+  });
+});
+
+/** A launch's helper: the check's probe and voice answer at once, then a call's ears and mouths. */
+function launchHelper() {
   const ears: Fake[] = [];
   const mouths: Fake[] = [];
+  const modes: string[] = [];
   let access: unknown = granted;
-  const voice = await macVoice((mode) => {
+  let voice: unknown = { available: true };
+  const start: StartSpeech = (mode) => {
+    modes.push(mode);
+    if (mode === "--call-probe") return answering(access);
     const child = new Fake();
     if (mode === "--voice")
       queueMicrotask(() => {
-        child.say({ available: true });
+        child.say(voice);
         child.emit("close", 0);
       });
-    else mouths.push(child);
+    else if (mode === "--speak") mouths.push(child);
+    else ears.push(child);
     return child;
-  }, new AbortController().signal);
+  };
+  return {
+    ears,
+    mouths,
+    modes,
+    start,
+    allow: (value: unknown) => {
+      access = value;
+    },
+    voiced: (value: unknown) => {
+      voice = value;
+    },
+  };
+}
+
+/** A window and its page on the real handlers, with synchronous delivery in both directions. */
+function bound(calls: CallCheck, visible = true) {
   const ipc = new EventEmitter();
   const renderer = Object.assign(new EventEmitter(), {
     send(channel: string, ...args: unknown[]) {
@@ -225,7 +362,7 @@ async function windowCheck() {
   const win = Object.assign(new EventEmitter(), {
     webContents: contents,
     isFocused: () => true,
-    isVisible: (): boolean => true,
+    isVisible: (): boolean => visible,
     isMinimized: () => false,
   });
   const open = vi.fn(async (_url: string) => {});
@@ -234,14 +371,7 @@ async function windowCheck() {
   let quitting = false;
   const host = bindCall(
     win as unknown as BrowserWindow,
-    {
-      listen: (mode) => {
-        if (mode === "--call-probe") return answering(access);
-        ears.push(new Fake());
-        return ears.at(-1)!;
-      },
-      voice: voice!,
-    },
+    calls,
     (incoming) => () => incoming === (event as unknown) && current,
     () => quitting,
     open,
@@ -251,8 +381,6 @@ async function windowCheck() {
   const page = desktopCall(renderer as unknown as IpcRenderer, pressed);
   return {
     ...page,
-    ears,
-    mouths,
     contents,
     event,
     renderer,
@@ -261,9 +389,6 @@ async function windowCheck() {
     open,
     awake,
     pressed,
-    allow: (value: unknown) => {
-      access = value;
-    },
     navigate: () => {
       current = false;
     },
@@ -271,6 +396,15 @@ async function windowCheck() {
       quitting = true;
     },
   };
+}
+
+/** A shown window whose page has asked, and been told, that this Mac can hold a call. */
+async function windowCheck() {
+  const helper = launchHelper();
+  const shown = bound(callCheck(helper.start, new AbortController().signal));
+  shown.speech.offered!.subscribe(() => {});
+  await vi.waitFor(() => expect(shown.speech.offered!.on()).toBe(true));
+  return { ...shown, ...helper };
 }
 
 type Check = Awaited<ReturnType<typeof windowCheck>>;

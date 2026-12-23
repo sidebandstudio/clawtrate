@@ -1,0 +1,10 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - text: Account disconnected No bot has access to desk@example.com. Other accounts are unchanged.
+  - status
+- status

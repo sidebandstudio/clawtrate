@@ -18,6 +18,7 @@ import { defineTool, refuse, RuledOut, ToolRefusal, type Tool, type ToolContext 
 import { startedByOwn } from "./written.ts";
 
 const stopped = "Computer use stopped.";
+const LOOK_FIRST = "Take a fresh screenshot before continuing.";
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
@@ -334,7 +335,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           asks: record.view((state) => startedByOwn(state, turn)),
           stop,
           busy: false,
-          needsPicture: view.held() ? "control" : undefined,
+          needsPicture: view.held() ? "control" : "setup",
         };
       }
       const run = owner;
@@ -416,6 +417,11 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           }
         }
         run.inspected = true;
+        // Until its first picture a run starts nothing on the Mac, neither the app nor its driver.
+        if (run.needsPicture === "setup" && action.action !== "screenshot" && !missing) {
+          if (signal.aborted || !allowed()) return refuse(stopped);
+          return LOOK_FIRST;
+        }
         if (activity && !signal.aborted && allowed()) {
           view.start();
           activity.bot(bot.name);
@@ -439,7 +445,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             const prepare = missing === "recording" ? host.prepareCapture?.bind(host) : undefined;
             missing = undefined;
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
-              if (run.needsPicture === "setup") return "Take a fresh screenshot before continuing.";
+              if (run.needsPicture === "setup") return LOOK_FIRST;
               return refuse("Control returned. Take a fresh screenshot before continuing.");
             }
             // A rule can come while the person sets the Mac up, or holds it.
@@ -464,6 +470,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           missing = result.status;
           result = await waitForGrant(context, turn.id, missing, signal);
         }
+        // Losing an app that never opened ends the run too, but nobody pressed Stop.
+        if (result.status === "unopened" && !context.signal.aborted)
+          return (run.stopReason = words.unopened);
         if (signal.aborted) return refuse(stopped);
         const typed = typedSoFar(action, result);
         if (

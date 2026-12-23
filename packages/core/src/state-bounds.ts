@@ -1463,6 +1463,7 @@ const connection = object<ConnectionState>()({
   googleMail: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
+  queueSends: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,

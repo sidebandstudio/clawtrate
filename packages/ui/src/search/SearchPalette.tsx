@@ -50,6 +50,7 @@ import {
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { connectionsShown } from "../connections/Connections.tsx";
+import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -243,7 +244,12 @@ export function settingRow(engine: boolean, section: SettingsSection, query: str
   return FOUND_AT.find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
 }
 
-const NONE_SHOWN: SettingsShown = { access: false, notifications: false, voice: false };
+const NONE_SHOWN: SettingsShown = {
+  access: false,
+  computerUse: false,
+  notifications: false,
+  voice: false,
+};
 
 /**
  * The Settings sections search offers, as Settings lists them here, each with the line it shows
@@ -280,7 +286,9 @@ export function settingEntries(
             ? GENERAL_FOUND_BY
             : section === "allowed"
               ? ALLOWED_FOUND_BY
-              : before(section),
+              : section === "computer-use"
+                ? COMPUTER_USE_FOUND_BY
+                : before(section),
         ],
   );
 }
@@ -289,6 +297,8 @@ export function settingEntries(
 const GENERAL_FOUND_BY = ["time limit", "turn"];
 /** The button on an approval that puts a row there. */
 const ALLOWED_FOUND_BY = ["always allow"];
+/** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
+const COMPUTER_USE_FOUND_BY = ["mac access", "screen recording", "accessibility", "take control"];
 
 /** The connection as a read's stamp, once an engine has welcomed it; else null. */
 const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
@@ -973,6 +983,7 @@ export function SearchPalette({
 
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
+  const computerUse = computerUseShown(state);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1158,6 +1169,7 @@ export function SearchPalette({
     const engineHere = state.connection.engine === true;
     const settingRows: Row[] = settingEntries(engineHere, {
       access: engineHere && hasConnections,
+      computerUse,
       notifications: bridge.notifications !== undefined,
       voice: bridge.speech?.choice !== undefined,
     })
@@ -1458,6 +1470,7 @@ export function SearchPalette({
     state.discovery,
     state.connection.engine,
     hasConnections,
+    computerUse,
     bridge.notifications,
     bridge.speech?.choice,
     where,
