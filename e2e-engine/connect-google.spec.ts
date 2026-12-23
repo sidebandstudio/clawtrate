@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { googleHost } from "../apps/desktop/src/host/google.ts";
 import type { OwnerCalls } from "../apps/desktop/src/host/phone-wifi.ts";
@@ -28,6 +29,7 @@ const DESK = "desk@example.com";
 /** A bot at work: something new in the record every tenth of a second, for a minute. */
 const working = () =>
   new ScriptedAgent({
+    clock: { sleep },
     turns: [
       Array.from({ length: 600 }, (_, at): ScriptStep[] => [
         { type: "say", pieces: [`Shelf ${at + 1} is sorted.`] },
@@ -36,8 +38,13 @@ const working = () =>
     ],
   });
 
-/** The app's page on an engine of the check's own, open at Settings › Connections. */
-async function connections(page: Page) {
+type Owner = OwnerCalls & Pick<EngineClient, "command" | "bot">;
+
+/**
+ * The app's page on an engine of the check's own, open at Settings › Connections. `first` runs
+ * before the page opens: a first bot made while Settings is open would take the page to that bot.
+ */
+async function connections(page: Page, first: (owner: Owner) => Promise<void> = async () => {}) {
   const errors: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "connect-google-"));
   const remote = await googleServer();
@@ -73,9 +80,7 @@ async function connections(page: Page) {
     runtime = started;
     // The four commands as the desktop app's main process answers them, on the stand-in's browser.
     // The runtime's client also calls the engine as its owner, as the desktop app's does.
-    const owner = started.client as typeof started.client &
-      OwnerCalls &
-      Pick<EngineClient, "command" | "bot">;
+    const owner = started.client as typeof started.client & Owner;
     const host = googleHost(owner, {
       testOrigin: remote.browser.testOrigin,
       async open(url) {
@@ -119,6 +124,7 @@ async function connections(page: Page) {
     await new Promise((listening) => web!.server.once("listening", listening));
     const { port } = web.server.address() as AddressInfo;
     page.on("pageerror", (error) => errors.push(error.message));
+    await first(owner);
     await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
     await expect(page.getByTestId("bot-list")).toBeVisible();
 
@@ -228,7 +234,22 @@ test("#4249: the owner connects a Google account, disconnects it while Google ca
 test("#4249: a permission added while a bot works is said as added, and an engine restarted under a sign-in leaves its card saying so", async ({
   page,
 }) => {
-  const { errors, remote, opened, owner, restart, close } = await connections(page);
+  let shelves = "";
+  const { errors, remote, opened, owner, restart, close } = await connections(
+    page,
+    async (engine) => {
+      const { made } = await engine.command("bot.create", {
+        name: "Wren",
+        job: "Sorts the shelves.",
+        agent: "codex",
+        permissions: "full",
+      });
+      const wren = made[0]!;
+      await expect.poll(() => engine.bot(wren)?.status === "ready").toBe(true);
+      const task = await engine.command("task.create", { botId: wren, title: "Shelves" });
+      shelves = task.made[0]!;
+    },
+  );
   try {
     const { continueGoogle } = await connect(page, ["Gmail"]);
     await continueGoogle.click();
@@ -239,16 +260,7 @@ test("#4249: a permission added while a bot works is said as added, and an engin
     await expect(said).toHaveText("Connected. All bot access is off.");
 
     // A bot is at work: the engine's list moves on all the while the browser is open.
-    const { made } = await owner.command("bot.create", {
-      name: "Wren",
-      job: "Sorts the shelves.",
-      agent: "codex",
-      permissions: "full",
-    });
-    const wren = made[0]!;
-    await expect.poll(() => owner.bot(wren)?.status === "ready").toBe(true);
-    const { made: task } = await owner.command("task.create", { botId: wren, title: "Shelves" });
-    await owner.command("message.send", { taskId: task[0]!, text: "Please sort the shelves." });
+    await owner.command("message.send", { taskId: shelves, text: "Please sort the shelves." });
     const reviewed = () => owner.state.connections?.reviewed ?? 0;
 
     const card = page.getByTestId("connections-sign-in");
