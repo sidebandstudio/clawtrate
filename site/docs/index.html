@@ -1357,9 +1357,21 @@
             </p>
             <p>
               Each message a bot sends shows as a <b>Messaged T3 Code</b> card in the chat. Open the
-              card to see what was sent, where it went and what became of it. T3 Code’s answer
-              doesn’t come back by itself: to check how the work went, ask the bot to read the
-              thread.
+              card to see what was sent, where it went and what became of it. While T3 Code works,
+              the card says <b>Working</b>. Then it says <b>Finished</b>, <b>Failed</b>,
+              <b>Stopped</b> or, when T3 Code needs an answer from you, <b>Waiting for you</b>.
+              Answer it in T3 Code.
+            </p>
+            <p>
+              When the thread finishes, fails, is stopped or waits for you, Clawtrate tells the bot
+              in the same chat and passes on the thread’s last message. The bot replies from there,
+              but it can’t write back to T3 Code in that reply. If you want it to, say so in your
+              next message.
+            </p>
+            <p>
+              Clawtrate stops checking on a thread after a day, and the card says so. After that,
+              look in T3 Code or ask the bot to read the thread. You can also ask the bot to read a
+              thread while T3 Code is still working, or to read one the bot didn’t write to.
             </p>
             <p>
               A bot that asks before changes also asks before each message it sends and each thread
@@ -1579,6 +1591,11 @@
             <p>
               In <b>Settings</b>, open <b>Updates</b> to check for a new beta. You can also find the
               current build and release notes on the <a href="../download/mac/">download page</a>.
+            </p>
+            <p>
+              <b>Updates</b> also lists each computer with its engine’s version under
+              <b>Your computers</b>. Clawtrate shows the version while it’s connected to that
+              computer. Click a computer to open its page in <b>Settings</b> → <b>Computers</b>.
             </p>
           </section>
         </article>
@@ -1833,7 +1850,10 @@
                 Log in on that Mac with the account its engine runs under, and keep the screen
                 unlocked.
               </li>
-              <li>Keep Clawtrate and its engine up to date.</li>
+              <li>
+                Keep Clawtrate and its engine up to date. On your own Mac, <b>Settings</b> →
+                <b>Updates</b> shows that Mac’s engine version.
+              </li>
             </ol>
             <p>
               The first time, Clawtrate needs two macOS permissions: <b>Accessibility</b> and
@@ -2174,10 +2194,9 @@
                     <td><b>System</b></td>
                     <td>
                       <b>Computers</b> (where your bots live, with <b>Your iPhone</b> first),
-                      <b>Updates</b> (with the app's version beside it) and <b>Advanced</b> (<b
-                        >Show thinking</b
-                      >
-                      and <b>Show commands</b>)
+                      <b>Updates</b> (with the app's version beside it, and each computer's engine
+                      version inside) and <b>Advanced</b> (<b>Show thinking</b> and
+                      <b>Show commands</b>)
                     </td>
                   </tr>
                 </tbody>
@@ -2251,7 +2270,8 @@
               Open <b>Settings</b> → <b>Skills</b> to see which skills your bots share and which
               each bot keeps as its own. Choose <b>New skill</b>, fill in its <b>Name</b>,
               <b>When to use it</b> and <b>Instructions</b>, and choose <b>Add skill</b>. Under
-              <b>On these bots</b>, turn it on for a bot. The bot follows it from its next run.
+              <b>On these bots</b>, turn it on for a bot. The bot follows it from its next run. If
+              the skill can’t be copied to the bot, the line under the bot’s name says why.
             </p>
             <p>
               When bots keep the same skill as their own, choose <b>Join them</b> and they follow
