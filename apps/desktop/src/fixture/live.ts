@@ -1854,7 +1854,7 @@ export function liveCommand(
         return refusedFor(command.key, "LINK_OWN_TASK");
       const id = command.sendId ?? `msg-${Math.random().toString(36).slice(2, 8)}`;
       const attachments = command.attachmentIds.flatMap((each) => {
-        const file = files.get(each);
+        const file = files.get(each) ?? command.engineFiles?.find(({ id }) => id === each);
         return file ? [file] : [];
       });
       updateAt(command.key, (transcript) => {

@@ -22,8 +22,8 @@ declare global {
 function answered(value: unknown): unknown {
   const refused = (value as Partial<CrossedRefusal> | null)?.refusedFor;
   if (refused === undefined) return value;
-  const { error, taskId, linkState, unanswered, taskMade, kind } = refused;
-  throw bridgeError(error, taskId, linkState, unanswered, taskMade, kind);
+  const { error, taskId, linkState, unanswered, taskMade, kind, files } = refused;
+  throw bridgeError(error, taskId, linkState, unanswered, taskMade, kind, files);
 }
 
 /**

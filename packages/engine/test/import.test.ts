@@ -2324,7 +2324,7 @@ describe("Undo of the chats a run added to a bot already here", () => {
       refused: expect.any(String),
     });
     expect(e.record.view((state) => state.task(added[0] as string))).toBeUndefined();
-    expect(e.record.view((state) => state.unsentFiles(Date.now() + 1))).toEqual([]);
+    expect(e.record.view((state) => state.unsentFiles(Date.now() + 1, Date.now() + 1))).toEqual([]);
   });
 });
 

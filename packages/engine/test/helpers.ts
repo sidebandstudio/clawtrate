@@ -9,11 +9,13 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** No file was kept for a taken-back message before its migration (`KEPT_FILES_MIGRATION`). */
+export const BEFORE_KEPT_FILES = "ALTER TABLE files DROP COLUMN kept_at;";
 /**
  * No try on an account that isn't connected was kept before `UNKNOWN_ACCOUNT_MIGRATION`, nor which
  * carried words aren't known to be one person's, who named a task or which refusals came at once.
  */
-export const BEFORE_UNKNOWN_ACCOUNTS = `DROP TABLE unknown_account_log;
+export const BEFORE_UNKNOWN_ACCOUNTS = `${BEFORE_KEPT_FILES} DROP TABLE unknown_account_log;
   ALTER TABLE messages DROP COLUMN unproven; ALTER TABLE handoffs DROP COLUMN unproven;
   ALTER TABLE check_ins DROP COLUMN unproven; ALTER TABLE turns DROP COLUMN read_unproven;
   ALTER TABLE tasks DROP COLUMN title_person;
@@ -190,7 +192,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_UNKNOWN_ACCOUNTS;
+export const BEFORE_LAST_MIGRATION = BEFORE_KEPT_FILES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

@@ -445,9 +445,12 @@ export interface StateView
    * person's own that a client sent; undefined for any other id.
    */
   heldFile(taskId: string, id: string): StoredFile | undefined;
-  /** The files put before `before` and not sent with a message, oldest first. */
-  unsentFiles(before: number): StoredFile[];
-  /** The bytes of every file put and not sent with a message, across the engine. */
+  /**
+   * The files not sent with a message, oldest first: those put before `before`, and of those kept
+   * for a message taken back or refused, the ones kept from before `keptBefore`.
+   */
+  unsentFiles(before: number, keptBefore: number): StoredFile[];
+  /** The bytes of every file put and not sent, across the engine, those kept for a message aside. */
   unsentFileBytes(): number;
   /** The bytes of the files kept for the task's email cards still waiting for an answer. */
   waitingCardBytes(taskId: string): number;

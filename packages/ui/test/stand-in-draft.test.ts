@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { followDraft } from "../src/Composer.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
-import { keepFiles, keptFilesOf } from "../src/kept-files.ts";
+import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { addQuote, bindQuotes, quotesAt } from "../src/quotes.ts";
 
 let engines = 0;
@@ -15,7 +15,12 @@ function engine() {
 }
 const STAND_IN = "agent:sorrel:main";
 const LISTED = "9b0c4f8e-2d61-4a57-9a31-5c0f3e7d2b10";
-const FILE = { name: "beds.txt" };
+const FILE = attachedAs({
+  id: "host-1",
+  fileName: "beds.txt",
+  mimeType: "text/plain",
+  sizeBytes: 1,
+});
 const PASSAGE = { title: "Plan", text: "Left: tomatoes.", where: null, cut: false };
 
 describe("#3784: a new bot's stand-in draft follows its main conversation", () => {
