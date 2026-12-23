@@ -15,7 +15,9 @@ import {
   takeConnections,
 } from "../packaging/connections.ts";
 import type * as Haptics from "../packaging/haptics.ts";
+import { ENGINE_PATCHELF_VERSION } from "../packaging/engine-pins.ts";
 import { run } from "../packaging/release-beta.ts";
+import { holdsValue, SETTING_NAMES, SETTINGS } from "./fixtures/launches.ts";
 
 vi.mock("../packaging/haptics.ts", async (original) => ({
   ...(await original<typeof Haptics>()),
@@ -127,7 +129,11 @@ posix(
   async () => {
     const env = { ...own, ...early };
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
-    await buildConnections(join(out, "connections.node"), env, xcrun("ends"));
+    await buildConnections(
+      join(out, "connections.node"),
+      takeConnections(process.env),
+      xcrun("ends"),
+    );
     const source = join(import.meta.dirname, "../packaging/mac/connections.m");
     const said = `#define CLAWTRATE_CONNECTIONS ${JSON.stringify(releaseConnections(env))}\n#include ${JSON.stringify(source)}\n`;
     const made = calls();
@@ -203,10 +209,10 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
         const packaging = join(import.meta.dirname, "../packaging/connections.ts");
         writeFileSync(
           script,
-          `import { buildConnections } from ${JSON.stringify(packaging)};
+          `import { buildConnections, takeConnections } from ${JSON.stringify(packaging)};
 process.execPath = ${JSON.stringify(join(kept, "bin/node"))};
 ${listener(signal)}
-await buildConnections(${JSON.stringify(join(out, "connections.node"))}, process.env, ${JSON.stringify(xcrun("hangs"))}).catch(() => new Promise(() => {}));
+await buildConnections(${JSON.stringify(join(out, "connections.node"))}, takeConnections(process.env), ${JSON.stringify(xcrun("hangs"))}).catch(() => new Promise(() => {}));
 `,
         );
         const build = spawn(process.execPath, [script], {
@@ -234,16 +240,84 @@ await buildConnections(${JSON.stringify(join(out, "connections.node"))}, process
       },
     );
 
-posix("#4249: no tool of a release is given the settings but the two that compile them", () => {
-  const env: NodeJS.ProcessEnv = { ...own, ...early, OTHER: "kept" };
-  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+posix("#4249: what packaging takes out of its environment, no program it starts is given", () => {
+  for (const [name, value] of Object.entries({ ...SETTINGS, OTHER: "kept" }))
+    vi.stubEnv(name, value);
+  expect(takeConnections(process.env)).toMatchObject({ ...SETTINGS, OTHER: "kept" });
   const tool = run("/usr/bin/env", []).stdout;
   expect(tool).toContain("OTHER=kept");
   expect(tool).not.toMatch(/CLAWTRATE_RELEASE_GOOGLE/);
-  // What packaging takes out of its own environment, it alone holds.
-  expect(takeConnections(env)).toEqual({ ...own, ...early, OTHER: "kept" });
-  expect(env).toEqual({ OTHER: "kept" });
+  expect(holdsValue(tool)).toBe(false);
 });
+
+/**
+ * Puts a stand-in for each of `tools` in `kept`: it notes its name, its first argument and the
+ * settings it sees, by their names alone, then runs its own line of shell.
+ */
+function standIns(tools: Record<string, string>) {
+  const values = Object.entries(SETTINGS).filter(([name]) => !name.endsWith("GROUPS"));
+  for (const [tool, then] of Object.entries(tools))
+    writeFileSync(
+      join(kept, tool),
+      `#!/bin/sh
+{
+  echo "${tool} $1:"
+  env | sed -n 's/^\\(CLAWTRATE_RELEASE_GOOGLE[A-Z_]*\\)=.*/\\1/p' | sort
+${values.map(([name, value]) => `  case "$*" in *${value}*) echo "${name} in its arguments";; esac`).join("\n")}
+} >> '${join(kept, "seen")}'
+${then}
+`,
+      { mode: 0o755 },
+    );
+  return () => readFileSync(join(kept, "seen"), "utf8").trim().split("\n");
+}
+
+posix.each([
+  [
+    "the engine's packaging",
+    "engine-package.ts",
+    () => [
+      ...["--version", "0.0.0-test.1", "--targets", "linux-x64", "--unsigned"],
+      ...["--out", join(out, "engine")],
+    ],
+    ["patchelf --version:", "git rev-parse:", "pnpm engine:build:"],
+    "pnpm engine:build failed.",
+  ],
+  [
+    "a release",
+    "release-beta.ts",
+    () => ["--withdraw", "0.2.1"],
+    ["gh api:"],
+    "Could not read the repository's releases from GitHub.",
+  ],
+] as const)(
+  "#4249: %s, run as its own command, gives none of the settings to the tools it starts",
+  (_, script, args, started, said) => {
+    const seen = standIns({
+      patchelf: `echo "patchelf ${ENGINE_PATCHELF_VERSION}"`,
+      git: `[ "$1" != rev-parse ] || echo ${"a".repeat(40)}`,
+      gh: "exit 1",
+      pnpm: "exit 1",
+    });
+    const env = {
+      ...{ ...process.env, ...SETTINGS, SOURCE_DATE_EPOCH: "1" },
+      PATH: `${kept}:${process.env.PATH}`,
+    };
+    // A stand-in does say what it sees.
+    spawnSync(join(kept, "gh"), [SETTINGS.CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET], { env });
+    expect(seen().slice(1)).toEqual([
+      ...SETTING_NAMES.toSorted(),
+      "CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET in its arguments",
+    ]);
+    writeFileSync(join(kept, "seen"), "");
+    const program = join(import.meta.dirname, "../packaging", script);
+    const ran = spawnSync(process.execPath, [program, ...args()], { env, encoding: "utf8" });
+    expect(ran.status, ran.stderr).toBe(1);
+    expect(ran.stderr).toContain(said);
+    expect(seen()).toEqual(started);
+    expect(holdsValue(ran.stdout + ran.stderr)).toBe(false);
+  },
+);
 
 it("#4249: the app's bundler, which runs before its packaging on macOS and Windows, is given no setting", () => {
   const { scripts } = JSON.parse(
@@ -301,6 +375,71 @@ posix("#4249: a candidate's build gives none of the settings to the tools it sta
   expect(given).not.toMatch(/CLAWTRATE_RELEASE_GOOGLE/);
   expect(existsSync(join(out, "staging"))).toBe(false);
 });
+
+posix.each([
+  ["and it bundles", 0],
+  ["and the bundler fails", 5],
+])(
+  "#4249: of what a candidate's build starts on a Mac, only the app's packaging is given the settings, %s",
+  (_, bundled) => {
+    // Loaded before the build: it answers every program, and leaves the checkout's own file alone.
+    const seen = join(kept, "seen.json");
+    const stand = join(kept, "stand.cjs");
+    writeFileSync(
+      stand,
+      `const programs = require("node:child_process");
+const fs = require("node:fs");
+const { writeFileSync } = fs;
+const settings = ${JSON.stringify(SETTINGS)};
+const all = [];
+const note = (command, args, options) => {
+  const env = options?.env ?? process.env;
+  const said = args.join(" ");
+  const held = Object.keys(settings).filter((name) => name in env || (!name.endsWith("GROUPS") && said.includes(settings[name])));
+  all.push({ start: args.slice(0, 2).join(" "), held, pnpm: env.npm_config_user_agent });
+  writeFileSync(${JSON.stringify(seen)}, JSON.stringify(all));
+};
+programs.execFileSync = (command, args, options) => {
+  note(command, args, options);
+  return args[0] === "rev-parse" ? "a".repeat(40) : "";
+};
+programs.spawnSync = (command, args, options) => {
+  note(command, args, options);
+  return { status: args[0] === "packaging/bundle.ts" ? ${bundled} : 7 };
+};
+fs.writeFileSync = (file, ...rest) => {
+  if (!String(file).endsWith("package.json")) writeFileSync(file, ...rest);
+};
+Object.defineProperty(process, "platform", { value: "darwin" });
+require("node:module").syncBuiltinESMExports();
+`,
+    );
+    const wrapper = join(import.meta.dirname, "../packaging/candidate-build.ts");
+    const { GITHUB_ACTIONS: _ci, npm_config_user_agent: _pnpm, ...env } = process.env;
+    const ran = spawnSync(process.execPath, [wrapper, join(out, "staging"), "0.1.0"], {
+      env: {
+        ...{ ...env, ...SETTINGS, SOURCE_DATE_EPOCH: "1" },
+        CLAWTRATE_UPDATE_FEED_URL: "https://updates.example.com/feed.json",
+        CLAWTRATE_PACKAGE_OUTPUT: join(out, "built"),
+        NODE_OPTIONS: `--require ${JSON.stringify(stand)}`,
+      },
+      encoding: "utf8",
+    });
+    expect(ran.status).toBe(1);
+    expect(ran.stderr).toContain(`Packaging failed (exit ${bundled || 7}).`);
+    const none = { held: [] };
+    expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual([
+      { start: "rev-parse HEAD", ...none },
+      { start: "status --porcelain", ...none },
+      { start: "packaging/bundle.ts", ...none },
+      // electron-builder finds the workspace by the name pnpm gives.
+      ...(bundled ? [] : [{ start: "packaging/build.ts mac", held: SETTING_NAMES, pnpm: "pnpm" }]),
+    ]);
+    expect(holdsValue(ran.stdout + ran.stderr)).toBe(false);
+    expect(holding(temp)).toEqual([]);
+    expect(holding(out)).toEqual([]);
+  },
+);
 
 it("#4249: packaging the app gives none of the settings to electron-builder's own tools", async () => {
   const { packageDesktop } = await import("../packaging/build.ts");

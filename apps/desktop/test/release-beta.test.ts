@@ -28,6 +28,7 @@ import { OUTPUT_VARIABLE, packageOutput } from "../packaging/output.ts";
 import { builderConfig } from "../packaging/config.ts";
 import { basename, dirname, join } from "node:path";
 import { inspect } from "node:util";
+import type * as ChildProcess from "node:child_process";
 import type * as Fs from "node:fs";
 import {
   afterAll,
@@ -52,6 +53,10 @@ vi.mock("node:fs", async (importOriginal) => {
     writeFileSync: vi.fn(actual.writeFileSync),
   };
 });
+// Every program is the real one, but in a test that answers them (`answered`).
+vi.mock("node:child_process", async (original) =>
+  (await import("./fixtures/launches.ts")).watched(await original<typeof ChildProcess>()),
+);
 const realFs = await vi.importActual<typeof Fs>("node:fs");
 import {
   dispatchSite,
@@ -85,6 +90,7 @@ import {
   withdraw,
   zipCheck,
   type Net,
+  type PackEngine,
   type Places,
   type Run,
   type RunResult,
@@ -101,6 +107,8 @@ import {
   universalModule,
   type Packed,
 } from "./fixtures/engine-stand-in.ts";
+import { answered, holdsValue, SETTING_NAMES, SETTINGS } from "./fixtures/launches.ts";
+import { tarballName } from "../packaging/engine-package.ts";
 import { signingPlan, signingProblems } from "../packaging/signing.ts";
 import {
   buildConnections,
@@ -607,7 +615,7 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
   /** The stand-in engine's files, with `module` as each Mac tarball's connections.node. */
   const engineWith = async (module?: Buffer) => {
     const out = tempDir("clawtrate-engine-");
-    await standInEngine(TEAM)(vi.fn(), VERSION, out, {} as never);
+    await standInEngine(TEAM)(vi.fn(), VERSION, out, {} as never, {});
     if (module)
       for (const target of ["darwin-arm64", "darwin-x64"] as const)
         writeFileSync(
@@ -1256,11 +1264,51 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       }
   });
 
+  it.each([
+    ["is prepared", 0],
+    ["fails in the app's build", 1],
+  ])(
+    "#4249: of every program a release starts, only the app's packaging sees the sign-in settings, when it %s",
+    async (_, code) => {
+      for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const module = universalConnections(connectionsModule(releaseConnections(SETTINGS)));
+      const build = code === 0 ? builds(place.appDir) : () => fail("no");
+      const { runner } = tools(build, {}, BUILT_ASAR, module);
+      // The run reads its own start time, for the lock.
+      const seen = answered((command, args, options) =>
+        command === "ps" ? undefined : runner(command, args, options),
+      );
+      const pack: PackEngine = async (run, version, out, session, given) => {
+        // The module holds what the engine's step is handed, and notarizing it sees none of it.
+        const own = universalConnections(connectionsModule(releaseConnections(given)));
+        const made = await standInEngine(TEAM)(run, version, out, session, given);
+        for (const target of ["darwin-arm64", "darwin-x64"] as const)
+          writeFileSync(
+            join(out, tarballName(version, target)),
+            tarballBytes(version, target, own),
+          );
+        await session.submit(["notarytool", "submit"], 10_000);
+        return made;
+      };
+      // Prepared, both modules read back as carrying the settings the release was given.
+      const ended = await main([], run, "darwin", place, pack);
+      expect(ended, output.join("\n")).toBe(code);
+      expect(seen.filter(({ sees }) => sees.length > 0)).toEqual([
+        { tool: `${basename(process.execPath)} candidate-build.ts`, sees: SETTING_NAMES },
+      ]);
+      expect(seen.map(({ tool }) => tool)).toEqual(
+        expect.arrayContaining(["ps -o", "git status", "xcrun clang", "xcrun notarytool"]),
+      );
+      expect(holdsValue(output.join("\n"))).toBe(false);
+    },
+  );
+
   it("builds nothing when the engine's feed is not this release's", async () => {
     const { runner, calls } = tools(builds(place.appDir));
     const other = standInEngine(TEAM);
-    const wrong: typeof other = async (run, version, out, session) => {
-      const made = await other(run, version, out, session);
+    const wrong: typeof other = async (run, version, out, session, given) => {
+      const made = await other(run, version, out, session, given);
       writeFileSync(join(out, "engine-feed.json"), engineFeedText("0.1.1-beta.20261120.1"));
       return made;
     };
