@@ -178,6 +178,7 @@ export class ListenerRoom implements ListenerPort {
       if (!at) return await answer;
       let over = false;
       let room = FILE_WINDOW;
+      let left = call.call === "file" ? call.size : 0;
       let go = () => {};
       this.#more = (one) => {
         if (one !== id) return;
@@ -191,7 +192,9 @@ export class ListenerRoom implements ListenerPort {
       try {
         while (!over) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done && left === 0) break;
+          // Shorter or longer than it was said to be: never a part of a file.
+          if (done || (left -= value.length) < 0) throw new Error("The file isn't as long.");
           for (let from = 0; from < value.length && !over; from += FILE_PIECE) {
             if (room === 0) {
               const { promise, resolve } = Promise.withResolvers<void>();

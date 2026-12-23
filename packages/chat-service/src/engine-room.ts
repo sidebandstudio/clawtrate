@@ -234,12 +234,16 @@ export class EngineRoom implements EnginePort {
         this.#open.delete(name);
         resolve(result);
       };
-      const timer = setTimeout(() => {
-        // From here on it won't run, whatever the engine says later.
-        this.#host.kept.put(`late:${name}`, { at: this.#parts.now() });
-        this.#wake(this.#parts.now() + KEEP_MS);
-        settle("silent");
-      }, CHAT_GOT_MS);
+      const late = async () => {
+        try {
+          // From here on it won't run, whatever the engine says later.
+          this.#host.kept.put(`late:${name}`, { at: this.#parts.now() });
+          this.#wake(this.#parts.now() + KEEP_MS);
+        } finally {
+          settle("silent");
+        }
+      };
+      const timer = setTimeout(() => this.#host.background(late()), CHAT_GOT_MS);
       this.#open.set(name, settle);
       if (!this.#frame(socket, delivery)) settle("away");
     });

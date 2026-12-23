@@ -87,9 +87,11 @@ describe("A mention in a server", () => {
     expect(await server.press("post card-1", thread)).toEqual({ type: 6 });
     const post = await engine.seen("event", (one) => one.kind === "press" && one.press === "post");
     expect(post.threadId).toBe(thread);
-    await server.send(engine, post, { as: "card-gone", card: "card-1" });
-    await server.send(engine, post, { as: "post", text: "canary-answer" });
-    await soon(() => expect(server.gateway.texts(thread)).toEqual(["canary-answer"]));
+    const gone = { as: "card-gone", card: "card-1", posted: true };
+    await server.send(engine, delivery, gone);
+    await server.send(engine, pressed, gone, { reply: pressed.reply!.token });
+    await server.send(engine, delivery, { as: "post", text: "canary-answer" });
+    expect(server.gateway.texts(thread)).toEqual(["canary-answer"]);
     // The copy goes too.
     expect(server.theirs().at(-1)!.call).toBe(`DELETE /webhooks/${APP}/T/messages/@original`);
   });
