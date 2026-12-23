@@ -10,6 +10,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { MAIL_UNSEEN } from "../src/devices/people.ts";
 import {
   createToolEndpoint,
+  ENGINE_PROTOCOL,
   MAX_MESSAGE_FILES,
   MAX_TASK_FILE_BYTES,
   PUT_FILE_KEEP_MINUTES,
@@ -20,8 +21,8 @@ import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { FILE_NOT_HERE, MAX_MAIL_FILE_BYTES } from "../src/tools/put.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import type { MailSend } from "../src/wire/frames.ts";
-import { BEFORE_CARD_FILES, recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { addDevice, addPerson, BEFORE_CARD_FILES, recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const DIGEST = "a".repeat(64);
@@ -29,8 +30,11 @@ const MENU = { name: "Harbour menu.txt", bytes: Buffer.from("made-up menu: soup,
 const PLAN = { name: "seating.csv", bytes: Buffer.from("table,seats\n1,4\n") };
 const NOT_IN_TASK = { refused: "That file is not in the task." };
 
-/** A record with a task whose turn runs, the engine's file store, uploads and socket. */
-async function setup() {
+/**
+ * A record with a task whose turn runs, the engine's file store, uploads and socket. The server reads
+ * the devices as it starts, so `prepare` adds them before.
+ */
+async function setup(prepare?: (record: ReturnType<typeof testRecord>, path: string) => void) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   const home = tempDir("mail-files-");
@@ -53,6 +57,7 @@ async function setup() {
     clock,
   });
   onTestFinished(() => uploads.close());
+  prepare?.(record, path);
   const server = await serve(record, {
     tools: endpoint,
     clock,
@@ -510,4 +515,44 @@ it("#4176: a file put before this was kept is still an upload nobody sent", () =
   expect(record.view((state) => state.unsentFiles(3, 3))).toMatchObject([
     { name: PLAN.name, messageId: null, requestId: null },
   ]);
+});
+
+it("#3617: with a team, an email card's files go with the card: whoever is sent the email whole is told of them and opens them, and nobody removes one", async () => {
+  let devices: string[] = [];
+  const s = await setup((record, path) => {
+    const before = new DatabaseSync(path);
+    devices = ["sam", "kit"].map((person) =>
+      addDevice(record, before, person, ["read", "operate", "manage"]),
+    );
+    before.close();
+  });
+  const db = new DatabaseSync(s.path);
+  onTestFinished(() => db.close());
+  addPerson(db, "sam", "member");
+  addPerson(db, "kit", "manager");
+  const peers = [await app(s, SEES)];
+  for (const credential of devices) {
+    const peer = await connect(s.server.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    await ask(peer, "call", "connection.understands", SEES);
+    peers.push(peer);
+  }
+  for (const peer of peers) {
+    peer.send({ t: "follow", stream: "task", taskId: s.taskId });
+    while ((await peer.next()).t !== "task.snapshot");
+  }
+  const fileId = s.opens("mail-1", [MENU]).shown[0]!.id;
+  for (const peer of peers) {
+    let put: Frame | undefined;
+    while (put === undefined) {
+      const { events = [] } = (await peer.next()) as { events?: Frame[] };
+      put = events.find(({ kind }) => kind === "file.put");
+    }
+    expect((put.payload as Frame).file).toMatchObject({ id: fileId, name: MENU.name });
+    expect(await opened(peer, s.taskId, fileId)).toBe(String(MENU.bytes));
+    expect(await ask(peer, "call", "file.drop", { fileId })).toEqual({
+      refused: "That file does not exist.",
+    });
+  }
 });

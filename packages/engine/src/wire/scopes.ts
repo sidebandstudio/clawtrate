@@ -81,6 +81,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "grant.set": "owner",
   "grant.remove": "owner",
   "settings.set": "manage",
+  // Their name on the cards of a shared engine: never set by anyone else.
+  "owner.name.set": "owner",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
 };

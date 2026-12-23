@@ -174,12 +174,15 @@ export function besideSender(value: unknown): Payload {
   return beside;
 }
 
+/** The events that keep only which person's command made them. */
+const NAMES_WHO: ReadonlySet<string> = new Set(["request.answered", "file.put", "files.returned"]);
+
 /**
  * The events of a client's command, each message it sends, each routine it makes and each change
  * its decider gave `SENDER` stamped with who sent it, whatever the payload said. A chat it makes,
  * a new bot's main one too, keeps the person who sent it (`chatFrom`), but for one a routine's run
  * makes, which is from who the routine is. A chat's name keeps who gave it (`titledBy`). An answer
- * to a request keeps who gave it.
+ * to a request keeps who gave it, and a file who put it or took it back.
  * Any other command's events are kept as made: the engine's own messages carry their speaker from
  * where they came.
  */
@@ -194,8 +197,7 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
     const titled = event.payload.title === "" ? {} : { titledBy: who };
     return { ...event, payload: { ...event.payload, ...speaker, ...titled } };
   }
-  if (event.kind === "request.answered")
-    return { ...event, payload: { ...event.payload, speaker: who } };
+  if (NAMES_WHO.has(event.kind)) return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
   const routine =
     (kind === "checkin.create" && event.kind === "checkin.created") ||
@@ -225,6 +227,17 @@ export const workIn = (state: StateView, turnId: string | undefined) => {
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   return turn === undefined ? undefined : state.workOf(turn.messageId);
 };
+
+/**
+ * Whether a yes or an answer of `person`'s is taken in the turn, as far as real work goes: in a run
+ * of it only its own person's are, while their link lets it work and nobody stopped it.
+ */
+export function takenInWork(state: StateView, turnId: string, person: string | null): boolean {
+  const work = workIn(state, turnId);
+  const turn = state.turn(turnId);
+  if (work === undefined || turn?.status !== "running") return true;
+  return work.holds && !turn.stopRequested && person === work.person;
+}
 
 /** The words of the turn, or none when there is no such turn. */
 const wordsIn = (state: StateView, turnId: string | undefined): ReturnType<typeof wordsOf> => {
@@ -524,18 +537,21 @@ export function ownersTurn(state: StateView, turnId: string): boolean {
 }
 
 /**
- * Whose message or routine a turn is for, as a card says it to the owner: "Sam's message".
- * Undefined when no one but the owner is known to have a word in it.
+ * Whose message or routine a turn is for, as a card says it to the owner: "Sam's message", or "a
+ * chat Sam wrote in" where someone else started it. Undefined when no one but the owner is known to
+ * have a word in it.
  */
 export function askedBy(state: StateView, turnId: string): string | undefined {
   const others = new Set(written(wordsIn(state, turnId)).map((each) => each.person));
   others.delete(null);
   others.delete(state.ownerPerson());
   if (others.size === 0) return undefined;
-  const name = others.size === 1 ? state.person([...others][0]!)?.name : undefined;
   const message = state.message(state.turn(turnId)?.messageId ?? "");
-  const what = message?.checkInId == null ? "message" : "routine";
-  return `${name ?? "someone else"}'s ${what}`;
+  const starter = message === undefined ? null : state.speakerOf(message.id).person;
+  const nameOf = (person: string) => state.person(person)?.name ?? "someone else";
+  if (starter !== null && starter !== SEVERAL && others.has(starter))
+    return `${nameOf(starter)}'s ${message?.checkInId == null ? "message" : "routine"}`;
+  return `a chat ${others.size === 1 ? nameOf([...others][0]!) : "someone else"} wrote in`;
 }
 
 /** The turn's own words, without the replies and results its bot was given there. */
@@ -595,6 +611,17 @@ export function carriedFrom(state: StateView, turnId: string | undefined): Paylo
     "manage",
   );
   return speakerMark({ person, allowed, unproven }, owner);
+}
+
+/**
+ * With a team, whether a routine's next run is all the original owner's words: who it is from, and
+ * everyone who wrote in the chat its runs stay in. An edit of its words by anyone else ends that.
+ */
+export function ownersRoutine(state: StateView, id: string): boolean {
+  const owner = state.ownerPerson();
+  if (!state.team() || owner === null || state.checkInSpeaker(id).person !== owner) return false;
+  const taskId = state.checkIn(id)?.taskId;
+  return taskId == null || state.peopleIn(taskId).every((person) => person === owner);
 }
 
 /**
@@ -757,6 +784,21 @@ export function accountsClosedIn(
 ): Outside | undefined {
   const others = state.peopleIn(taskId, true).some((each) => each !== person);
   return state.outside(taskId) ?? (others ? "words" : undefined);
+}
+
+/** With a team, the line a chat gets when a person stops its run; undefined for nobody's device. */
+export function stoppedBy(
+  state: StateView,
+  turnId: string,
+  from: From | undefined,
+): { text: string; line: TaskLine } | undefined {
+  if (from === undefined || !state.team()) return undefined;
+  const line = { kind: "run-stopped" as const, turnId };
+  if (from.owner) return { text: "The owner stopped this.", line: { ...line, owner: true } };
+  const name = from.person === undefined ? undefined : state.person(from.person)?.name;
+  return name === undefined
+    ? undefined
+    : { text: `${name} stopped this.`, line: { ...line, name } };
 }
 
 /** Who else wrote in the first of the chats that isn't the owner's alone; undefined for none. */

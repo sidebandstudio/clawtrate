@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
+import type { From } from "../turns/speaker.ts";
 import type { Payload } from "../types.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -113,12 +114,13 @@ export function createUploads(options: UploadsOptions): Uploads {
     remove(upload);
     return { refused: reason };
   };
-  const commit = (kind: string, payload: Payload) =>
+  const commit = (kind: string, payload: Payload, from?: From) =>
     record.commit({
       id: `${REPORT_ID_PREFIX}${kind}:${randomUUID()}`,
       kind,
       payload,
       at: clock.now(),
+      ...(from && { from }),
     });
 
   const begin = (payload: Payload, owner: AbortSignal, caller?: Caller): Answered => {
@@ -231,7 +233,7 @@ export function createUploads(options: UploadsOptions): Uploads {
   const unsent = (fileId: string): boolean =>
     record.view((state) => state.storedFile(fileId)?.messageId === null);
 
-  const end = (payload: Payload, owner: AbortSignal): Answered => {
+  const end = (payload: Payload, owner: AbortSignal, caller?: Caller): Answered => {
     const again = ended.get(String(payload.uploadId));
     if (again !== undefined) {
       if (unsent(again.fileId)) return { value: again.answer };
@@ -249,7 +251,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     const hash = upload.hash.digest("hex");
     files.holdFile(upload.path, hash);
     try {
-      const result = commit("file.put", { taskId, name, type, size, hash });
+      const result = commit("file.put", { taskId, name, type, size, hash }, caller?.from);
       if (result.receipt.status === "refused")
         return { refused: result.receipt.error ?? "Refused." };
       const fileId = result.receipt.made[0] as string;
@@ -270,8 +272,8 @@ export function createUploads(options: UploadsOptions): Uploads {
     return { value: { dropped: payload.fileId } };
   };
 
-  const keep = ({ taskId, fileIds }: Payload): Answered => {
-    const result = commit("file.keep", { taskId, fileIds });
+  const keep = ({ taskId, fileIds }: Payload, _owner: AbortSignal, caller?: Caller): Answered => {
+    const result = commit("file.keep", { taskId, fileIds }, caller?.from);
     if (result.receipt.status === "refused") return { refused: result.receipt.error ?? "Refused." };
     return { value: { kept: fileIds } };
   };
