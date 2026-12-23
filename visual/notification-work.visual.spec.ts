@@ -397,3 +397,29 @@ test.describe("phone", () => {
         await answersOnce(page, kind);
       });
 });
+
+// A finished reply names no card: as Work closes, the keyboard goes where leaving Settings puts it.
+for (const [size, work, unfold] of [
+  [FOLDED, "whole", true],
+  [NARROW, "docked", false],
+  [PHONE, "docked", false],
+] as const)
+  test.describe(`${size.name}, a finished reply`, () => {
+    test.use(contextFor(size));
+
+    test(`#1414: a finished reply's notification that closes a file ${work === "whole" ? "in the whole window" : "in the drawer"} gives the keyboard to the chat's message field`, async ({
+      page,
+    }) => {
+      await waiting(page, "approval", work, DISK, unfold);
+      if (unfold) {
+        await page.keyboard.press("ControlOrMeta+b");
+        await settle(page);
+        await expect(whole(page)).toHaveCount(1);
+      }
+      expect(await reader(page).evaluate((at) => at.contains(document.activeElement))).toBe(true);
+      await choose(page, "approval", DISK, FINISHED);
+      await expect(reader(page)).toBeHidden();
+      await chatWithoutAnswer(page);
+      await expect(page.locator(".composer-input")).toBeFocused();
+    });
+  });
