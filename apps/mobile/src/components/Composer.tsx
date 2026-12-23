@@ -90,7 +90,6 @@ import {
   leadingCommand,
   MENU_WORDS,
   menuAt,
-  TASK_COMMAND_REFUSED,
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import {
@@ -436,10 +435,13 @@ export function Composer({
     transcript?.status === "ready" &&
     opened.gatewayId !== null &&
     readOn(transcript.items).gatewayId === opened.gatewayId;
+  // A link's label is the title its chip shows: a credential this device holds stays out of it.
+  const linkTasks = (keys: readonly string[]) =>
+    client.linkTasks(keys).map((task) => ({ ...task, title: redact(task.title) }));
   // The files chosen for this draft, against the gateway's limits; a new task takes none.
   const previewBody = withThreadLinks(
     bodyOf(chip, text),
-    taskKeys.length > 0 ? client.linkTasks(taskKeys) : [],
+    taskKeys.length > 0 ? linkTasks(taskKeys) : [],
   );
   // Files go only into a named gateway's draft: one named later doesn't take them along. A new
   // task takes them only on the engine, which makes the task and then sends them into it.
@@ -777,8 +779,7 @@ export function Composer({
           : known
             ? await client.readComposerMenu(known.key, "/")
             : null;
-        const kind = leadingCommand([], text, rows)?.kind;
-        if (kind === "command" || kind === "unknown") refusal = TASK_COMMAND_REFUSED;
+        refusal = tasksRefusal([], taskKeys.length, text, rows);
       }
       if (refusal) {
         setNotice({ title, reason: refusal });
@@ -806,7 +807,7 @@ export function Composer({
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
     const stillHere = drafts.taskKeys(draftKey);
-    const linked = client.linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
+    const linked = linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
     const body = withThreadLinks(plain, linked);
     if (!body.trim() && !hasFiles) throw new Error(THREAD_LINK_WORDS.gone);
     return { body, keys: linked.map(({ link }) => link.key) };
