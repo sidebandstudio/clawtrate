@@ -1,0 +1,29 @@
+name: mac-build
+on:
+  push:
+    branches: ["ci-try/mac-*"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      VERSION: 0.2.1-beta.20261223.1
+      CLAWTRATE_UPDATE_FEED_URL: https://updates.example/stable/feed.json
+      CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: https://updates.example/nightly/feed.json
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: node apps/desktop/packaging/unsigned-environment.ts
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          node apps/desktop/packaging/candidate-build.ts candidate "$VERSION" --unsigned-only
+          node apps/desktop/packaging/check-unsigned.ts candidate "$VERSION"
+          ls -la candidate
