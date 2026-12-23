@@ -1050,7 +1050,8 @@ export interface ChangedPart {
  * The last change of a part of what a bot goes by, as `bot.changes` answers the owner, newest
  * first; empty to anyone else. Only changes made with a team are kept. `by` is absent when it isn't
  * known who made it. With `run` it was found as a run ended, and nobody is known to have made it:
- * `run.by` is who started that run, absent when it isn't known.
+ * `run.by` is who started that run, absent when it isn't known. With `outside` it was found to have
+ * changed while no run of the bot went, and nobody is known to have made it.
  */
 export interface BotChange extends ChangedPart {
   at: number;
@@ -1058,6 +1059,7 @@ export interface BotChange extends ChangedPart {
   removed?: true;
   by?: PersonShown;
   run?: { by?: PersonShown };
+  outside?: true;
 }
 
 /** What a `bot-changed` line says of some changes: whose, what, and when the first and last was. */
@@ -1177,9 +1179,10 @@ export type TaskLine =
    * `bot-changed`: what other people changed of what the bot goes by since the owner was last told,
    * said once, to the owner's devices alone. `runs` are those found in its files as runs ended, by
    * the `people` who started the runs, as who made them isn't known. With those alone, `people` and
-   * `changes` are empty, and `since` and `at` are theirs.
+   * `changes` are empty, and `since` and `at` are theirs. With `outside`, a line of its own, it all
+   * changed while no run of the bot went, and nobody is known to have made it.
    */
-  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
+  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid; outside?: true } & BotChangesSaid)
   /**
    * `run-stopped`: with a team, who stopped the turn `turnId`: the owner (`owner`), or the person
    * `name` was then. None is kept for a device nobody was given.

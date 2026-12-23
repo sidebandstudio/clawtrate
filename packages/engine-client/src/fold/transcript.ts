@@ -195,8 +195,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
     case "bot-changed": {
-      const { kind, botId, runs } = line;
-      return { kind, botId, ...changesSaid(line), ...(runs && { runs: changesSaid(runs) }) };
+      const { kind, botId, runs, outside } = line;
+      return {
+        kind,
+        botId,
+        ...changesSaid(line),
+        ...(runs && { runs: changesSaid(runs) }),
+        ...(outside && { outside }),
+      };
     }
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;

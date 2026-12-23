@@ -982,6 +982,7 @@ export function moveLander(options: {
         try {
           const here = readBotFileBytes(botsRoot, botId, name);
           writeBotFile(botsRoot, botId, name, read, here.hash);
+          record.keepLastLook(botId, null);
         } catch (error) {
           if (error instanceof BotError) break;
           throw error;

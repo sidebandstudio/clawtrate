@@ -19,6 +19,7 @@ export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
 export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
 export {
+  LOADED_BELOW,
   LOADED_FILES,
   LOADED_FOLDERS,
   loadedAs,
@@ -26,6 +27,7 @@ export {
   OWN_SETTINGS_FOLDERS,
   OWN_SETTINGS_REFUSAL,
   OWN_SETTINGS_RULE,
+  wordsRun,
   writtenByProgram,
 } from "./settings-files.ts";
 export * from "./rules.ts";

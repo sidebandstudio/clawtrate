@@ -326,3 +326,49 @@ describe("the question", () => {
     session.dispose();
   });
 });
+
+describe("a change to the person's computers", () => {
+  const carries = (sent: Record<string, unknown>[]) =>
+    calls(sent, "connection.understands").filter(
+      ({ payload }) => (payload as { computers?: boolean }).computers === true,
+    );
+  const REQUEST = { t: "computers.request", requestId: "r1", action: "list" };
+  const answers = (sent: Record<string, unknown>[]) =>
+    calls(sent, "computers.answer").map(({ payload }) => payload);
+
+  it("#3617: an app that joined as someone else's guest never says it carries one, and refuses one it is sent", async () => {
+    const { client, sockets } = await standIn(DEVICE);
+    const [socket] = sockets;
+    const asked: unknown[] = [];
+    client.carryComputers((request) => void asked.push(request), ["list"]);
+    socket!.say(WELCOME);
+    // Whose it is comes with the connection's first shell.
+    socket!.say(REQUEST);
+    socket!.say(shell({ you: { name: "Sam" } }));
+    socket!.say({ ...REQUEST, requestId: "r2" });
+    expect(carries(socket!.sent)).toEqual([]);
+    expect(asked).toEqual([]);
+    const refused = { refused: "not-allowed" };
+    expect(answers(socket!.sent)).toEqual([
+      { requestId: "r1", answer: refused },
+      { requestId: "r2", answer: refused },
+    ]);
+  });
+
+  it.each([
+    ["with no team", {}],
+    ["on the owner's own device of a team", { you: { owner: true, name: "Theo" } }],
+  ])("#3617: an app %s says once that it carries one, and is handed it", async (_, you) => {
+    const { client, sockets } = await standIn(DEVICE);
+    const [socket] = sockets;
+    const asked: unknown[] = [];
+    client.carryComputers((request) => void asked.push(request), ["list"]);
+    socket!.say(WELCOME);
+    socket!.say(shell(you));
+    socket!.say(shell({ sequence: 2, ...you }));
+    expect(carries(socket!.sent)).toHaveLength(1);
+    socket!.say(REQUEST);
+    expect(asked).toEqual([{ requestId: "r1", action: "list" }]);
+    expect(answers(socket!.sent)).toEqual([]);
+  });
+});

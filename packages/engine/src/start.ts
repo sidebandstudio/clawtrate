@@ -19,7 +19,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
-import { keepChanges, keepCutOff, lookAt, lookKept } from "./bots/changes.ts";
+import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { canAsk } from "./bots/can-ask.ts";
@@ -1127,11 +1127,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         },
         onlyAnswers: (turn) => limitedInput(made.record, botsRoot, turn, fileBytes, chats?.channel),
         changes: {
-          look: (botId, turnId) => {
-            const look = lookAt(record, botsRoot, botId);
-            record.keepLook(turnId, lookKept(look));
-            return look;
-          },
+          outside: (botId) => lookOutside(record, botsRoot, botId, clock.now()),
+          look: (botId, turnId, seen) =>
+            keepBefore(record, turnId, seen ?? lookAt(record, botsRoot, botId)),
           keep: (before, turnId, beside) => {
             if (before === undefined) return;
             keepChanges(record, botsRoot, before, { turnId, beside, found: true });
