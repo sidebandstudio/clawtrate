@@ -11,15 +11,30 @@ import { heldTo } from "./bots.ts";
 /** A file a task's conversation shows, and the task whose file it is on the engine. */
 export type ShownFile = Pick<TaskFile, "id" | "name" | "type" | "size"> & { taskId: string };
 
+/** The most ways to a file held, two for each: the oldest go first (`holdShown`). */
+export const MAX_SHOWN_FILES = 4_000;
+
 /** The files of the exchanges each client read, by a task that shows them and their own id. */
 const files = new WeakMap<EngineClient, Map<string, ShownFile>>();
 const keyOf = (taskId: string, fileId: string) => `${taskId}\n${fileId}`;
 
-/** A file read from another bot's task, shown in `taskId`: read from there or there. */
+/**
+ * A file read from another bot's task, shown in `taskId`: read from there or there. Past the limit
+ * the oldest go, but none that a task open here shows: what is on the screen can be opened.
+ */
 export function holdShown(client: EngineClient, taskId: string, file: ShownFile): void {
   const held = files.get(client) ?? new Map<string, ShownFile>();
   files.set(client, held);
-  held.set(keyOf(file.taskId, file.id), file).set(keyOf(taskId, file.id), file);
+  for (const key of [keyOf(file.taskId, file.id), keyOf(taskId, file.id)]) {
+    held.delete(key);
+    held.set(key, file);
+  }
+  if (held.size <= MAX_SHOWN_FILES) return;
+  const open = Object.keys(client.state.transcripts);
+  for (const [key, { id }] of held) {
+    if (held.size <= MAX_SHOWN_FILES) return;
+    if (!open.some((each) => held.has(keyOf(each, id)))) held.delete(key);
+  }
 }
 
 /**
