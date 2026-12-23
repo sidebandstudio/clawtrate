@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { DECLINES } from "@clawtrate/agents";
+import { ASK_FIRST_TOOLS, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import type { AgentWork } from "./agents/setup.ts";
 import { type ComputerCarrier, type ComputerRequests, THIS_COMPUTER } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
@@ -1966,6 +1966,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
+      askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
       ...(scopes.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },

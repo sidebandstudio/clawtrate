@@ -86,7 +86,7 @@ import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
-import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { createToolEndpoint, NOT_ELSEWHERE, type ToolEndpoint } from "./tools/server.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
 import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
@@ -1045,7 +1045,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         checkImports({ record, at: clock.now() });
       }
       const { computer } = options;
-      const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+      const situation = createSituation({
+        record,
+        botsRoot,
+        clock,
+        ...(computer && { computer }),
+        notElsewhere: NOT_ELSEWHERE,
+      });
       runner = createTurnRunner({
         record,
         limitReads,

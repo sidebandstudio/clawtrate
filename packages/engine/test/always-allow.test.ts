@@ -64,7 +64,7 @@ const made = (result: Frame) => (result.made as string[])[0] as string;
 
 const GIT_STATUS: RequestAction = { kind: "command", command: "git status", exact: true };
 
-const ask = (id: string, action: RequestAction): ScriptStep => ({
+const ask = (id: string, action: RequestAction, ruleAsked?: true): ScriptStep => ({
   type: "ask",
   id,
   kind: "approval",
@@ -74,6 +74,7 @@ const ask = (id: string, action: RequestAction): ScriptStep => ({
     { id: "decline", label: "Decline" },
   ],
   action,
+  ...(ruleAsked && { ruleAsked }),
 });
 
 async function engineWith(turns: ScriptStep[][]) {
@@ -113,6 +114,21 @@ async function answerOpen(peer: Peer, taskId: string, answer: Frame) {
 }
 
 describe("#3705: Always allow on the engine", () => {
+  it("#4320: an action allowed for good is asked about again on a card of a tool the bot asks about before each use", async () => {
+    const said: ScriptStep = { type: "say", pieces: ["Done."] };
+    const { peer, taskId, send } = await engineWith([
+      [ask("first", GIT_STATUS), said],
+      [ask("again", GIT_STATUS, true), said],
+    ]);
+    await send("Check the repo");
+    await answerOpen(peer, taskId, { optionId: "allow_once", always: true });
+    await snapshotWhen(peer, taskId, turnsEnded(1));
+    await send("Check it again");
+    expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
+    const shown = await snapshotWhen(peer, taskId, turnsEnded(2));
+    expect((shown.requests as Frame[]).at(-1)).toMatchObject({ answer: { optionId: "decline" } });
+  });
+
   it("#3705: Always allow lets only that exact action through next time, and Remove brings the card back", async () => {
     const said = (words: string): ScriptStep => ({ type: "say", pieces: [words] });
     const { peer, botId, taskId, send, bot } = await engineWith([

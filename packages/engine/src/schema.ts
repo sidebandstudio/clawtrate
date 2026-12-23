@@ -39,6 +39,8 @@ export const MAIL_HISTORY_MIGRATION = 112;
 export const DAY_SKIPPED_MIGRATION = 113;
 /** What becomes of a T3 Code thread a bot wrote to (`t3code/heard.ts`). Its number is given here alone. */
 export const T3_WATCH_MIGRATION = 114;
+/** The tools a bot asks about before each use (`bots/record.ts`). Its number is given here alone. */
+export const ASK_FIRST_MIGRATION = 115;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2239,6 +2241,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE t3_calls ADD COLUMN told_waiting INTEGER NOT NULL DEFAULT 0;
       CREATE INDEX t3_calls_watched ON t3_calls (at) WHERE watch IN ('working', 'waiting');
     `,
+  },
+  {
+    version: ASK_FIRST_MIGRATION,
+    // The tools a bot asks about before each use, as a person set them with `bot.update`, a JSON
+    // list; null when it has none. Kept here alone, as its rules are.
+    sql: "ALTER TABLE bots ADD COLUMN ask_first_json TEXT;",
   },
 ];
 

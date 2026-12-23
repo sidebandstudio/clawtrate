@@ -1,7 +1,8 @@
-// A bot that asks before changes waits for the person's yes before a call of one of the engine's
-// own tools that asks does anything. The engine puts up the card itself, as every call of a tool
-// passes here, whichever program made it. A call that would be refused gets no card. A yes is for
-// that one call, exactly as its card said it, and everything is checked again after it.
+// A bot that asks before changes, or before each use of a tool (`askFirst`), waits for the person's
+// yes before a call of one of the engine's own tools that asks does anything. The engine puts up the
+// card itself, as every call of a tool passes here, whichever program made it. A call that would be
+// refused gets no card. A yes is for that one call, exactly as its card said it, and everything is
+// checked again after it.
 import { randomUUID } from "node:crypto";
 import {
   CARD_TEXT_MAX_CHARS,
@@ -69,6 +70,7 @@ function cardWords(
   tool: string,
   input: Record<string, unknown>,
   computers: ComputerRequests | undefined,
+  asks: boolean,
 ): string {
   if (tool === "connect_computer_again") {
     // An id no list gave was refused before this.
@@ -97,6 +99,7 @@ function cardWords(
   return engineToolPrompt(tool, input, {
     // The zone the engine runs in, and tells the bot the time in.
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
+    asks,
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
     ...(subscription && { subscriptionName: subscriptionName(subscription) }),
@@ -126,12 +129,14 @@ function standsFor(
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
  * Returns the files the call would send, as the card listed them: the yes is for those alone.
+ * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings.
  */
 export async function askPerson(
   tool: Tool,
   input: Record<string, unknown>,
   context: ToolContext,
   held: () => void,
+  ruleAsked: boolean,
 ): Promise<readonly OutgoingFile[] | undefined> {
   const { record, botId, signal } = context;
   /** A call that ran nothing and had no card: a try on an account all the same. */
@@ -154,7 +159,15 @@ export async function askPerson(
     const refused = tool.refusal?.(input, asked);
     if (refused !== undefined) return notRun(new ToolRefusal(refused));
     return record.view((state) => ({
-      prompt: cardWords(state, botId, tool.name, input, context.computers),
+      prompt: cardWords(
+        state,
+        botId,
+        tool.name,
+        input,
+        context.computers,
+        // A bot it makes asks as it does itself, now or to the end of this run.
+        state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
+      ),
       meant: standsFor(state, botId, tool.name, input),
     }));
   };
@@ -173,6 +186,7 @@ export async function askPerson(
     // Only a call known by its item from its start: a receipt comes with the answer, too late here.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
     ...details,
+    ...(ruleAsked && { ruleAsked }),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
   };
   const answer = await context.awaitAnswer(
