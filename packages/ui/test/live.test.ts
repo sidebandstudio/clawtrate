@@ -428,6 +428,31 @@ describe("the composer during a run", () => {
     expect(composerFor(asking(true), { ...selected, chosen: "steer" })).toMatchObject(answer);
   });
 
+  it("#4705: beside a turn that takes a message, Queue is offered in place of the answer only once the engine takes `queue`", () => {
+    const open = question();
+    const asking = transcript(
+      [
+        run({
+          state: "waiting",
+          steerable: true,
+          pendingCards: [{ id: open.id, kind: "question", since: NOW }],
+        }),
+      ],
+      { questions: [open] },
+    );
+    const engine = { ...otto, engine: true, canAnswer: true, chosen: null };
+    expect(composerFor(asking, engine)).toMatchObject({ mode: "hold", queueQuestion: null });
+    expect(composerFor(asking, { ...engine, queueSends: true })).toMatchObject({
+      mode: "hold",
+      queueQuestion: open.id,
+    });
+    expect(composerFor(asking, { ...engine, queueSends: true, queueFor: open.id })).toMatchObject({
+      mode: "queue",
+      modeWord: "After",
+      menu: "hold",
+    });
+  });
+
   it("#3746: an open question that takes typed text is answered from the box; one that takes none says to pick", () => {
     const engine = { ...otto, engine: true, canAnswer: true };
     const asking = run({
