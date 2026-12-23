@@ -354,6 +354,14 @@ describe("#312: the app's engine started on the record an older release left", (
     const { home, record, live, at } = await ranHome();
     const db = new DatabaseSync(record);
     try {
+      // That release never kept who named a task, in its row or in the event that made it, as an
+      // engine that keeps it writes both.
+      const named = db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?");
+      if (named.get("title_person") !== undefined) db.exec("UPDATE tasks SET title_person = NULL");
+      db.exec(`
+        UPDATE events SET payload_json = json_remove(payload_json, '$.titledBy')
+          WHERE json_extract(payload_json, '$.titledBy') IS NOT NULL;
+      `);
       recordAt(db, V0_2_192);
     } finally {
       db.close();
