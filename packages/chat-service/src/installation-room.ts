@@ -12,7 +12,7 @@ import type {
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
-import { KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
+import { ENDED, KEEP_MS, minuteLimit, sweep } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
 
@@ -69,7 +69,7 @@ export abstract class InstallationRoom implements InstallationPort {
   protected abstract post(link: Link, send: ChatSend): Promise<ChatSendOutcome>;
   abstract fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null>;
   /** Called when a link or a request went: the last one takes the sign-in with it. */
-  protected async leave(): Promise<void> {}
+  protected async leave(_engineId?: string): Promise<void> {}
   /** False when there is no sign-in to link with. */
   protected ready(): boolean {
     return true;
@@ -145,12 +145,12 @@ export abstract class InstallationRoom implements InstallationPort {
   async end(engineId: string, linkId: string): Promise<void> {
     const found = this.find(engineId, linkId);
     if (found) this.host.kept.delete(linkKey(found.placeId, found.senderId));
-    await this.leave();
+    await this.leave(engineId);
   }
   async release(engineId: string, request: string): Promise<void> {
     if (this.host.kept.get<Hold>(`hold:${request}`)?.engineId === engineId)
       this.host.kept.delete(`hold:${request}`);
-    await this.leave();
+    await this.leave(engineId);
   }
 
   protected find(engineId: string, linkId: string): Link | undefined {
@@ -190,7 +190,7 @@ export abstract class InstallationRoom implements InstallationPort {
           ...this.place(link.workspaceId, link.placeId, link.senderId, link.audience),
           t: "event",
           linkId: link.linkId,
-          eventId: `ended-${at}`,
+          eventId: `${ENDED}${at}`,
           sentAt: at,
           threadId: "",
           kind: "removed",
@@ -301,18 +301,15 @@ export abstract class InstallationRoom implements InstallationPort {
     const { kept } = this.host;
     const now = this.parts.now();
     kept.delete("wake");
-    let next = Infinity;
-    for (const [prefix, keep] of Object.entries(this.keeps))
-      for (const [name, { at }] of kept.list<{ at: number }>(prefix))
-        if (at + keep <= now) kept.delete(name);
-        else next = Math.min(next, at + keep);
-    // The kept ids go together, a few minutes at a time.
-    next = Math.max(next, now + 5 * MINUTE);
-    for (const [name, { until }] of kept.list<Hold>("hold:"))
-      if (until <= now) kept.delete(name);
-      else next = Math.min(next, until);
+    let next = sweep(kept, this.keeps, now);
+    let engineId: string | undefined;
+    for (const [name, hold] of kept.list<Hold>("hold:"))
+      if (hold.until <= now) {
+        kept.delete(name);
+        engineId = hold.engineId;
+      } else next = Math.min(next, hold.until);
     if (next < Infinity) this.plan(Math.max(next, now + 1_000));
-    await this.leave();
+    await this.leave(engineId);
   }
 }
 

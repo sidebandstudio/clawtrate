@@ -69,6 +69,8 @@ export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /** The link is over at its installation. */
   ended(removed: ChatRemoved): Promise<void>;
+  /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
+  unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   placeSeen(request: string, place: ChatServicePlace, at: number): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
   /** The installation a file of this link is read from or goes to, or null. */
@@ -76,10 +78,13 @@ export interface EnginePort {
   /** Uses up the id of a file's own post: null means go on, anything else is what became of it. */
   beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null>;
   endFileSend(send: ChatFileSend, outcome: ChatSendOutcome): Promise<void>;
-  /** The one-use code for the device, or null when this return isn't taken. */
+  /**
+   * The one-use code for the device, or null when this return isn't taken. With `admin` there is one
+   * too, so that the device hears why nothing can be linked yet.
+   */
   returned(
     request: string,
-    given: { state: string; cookie: string | null; code: string | null },
+    given: { state: string; cookie: string | null; code: string | null; admin?: boolean },
   ): Promise<{ code: string } | "refused" | null>;
 }
 
@@ -137,15 +142,46 @@ export interface InstallationPort {
 }
 
 export const MINUTE = 60_000;
+/** How the id of a link's last event begins, whichever room makes it. */
+export const ENDED = "ended-";
 /** How long an id and its outcome are kept: a day at most, with time for `wake` to come late. */
-export const KEEP_MS = (24 * 60 - 10) * MINUTE;
+export const KEEP_MS = 23 * 60 * MINUTE;
+const MAX_KEYS = 10_000;
 
-/** At most `max` in each minute. Kept in memory: a room that rested starts at none. */
-export function minuteLimit(max: number, now: () => number): (key?: string) => boolean {
+/**
+ * Deletes what each kind of kept id has outlived, and says when to come back. A kind is read again
+ * only once its oldest one is due, and at most two dozen times in its life.
+ */
+export function sweep(kept: Kept, keeps: Record<string, number>, now: number): number {
+  const due = kept.get<Record<string, number>>("due") ?? {};
+  for (const [prefix, keep] of Object.entries(keeps)) {
+    if (due[prefix] !== undefined && due[prefix] > now) continue;
+    let oldest = Infinity;
+    for (const [name, { at }] of kept.list<{ at: number }>(prefix))
+      if (at + keep <= now) kept.delete(name);
+      else oldest = Math.min(oldest, at + keep);
+    // A newer one of this kind can't be due before this one, nor before `keep` when there is none.
+    due[prefix] = oldest === Infinity ? 0 : Math.max(oldest, now + keep / 24);
+  }
+  const next = Object.values(due).filter((time) => time > now);
+  if (next.length > 0) kept.put("due", due);
+  else kept.delete("due");
+  return Math.min(Infinity, ...next);
+}
+
+/**
+ * At most `max` in each minute, or each `ms`. Kept in memory: a room that rested starts at none.
+ */
+export function minuteLimit(
+  max: number,
+  now: () => number,
+  ms = MINUTE,
+): (key?: string) => boolean {
   let start = now();
   const counts = new Map<string, number>();
   return (key = "") => {
-    if (now() - start >= MINUTE) {
+    // A flood of new keys costs a new start, never the memory.
+    if (now() - start >= ms || counts.size >= MAX_KEYS) {
       start = now();
       counts.clear();
     }

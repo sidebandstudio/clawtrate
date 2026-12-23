@@ -25,7 +25,7 @@ import {
 } from "@clawtrate/core";
 import { digest, engineSigned, randomToken } from "./crypto.ts";
 import { createDiscord } from "./discord.ts";
-import { KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
+import { ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
 import type { ChatRemoved, Delivered, EnginePort, LinkRequest, Parts, RoomHost } from "./room.ts";
 import { createSlack, record, SLACK_SCOPES, stableId } from "./slack.ts";
 
@@ -51,6 +51,12 @@ const MAX_UNSIGNED = 4;
 const MAX_REQUESTS = 5;
 export const MAX_OPEN_DELIVERIES = 20;
 export const CALLS_A_MINUTE = 120;
+/** What one engine may ask for in a day, and one that nobody has linked anything to yet. */
+export const CALLS_A_DAY = 3_000;
+export const CALLS_A_DAY_UNLINKED = 40;
+const MAX_TAKEN = 1_000;
+const DAY = 24 * 60 * MINUTE;
+const KEEPS = { "send:": KEEP_MS, "ended:": KEEP_MS, "unrevoked:": KEEP_MS };
 
 /** Close codes the engine can tell apart. */
 export const CLOSED = { refused: 4401, replaced: 4409, busy: 4429, frame: 4400 } as const;
@@ -67,8 +73,15 @@ interface Request {
   state?: string;
   code?: string;
   sealed?: string;
+  /** Slack said that an admin has to allow the app first. */
+  admin?: boolean;
   private?: ChatServicePlace;
   shared?: { place: ChatServicePlace; at: number };
+}
+interface Unrevoked {
+  at: number;
+  service: ChatServiceName;
+  workspaceId: string;
 }
 interface Sent {
   at: number;
@@ -107,6 +120,8 @@ export class EngineRoom implements EnginePort {
   readonly #host: RoomHost & { sockets(): RoomSocket[] };
   /** Deliveries whose `got` hasn't come, by link and event. */
   readonly #open = new Map<string, (result: ChatGot["result"]) => void>();
+  /** What the engine has said it took, for a `got` that comes twice. */
+  readonly #taken = new Set<string>();
   readonly #sending = new Map<string, Promise<ChatSendOutcome>>();
   readonly #calls: () => boolean;
 
@@ -121,10 +136,13 @@ export class EngineRoom implements EnginePort {
 
   opened(socket: RoomSocket): void {
     const now = this.#parts.now();
-    const unsigned = this.#host.sockets().filter((one) => one.state && !one.state.signed);
-    for (const one of unsigned)
-      if (now - (one.state?.at ?? 0) > SIGN_IN_MS) one.close(CLOSED.refused, "no sign-in");
-    if (unsigned.length >= MAX_UNSIGNED) return socket.close(CLOSED.busy, "busy");
+    const unsigned = this.#host
+      .sockets()
+      .filter((one) => one.state && !one.state.signed)
+      .sort((a, b) => a.state!.at - b.state!.at);
+    // The oldest ones make room: sockets that never sign in can't keep the engine out.
+    for (const one of unsigned.slice(0, Math.max(0, unsigned.length + 1 - MAX_UNSIGNED)))
+      one.close(CLOSED.busy, "busy");
     const nonce = randomToken();
     socket.state = { id: randomToken(12), nonce, signed: false, at: now };
     this.#frame(socket, {
@@ -133,7 +151,10 @@ export class EngineRoom implements EnginePort {
       origin: this.#parts.settings.origin,
       nonce,
     });
-    this.#wake(now + SIGN_IN_MS + 1_000);
+    // In memory: nothing is written for a socket that may be anyone's.
+    setTimeout(() => {
+      if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
+    }, SIGN_IN_MS);
   }
 
   async message(socket: RoomSocket, data: unknown): Promise<void> {
@@ -200,6 +221,24 @@ export class EngineRoom implements EnginePort {
     });
     for (const [name, request] of this.#host.kept.list<Request>("request:"))
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
+    for (const [, { service, workspaceId }] of this.#host.kept.list<Unrevoked>("unrevoked:"))
+      this.#frame(socket, { t: "unrevoked", service, workspaceId });
+  }
+
+  /**
+   * Counts one call that writes. In the store, since a room that rests forgets. Ending something is
+   * never counted, so it is never refused.
+   */
+  #today(): boolean {
+    const { kept } = this.#host;
+    const now = this.#parts.now();
+    const before = kept.get<{ since: number; calls: number }>("today");
+    const today = before && now - before.since < DAY ? before : { since: now, calls: 0 };
+    const most = kept.list("link:").length > 0 ? CALLS_A_DAY : CALLS_A_DAY_UNLINKED;
+    if (today.calls >= most) return false;
+    kept.put("today", { ...today, calls: today.calls + 1 });
+    this.#wake(today.since + DAY);
+    return true;
   }
 
   #frame(socket: RoomSocket, frame: ChatFromService): boolean {
@@ -234,16 +273,8 @@ export class EngineRoom implements EnginePort {
         this.#open.delete(name);
         resolve(result);
       };
-      const late = async () => {
-        try {
-          // From here on it won't run, whatever the engine says later.
-          this.#host.kept.put(`late:${name}`, { at: this.#parts.now() });
-          this.#wake(this.#parts.now() + KEEP_MS);
-        } finally {
-          settle("silent");
-        }
-      };
-      const timer = setTimeout(() => this.#host.background(late()), CHAT_GOT_MS);
+      // From here on it won't run: whatever the engine says later is answered with `late`.
+      const timer = setTimeout(() => settle("silent"), CHAT_GOT_MS);
       this.#open.set(name, settle);
       if (!this.#frame(socket, delivery)) settle("away");
     });
@@ -252,14 +283,28 @@ export class EngineRoom implements EnginePort {
   #got(socket: RoomSocket, frame: Record<string, unknown>): void {
     const { linkId, eventId, result } = frame;
     if (typeof linkId !== "string" || typeof eventId !== "string") return;
+    if (eventId.startsWith(ENDED)) return this.#host.kept.delete(`ended:${linkId}`);
     const name = `${linkId} ${eventId}`;
-    this.#host.kept.delete(`ended:${linkId}`);
-    // The engine stops what a `late` names, and a duplicate may be of something that runs.
-    if (result !== "duplicate" && this.#host.kept.get(`late:${name}`) !== undefined)
-      return void this.#frame(socket, { t: "late", linkId, eventId });
     const results = ["running", "waiting", "refused", "duplicate", "full", "gone"] as const;
     const known = results.find((one) => one === result);
-    if (known) this.#open.get(name)?.(known);
+    const settle = this.#open.get(name);
+    if (settle) {
+      if (known) {
+        if (this.#taken.size >= MAX_TAKEN) this.#taken.clear();
+        this.#taken.add(name);
+        settle(known);
+      }
+      // The engine stops what a `late` names, and a duplicate may be of something that runs.
+    } else if (known !== "duplicate" && !this.#taken.has(name))
+      this.#frame(socket, { t: "late", linkId, eventId });
+  }
+
+  async unrevoked(service: ChatServiceName, workspaceId: string): Promise<void> {
+    const now = this.#parts.now();
+    this.#host.kept.put(`unrevoked:${workspaceId}`, { at: now, service, workspaceId });
+    this.#wake(now + KEEP_MS);
+    const socket = this.#socket();
+    if (socket) this.#frame(socket, { t: "unrevoked", service, workspaceId });
   }
 
   async ended(removed: ChatRemoved): Promise<void> {
@@ -296,7 +341,7 @@ export class EngineRoom implements EnginePort {
         if (kept.get(`link:${linkId}`)) throw new Refused("used");
         // Here first: from the moment the installation has it, a message can come.
         kept.put(`link:${linkId}`, { installationId: place.installationId } satisfies Link);
-        const linked = await this.#parts
+        const linked: boolean | null = await this.#parts
           .installation(place.installationId)
           .link({
             linkId,
@@ -305,9 +350,14 @@ export class EngineRoom implements EnginePort {
             placeId,
             face: shown,
           })
-          .catch(() => false);
+          .catch(() => null);
         if (!linked) {
           kept.delete(`link:${linkId}`);
+          // It may have it and only the answer was lost: then it ends there too.
+          if (linked === null) {
+            kept.put(`ending:${linkId}`, { installationId: place.installationId } satisfies Link);
+            this.#wake(this.#parts.now() + MINUTE);
+          }
           throw new Refused("refused");
         }
         kept.delete(`request:${this.#secret(frame.request)}`);
@@ -317,6 +367,7 @@ export class EngineRoom implements EnginePort {
         const shown = face(frame.face);
         const link = kept.get<Link>(`link:${String(frame.linkId)}`);
         if (!link || !shown) throw new Refused("refused");
+        if (!this.#today()) throw new Refused("full");
         await this.#parts
           .installation(link.installationId)
           .face(this.#id, frame.linkId as string, shown);
@@ -360,7 +411,8 @@ export class EngineRoom implements EnginePort {
     const { settings, now } = this.#parts;
     if ((service !== "slack" && service !== "discord") || !settings[service])
       throw new Refused("refused");
-    if (this.#host.kept.list("request:").length >= MAX_REQUESTS) throw new Refused("full");
+    if (this.#host.kept.list("request:").length >= MAX_REQUESTS || !this.#today())
+      throw new Refused("full");
     const secret = randomToken(24);
     const until = now() + REQUEST_MS;
     this.#host.kept.put(`request:${secret}`, {
@@ -435,7 +487,7 @@ export class EngineRoom implements EnginePort {
 
   async returned(
     name: string,
-    given: { state: string; cookie: string | null; code: string | null },
+    given: { state: string; cookie: string | null; code: string | null; admin?: boolean },
   ): Promise<{ code: string } | "refused" | null> {
     this.#tidy();
     const secret = name.split(".")[1] ?? "";
@@ -451,7 +503,8 @@ export class EngineRoom implements EnginePort {
       digest(given.state) !== request.state
     )
       return null;
-    if (sealed === false) {
+    const admin = sealed === false && given.admin === true;
+    if (sealed === false && !admin) {
       this.#host.kept.delete(`request:${secret}`);
       return "refused";
     }
@@ -461,7 +514,7 @@ export class EngineRoom implements EnginePort {
       until: request.until,
       stage: "returned",
       code: digest(code),
-      sealed,
+      ...(sealed === false ? { admin } : { sealed }),
     } satisfies Request);
     return { code };
   }
@@ -470,13 +523,12 @@ export class EngineRoom implements EnginePort {
     const secret = this.#secret(name);
     const request = this.#request(name);
     if (request.stage === "finished") throw new Refused("used");
-    if (
-      request.stage !== "returned" ||
-      typeof code !== "string" ||
-      digest(code) !== request.code ||
-      request.sealed === undefined
-    )
+    if (request.stage !== "returned" || typeof code !== "string" || digest(code) !== request.code)
       throw new Refused("refused");
+    if (request.sealed === undefined) {
+      this.#host.kept.delete(`request:${secret}`);
+      throw new Refused(request.admin === true ? "admin" : "refused");
+    }
     const until = this.#parts.now() + REQUEST_MS;
     const { service } = request;
     this.#host.kept.put(`request:${secret}`, {
@@ -491,9 +543,9 @@ export class EngineRoom implements EnginePort {
       (await (service === "slack"
         ? this.#finishSlack(name as string, theirs, until)
         : this.#finishDiscord(name as string, theirs, until)));
-    if (!finished) {
+    if (!finished || finished === "admin") {
       this.#host.kept.delete(`request:${secret}`);
-      throw new Refused("refused");
+      throw new Refused(finished || "refused");
     }
     const place = finished.places[0]!.place;
     // Given up while Slack was answering: what was just made goes too.
@@ -506,15 +558,21 @@ export class EngineRoom implements EnginePort {
     return finished;
   }
 
-  async #finishSlack(request: string, code: string, until: number): Promise<ChatFinished | null> {
+  async #finishSlack(
+    request: string,
+    code: string,
+    until: number,
+  ): Promise<ChatFinished | "admin" | null> {
     const { settings } = this.#parts;
     const { clientId, clientSecret } = settings.slack!;
-    const answer = await createSlack(this.#parts.fetch)(
+    const slack = createSlack(this.#parts.fetch);
+    const answer = await slack(
       "oauth.v2.access",
       { code, redirect_uri: `${settings.origin}/slack/return` },
       { basic: { id: clientId, secret: clientSecret } },
     );
-    if (!answer.ok) return null;
+    if (!answer.ok)
+      return answer.ok === false && answer.why === "permission-missing" ? "admin" : null;
     const { access_token, bot_user_id, team, authed_user, is_enterprise_install } = answer.value;
     const workspaceId = stableId(record(team)?.id);
     const senderId = stableId(record(authed_user)?.id);
@@ -526,8 +584,14 @@ export class EngineRoom implements EnginePort {
       !senderId ||
       !botUserId ||
       is_enterprise_install === true
-    )
+    ) {
+      // Nobody will use it, so it doesn't stay alive at Slack either.
+      const ended =
+        typeof access_token !== "string" ||
+        (await slack("auth.revoke", {}, { token: access_token })).ok;
+      if (!ended) this.#parts.log("A Slack sign-in wasn't revoked.");
       return null;
+    }
     const place = await this.#parts.installation(`slack:${workspaceId}`).install({
       token: access_token,
       botUserId,
@@ -644,6 +708,7 @@ export class EngineRoom implements EnginePort {
       return { outcome: "failed", why: "too-late" };
     const link = kept.get<Link>(`link:${linkId}`);
     if (!link) return { outcome: "failed", why: "not-linked" };
+    if (!this.#today()) return { outcome: "failed", why: "slow-down" };
     kept.put(`send:${sendId}`, { at: now } satisfies Sent);
     this.#wake(now + KEEP_MS);
     return link;
@@ -699,13 +764,10 @@ export class EngineRoom implements EnginePort {
     for (const socket of this.#host.sockets())
       if (!socket.state?.signed && now - (socket.state?.at ?? 0) >= SIGN_IN_MS)
         socket.close(CLOSED.refused, "no sign-in");
-    let next = Infinity;
-    for (const prefix of ["send:", "ended:", "late:"])
-      for (const [name, { at }] of kept.list<{ at: number }>(prefix))
-        if (at + KEEP_MS <= now) kept.delete(name);
-        else next = Math.min(next, at + KEEP_MS);
-    // The kept ids go together, a few minutes at a time.
-    next = Math.max(next, now + 5 * MINUTE);
+    let next = sweep(kept, KEEPS, now);
+    const today = kept.get<{ since: number }>("today");
+    if (today && today.since + DAY <= now) kept.delete("today");
+    else if (today) next = Math.min(next, today.since + DAY);
     for (const [name, { until }] of kept.list<{ until: number }>("file:"))
       if (until <= now) kept.delete(name);
       else next = Math.min(next, until);

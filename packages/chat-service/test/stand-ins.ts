@@ -117,7 +117,10 @@ export function createDiscordStandIn() {
 export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Promise<Response>) {
   const calls: Posted[] = [];
   const turns = new Map<string, Turn[]>();
-  const codes = new Map<string, { team: string; name: string; user: string; token: string }>();
+  const codes = new Map<
+    string,
+    { team: string; name: string; user: string; token: string; organization?: boolean }
+  >();
   const unknown: string[] = [];
   /** The calls it turned away with nothing done. */
   const refused: string[] = [];
@@ -142,7 +145,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
         bot_user_id: BOT,
         team: { id: found.team, name: found.name },
         authed_user: { id: found.user },
-        is_enterprise_install: false,
+        is_enterprise_install: found.organization === true,
       };
     },
     "auth.revoke": () => ({ ok: true, revoked: true }),

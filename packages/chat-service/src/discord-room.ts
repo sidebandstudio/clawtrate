@@ -53,9 +53,16 @@ interface First {
 
 export class DiscordRoom extends InstallationRoom {
   protected readonly service = "discord";
-  protected override readonly keeps = { "seen:": KEEP_MS, "first:": TOKEN_MS };
+  protected override readonly keeps = {
+    "seen:": KEEP_MS,
+    "first:": TOKEN_MS,
+    "file:": FILE_MS,
+  };
   readonly #discord: Discord;
-  /** Discord's addresses of the files a delivery named. They hold names, so only in memory. */
+  /**
+   * Discord's addresses of the files a delivery named. They hold names, so the store has them
+   * sealed alone, for a room that rested before the engine asked.
+   */
   readonly #files = new Map<string, { url: string; until: number }>();
 
   constructor(id: string, parts: Parts, host: RoomHost) {
@@ -96,7 +103,7 @@ export class DiscordRoom extends InstallationRoom {
     const channel = stableId(action?.channel_id);
     const token = commandToken(action?.token);
     if (!action || !data || !id || !user || !channel || !token) return null;
-    if (this.id !== `discord:${user}` || !this.first(id)) return null;
+    if (this.id !== `discord:${user}`) return null;
     const workspace = stableId(action.guild_id) ?? "@me";
     const now = this.parts.now();
     const say = (content: string) => ({ type: 4, data: quiet(content, PRIVATE) });
@@ -104,11 +111,14 @@ export class DiscordRoom extends InstallationRoom {
     if (action.type === 2 && data.name === "clawtrate") {
       const hold = this.holding(user);
       if (!hold || workspace === "@me") return say(LINES.notLinked());
+      if (!this.first(id)) return null;
       const chosen = await this.choose(hold, channel, workspace, now);
       return say(chosen ? LINES.chosen() : LINES.chosenElsewhere());
     }
     const link = this.at(channel, user) ?? this.at(user, user);
+    // Nothing is written for someone who has no link.
     if (!link) return say(LINES.notLinked());
+    if (!this.first(id)) return null;
     const what = this.#what(action, data);
     if (!what) return null;
     const bot = link.face.name;
@@ -180,6 +190,12 @@ export class DiscordRoom extends InstallationRoom {
       const { url, filename, content_type, size } = file;
       if (typeof url !== "string" || URL.parse(url)?.origin !== DISCORD_FILES) return [];
       this.#files.set(id, { url, until: now + FILE_MS });
+      this.host.background(
+        this.parts.seal.close(url, `${this.id} file ${id}`).then((sealed) => {
+          this.host.kept.put(`file:${id}`, { at: now, sealed });
+          this.plan(now + FILE_MS);
+        }),
+      );
       return [
         {
           id,
@@ -235,6 +251,18 @@ export class DiscordRoom extends InstallationRoom {
   #stands(token: string, first: First): void {
     this.host.kept.put(`first:${digest(token)}`, first);
   }
+  /**
+   * Takes the private "thinking" away before something everyone sees: Discord would put that in its
+   * place, seen by this person alone. Null once it is gone, else what became of the post.
+   */
+  async #clear(token: string, stands: First): Promise<ChatSendOutcome | null> {
+    if (stands.shows === "post") return null;
+    const answer = await this.#answer("remove", token);
+    if (!answer.ok)
+      return { outcome: "failed", why: answer.ok === false ? answer.why : "slow-down" };
+    this.#stands(token, { at: stands.at, shows: "post" });
+    return null;
+  }
   #answer(call: "edit" | "remove" | "follow", token: string, json?: object) {
     const { applicationId } = this.parts.settings.discord!;
     return this.#discord(call, { answers: { applicationId, token }, ...(json && { json }) });
@@ -255,11 +283,11 @@ export class DiscordRoom extends InstallationRoom {
         if (typeof what.text !== "string" || what.text.trim() === "")
           return { outcome: "failed", why: "refused" };
         if (what.text.length > CHAT_PART_MAX.discord) return { outcome: "failed", why: "too-long" };
-        // The first answer of a command is private, so what everyone sees never goes there.
-        return outcome(
-          link.audience === "private"
-            ? await this.#toThem(link, token, "post", what.text)
-            : await this.once(link, () => this.#answer("follow", token, quiet(what.text))),
+        if (link.audience === "private")
+          return outcome(await this.#toThem(link, token, "post", what.text));
+        return (
+          (await this.#clear(token, stands)) ??
+          outcome(await this.once(link, () => this.#answer("follow", token, quiet(what.text))))
         );
       }
       case "card": {
@@ -318,9 +346,17 @@ export class DiscordRoom extends InstallationRoom {
   // --- Files -----------------------------------------------------------------------------------
 
   async fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null> {
+    if (!this.find(engineId, linkId)) return null;
+    const now = this.parts.now();
     const file = this.#files.get(fileId);
-    if (!file || file.until <= this.parts.now() || !this.find(engineId, linkId)) return null;
-    return { url: file.url, max: CHAT_FILE_MAX_BYTES.discord };
+    const kept = this.host.kept.get<{ at: number; sealed: string }>(`file:${fileId}`);
+    const url =
+      file && file.until > now
+        ? file.url
+        : kept && kept.at + FILE_MS > now
+          ? await this.parts.seal.open(kept.sealed, `${this.id} file ${fileId}`)
+          : null;
+    return url === null ? null : { url, max: CHAT_FILE_MAX_BYTES.discord };
   }
 
   override async discordFile(
@@ -334,6 +370,7 @@ export class DiscordRoom extends InstallationRoom {
     const token = commandToken(send.reply);
     const stands = token && this.#first(token);
     if (!link || !stands || size > CHAT_FILE_MAX_BYTES.discord) return null;
+    if (link.audience === "shared" && (await this.#clear(token, stands))) return null;
     // Discord puts it where "thinking" stood, so the next post goes below it.
     this.#stands(token, { ...stands, shows: "post" });
     const { applicationId } = this.parts.settings.discord!;

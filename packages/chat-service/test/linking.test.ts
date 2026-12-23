@@ -1,7 +1,8 @@
 import type { ChatStarted } from "@clawtrate/core";
 import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CALLS_A_MINUTE, CLOSED } from "../src/engine-room.ts";
+import { CALLS_A_DAY_UNLINKED, CALLS_A_MINUTE, CLOSED } from "../src/engine-room.ts";
+import { PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
 
@@ -61,6 +62,27 @@ describe("an engine's socket", () => {
     expect(answers.filter((one) => !one.ok && one.why === "full")).toHaveLength(5);
     world.pass(61_000);
     expect(await engine.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+  });
+});
+
+describe("one day of an engine", () => {
+  it("#4187: an engine nobody linked anything to may ask only so much, also after a restart", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const once = async (from: typeof engine) => {
+      const answer = await from.call({ kind: "start", service: "slack" });
+      if (!answer.ok) return answer.why;
+      const { request } = answer.value as ChatStarted;
+      expect(await from.call({ kind: "cancel", request })).toMatchObject({ ok: true });
+      return "started";
+    };
+    for (let i = 0; i < CALLS_A_DAY_UNLINKED; i += 1) expect(await once(engine)).toBe("started");
+    expect(await once(engine)).toBe("full");
+    await world.restart();
+    const again = await world.engine({}, own);
+    expect(await once(again)).toBe("full");
+    world.pass(24 * 60 * 60_000);
+    expect(await once(again)).toBe("started");
   });
 });
 
@@ -172,6 +194,50 @@ describe("linking", () => {
     });
     await world.host.tick();
     expect(world.host.everything()).not.toContain("request:");
+  });
+
+  it("#4187: the device hears that an admin has to allow the app first, wherever Slack says so", async () => {
+    const engine = await world.engine();
+    const early = await started(engine);
+    const browser = await world.open(early.url);
+    const state = browser.there!.searchParams.get("state")!;
+    const query = new URLSearchParams({ error: "app_not_admin_approved", state });
+    const back = await world.get(`/slack/return?${query}`, { cookie: browser.cookie });
+    const page = await back.text();
+    expect(page).toContain(PAGES.admin.title);
+    const code = /code=([A-Za-z0-9_-]+)"/.exec(page)![1]!;
+    const why = { ok: false, why: "admin" };
+    const finish = { kind: "finish", request: early.request, code };
+    expect(await engine.call(finish)).toMatchObject(why);
+    expect(await engine.call(finish)).toMatchObject({ ok: false, why: "expired" });
+
+    const late = await started(engine);
+    const other = await world.open(late.url);
+    const there = other.there!.searchParams.get("state")!;
+    const returned = await world.comeBack(there, other.cookie, world.approve());
+    const refusal = { ok: false, error: "app_not_admin_approved" };
+    world.slack.next("oauth.v2.access", { answer: refusal });
+    const again = { kind: "finish", request: late.request, code: returned.code };
+    expect(await engine.call(again)).toMatchObject(why);
+    expect(world.host.everything()).not.toMatch(/request:|sign-in/);
+  });
+
+  it("#4187: an installation for a whole organization is refused, and its sign-in ended", async () => {
+    const engine = await world.engine();
+    const { request, url } = await started(engine);
+    const browser = await world.open(url);
+    const code = world.approve();
+    world.slack.codes.set(code, { ...world.slack.codes.get(code)!, organization: true });
+    const state = browser.there!.searchParams.get("state")!;
+    const back = await world.comeBack(state, browser.cookie, code);
+    expect(await engine.call({ kind: "finish", request, code: back.code })).toMatchObject({
+      ok: false,
+      why: "refused",
+    });
+    expect(world.slack.of("auth.revoke").map(({ token }) => token)).toEqual([
+      `Bearer xoxb-${TEAM}`,
+    ]);
+    expect(world.host.everything()).not.toContain("sign-in");
   });
 
   it("#4187: a request given up after signing in revokes that sign-in and deletes it", async () => {

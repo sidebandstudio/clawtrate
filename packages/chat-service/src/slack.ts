@@ -40,12 +40,16 @@ export type CallAnswer =
   /** No answer, or one that leaves open whether it was done. */
   | { ok: null };
 
+/** Slack's word for an app that a workspace's admin hasn't allowed yet. */
+export const NOT_ALLOWED = "app_not_admin_approved";
+
 const FAILURES: Record<string, ChatSendFailure> = {
   account_inactive: "sign-in-ended",
   invalid_auth: "sign-in-ended",
   not_authed: "sign-in-ended",
   token_expired: "sign-in-ended",
   token_revoked: "sign-in-ended",
+  [NOT_ALLOWED]: "permission-missing",
   missing_scope: "permission-missing",
   no_permission: "permission-missing",
   channel_not_found: "place-gone",
@@ -145,6 +149,11 @@ export function toSlackText(markdown: string): string {
     .map((part, index) => (index % 2 === 1 ? part.replace(/^```[\w+-]+\n/, "```\n") : styled(part)))
     .join("");
 }
+/** The longest bold or struck words, and the longest name of a link, that are shown as such. */
+const RUN = "{1,500}?";
+const BOLD = new RegExp(`\\*\\*(?!\\s)([^\\n]${RUN})(?<!\\s)\\*\\*`, "g");
+const STRUCK = new RegExp(`~~(?!\\s)([^\\n]${RUN})(?<!\\s)~~`, "g");
+// Every pattern here reads a character a bounded number of times, whatever a bot writes.
 function styled(text: string): string {
   // Links wait outside the text while the rest is formatted, so nothing inside an address changes.
   const links: string[] = [];
@@ -152,24 +161,31 @@ function styled(text: string): string {
     text
       .replaceAll("\u0000", "")
       .replace(
-        /!?\[([^\]\n]*)\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
+        /!?\[([^[\]\n]{0,1000})\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
         (_, name, url) => {
           links.push(name ? `<${url}|${name}>` : `<${url}>`);
           return `\u0000${links.length - 1}\u0000`;
         },
       )
-      .replace(
-        /^#{1,6}[ \t]+(.+?)[ \t]*#*$/gm,
-        (_, title: string) => `**${title.replaceAll("**", "")}**`,
-      )
+      .replace(/^#{1,6}[ \t]+(\S.*)$/gm, (_, title: string) => heading(title))
       .replace(/^([ \t]*)[-*+][ \t]+/gm, "$1• ")
       .replace(/(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])/g, "_$1_")
-      .replace(/\*\*(?!\s)([^\n]+?)(?<!\s)\*\*/g, "*$1*")
-      .replace(/~~(?!\s)([^\n]+?)(?<!\s)~~/g, "~$1~")
+      .replace(BOLD, "*$1*")
+      .replace(STRUCK, "~$1~")
       .replace(/^&gt; ?/gm, "> ")
       // eslint-disable-next-line no-control-regex -- the mark that stands in for a link
       .replace(/\u0000(\d+)\u0000/g, (_, index) => links[Number(index)]!)
   );
+}
+/** A heading in bold: without the `#`s that may close it, and without bold of its own. */
+function heading(title: string): string {
+  const whole = title.trimEnd();
+  let end = whole.length;
+  while (end > 0 && whole[end - 1] === "#") end -= 1;
+  // Only after a space do they close it: "C#" keeps its own.
+  const words = (/\s/.test(whole[end - 1] ?? "") ? whole.slice(0, end) : whole).trimEnd();
+  const plain = words.replaceAll("**", "");
+  return plain.length > 500 ? plain : `**${plain}**`;
 }
 
 export const tooLong = (text: string): boolean => text.length > CHAT_PART_MAX.slack;

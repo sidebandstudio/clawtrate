@@ -21,6 +21,10 @@ The host holds these by name. No value is in the repository. A service missing o
 
 Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`.
 
+## Limits
+
+Cloudflare's free plan counts every row written in a day, for the whole service. One address may open 10 engine sockets a minute and 500 a day. An engine may make 3,000 calls a day that write something, or 40 while nothing is linked to it. Nothing is written before an engine has signed in, and a room that keeps nothing any more is deleted. The limit on sockets is kept in memory, so it slows one address down and doesn't stop many. Before the service is deployed, set a rate limit at Cloudflare for `/engine/` and `/link/` too.
+
 ## Tests
 
 ```bash

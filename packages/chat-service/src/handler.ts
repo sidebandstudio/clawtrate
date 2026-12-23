@@ -14,7 +14,7 @@ import { fileName, postFile, putFile, readFile } from "./files.ts";
 import { outcome, type InstallationRoom } from "./installation-room.ts";
 import { minuteLimit, type Parts, type RoomHost } from "./room.ts";
 import { SlackRoom } from "./slack-room.ts";
-import { record, stableId } from "./slack.ts";
+import { NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
 
 export { EngineRoom, type RoomSocket, type SocketState } from "./engine-room.ts";
@@ -42,6 +42,22 @@ export type Handler = (request: Request, client: string) => Promise<Response>;
 export function engineIdOf(pathname: string): string | null {
   const id = /^\/engine\/([A-Za-z0-9_-]{43})$/.exec(pathname)?.[1];
   return id !== undefined && fromBase64url(id)?.length === 32 ? id : null;
+}
+
+/** Sockets one address may open: enough for an engine that keeps losing its connection. */
+export const SOCKETS_A_MINUTE = 10;
+export const SOCKETS_A_DAY = 500;
+/** Asked before a socket reaches a room, so an invented engine costs nothing but this. */
+export function createSocketLimit(now: () => number): (client: string) => boolean {
+  const minute = minuteLimit(SOCKETS_A_MINUTE, now);
+  const day = minuteLimit(SOCKETS_A_DAY, now, 24 * 60 * 60_000);
+  return (client) => {
+    // The last half of an IPv6 address is its network's to choose, so all of them count as one.
+    const known = client.includes(":")
+      ? client.split("::")[0]!.split(":").slice(0, 4).join(":")
+      : client;
+    return minute(known) && day(known);
+  };
 }
 
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -162,15 +178,17 @@ export function createHandler(parts: Parts): Handler {
     if (!engineId || !engineIdOf(`/engine/${engineId}`) || !secret || !state || more !== undefined)
       return page(410, PAGES.over);
     const name = `${engineId}.${secret}`;
+    const admin = !code && url.searchParams.get("error") === NOT_ALLOWED;
     const taken = await parts.engine(engineId).returned(name, {
       state,
       cookie: cookieOf(request),
       code: code && code.length <= 2048 ? code : null,
+      admin,
     });
     if (taken === null) return page(410, PAGES.over);
     if (taken === "refused") return page(200, PAGES.refused);
     const link = `clawtrate://chat-link?${new URLSearchParams({ request: name, code: taken.code })}`;
-    return page(200, PAGES.back, link);
+    return page(200, admin ? PAGES.admin : PAGES.back, link);
   };
 
   /** The raw body when Slack signed it, lately. */
