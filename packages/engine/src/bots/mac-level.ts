@@ -25,6 +25,10 @@ export const MAC_LEVEL_WORDS = {
   onlyThePerson:
     "You can't ask for this here. Only the person can choose View and control for you, in " +
     "Settings, under Computer use. Tell them where it is. Nothing was changed.",
+  onlyTheOwner:
+    "Only the owner can change what you may do on this Mac, and this run has words in it that " +
+    "aren't known to be theirs. They can change it in Settings › Computer use. Nothing was " +
+    "changed.",
   given:
     "The person chose View and control for you. Your next use of the Mac asks them once more " +
     "before it starts.",

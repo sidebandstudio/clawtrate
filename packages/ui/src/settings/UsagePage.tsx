@@ -105,6 +105,17 @@ const FIGURES: readonly UsageFigureKind[] = ["total", "cost", "cached"];
 const USAGE = "Usage";
 /** A reading older than this says so where it is shown, not only behind the "i". */
 const OLD_READING_MS = 15 * 60_000;
+/** The engine's refusal of what its runs used, to who may not see it (its `USAGE_REFUSED`). */
+export const USAGE_REFUSED = "Only a Manager or the owner can see this.";
+/**
+ * What a read of it that wasn't answered comes to: null from an engine that doesn't keep it, a
+ * refusal by the engine's own sentence, which arrives inside the message over the desktop's IPC,
+ * else a failure, which can be tried again.
+ */
+export function unread(error: unknown): null | "refused" | "failed" {
+  if (isNotAvailable(error)) return null;
+  return error instanceof Error && error.message.includes(USAGE_REFUSED) ? "refused" : "failed";
+}
 /** Read again when a run ends, at most this often. */
 const READ_AGAIN_MS = 60_000;
 
@@ -134,7 +145,7 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
   const [answer, setAnswer] = useState<{
     key: string;
     at: number;
-    history: UsageHistory | null | "failed";
+    history: UsageHistory | ReturnType<typeof unread>;
   } | null>(null);
   // Another section shown: its answer goes, so coming back reads it anew.
   if (!active && answer !== null) setAnswer(null);
@@ -142,11 +153,11 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
     if (!active) asked.current = null;
     if (!active || !shown || !online || asked.current === wanted) return;
     asked.current = wanted;
-    const answered = (history: UsageHistory | null | "failed") => {
+    const answered = (history: UsageHistory | ReturnType<typeof unread>) => {
       if (asked.current !== wanted) return;
       setAnswer((was) =>
         // A later read of the same range that fails leaves the figures read before it.
-        history === "failed" && was?.key === key && was.history !== "failed"
+        history === "failed" && was?.key === key && typeof was.history !== "string"
           ? was
           : { key, at: Date.now(), history },
       );
@@ -158,17 +169,13 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
         range,
         timeZone: deviceTimeZone(),
       })
-      .then(
-        answered,
-        // An engine client that doesn't answer it: an older engine, the limits alone.
-        (error: unknown) => answered(isNotAvailable(error) ? null : "failed"),
-      );
+      .then(answered, (error: unknown) => answered(unread(error)));
     // The connection is read through `wanted`: one read for each connection, range and Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, wanted, active, shown, online]);
 
   const held = online && answer?.key === key ? answer : null;
-  const history = held && held.history !== "failed" ? held.history : null;
+  const history = held && typeof held.history !== "string" ? held.history : null;
   // A run that ended has used more: read again, at most once a minute while the page is in view.
   const running = Object.values(tasksByBot)
     .flat()
@@ -199,6 +206,8 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
     /** An engine that doesn't keep it. */
     unavailable: held !== null && held.history === null,
     failed: held?.history === "failed",
+    /** Not this person's to see: a run that ends doesn't ask again. */
+    refused: held?.history === "refused",
     loading: online && held === null,
     online,
     retry: () => {
@@ -1420,7 +1429,8 @@ export function useUsagePage({
   if (!active && !away && bot !== null) setBot(null);
   const read = useHistory(range, active, shown);
   useLimitsRead(active && shown);
-  const weeks = useBotWeeks(bots, active && shown);
+  // Where the use isn't theirs to see, neither is a bot's week.
+  const weeks = useBotWeeks(bots, active && shown && !read.refused);
   const weekLimit = useWeekLimit(announce);
   const { history } = read;
   const zone = deviceTimeZone();
@@ -1470,10 +1480,11 @@ export function useUsagePage({
       )
     : [];
 
+  const choices = !read.unavailable && !read.refused;
   const top = (
     <PageAction>
       <div className="u-top">
-        {!read.unavailable && (bot === null || accounts !== null) && (
+        {choices && (bot === null || accounts !== null) && (
           <AccountsChoice
             all={[...all.values()]}
             chosen={accounts}
@@ -1481,7 +1492,7 @@ export function useUsagePage({
             name={names.account}
           />
         )}
-        {!read.unavailable && (
+        {choices && (
           <Choice
             label="Usage range"
             name="usage-range"
@@ -1642,7 +1653,7 @@ export function useUsagePage({
     body: page(
       <>
         {grouping === "bot" && byBot}
-        <PlanLimits tone={accountTone} onOpenAccount={onOpenAccount} />
+        {!read.refused && <PlanLimits tone={accountTone} onOpenAccount={onOpenAccount} />}
         {grouping === "account" && byBot}
       </>,
     ),
@@ -1650,12 +1661,20 @@ export function useUsagePage({
   };
 }
 
-/** Why there are no figures: out of reach, or a read that failed, with Try again. */
-function Status({ read, machine }: { read: Read; machine: string }) {
-  if (read.online && !read.failed) return null;
+/** Why there are no figures: out of reach, not theirs to see, or a failed read, with Try again. */
+export function Status({
+  read,
+  machine,
+}: {
+  read: Pick<Read, "online" | "failed" | "refused" | "retry">;
+  machine: string;
+}) {
+  if (read.online && !read.failed && !read.refused) return null;
   return (
     <p className="b-hint" role="status" data-testid="usage-status">
-      {read.online ? (
+      {read.online && read.refused ? (
+        USAGE_REFUSED
+      ) : read.online ? (
         <>
           Couldn't read what your bots used from {machine}.{" "}
           <button type="button" className="link-button" onClick={read.retry}>

@@ -25,7 +25,7 @@ import type {
   SessionEvent,
   ToolServer,
 } from "@clawtrate/agents";
-import { LOOK_DEADLINE_MS } from "./agents/setup.ts";
+import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
 import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES, NAME_CHARS } from "./tools/server.ts";
@@ -68,6 +68,18 @@ export interface MachineHub {
    * `signIns`. At once for a machine not linked or that says none. True only when it said them.
    */
   look(machineId: string): Promise<boolean>;
+  /**
+   * Whether the machine's program for `agent` can be held to ask before every change, as a turn
+   * with a Member's words needs, by what it last said; one that doesn't say it tells its program
+   * to (`asksWhenTold`), as one on an earlier version, can't. Undefined while it isn't linked: its
+   * turns wait, and it is asked before they run.
+   */
+  canAskEveryTime(machineId: string, agent: string): boolean | undefined;
+  /**
+   * The same, a machine that said no having looked at its program again first, as `look` waits: it
+   * goes by the program's version. One that looked in the last `FOLLOW_LOOK_MS` isn't asked again.
+   */
+  canAskEveryTimeNow(machineId: string, agent: string): Promise<boolean | undefined>;
   /**
    * A person's: lets the machine, on the link it has now, bring at most `bots` of its own engine's
    * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since, and never past
@@ -488,6 +500,8 @@ interface Link {
   signIns: Record<string, SignInState> | undefined;
   /** Each look asked of it, waiting for the next sign-ins it says: told whether it said them. */
   readonly looks: Set<(said: boolean) => void>;
+  /** When it last said them. */
+  lookedAt: number;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
@@ -539,6 +553,19 @@ export interface MachineHubOptions {
 const unanswered = (error: unknown): boolean =>
   error instanceof Error && error.message === NO_ANSWER_THERE;
 
+/** Asks a linked machine to look at its programs again, and settles as `MachineHub.look` says. */
+const looked = (link: Link): Promise<boolean> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(() => settle(false), LOOK_DEADLINE_MS);
+    function settle(said: boolean): void {
+      clearTimeout(timer);
+      link.looks.delete(settle);
+      resolve(said);
+    }
+    link.looks.add(settle);
+    link.send({ kind: "look" });
+  });
+
 export function createMachineHub(options: MachineHubOptions): MachineHub {
   /** Each machine's newest socket: the only one sessions open on. */
   const links = new Map<string, Link>();
@@ -554,6 +581,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     clearTimeout(link.moves?.lapse);
     delete link.moves;
     if (was) changed();
+  };
+  const canAskEveryTime = (machineId: string, agent: string): boolean | undefined => {
+    const link = links.get(machineId);
+    return link?.ready === true ? link.agents[agent]?.asksEveryTime === true : undefined;
   };
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
@@ -815,6 +846,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           ...(mode !== undefined && { mode }),
           ...(fast !== undefined && { fast }),
           ...(permissionMode !== undefined && { permissionMode }),
+          // Only a machine that says its program can is opened such a session (`runner.ts`).
+          ...(input.asksEveryTime === true && { asksEveryTime: true }),
           // Held there by that machine's own program, as here: a bot never runs without its rules.
           ...(rules !== undefined && { rules }),
           // The cards' words come from these there; the token stays here.
@@ -932,6 +965,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         agents: {},
         signIns: undefined,
         looks: new Set(),
+        lookedAt: Number.NEGATIVE_INFINITY,
         ready: false,
         sessions: new Map(),
         calls: new Map(),
@@ -960,7 +994,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               link.agents = Object.fromEntries(
                 Object.entries(said).flatMap(([agent, value]) => {
                   const capabilities = capabilitiesOf(value);
-                  return capabilities === undefined ? [] : [[agent, capabilities]];
+                  if (capabilities === undefined) return [];
+                  if (body.asksWhenTold === true) return [[agent, capabilities]];
+                  // Its program may be able to, but nobody there would tell it to.
+                  const { asksEveryTime: _, ...able } = capabilities;
+                  return [[agent, able]];
                 }),
               );
               if (isObject(body.signIns)) {
@@ -970,6 +1008,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                       Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
                   ),
                 ) as Record<string, SignInState>;
+                link.lookedAt = Date.now();
                 for (const settle of link.looks) settle(true);
               }
               // What waits for it is started once a link is ready: another list only says it again.
@@ -1058,16 +1097,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     look(machineId) {
       const link = links.get(machineId);
       if (link?.ready !== true || link.signIns === undefined) return Promise.resolve(false);
-      return new Promise((resolve) => {
-        const timer = setTimeout(() => settle(false), LOOK_DEADLINE_MS);
-        function settle(said: boolean): void {
-          clearTimeout(timer);
-          link!.looks.delete(settle);
-          resolve(said);
-        }
-        link.looks.add(settle);
-        link.send({ kind: "look" });
-      });
+      return looked(link);
+    },
+    canAskEveryTime,
+    async canAskEveryTimeNow(machineId, agent) {
+      const link = links.get(machineId);
+      const waits = link?.ready === true && link.agents[agent]?.asksEveryTime === false;
+      if (waits && Date.now() - link.lookedAt >= FOLLOW_LOOK_MS) await looked(link);
+      return canAskEveryTime(machineId, agent);
     },
     allowMoves(machineId, bots) {
       const link = links.get(machineId);

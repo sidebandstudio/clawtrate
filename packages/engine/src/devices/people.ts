@@ -3,12 +3,16 @@
 import { mailNotYours } from "../connections/record.ts";
 import type { AgentRequest } from "../types.ts";
 import type { MailSend, PersonShown, Scope } from "../wire/frames.ts";
+import type { Standing } from "./roles.ts";
 
 /** Whose the device a card is sent to is. */
 export interface Viewer {
+  standing: Standing | undefined;
+  /** What its role leaves of the device's own. */
   scopes: readonly Scope[];
   /** The original owner's: their app, or a device they marked. */
   owner: boolean;
+  deviceId: string | undefined;
   person: string | null;
   /** Its app said it shows emails (`connection.understands`), so it is sent them whole. */
   mail: boolean;

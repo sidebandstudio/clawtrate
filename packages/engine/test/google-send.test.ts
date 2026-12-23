@@ -31,6 +31,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { ANSWER_REFUSED } from "../src/devices/roles.ts";
 import { olderMailPrompt, viewEvent, viewHeld } from "../src/older-view.ts";
 import { COPIES_GONE, RULED_OUT, sendGmail } from "../src/tools/google-send.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
@@ -743,6 +744,34 @@ it("#4146: on a device that belongs to someone else the card says only the owner
   expect(await press("decline")).toMatchObject({ ok: true });
   await reply;
   expect(s.fake.sent).toEqual([]);
+});
+
+it("#3617: the card of an email in a run someone else started offers a Member no Decline, and one is refused", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const db = new DatabaseSync(s.path);
+  onTestFinished(() => db.close());
+  addPerson(db, "sam");
+  const credential = addDevice(s.record, db, "sam", ["read", "operate"]);
+  const { port } = await serve(s.record, { clock: s.clock });
+  const theirs = await connect(port);
+  theirs.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+  await readsMail(theirs);
+  theirs.send({ t: "follow", stream: "task", taskId });
+  expect(await told(theirs)).toEqual({
+    you: { answer: false, decline: false },
+    canAnswer: [{ owner: true }],
+  });
+  expect(
+    await s.answer(theirs, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: false, reason: ANSWER_REFUSED });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
 });
 
 /** The app's own client on a device it pairs, with its connection in the test's hands. */

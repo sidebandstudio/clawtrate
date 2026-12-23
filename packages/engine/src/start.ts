@@ -10,7 +10,14 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
-import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import {
+  canAskEveryTime,
+  canAskEveryTimeNow,
+  canAskFirst,
+  createAgentWork,
+  type AgentSetUp,
+  type AgentWork,
+} from "./agents/setup.ts";
 import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -953,6 +960,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       live,
       tools,
       programs,
+      canAskEveryTime: (agent) => canAskEveryTime(agents, agent),
+      canAskEveryTimeNow: (agent, botId) =>
+        canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),

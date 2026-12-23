@@ -11,6 +11,7 @@ import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
+import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
@@ -230,6 +231,8 @@ export interface StateView
   team(): boolean;
   /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
   severalPeople(): boolean;
+  /** A person of the team besides the original owner, as they are now; one removed stays known. */
+  person(id: string): { name: string; role: Role; removed: boolean } | undefined;
   /**
    * Each person whose words the task holds, once: of its messages, of the replies and
    * results that came back to it, and of the replies its waiting calls were given. With a team, null
@@ -250,8 +253,6 @@ export interface StateView
    * task's words, all theirs. One a person typed before that was kept is nobody's known.
    */
   namedFrom(taskId: string, person: string): boolean;
-  /** Someone of the team besides the original owner, also once they are gone. */
-  person(id: string): { name: string } | undefined;
   /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
   heardService(): boolean;
   /** The service a message in the task came through, if any did. */

@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   AcpAdapter,
+  CantAskEveryTimeError,
   CodexAdapter,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
@@ -98,6 +99,8 @@ import {
 } from "../src/work.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
+import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
+import { addPerson } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
@@ -208,7 +211,7 @@ function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAd
 async function machineAndHome(
   machineAgent: AgentAdapter,
   set: string | null = "subscription_chosen = 1",
-  before?: (me: Peer, taskId: string, botId: string) => Promise<void>,
+  before?: (me: Peer, taskId: string, botId: string, port: number) => Promise<void>,
   options: {
     first?: AgentAdapter;
     computerHost?: ComputerHost;
@@ -267,7 +270,7 @@ async function machineAndHome(
   });
   const task = await command(first.me, "task.create", { botId, title: "Plan" });
   const taskId = (task.made as string[])[0]!;
-  await before?.(first.me, taskId, botId);
+  await before?.(first.me, taskId, botId, first.running.port);
   await first.running.close();
   if (set !== null) {
     const db = new DatabaseSync(join(engineHome, "record.sqlite"));
@@ -2058,6 +2061,79 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(agent.opened[0]!.rules).toEqual(rules);
   });
 
+  it("#3617: a Member's turn there asks before every change, and isn't run on a machine whose program is an older version, or can't be told to", async () => {
+    const turns: ScriptStep[][] = [[{ type: "say", pieces: ["Planned."] }]];
+    const modes = [...MODES];
+    const scripted = () => new ScriptedAgent({ turns, capabilities: { permissionModes: modes } });
+    const { asksEveryTime: _not, ...before } = scripted().capabilities();
+    /** A program whose version the machine knows only once it has looked, and each time again. */
+    const versioned = (program: { can: boolean; known?: boolean }, opens?: () => void) => {
+      const agent = scripted();
+      const open = agent.openSession.bind(agent);
+      return Object.assign(agent, {
+        capabilities: () => ({ ...before, asksEveryTime: program.known === true }),
+        look: async () => {
+          program.known = program.can;
+          return { found: true, signedIn: true } as const;
+        },
+        openSession: async (input: OpenSessionInput) => {
+          opens?.();
+          if (!program.can) throw new CantAskEveryTimeError();
+          return open(input);
+        },
+      });
+    };
+    const run = async (agent: ScriptedAgent, sends = true) => {
+      let token = "";
+      const at = await machineAndHome(
+        agent,
+        "subscription_chosen = 1",
+        async (me, _taskId, _botId, port) => {
+          const { value } = await ask(me, "call", "device.code.create");
+          const { code } = value as { code: string };
+          const phone = await connect(port);
+          phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Sam's" } });
+          const { device } = await until(phone, (frame) => frame.t === "welcome");
+          token = String((device as Frame).token);
+        },
+        {
+          record: (db) => {
+            addPerson(db);
+            db.exec("UPDATE devices SET person_id = 'sam' WHERE name = 'Sam''s'");
+          },
+        },
+      );
+      const sam = await connect(at.running.port);
+      sam.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+      await until(sam, (frame) => frame.t === "welcome");
+      const payload = { taskId: at.taskId, text: "Plan the week." };
+      const sent = await command(sam, "message.send", payload);
+      expect(sent).toMatchObject(sends ? { ok: true } : { ok: false, reason: CANT_ASK_REFUSED });
+      return at;
+    };
+    const newer = versioned({ can: true });
+    const there = await run(newer);
+    await settle(async () => expect(await there.turns()).toMatchObject([{ status: "finished" }]));
+    expect(newer.opened.map((each) => [each.permissionMode, each.asksEveryTime])).toEqual([
+      ["ask", true],
+    ]);
+
+    // A machine on an earlier version of Clawtrate says nothing of it.
+    const silent = Object.assign(scripted(), { capabilities: () => before });
+    for (const agent of [silent, versioned({ can: false })]) {
+      expect(await (await run(agent, false)).turns()).toEqual([]);
+      expect(agent.opened).toEqual([]);
+    }
+
+    // Its program is an older one by the time the session opens.
+    const program = { can: true };
+    const changed = versioned(program, () => (program.can = false));
+    const not = await run(changed);
+    await settle(async () => expect(await not.turns()).toMatchObject([{ status: "failed" }]));
+    expect(JSON.stringify(await not.turns())).toContain(CANT_ASK_REFUSED);
+    expect(changed.opened).toEqual([]);
+  });
+
   it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
     const program = scripted([
       { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
@@ -2691,6 +2767,25 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
 });
 
 describe("the home's remote adapter", () => {
+  it("#3617: a machine whose program can ask before every change, but that doesn't say it tells it to, can't", async () => {
+    const hub = createMachineHub({ names: () => [] });
+    const link = hub.link("machine-1", () => {});
+    const agents = { codex: { ...CODEX_THERE, asksEveryTime: true } };
+    const bot = { botId: "pip", agent: "codex", subscription: "codex" } as const;
+    for (const [said, can] of [
+      [{}, false],
+      [{ asksWhenTold: "yes" }, false],
+      [{ asksWhenTold: true }, true],
+    ] as const) {
+      link.receive({ kind: "agents", agents, ...said });
+      await hub.canAskEveryTimeNow("machine-1", "codex");
+      expect(hub.canAskEveryTime("machine-1", "codex")).toBe(can);
+      // What a turn goes by, just before it runs.
+      const adapter = hub.adapter("machine-1", bot)!;
+      expect(adapter.capabilities().asksEveryTime === true).toBe(can);
+    }
+  });
+
   /** A hub linked to one machine, with every frame it sent kept. */
   const linked = (hub = createMachineHub({ names: () => [{ id: "otto", name: "Otto" }] })) => {
     const sent: Payload[] = [];

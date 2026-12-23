@@ -34,6 +34,7 @@ import {
   ownerOnly as isOwnerOnly,
   ownersWords,
   turnAsks,
+  wordsCount,
   wordsMayManage,
 } from "../turns/speaker.ts";
 import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
@@ -186,7 +187,10 @@ const MANAGING: ReadonlySet<Tool> = new Set([
 ]);
 const NOT_MANAGING =
   "Someone whose words you were given can't change bot settings, so you can't make this change here.";
-/** Once a message came from Slack or Discord, a call that came while no turn ran has no words to go by. */
+/**
+ * With a team, or once a message came from Slack or Discord, a call that came while no turn ran has
+ * no words to go by.
+ */
 const NO_TURN = "This task has no turn running, so you can't make this change here.";
 
 export interface ToolEndpointOptions {
@@ -684,13 +688,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   };
 
   /**
-   * Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings, and, once a
-   * message came from Slack or Discord, one that came while no turn ran.
+   * Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings, and, with
+   * a team or once a message came from Slack or Discord, one that came while no turn ran.
    */
   const heldToWords = (tool: Tool, turnId: string | undefined): void => {
     if (!MANAGING.has(tool)) return;
-    if (turnId === undefined && record.view((state) => state.heardService()))
-      throw new ToolRefusal(NO_TURN);
+    if (turnId === undefined && record.view(wordsCount)) throw new ToolRefusal(NO_TURN);
     if (!record.view((state) => wordsMayManage(state, turnId))) throw new ToolRefusal(NOT_MANAGING);
   };
 
@@ -803,7 +806,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             const count =
               !done && OWN_TASK_TOOLS.has(tool.name) ? startsNow(grant, turnId) : undefined;
             // The bot's setting as it is at this call: turned on in the middle of a run, it holds.
-            // Turned off on its card, it holds until the run ends.
+            // With a team, a Member's words in the turn ask too. Turned off on its card, it holds until
+            // the run ends.
             const asking =
               stillAsks(turnId) || record.view((state) => turnAsks(state, grant.botId, turnId));
             if (!done && asking && (grant.work ? asksInWork(tool) : asksFirst(tool, count))) {

@@ -13,8 +13,8 @@ import {
 } from "../src/index.ts";
 import { HELLO_DEADLINE_MS } from "../src/server.ts";
 import { migrateTo, MIGRATIONS } from "../src/schema.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 let ids = 0;
 
@@ -293,6 +293,28 @@ describe("#4124: who answers", () => {
     const welcome = await peer.next();
     expect(welcome).toMatchObject({ t: "welcome", scopes: ["read", "operate", "manage"] });
     expect(await names(other.peer)).toEqual(["MacBook", "Studio"]);
+  });
+
+  it("#3617: with a team, only the owner's device answers one that waits to join, and is shown that it may", async () => {
+    const path = recordPath();
+    const { port, doorCode } = await engine("always", testRecord(path));
+    const { id, peer } = await device(port, (await doorCode()).code, false);
+    const db = new DatabaseSync(path);
+    addPerson(db);
+    db.close();
+    const waits = await pair(port, (await doorCode()).code, { name: "Studio", here: false });
+    const listed = await joining(peer, 1);
+    expect(listed?.letIn).toBe(false);
+    const [request] = listed!.requests;
+    for (const yes of [true, false])
+      expect(await answer(peer, request!.id, yes)).toEqual({
+        refused: "Only the owner can do this.",
+      });
+    await markOwn(await owner(port), peer, id);
+    peer.send({ t: "follow", stream: "shell" });
+    expect((await joining(peer, 1))?.letIn).toBe(true);
+    expect(await answer(peer, request!.id, true)).toEqual({ value: null });
+    expect(await waits.peer.next()).toMatchObject({ t: "welcome" });
   });
 
   it("#4124: a device that hasn't said where it runs can't say yes", async () => {
