@@ -157,13 +157,15 @@ export function OwnMark({
                   ? W.yours
                   : mark.kind === "unconfirmable"
                     ? W.unconfirmable(there)
-                    : W.line(here, there)}
+                    : mark.kind === "not-administrator"
+                      ? W.notAdministrator(there)
+                      : W.line(here, there)}
               </small>
               {note !== null && sheet === null && (
                 <small role={note.alert ? "alert" : "status"}>{note.text}</small>
               )}
             </span>
-            {mark.kind !== "unconfirmable" && (
+            {(mine || mark.kind === "offered") && (
               <button
                 type="button"
                 className="button"

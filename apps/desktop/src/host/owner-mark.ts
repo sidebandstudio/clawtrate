@@ -129,7 +129,9 @@ export function ownMarkHost(
       if (answer.mine !== false) return none;
       if (answer.terminal === "yes") return { kind: "offered", by: "terminal" };
       if (answer.app === true) return { kind: "offered", by: "app" };
-      return answer.terminal === "unconfirmable" ? { kind: "unconfirmable" } : none;
+      return answer.terminal === "unconfirmable" || answer.terminal === "not-administrator"
+        ? { kind: answer.terminal }
+        : none;
     },
     async code(caller) {
       const failed: OwnMarkCode = { kind: "failed" };

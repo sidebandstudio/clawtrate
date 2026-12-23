@@ -17,6 +17,7 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { MARK_WORDS } from "../src/devices/mark-words.ts";
 import { MARK_WRONG_TRIES, markRequests, type MarkTalk } from "../src/devices/mark.ts";
 import {
+  administratorsGroup,
   sharedCheck,
   SUDO_KEEP_MS,
   sudoTerminal,
@@ -104,7 +105,11 @@ function sending(record: EngineRecord) {
   return { connectionId, send, log };
 }
 
-async function server(terminal?: () => Promise<TerminalWay>, record = testRecord()) {
+async function server(
+  terminal?: () => Promise<TerminalWay>,
+  record = testRecord(),
+  administrator?: () => Promise<boolean | undefined>,
+) {
   const clock = manualClock();
   const started = await serve(record, {
     clock,
@@ -112,6 +117,7 @@ async function server(terminal?: () => Promise<TerminalWay>, record = testRecord
       markTerminal: terminal,
       markProgram: "/usr/local/bin/clawtrate-engine",
     }),
+    ...(administrator && { markAdministrator: administrator }),
   });
   return { record, clock, started, port: started.port, me: await owner(started.port) };
 }
@@ -290,6 +296,41 @@ describe("#4146: a device and its own mark", () => {
     expect(await framesOf(mac.peer)).not.toContainEqual(
       expect.objectContaining({ t: "device.mark.ended" }),
     );
+  });
+
+  it.each([
+    ["is no administrator", "yes", false, "not-administrator"],
+    ["is an administrator", "yes", true, "yes"],
+    ["can't be told", "yes", undefined, "yes"],
+    ["is no administrator and sudo needs no password", "unconfirmable", false, "unconfirmable"],
+  ] as const)(
+    "#4146: where the bots' account %s, a device that asks is told so",
+    async (_, terminal, administrator, told) => {
+      const s = await server(
+        async () => terminal,
+        testRecord(),
+        async () => administrator,
+      );
+      const mac = await device(s.port, s.me);
+      expect(await own(mac.peer)).toEqual({ value: { mine: false, terminal: told, app: true } });
+      const { value } = await ask(mac.peer, "call", "device.owner.ask");
+      expect(value!.terminal).toBe(told);
+      // A line to run is given only where the Terminal takes the code.
+      expect("program" in value!).toBe(told === "yes");
+    },
+  );
+
+  it("#4146: a mark sudo let through is made, whatever the bots' account is", async () => {
+    const s = await server(
+      async () => "yes",
+      testRecord(),
+      async () => false,
+    );
+    const mac = await device(s.port, s.me);
+    const pair = talking({ code: await codeOf(mac.peer) }, { yes: true });
+    s.started.owner.markFromTerminal(pair.talk);
+    await pair.done;
+    expect(await own(mac.peer)).toEqual({ value: { mine: true } });
   });
 
   it("#4146: a device of a person of the team is offered no mark", async () => {
@@ -945,6 +986,20 @@ describe("#4146: sudo is asked without a password", () => {
     // Never prompts, never takes a password remembered from before, and is given nothing to read.
     expect(sudo.ran).toEqual([{ file: "/usr/bin/sudo", args: ["-n", "-k", "/usr/bin/true"] }]);
     expect(sudo.closed()).toBe(true);
+  });
+
+  it.each([
+    ["in the administrators' group", null, true],
+    ["not in it", Object.assign(new Error("not a member"), { code: 67 }), false],
+    ["not found", Object.assign(new Error("no such user"), { code: 64 }), undefined],
+    ["not looked up in time", Object.assign(new Error("killed"), { code: null }), undefined],
+  ])("#4146: an account %s: administrator %s", async (_, ended, administrator) => {
+    const group = standIn(ended);
+    expect(await administratorsGroup("robin", group.run)()).toBe(administrator);
+    expect(group.ran).toEqual([
+      { file: "/usr/sbin/dseditgroup", args: ["-o", "checkmember", "-m", "robin", "admin"] },
+    ]);
+    expect(group.closed()).toBe(true);
   });
 
   it("#4146: one check runs for all the devices that ask, and its answer is kept a short while", async () => {

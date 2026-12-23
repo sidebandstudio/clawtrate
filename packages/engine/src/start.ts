@@ -130,6 +130,8 @@ export interface StartEngineOptions {
   administratorCommand?: string;
   /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
   markTerminal?: () => Promise<TerminalWay>;
+  /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
+  markAdministrator?: () => Promise<boolean | undefined>;
   /** The program the administrator runs for that, by its absolute path (`servedProgram`). */
   markProgram?: string;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
@@ -973,6 +975,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         administratorCommand: options.administratorCommand,
       }),
       ...(options.markTerminal && { markTerminal: options.markTerminal }),
+      ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
       ...(options.markProgram !== undefined && { markProgram: options.markProgram }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";

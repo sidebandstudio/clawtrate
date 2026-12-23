@@ -205,6 +205,8 @@ export interface RunServeOptions {
   euid?: number;
   /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
   markTerminal?: () => Promise<TerminalWay>;
+  /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
+  markAdministrator?: () => Promise<boolean | undefined>;
 }
 
 export interface Serving {
@@ -293,6 +295,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     waitForYes: "never",
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
+    ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
     ...(program !== undefined && { markProgram: program }),
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",

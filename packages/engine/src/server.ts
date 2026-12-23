@@ -22,7 +22,7 @@ import {
   type MarkWays,
   type TerminalWay,
 } from "./devices/mark.ts";
-import { sharedCheck } from "./devices/sudo-check.ts";
+import { sharedCheck, toldWay } from "./devices/sudo-check.ts";
 import { MAIL_UNSEEN, mailFor, mailRefused, seesMail, type Viewer } from "./devices/people.ts";
 import {
   answerableApproval,
@@ -238,6 +238,8 @@ export interface EngineServerOptions {
    * its absolute path.
    */
   markTerminal?: () => Promise<TerminalWay>;
+  /** Whether the bots' account is an administrator here; undefined where that can't be told. */
+  markAdministrator?: () => Promise<boolean | undefined>;
   markProgram?: string;
   /** Get help's: whether the engine's computer is almost out of space (`help.ts`). */
   lowOnSpace?: () => boolean | undefined;
@@ -513,7 +515,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const markTerminal = options.markTerminal ?? (async () => "no" as const);
   const marks: MarkWays = {
     requests: markRequests(clock, markEnded),
-    terminal: sharedCheck(markTerminal, () => clock.now()),
+    terminal: sharedCheck(
+      toldWay(markTerminal, options.markAdministrator ?? (async () => undefined)),
+      () => clock.now(),
+    ),
     terminalNow: markTerminal,
     sends: () => record.view((state) => state.sendGrants().length > 0),
     ...(options.markProgram !== undefined && { program: options.markProgram }),
