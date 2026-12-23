@@ -132,6 +132,40 @@ describe("an engine's room", () => {
     expect(about(values, "link-1")).toEqual([]);
   });
 
+  it("#4187: a sign-in that Slack never ended is forgotten once its workspace is linked anew", async () => {
+    const place = { placeId: "U0ANA", installationId: "slack:T0", workspaceId: "T0" };
+    const until = Date.now() + MINUTE;
+    const request = { service: "slack", until, stage: "finished", private: place };
+    const note = (workspaceId: string) => ({ at: Date.now(), service: "slack", workspaceId });
+    let taken = false;
+    const { room, values, signed } = createRoom(
+      [
+        ["request:secret", request],
+        ["unrevoked:T0", note("T0")],
+        ["unrevoked:T1", note("T1")],
+      ],
+      { link: async () => taken },
+    );
+    const { made, frames } = signed();
+    const link = JSON.stringify({
+      t: "call",
+      id: "c1",
+      kind: "link",
+      linkId: "link-1",
+      request: "engine.secret",
+      placeId: "U0ANA",
+      face: { name: "Otto", picture: null },
+    });
+    await room.message(made, link);
+    expect(frames.at(-1)).toMatchObject({ ok: false });
+    expect(values.has("unrevoked:T0")).toBe(true);
+    taken = true;
+    await room.message(made, link);
+    expect(frames.at(-1)).toMatchObject({ ok: true });
+    expect(values.has("unrevoked:T0")).toBe(false);
+    expect(values.has("unrevoked:T1")).toBe(true);
+  });
+
   it("#4187: sockets that never sign in are closed in time, keep nobody out and write nothing", () => {
     vi.useFakeTimers();
     const { room, values, socket } = createRoom([], {});

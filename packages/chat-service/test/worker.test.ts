@@ -13,8 +13,7 @@ import {
 } from "../src/listener/protocol.ts";
 import { SOCKETS_A_MINUTE } from "../src/handler.ts";
 import { LINES } from "../src/words.ts";
-import type startedWorker from "../src/worker.ts";
-import { EngineObject, InstallationObject, ListenerObject, type Env } from "../src/worker.ts";
+import type * as Started from "../src/worker.ts";
 import {
   createDiscordStandIn,
   createSlackStandIn,
@@ -48,9 +47,10 @@ class Socket implements WorkerSocket {
   }
 }
 
-type RoomObject = EngineObject | InstallationObject | ListenerObject;
 /** One class of objects: each has its own store and sockets, which outlive the object. */
-function namespace(make: (state: ObjectState) => RoomObject) {
+function namespace<Made extends { fetch(request: Request): Promise<Response> }>(
+  make: (state: ObjectState) => Made,
+) {
   const objects = new Map<
     string,
     {
@@ -61,9 +61,9 @@ function namespace(make: (state: ObjectState) => RoomObject) {
       says?: unknown;
     }
   >();
-  const awake = new Map<string, RoomObject>();
+  const awake = new Map<string, Made>();
   const working: Promise<unknown>[] = [];
-  const one = (name: string): RoomObject => {
+  const one = (name: string): Made => {
     let kept = objects.get(name);
     if (!kept) {
       const values = new Map<string, unknown>();
@@ -117,19 +117,22 @@ function namespace(make: (state: ObjectState) => RoomObject) {
 }
 
 let slack: ReturnType<typeof createSlackStandIn>;
-let env: Env;
-let worker: typeof startedWorker;
-let engines: ReturnType<typeof namespace>;
-let installations: ReturnType<typeof namespace>;
-let listeners: ReturnType<typeof namespace>;
+let env: Started.Env;
+let started: typeof Started;
+let engines: ReturnType<typeof namespace<Started.EngineObject>>;
+let installations: ReturnType<typeof namespace<Started.InstallationObject>>;
+let listeners: ReturnType<typeof namespace<Started.ListenerObject>>;
+let days: ReturnType<typeof namespace<Started.DayObject>>;
 beforeEach(async () => {
-  // It keeps the settings and the rooms of its first request, so each test starts one of its own.
+  // It keeps the settings, the rooms and the count of its first request, so each test starts one of
+  // its own.
   vi.resetModules();
-  ({ default: worker } = await import("../src/worker.ts"));
+  started = await import("../src/worker.ts");
   slack = createSlackStandIn(discord.fetch);
-  engines = namespace((state) => new EngineObject(state, env));
-  installations = namespace((state) => new InstallationObject(state, env));
-  listeners = namespace((state) => new ListenerObject(state, env));
+  engines = namespace((state) => new started.EngineObject(state, env));
+  installations = namespace((state) => new started.InstallationObject(state, env));
+  listeners = namespace((state) => new started.ListenerObject(state, env));
+  days = namespace((state) => new started.DayObject(state, env));
   env = {
     CHAT_ORIGIN: ORIGIN,
     CHAT_SEAL_KEY: Buffer.alloc(32, 7).toString("base64url"),
@@ -140,6 +143,7 @@ beforeEach(async () => {
     DISCORD_PUBLIC_KEY: discord.publicKey,
     DISCORD_CLIENT_SECRET: "stand-in-discord-secret",
     DISCORD_LISTENER_KEY: listenerKey.publicKey.export({ format: "jwk" }).x!,
+    DAYS: days.stub,
     ENGINES: engines.stub,
     INSTALLATIONS: installations.stub,
     LISTENER: listeners.stub,
@@ -168,8 +172,35 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const waited: Promise<unknown>[] = [];
+const context = { waitUntil: (work: Promise<unknown>) => void waited.push(work) };
 const ask = (path: string, init: RequestInit = {}) =>
-  worker.fetch(new Request(`${ORIGIN}${path}`, init), env);
+  started.default.fetch(new Request(`${ORIGIN}${path}`, init), env, context);
+
+/** The listener, signed in at the service. */
+const listens = async () => {
+  expect((await ask(LISTENER_PATH)).status).toBe(426);
+  await ask(LISTENER_PATH, { headers: { upgrade: "websocket" } });
+  const { sockets, says } = listeners.objects.get("listener")!;
+  // Answered without waking the object.
+  expect(says).toEqual({ pair: [PING, PONG] });
+  const [socket] = sockets;
+  const frames = () => socket!.frames as unknown as ToListener[];
+  const say = (frame: object) =>
+    listeners.one("listener").webSocketMessage(socket!, JSON.stringify(frame));
+  const [hello] = frames();
+  if (hello?.t !== "hello") throw new Error("The service speaks first.");
+  listeners.rest();
+  const signature = sign(null, Buffer.from(listenerSignInText(hello)), listenerKey.privateKey);
+  await say({
+    t: "listener",
+    protocol: hello.protocol,
+    signature: signature.toString("base64url"),
+  });
+  expect(frames().at(-1)).toEqual({ t: "ready" });
+  listeners.rest();
+  return { frames, say };
+};
 
 describe("the service on Cloudflare", () => {
   it("#4187: links, rests, wakes for a message and brings the answer back", async () => {
@@ -178,7 +209,7 @@ describe("the service on Cloudflare", () => {
     await ask(chatEnginePath(own.id), { headers: { upgrade: "websocket" } });
     const [socket] = engines.objects.get(own.id)!.sockets;
     const say = (frame: object) =>
-      (engines.one(own.id) as EngineObject).webSocketMessage(socket!, JSON.stringify(frame));
+      engines.one(own.id).webSocketMessage(socket!, JSON.stringify(frame));
     const call = async (body: object) => {
       const id = `c${socket!.frames.length}`;
       await say({ t: "call", id, ...body });
@@ -308,30 +339,7 @@ describe("the service on Cloudflare", () => {
   });
 
   it("#4187: a direct message goes from the listener to its person's room, and the answer back", async () => {
-    expect((await ask(LISTENER_PATH)).status).toBe(426);
-    await ask(LISTENER_PATH, { headers: { upgrade: "websocket" } });
-    const { sockets, says } = listeners.objects.get("listener")!;
-    // Answered without waking the object.
-    expect(says).toEqual({ pair: [PING, PONG] });
-    const [socket] = sockets;
-    const frames = () => socket!.frames as unknown as ToListener[];
-    const say = (frame: object) =>
-      (listeners.one("listener") as ListenerObject).webSocketMessage(
-        socket!,
-        JSON.stringify(frame),
-      );
-    const [hello] = frames();
-    if (hello?.t !== "hello") throw new Error("The service speaks first.");
-    listeners.rest();
-    const signature = sign(null, Buffer.from(listenerSignInText(hello)), listenerKey.privateKey);
-    await say({
-      t: "listener",
-      protocol: hello.protocol,
-      signature: signature.toString("base64url"),
-    });
-    expect(frames().at(-1)).toEqual({ t: "ready" });
-    listeners.rest();
-
+    const { frames, say } = await listens();
     const [user, channel] = ["800000000000000001", "610000000000000001"];
     const message = { id: "1", user, channel, server: null, text: "hello", files: [] };
     await say({ t: "heard", message });
@@ -348,10 +356,46 @@ describe("the service on Cloudflare", () => {
         expect([values.size, alarm]).toEqual([0, null]);
   });
 
+  it("#4187: what everybody uses comes together in one room, against the host's own allowance", async () => {
+    env.CHAT_DAY_REQUESTS = "60";
+    const use = async (times: number) => {
+      for (let i = 0; i < times; i += 1) await ask("/nowhere");
+      await Promise.all(waited);
+      const init = { method: "POST", body: JSON.stringify({ name: "full", given: [] }) };
+      const answer = await days.one("day").fetch(new Request("https://room/call", init));
+      return ((await answer.json()) as { value: boolean }).value;
+    };
+    expect(await use(30)).toBe(false);
+    const { worker: asked } = days.objects.get("day")!.values.get("today") as { worker: number };
+    expect(Math.abs(asked - 30)).toBeLessThan(1);
+    expect(await use(30)).toBe(true);
+  });
+
+  it("#4187: what the listener hears and is asked to post counts for everybody's day", async () => {
+    env.CHAT_DAY_REQUESTS = "10000";
+    const { frames, say } = await listens();
+    const calls = () => frames().filter((frame) => frame.t === "call");
+    const message = { user: "800000000000000001", channel: "610000000000000001", server: null };
+    for (let one = 1; one <= 40; one += 1) {
+      await say({ t: "heard", message: { ...message, id: `${one}`, text: "hello", files: [] } });
+      await vi.waitFor(() => expect(calls()).toHaveLength(one));
+      await say({ t: "answer", id: calls().at(-1)!.id, answer: { ok: true, value: { id: "2" } } });
+    }
+    for (const { settled } of [installations, listeners]) await settled();
+    const { rooms } = days.objects.get("day")!.values.get("today") as { rooms: number };
+    // For each: its person's room, the listener's and two frames. They are told ten at a time.
+    expect(rooms).toBeGreaterThan(70);
+    expect(rooms).toBeLessThan(110);
+  });
+
   it("#4187: a service without all its settings isn't offered", async () => {
     const { SLACK_SIGNING_SECRET: _, ...rest } = env;
     const { path, init } = slackRequest("/slack/events", { type: "url_verification" }, Date.now());
-    const answer = await worker.fetch(new Request(`${ORIGIN}${path}`, init), rest);
+    const answer = await started.default.fetch(
+      new Request(`${ORIGIN}${path}`, init),
+      rest,
+      context,
+    );
     expect(answer.status).toBe(401);
   });
 

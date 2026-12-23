@@ -2,7 +2,8 @@ import type { ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
-import { DAY } from "../../src/room.ts";
+import { ASK_MS, DAY_REQUESTS, FULL_AT } from "../../src/day.ts";
+import { DAY, MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
 import { APP, FACE } from "../world.ts";
 import { ME } from "./gateway-stand-in.ts";
@@ -27,7 +28,7 @@ afterEach(() => server.close());
 const PERSON = `<@${BEA}>`;
 /** From a mention to the line that says its answer is ready. */
 const ready = async (answer = "canary-answer") => {
-  const { engine, message, delivery } = await mentioned();
+  const { engine, listener, message, delivery } = await mentioned();
   const thread = message.id;
   await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]));
   // Its id carries when it was written.
@@ -37,16 +38,17 @@ const ready = async (answer = "canary-answer") => {
   expect(await server.send(engine, delivery, card)).toMatchObject({
     value: { outcome: "posted" },
   });
-  return { engine, delivery, thread, card };
+  return { engine, listener, delivery, thread, card };
 };
 /** A mention that an engine has. */
 const mentioned = async () => {
   const engine = await server.engine();
   await server.link(engine, "channel");
-  await server.ready(server.listen());
+  const listener = server.listen();
+  await server.ready(listener);
   const message = server.message();
   server.gateway.happen("MESSAGE_CREATE", message);
-  return { engine, message, delivery: await engine.seen("event") };
+  return { engine, listener, message, delivery: await engine.seen("event") };
 };
 const see = async ({ engine, card, thread }: Awaited<ReturnType<typeof ready>>) => {
   const seen = engine.deliveries.length;
@@ -55,6 +57,13 @@ const see = async ({ engine, card, thread }: Awaited<ReturnType<typeof ready>>) 
   const pressed = engine.deliveries.at(-1) as ChatDelivery;
   await server.send(engine, pressed, card, { reply: pressed.reply!.token });
   return pressed;
+};
+
+/** Early in a day of the host's, so that a test doesn't run into the next one. */
+const early = () => server.world.pass(DAY - (server.world.now() % DAY) + MINUTE);
+const everybodysDayIsUsedUp = async () => {
+  await server.world.host.day.report({ written: FULL_AT * DAY_REQUESTS });
+  server.world.pass(ASK_MS);
 };
 
 describe("A mention in a server", () => {
@@ -437,6 +446,29 @@ describe("A mention in a server", () => {
     expect(server.gateway.asked.filter(({ call }) => call.endsWith("/threads"))).toHaveLength(1);
   });
 
+  it("#4187: once everybody's day is used up a mention gets one line and starts nothing, and what runs goes on", async () => {
+    early();
+    const at = await ready();
+    await everybodysDayIsUsedUp();
+    const before = at.engine.deliveries.length;
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.full("Discord")]));
+    await soon(() => expect(at.listener.health()).toContain("waiting=0"));
+    // The answer that was ready can still be looked at, and Stop still works.
+    await see(at);
+    expect(await server.press(`stop ${at.thread}`, at.thread)).toEqual({ type: 6 });
+    await soon(() => expect(at.engine.deliveries).toHaveLength(before + 2));
+    // A new day of the host's.
+    server.world.pass(DAY);
+    const next = server.message();
+    server.gateway.happen("MESSAGE_CREATE", next);
+    await at.engine.seen("event", (one) => one.eventId === next.id);
+    expect(at.engine.deliveries).toHaveLength(before + 3);
+    expect(server.gateway.texts(CHANNEL)).toHaveLength(1);
+    expect(server.gateway.asked.filter(({ call }) => call.endsWith("/threads"))).toHaveLength(2);
+  });
+
   it("#4187: what won't run is said at once, with no reason for everyone to read", async () => {
     let result: ChatGot["result"] = "refused";
     const engine = await server.engine(() => result);
@@ -542,6 +574,24 @@ describe("A direct message", () => {
     expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
     await server.send(engine, delivery, { as: "status", status: "done" });
     expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
+  });
+
+  it("#4187: gets the plain line once everybody's day is used up, and starts nothing", async () => {
+    early();
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    await everybodysDayIsUsedUp();
+    for (const words of ["canary-one", "canary-two"])
+      server.gateway.happen("MESSAGE_CREATE", server.direct(words));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.full("Discord")]));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    server.world.pass(DAY);
+    server.gateway.happen("MESSAGE_CREATE", server.direct("canary-three"));
+    expect(await engine.seen("event")).toMatchObject({ text: "canary-three" });
+    expect(server.gateway.texts(DIRECT)[0]).toBe(LINES.full("Discord"));
+    expect(server.gateway.texts(DIRECT).slice(1)).not.toContain(LINES.full("Discord"));
   });
 
   it("#4187: can be stopped, and then its line goes", async () => {

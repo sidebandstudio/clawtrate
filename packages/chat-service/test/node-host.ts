@@ -10,9 +10,13 @@ import { createSeal } from "../src/crypto.ts";
 import {
   createHandler,
   createInstallationRoom,
+  DAY_REQUESTS,
+  DayMeter,
+  DayRoom,
   EngineRoom,
   engineIdOf,
   ListenerRoom,
+  type DayPort,
   type InstallationRoom,
   type Kept,
   type ListenerPort,
@@ -36,6 +40,10 @@ export interface NodeHost {
   rows(): { read: number; written: number };
   /** Requests to the rooms so far, counted the same way. */
   requests(): number;
+  /** Requests to the service itself so far. */
+  asked(): number;
+  /** Everybody's count of the day. What it costs itself is in none of the three above. */
+  day: DayPort;
   /** Everything kept, as text, for a test to search. */
   everything(): string;
   close(): Promise<void>;
@@ -65,9 +73,10 @@ export async function startNodeHost(options: {
   // A list costs each row it finds. A deleted row and an alarm count as written.
   const rows = { read: 0, written: 0 };
   let requests = 0;
+  let asked = 0;
   /** Twenty messages of a socket count as one request. */
   const FRAME = 1 / 20;
-  const kept = (room: string): Kept => {
+  const kept = (room: string, cost = rows): Kept => {
     // A host that has stopped changes nothing any more.
     const open = <T>(work: () => T): T => {
       if (closed) throw new Error("The host has stopped.");
@@ -76,40 +85,53 @@ export async function startNodeHost(options: {
     return {
       get: <T>(key: string) =>
         open(() => {
-          rows.read += 1;
+          cost.read += 1;
           const row = get.get(room, key) as { value: string } | undefined;
           return row && (JSON.parse(row.value) as T);
         }),
       put: (key, value) =>
         open(() => {
-          rows.written += 1;
+          // The Worker looks whether the store knows its room before each.
+          cost.read += 1;
+          cost.written += 1;
           put.run(room, key, JSON.stringify(value));
         }),
       delete: (key) =>
         open(() => {
-          rows.written += 1;
+          cost.written += 1;
           drop.run(room, key);
         }),
       list: <T>(prefix: string) =>
         open(() => {
           const found = list.all(room, prefix.length, prefix) as { key: string; value: string }[];
-          rows.read += Math.max(1, found.length);
+          cost.read += Math.max(1, found.length);
           return found.map(({ key, value }): [string, T] => [key, JSON.parse(value) as T]);
         }),
       wakeAt: (time) => {
-        rows.written += 1;
+        cost.written += 1;
         wakes.set(room, time);
       },
     };
   };
   const wakes = new Map<string, number>();
   const working = new Set<Promise<unknown>>();
+  const day = new DayRoom(DAY_REQUESTS, now, kept("day", { read: 0, written: 0 }));
+  const meter = new DayMeter(DAY_REQUESTS, now, day);
+  const tell = () => {
+    const report = closed ? null : meter.report();
+    if (!report) return;
+    const told = report.finally(() => working.delete(told));
+    working.add(told);
+  };
   const host = (room: string): RoomHost => ({
-    kept: kept(room),
+    kept: meter.counted(kept(room)),
     background(work) {
       const done = work
         .catch(() => closed || log("Work failed."))
-        .finally(() => working.delete(done));
+        .finally(() => {
+          tell();
+          working.delete(done);
+        });
       working.add(done);
     },
   });
@@ -142,6 +164,7 @@ export async function startNodeHost(options: {
         async (...given: unknown[]) => {
           if (closed) throw new Error("The host has stopped.");
           requests += 1;
+          meter.count("rooms");
           const target = room() as Record<string | symbol, (...args: unknown[]) => unknown>;
           return structuredClone(await target[name]!(...structuredClone(given)));
         },
@@ -157,13 +180,16 @@ export async function startNodeHost(options: {
     listener: {
       call(call) {
         requests += 1;
+        meter.count("rooms");
         return listener.room.call(structuredClone(call));
       },
       file(given, body) {
         requests += 1;
+        meter.count("rooms");
         return listener.room.file(given, body);
       },
     },
+    day: meter,
   };
   const listening = new Set<RoomSocket>();
   const listener = {
@@ -174,18 +200,23 @@ export async function startNodeHost(options: {
   let taken = 0;
 
   const server = createServer((request, response) => {
-    const asked = toRequest(request, settings.origin, (size) => (taken += size));
-    const work = handler(asked, request.socket.remoteAddress ?? "")
+    asked += 1;
+    meter.count("worker");
+    const given = toRequest(request, settings.origin, (size) => (taken += size));
+    const work = handler(given, request.socket.remoteAddress ?? "")
       .then(async (answer) => {
         // Node cuts a connection whose request was answered unread, and the answer with it.
-        if (asked.body && !asked.bodyUsed)
-          await asked.body.pipeTo(new WritableStream()).catch(() => {});
+        if (given.body && !given.bodyUsed)
+          await given.body.pipeTo(new WritableStream()).catch(() => {});
         response.writeHead(answer.status, Object.fromEntries(answer.headers));
         if (answer.body) await pipeline(Readable.fromWeb(answer.body as never), response);
         else response.end();
       })
       .catch(() => response.destroy())
-      .finally(() => working.delete(work));
+      .finally(() => {
+        tell();
+        working.delete(work);
+      });
     working.add(work);
   });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -194,6 +225,10 @@ export async function startNodeHost(options: {
     const listens = pathname === LISTENER_PATH && settings.discord?.listenerKey !== undefined;
     const id = engineIdOf(pathname);
     if (!id && !listens) return socket.destroy();
+    asked += 1;
+    requests += 1;
+    meter.count("worker");
+    meter.count("rooms");
     sockets.handleUpgrade(request, socket, head, (made) => {
       const own = listens ? listener : engine(id!);
       const one = roomSocket(made);
@@ -205,10 +240,14 @@ export async function startNodeHost(options: {
       });
       made.on("message", (data, binary) => {
         requests += FRAME;
+        meter.count("rooms", FRAME);
         const work = own.room
           .message(one, binary ? data : data.toString())
           .catch(() => {})
-          .finally(() => working.delete(work));
+          .finally(() => {
+            tell();
+            working.delete(work);
+          });
         working.add(work);
       });
       own.room.opened(one);
@@ -227,6 +266,7 @@ export async function startNodeHost(options: {
         if (time > now()) continue;
         wakes.delete(room);
         requests += 1;
+        meter.count("rooms");
         const [kind, id] = room.split(" ") as [string, string];
         if (kind === "listener") await listener.room.wake();
         else await (kind === "engine" ? engine(id).room : installation(id)).wake();
@@ -235,6 +275,8 @@ export async function startNodeHost(options: {
     taken: () => taken,
     rows: () => ({ ...rows }),
     requests: () => requests,
+    asked: () => asked,
+    day,
     everything: () =>
       (db.prepare("SELECT * FROM kept").all() as object[])
         .map((row) => JSON.stringify(row))

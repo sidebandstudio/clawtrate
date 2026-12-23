@@ -87,7 +87,8 @@ export class ListenerRoom implements ListenerPort {
     // Not taken: the listener sends it again when it comes back.
     if (!this.#heard()) return socket.close(CLOSED.busy, "busy");
     try {
-      await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard);
+      const full = await this.#parts.day.full();
+      await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
       this.#frame(socket, { t: "taken", id: heard.id });
     } catch {
       this.#parts.log("A message wasn't taken.");
