@@ -188,6 +188,7 @@ const WINDOWS_SHARED = [
   "packages/ui/src/appearance/theme-panel-place.ts",
   "packages/ui/src/appearance/theme-panel.css",
   "packages/ui/src/Menu.tsx",
+  "packages/ui/src/settings/UpdatesPage.tsx",
   "packages/ui/src/TitleBar.tsx",
   "packages/ui/src/open-over-window.ts",
   "packages/ui/src/styles/titlebar.css",

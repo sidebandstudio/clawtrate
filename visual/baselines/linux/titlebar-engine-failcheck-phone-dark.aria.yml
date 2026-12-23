@@ -1,16 +1,5 @@
-- paragraph: This build can't install updates itself.
-- group "Update status":
-  - text: Clawtrate 0.1.0 Couldn't check for updates.
-  - button "Try again"
+- text: Devbox Engine 0.0.9 Update available
 - group "Engine update":
   - status: Engine 0.0.9 is behind Clawtrate 0.1.0 Otto is working, so updating now stops it.
   - button "Update when it finishes"
   - button "Update now"
-- text: Update track
-- radiogroup "Update track":
-  - radio "Stable" [checked]
-  - text: Stable
-  - radio "Beta"
-  - text: Beta
-- group: Build details
-- status: Couldn't check for updates. This build can't install updates itself.

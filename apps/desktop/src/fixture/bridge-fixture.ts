@@ -731,6 +731,8 @@ export function createFixtureBridge(
     backgroundAnswer?: string | null;
     /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
     engine?: boolean;
+    /** The host names this platform, and nothing more of a setup, as the desktop app does. */
+    platform?: string | null;
     /**
      * `gateway=on`: an OpenClaw gateway's read-only pairing instead of this Mac's own engine, for
      * the scenes of what only a gateway connection shows. Gone with the gateway's screens (#3889).
@@ -2236,6 +2238,7 @@ export function createFixtureBridge(
         backgroundEngine) && {
         kind: "desktop",
       }),
+      ...(options.platform && { setup: { look: false, pair: false, platform: options.platform } }),
       ...(options.phone &&
         !options.engine &&
         !options.other &&
