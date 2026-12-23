@@ -258,6 +258,11 @@ export interface BriefSummary {
   failed?: BriefCount;
   /** Routines due later that day, in the brief's time zone. */
   routines?: BriefCount;
+  /**
+   * With a team: chats with a Member's words it wasn't handed, as its bot makes changes without
+   * asking. Counted in no other number here.
+   */
+  leftOut?: number;
 }
 
 /**
@@ -718,6 +723,16 @@ export type TaskLine =
       change: "made" | "changed";
       noUndo?: true;
       undone: boolean;
+    }
+  /**
+   * `accounts-ended`: someone else's words came into the owner's chat, so its bot can't use the
+   * owner's connected accounts there any more: a message, or with `answered` an answer they typed.
+   * `name` is theirs then; none for nobody's device, or several people.
+   */
+  | {
+      kind: "accounts-ended";
+      name?: string;
+      answered?: true;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,

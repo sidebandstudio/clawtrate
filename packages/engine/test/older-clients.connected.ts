@@ -1830,8 +1830,10 @@ describe.each(ROWS)(
       e.ok("turn.begin", { turnId: turn.id, subscriptionId: "codex" });
       e.ok("turn.hand", { turnId: turn.id });
       // Handed as the runner hands it, then published from what it was handed.
-      const handed = handBrief(e.record(), { botId: "ada", taskId, turnId: turn.id }, (payload) =>
-        e.ok("brief.hand", payload),
+      const handed = handBrief(
+        e.record(),
+        { botId: "ada", taskId, turnId: turn.id, asksChanges: false },
+        (payload) => e.ok("brief.hand", payload),
       );
       expect(handed?.overnight).toEqual([
         expect.objectContaining({
