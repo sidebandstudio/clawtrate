@@ -173,6 +173,13 @@ export interface Message {
    */
   unfinished?: { kind: "run-unfinished" };
   /**
+   * On a message the engine wrote when a T3 Code thread this bot wrote to, or started, ended or
+   * waits for the person (`waiting`): its text says which, with the thread's last message. None of
+   * it is the bot's or the person's, though `fromBot` is the task's own bot, as an app from before
+   * needs it to be somebody's but the person's. Separate from `line`, as `missedRun` is.
+   */
+  t3Code?: { kind: "t3-thread"; threadId: string; heard: Exclude<T3Watch, "working" | "expired"> };
+  /**
    * On a line in a bot's main chat about its weekly limit (`turns/week-limit.ts`): `reached`, a
    * run's end took it to `tokens` (`pause` as the limit had it); `uncounted`, a run of it ended
    * saying nothing of what it used; `skipped`, a routine's run that came due there didn't run
@@ -1772,6 +1779,13 @@ export interface WorkItem {
  */
 export type T3CallOutcome = "unknown" | "sent" | "queued" | "answered" | "refused" | "failed";
 
+/**
+ * What T3 Code last said of the thread a call went to: `waiting` is for the person's answer there.
+ * The engine asks while it is `working` or `waiting`. `expired` is the engine's own: it stopped
+ * asking after a day and never heard an end.
+ */
+export type T3Watch = "working" | "waiting" | "finished" | "failed" | "stopped" | "expired";
+
 /** A bot's message to a T3 Code thread, or a thread it started there, as the engine kept it. */
 export interface T3Call {
   tool: "send" | "start";
@@ -1790,6 +1804,11 @@ export interface T3Call {
   runId?: string;
   /** Why it was refused or failed: T3 Code's own words without file paths, or the engine's. */
   reason?: string;
+  /**
+   * What the engine last heard of the thread since. Absent for a call that got nowhere, once the
+   * engine asks no more though no day has passed, and from an engine before it asked.
+   */
+  watch?: T3Watch;
 }
 
 /**

@@ -465,6 +465,7 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         const kept =
           message !== undefined &&
           (message.answers !== undefined ||
+            message.t3Code !== undefined ||
             (message.fromTask !== undefined && !ownWritten(state, message)));
         const stopped = queued && kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
         events.push(...stopped.events.map(from));

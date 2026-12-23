@@ -162,6 +162,24 @@ describe("a bot's message, opened", () => {
       expect(markdown(tree.root)).toEqual([]);
     });
 
+  it("#49: news of a T3 Code thread is a line from T3 Code with its own mark, no bot's face, and opens to its words as a reply", async () => {
+    const from = { senderAgentId: null, senderLabel: "T3 Code", sourceSessionKey: null };
+    const message = { ...(incoming as object), ...from, t3Code: true } as never;
+    for (const element of [
+      createElement(ReceivedCardView, { message, run: done }),
+      createElement(IncomingLine, { message }),
+    ]) {
+      const tree = await drawn(element);
+      const line = all(tree, "summary")[0]!;
+      const named = (name: string) =>
+        line.findAll((node) => node.type === "span" && node.props.className === name);
+      expect(words(line)).toMatch(/^Message from\s*T3 Code/u);
+      expect([named("agent-mark").length, named("avatar").length]).toEqual([1, 0]);
+      await toggle(tree, true);
+      expectReply(tree);
+    }
+  });
+
   it("#4887: in the full exchange both bots' messages are drawn as replies", async () => {
     const tree = await exchange(SENT);
     expect(boxes(tree, "exchange-words").flatMap(markdown)).toHaveLength(2);

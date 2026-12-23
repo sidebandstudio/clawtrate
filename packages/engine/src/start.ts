@@ -112,6 +112,7 @@ import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
 import { findT3 } from "./t3code/find.ts";
+import { createT3Watcher, type T3Watcher } from "./t3code/watch.ts";
 import { t3CodeReaders, type T3CodeReach } from "./tools/t3code.ts";
 import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
@@ -503,6 +504,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let uploads: Uploads | undefined;
   let library: Library | undefined;
   let scheduler: CheckInScheduler | undefined;
+  let t3Watcher: T3Watcher | undefined;
   let programs: AgentWork | undefined;
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
@@ -544,6 +546,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
+      // Nor is T3 Code asked again; a command under way ends with it.
+      const t3Closed = t3Watcher?.stop();
       // Nothing more comes in or is posted.
       chats?.close();
       const controlClosed = control?.close();
@@ -579,6 +583,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await controlClosed;
       await sessionsClosed;
       await programsClosed;
+      await t3Closed;
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
@@ -1112,6 +1117,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }),
       });
       scheduler.start();
+      if (t3Code !== undefined) {
+        t3Watcher = createT3Watcher({ record, clock, t3: t3Code });
+        t3Watcher.start();
+      }
       const { chat } = options;
       if (chat) {
         chats = new ChatServices({

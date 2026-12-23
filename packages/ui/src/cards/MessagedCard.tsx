@@ -54,6 +54,7 @@ import {
   t3Chips,
   t3Note,
   t3Sent,
+  t3Word,
   waitsHere,
   type MessagedKey,
 } from "./model.ts";
@@ -67,8 +68,8 @@ import { AgentMark, CardFoot, ChevronIcon, CodeBlock, Glyph, useRawDisclosure } 
 import type { StepRawState } from "./useCards.ts";
 
 /** The state word with its mark; "Last seen …" for live work while the connection is lost. */
-function StateWord({ state, lost }: { state: MessagedKey; lost: boolean }) {
-  const [mark, word, tone] = MESSAGED_STATES[state];
+function StateWord({ state, word, lost }: { state: MessagedKey; word: string; lost: boolean }) {
+  const [mark, , tone] = MESSAGED_STATES[state];
   const text = lost && LIVE_STATES.has(state) ? `Last seen ${word.toLowerCase()}` : word;
   return (
     <span className="state" data-state={state} data-tone={tone ?? undefined}>
@@ -91,6 +92,7 @@ export function BotWords({ text, open }: { text: string; open: boolean }) {
 
 function SentItem({
   sender,
+  lead = <Avatar bot={sender} />,
   verb,
   at,
   text,
@@ -99,6 +101,8 @@ function SentItem({
   chips,
 }: {
   sender: Bot;
+  /** Its picture, where it is no bot's. */
+  lead?: ReactNode;
   /** "sent" only where an event established the message went; otherwise what the bot did. */
   verb: string;
   at: number | null;
@@ -111,7 +115,7 @@ function SentItem({
 }) {
   return (
     <li className="exchange-item">
-      <Avatar bot={sender} />
+      {lead}
       <div>
         <div className="exchange-meta">
           <b>{sender.name}</b>
@@ -442,6 +446,7 @@ export function BotMessageCardView({
 /** The folded line of a message between bots: a Clawling, the verb, who, the first line, the state. */
 export function LineSummary({
   bot,
+  mark,
   face,
   verb,
   who,
@@ -452,6 +457,8 @@ export function LineSummary({
   onLanded,
 }: {
   bot: Bot;
+  /** The sender's own mark, where it is no bot. */
+  mark?: ReactNode;
   face: FaceState;
   verb: string;
   who: string;
@@ -464,7 +471,7 @@ export function LineSummary({
 }) {
   return (
     <summary aria-label={name} title={first} onAnimationEnd={onLanded}>
-      <Avatar bot={bot} state={face} />
+      {mark ?? <Avatar bot={bot} state={face} />}
       <span className="peer-line-verb">{verb}</span>
       <span className="peer-line-who">{who}</span>
       {first && <span className="peer-line-first">{first}</span>}
@@ -502,6 +509,13 @@ export function useLanded(inFlight: boolean): {
 
 // "Messaged T3 Code" ---------------------------------------------------------------
 
+/** T3 Code's picture beside what it did in an exchange. */
+const T3_LEAD = (
+  <span className="exchange-agent">
+    <AgentMark />
+  </span>
+);
+
 /**
  * A message a bot sent to a T3 Code thread, or a thread it started there, as the engine's record
  * has it. The engine talked to T3 Code: this only shows what was sent, where, and what came of it.
@@ -520,7 +534,7 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
   const [open, setOpen] = useState(handed?.open === true);
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
-  const [, word] = MESSAGED_STATES[key];
+  const word = t3Word(card);
   const first = firstLineOf(card.call.sent);
   const sent = t3Sent(card, read.state === "available" ? read.raw : null);
   const chips = t3Chips(card);
@@ -555,7 +569,7 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
           T3 Code
         </span>
         <span className="messaged-first">{first}</span>
-        <StateWord state={key} lost={lost} />
+        <StateWord state={key} word={word} lost={lost} />
         <ChevronIcon className="chevron" />
       </summary>
       <div className="messaged-body">
@@ -580,15 +594,8 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
               )
             }
           />
-          <NoteItem
-            lead={
-              <span className="exchange-agent">
-                <AgentMark />
-              </span>
-            }
-            who="T3 Code"
-          >
-            <p className="exchange-note">{t3Note(card)}</p>
+          <NoteItem lead={T3_LEAD} who="T3 Code">
+            <p className="exchange-note">{t3Note(card, sender.name)}</p>
           </NoteItem>
         </ol>
         <CardFoot
@@ -656,6 +663,7 @@ export function ReceivedCardView({
         ) : (
           <SentItem
             sender={sender}
+            {...(message.t3Code && { lead: T3_LEAD })}
             verb="sent"
             at={message.timestamp}
             text={message.text}
@@ -752,6 +760,7 @@ export function ReceivedCardView({
     >
       <LineSummary
         bot={sender}
+        {...(message.t3Code && { mark: <AgentMark /> })}
         face="idle"
         verb="Message from"
         who={senderName}
@@ -786,7 +795,8 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="event-line">
-        Message from <Avatar bot={botFor(env.bots, senderId, senderName)} />
+        Message from{" "}
+        {message.t3Code ? <AgentMark /> : <Avatar bot={botFor(env.bots, senderId, senderName)} />}
         <b>{senderName}</b>
         <ChevronIcon className="chevron" />
       </summary>

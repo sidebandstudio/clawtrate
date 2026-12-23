@@ -434,6 +434,21 @@ describe("Messaged T3 Code cards", () => {
     expect(select(returned(activity)).mcpCalls[0]!.state).toBe(state);
   });
 
+  it.each(["working", "waiting", "finished", "failed", "stopped", "expired"] as const)(
+    "#49: a send that got there reads what T3 Code last said of the thread: %s",
+    (watch) => {
+      const [card] = select(called(t3({ outcome: "queued", watch }))).mcpCalls;
+      expect(card).toMatchObject({ state: watch });
+      expect(card!.call).not.toHaveProperty("watch");
+      expect(select(called(t3({ outcome: "failed", watch }))).mcpCalls[0]!.state).toBe("not-sent");
+    },
+  );
+
+  it("#49: what a newer engine says that this app has no word for leaves the card as sent", () => {
+    const watch = "resting" as "working";
+    expect(select(called(t3({ outcome: "sent", watch }))).mcpCalls[0]!.state).toBe("sent");
+  });
+
   it("#48: a send with no answer is under way only while its call and its run are; after that nobody knows", () => {
     const open = called(t3());
     expect(select(open).mcpCalls[0]!.state).toBe("sending");

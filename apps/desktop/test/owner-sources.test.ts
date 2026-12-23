@@ -143,6 +143,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
   "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
+  "packages/core/src/cards.ts:T3_WATCHES":
+    "static, the six words the engine has for a T3 Code thread",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
   "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
