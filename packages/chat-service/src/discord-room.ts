@@ -23,6 +23,7 @@ import {
   DISCORD_FILES,
   discordTime,
   MESSAGE_MAX,
+  opensClawtrate,
   PRIVATE,
   quiet,
   toDiscordText,
@@ -41,8 +42,8 @@ import { isBefore, Mentions } from "./listener/mentions.ts";
 import type { Heard } from "./listener/protocol.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
-import { record, stableId } from "./slack.ts";
-import { failedLine, LINES } from "./words.ts";
+import { record, stableId, type CallAnswer } from "./slack.ts";
+import { failedLine, LINES, waitingLine } from "./words.ts";
 
 /** Discord takes answers to a command this long. */
 const TOKEN_MS = 15 * MINUTE;
@@ -292,7 +293,14 @@ export class DiscordRoom extends InstallationRoom {
       duplicate: LINES.settled,
       spent: LINES.today,
     }[result];
+    if (result === "waiting") return void (await this.#showWaiting(link, token));
     await this.#toThem(link, token, "line", line(link.face.name));
+  }
+  /** What waits is answered in Clawtrate alone, so the line comes with the way there. */
+  #showWaiting(link: Link, token: string, why?: unknown): Promise<CallAnswer> {
+    const line = waitingLine(link.face.name, why);
+    const row = opensClawtrate(this.parts.settings.origin);
+    return this.#toThem(link, token, "line", line, undefined, [row]);
   }
 
   protected async showAway(link: Link, { reply, threadId }: Sign): Promise<void> {
@@ -321,11 +329,11 @@ export class DiscordRoom extends InstallationRoom {
     shows: "line" | "post",
     content: string,
     card?: { id: string; presses: ChatPress[] },
+    components: object[] = card ? [buttons(card.id, card.presses)] : [],
   ) {
     const stands = this.#first(token);
     const first = stands !== undefined && stands.shows !== "post";
     if (first) this.#stands(token, { at: stands.at, shows, ...(card && { card: card.id }) });
-    const components = card ? [buttons(card.id, card.presses)] : [];
     const body = { ...quiet(content, first ? 0 : PRIVATE), components };
     return this.once(link, () => this.#answer(first ? "edit" : "follow", token, body));
   }
@@ -421,8 +429,13 @@ export class DiscordRoom extends InstallationRoom {
           const line = failedLine(bot, what, this.parts.now(), discordTime);
           return outcome(await this.#toThem(link, token, "line", line));
         }
-        if (status === "waiting" || status === "restarted")
-          return outcome(await this.#toThem(link, token, "line", LINES[status](bot)));
+        if (what.status === "waiting")
+          return outcome(await this.#showWaiting(link, token, what.why));
+        if (status === "restarted")
+          return outcome(await this.#toThem(link, token, "line", LINES.restarted(bot)));
+        // Only in the place of a line that isn't true any more: Discord shows the rest itself.
+        if (status === "working" && stands.shows === "line")
+          return outcome(await this.#toThem(link, token, "line", LINES.working(bot)));
         // Discord shows "thinking" by itself. Done without an answer takes it away.
         if (status === "done" && stands.shows !== "post") {
           this.#stands(token, { at: stands.at, shows: "post" });

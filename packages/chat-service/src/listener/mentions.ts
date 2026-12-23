@@ -347,7 +347,7 @@ export class Mentions {
       thread,
       null,
       this.#text(link, shows),
-      stopOf(thread, shows),
+      buttonOf(link, thread, shows),
     );
     if (answer.ok === false) return;
     const line: Line = { linkId, thread, at: now, message: idOf(answer), shows, direct };
@@ -540,7 +540,13 @@ export class Mentions {
     if (!line) return this.#newLine(link, thread, shows);
     this.#kept.put(key, { ...line, shows, at: this.#now() } satisfies Line);
     const text = this.#text(link, shows);
-    const answer = await this.#show(link, thread, line.message, text, stopOf(thread, shows));
+    const answer = await this.#show(
+      link,
+      thread,
+      line.message,
+      text,
+      buttonOf(link, thread, shows),
+    );
     if (answer.ok) this.#kept.put(key, { ...line, shows, message: idOf(answer) } satisfies Line);
   }
 
@@ -656,5 +662,8 @@ export class Mentions {
 
 const idOf = (answer: CallAnswer): string | null =>
   answer.ok && snowflake(answer.value.id) ? answer.value.id : null;
-const stopOf = (thread: string, shows: Line["shows"]): Button | undefined =>
-  shows === "working" ? { press: "stop", id: thread } : undefined;
+/** Stop while it works. What waits is in Clawtrate, where only its person has a way to it. */
+const buttonOf = ({ audience }: Link, thread: string, shows: Shows): Button | undefined => {
+  if (shows === "working") return { press: "stop", id: thread };
+  return shows === "waiting" && audience === "private" ? { press: "open" } : undefined;
+};

@@ -2569,6 +2569,11 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
    */
   use: "off" | "on" | "codex" | null;
   /**
+   * The agent program on the bot's computer is too old for `use`: it can't be turned on, and while
+   * it is on a message there ends with that, until the program is updated.
+   */
+  needsUpdate?: true;
+  /**
    * Whether the bot may read the last messages of this one public Slack channel when a question
    * needs them: `off` until the person turns it on. `asking`: turned on, and Slack is open in the
    * browser for its permission. Null everywhere else, where it is never offered.
@@ -2650,6 +2655,11 @@ export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
     /** What isn't there can go again. */
     again: boolean;
   };
+  /**
+   * It waits because the person asked, for an earlier request in the chat, to read the answers with
+   * these accounts first. `canAllow`: allowing them for a request there ends that.
+   */
+  readFirst?: { accounts: string[]; canAllow: boolean };
 }
 
 /** Why a reply isn't there, as the channel service says it. */

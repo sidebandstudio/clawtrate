@@ -284,10 +284,15 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   /** Null when it is this connection's person's, else the name of who linked it. */
   by: string | null;
   linkedAt: number;
-  /** What its person may change here beyond the bot: `use`, `read` or the channel itself. None yet. */
+  /** What its person may change here beyond the bot: `use`, `read` or the channel itself. */
   offers: ("use" | "read" | "place")[];
-  /** Whether the bot may use there what it can in Clawtrate: never yet. Null in a shared place. */
-  use: "off" | null;
+  /**
+   * Whether the bot may use there what it can in Clawtrate (`serviceLinks.use`). `codex`: its agent
+   * can't be held to asking yet. Null in a shared place, or for a bot on another computer.
+   */
+  use: "off" | "on" | "codex" | null;
+  /** Its program is too old for `use`: it can't be turned on, and nothing works there, till updated. */
+  needsUpdate?: true;
   /** Whether the bot may read the channel: no engine offers it yet. */
   read: null;
   /**
@@ -401,6 +406,12 @@ export interface ServiceWaiting {
     /** What isn't there can go again. */
     again?: true;
   };
+  /**
+   * It waits because the person asked, for an earlier request in this chat, to read the answers with
+   * these accounts first (by address; none where the engine has it no more). `canAllow`: allowing
+   * them for a request there ends that. A new chat always does.
+   */
+  readFirst?: { accounts: string[]; canAllow?: true };
 }
 
 /** A brief's sections, in the order they are read. */
@@ -1834,6 +1845,8 @@ export interface RequestAction {
   reason?: string;
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
+  /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
+  closesAccounts?: true;
 }
 
 /**

@@ -841,6 +841,7 @@ function PendingApproval({
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
           {notHere && <p className="request-ended">{notHere}</p>}
+          {view.ends && <p className="request-foot">{view.ends}</p>}
           {!formShown && (
             <>
               {failureOrSending && outcomeLine(null)}

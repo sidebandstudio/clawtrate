@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
+import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
@@ -352,6 +353,7 @@ type TurnView = Pick<
   | "request"
   | "personSpokeIn"
   | "openRequests"
+  | "requestsOf"
   | "stopAskingCard"
   | "stopAskingRefused"
   | "macControlCard"
@@ -559,6 +561,11 @@ export function turnView(db: DatabaseSync): TurnView {
                AND messages.created_at >= COALESCE(requests.answered_at, requests.created_at))`,
         )
         .get(taskId, GIVE_CONTROL) !== undefined,
+    requestsOf: (turnId) =>
+      db
+        .prepare("SELECT * FROM requests WHERE turn_id = ? ORDER BY rowid")
+        .all(turnId)
+        .map(toRequest),
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
@@ -998,6 +1005,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       `UPDATE items SET status = 'interrupted', ended_at = ?
        WHERE turn_id = ? AND status = 'running'`,
     ).run(event.occurredAt, turnId);
+    broughtByCalls(db, String(event.taskId), turnId);
     // An approval the engine's restart closed says so on its own row, every one of them.
     db.prepare(
       `UPDATE requests SET status = 'closed', closed_by_restart = ?
@@ -1220,6 +1228,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
     }
+    if (event.payload.status !== "running")
+      broughtByCalls(db, String(event.taskId), turnId, value(event, "itemId"));
   },
   /** More of a completed item's changes than its `item.changed` event carries. */
   "item.files"(db, event) {
@@ -1276,16 +1286,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     }
   },
   "request.answered"(db, event) {
-    db.prepare(
-      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
-       WHERE turn_id = ? AND id = ?`,
-    ).run(
-      JSON.stringify(event.payload.answer),
-      event.occurredAt,
-      speakerColumns(db, event.payload.speaker)[0],
-      value(event, "turnId"),
-      value(event, "requestId"),
-    );
+    const answered = db
+      .prepare(
+        `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
+         WHERE turn_id = ? AND id = ? RETURNING kind, action_json`,
+      )
+      .get(
+        JSON.stringify(event.payload.answer),
+        event.occurredAt,
+        speakerColumns(db, event.payload.speaker)[0],
+        value(event, "turnId"),
+        value(event, "requestId"),
+      );
+    if (answered === undefined) return;
+    broughtByYes(db, String(event.taskId), {
+      id: value(event, "requestId"),
+      kind: answered.kind as AgentRequest["kind"],
+      ...keptDetails(answered.action_json),
+      optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
+    });
   },
   "request.closed"(db, event) {
     db.prepare(
