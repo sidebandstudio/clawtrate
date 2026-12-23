@@ -83,7 +83,7 @@ export async function dragUntil(
   const { start, toward, most, perFlow, shown, done } = options;
   let at = start;
   if (done(at)) return at;
-  for (let made = 0; made < most; ) {
+  for (let made = 0; made < most;) {
     const count = Math.min(perFlow, most - made);
     const flow = `${name}-${made}`;
     const drag = dragIn(shown(at), toward);
