@@ -72,6 +72,7 @@
     "test/engine-lines.test.ts",
     "test/engine-not-run-card.test.ts",
     "test/mail-card.test.ts",
+    "test/team-cards.test.ts",
     "test/approval-files.test.ts",
     "test/mac-control-card.test.ts",
     "test/web-approval-card.test.ts",

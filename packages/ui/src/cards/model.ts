@@ -431,10 +431,21 @@ export function allowLabel(view: Pick<ApprovalView, "always">): string {
   return view.always ? "Allow once" : "Allow";
 }
 
-/** Who may allow a card only the engine's owner may (`byOwner`), said where this device can't. */
-export function ownerAllows({ canAnswer }: ApprovalCard, machine: string): string {
-  const who = canAnswer?.[0];
+/**
+ * Who can allow a card the engine takes no yes for from this device (`you.answer`): the owner of a
+ * card for the owner alone (`byOwner`, `ownerOnly`), the one person who can now, or else anyone whose
+ * role may. `machine` is where the owner's own app is.
+ */
+export function whoAllows(
+  { canAnswer = [], byOwner, ownerOnly }: ApprovalCard,
+  machine: string,
+): string {
+  const owners = byOwner === true || ownerOnly === true;
+  const [who] = owners || canAnswer.length === 1 ? canAnswer : [];
   if (who && !who.you) return `Only ${who.name ?? "the owner"} can allow this.`;
+  if (!owners) return "Only a Manager or the owner can allow this.";
+  // A device the owner marked still can't allow this one: only their own app can.
+  if (!byOwner) return `This can only be allowed in Clawtrate on ${machine}.`;
   return `Only the owner can allow this. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
 }
 
