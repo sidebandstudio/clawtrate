@@ -110,6 +110,8 @@ export type ApprovalMail = {
    * have been. Once it ended any other way the engine keeps no copy, and each is its name and size.
    */
   files?: MessageFile[];
+  /** With `refused`: its account needs to sign in again. */
+  signInEnded?: true;
 };
 
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
