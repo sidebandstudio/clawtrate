@@ -314,7 +314,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     ]);
   });
 
-  it("#3873: a routine of the owner's, with nobody there, is refused both tools", async () => {
+  it("#4146: a routine of the owner's, with nobody there, is refused both tools and told to ask the person", async () => {
     const both = [
       tool("list", "list_computers"),
       tool("again", "connect_computer_again", { computer: "c0123456789ab" }),
@@ -334,7 +334,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
       }
     };
     const refused =
-      "Only the owner can ask for this. If that's you, use Clawtrate on Studio, or mark this device as yours there.";
+      "This run didn't begin with a message from the person, so it can't do this. Tell the person what you'd do and ask them.";
     const shown = await snapshotWhen(e.peer, await ran(), turnsEnded(1));
     expect(replies(shown)).toEqual([refused, refused]);
     expect(askedEver(app)).toBe(false);

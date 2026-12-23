@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ASKED_IN_CHAT, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import type { EngineRecord } from "../src/index.ts";
+import { COMPUTERS_WORDS, notOwnersLine } from "../src/tools/computers.ts";
 import { chatNoteText, taskHistory } from "../src/turns/chat-note.ts";
 import {
   HANDOFF_MAX_CHARS,
@@ -273,6 +274,27 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
       ...{ ...none, accounts: [false, false, true] },
       carried: { person: "sam", allowed: "operate" },
     });
+  });
+
+  it("#4146: only a person who asks from a device that isn't the owner's is told to mark it, not a bot asked from a chat others spoke in", () => {
+    const told = (asks: Role | "lead") => {
+      const e = homes();
+      const chat = e.chat();
+      e.answers(e.says(chat, "From Sam", SAM), "Yes");
+      const run =
+        asks === "lead"
+          ? e.asks(e.says(chat, "Any flats?"), "june")
+          : e.hands(chat, "june", "Any flats?", PEOPLE[asks]);
+      expect(e.given(run)).toBeDefined();
+      expect(rights(e, run).computers).toBe(false);
+      const computerName = () => "Studio";
+      return notOwnersLine({ record: e.record(), turnId: run.turnId, computerName });
+    };
+    const mark = COMPUTERS_WORDS.notTheOwner("Studio", false);
+    expect(told("Manager")).toBe(mark);
+    expect(told("Member")).toBe(mark);
+    expect(told("Owner")).toBe(COMPUTERS_WORDS.notAsked);
+    expect(told("lead")).toBe(COMPUTERS_WORDS.notAsked);
   });
 
   it("#4322: words the note leaves out for their size count too, as the bots answered with them read", () => {

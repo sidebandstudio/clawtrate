@@ -662,6 +662,33 @@ describe("#49: a bot's tools for T3 Code", () => {
     expect(() => e.t3.runs()).toThrow();
   });
 
+  it("#4146: a routine's run is refused all four and told to ask the person, never to mark a device", async () => {
+    const ALL = "Do all four";
+    const e = await engineWith({
+      [ALL]: [
+        tool("list", "list_t3_threads", { project: PROJECT }),
+        tool("read", "read_t3_thread", { thread: "thread-a" }),
+        tool("send", "send_to_t3_thread", { thread: "thread-a", message: "Hi." }),
+        tool("start", "start_t3_thread", { project: PROJECT, message: "Hi." }),
+      ],
+    });
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: e.botId, name: "Morning", text: ALL, schedule };
+    const checkInId = madeBy(await send(e.peer, "command", "checkin.create", routine));
+    expect(await send(e.peer, "command", "checkin.run", { checkInId })).toMatchObject({ ok: true });
+    // Its run has a task of its own.
+    const its = async (): Promise<string> => {
+      for (;;) {
+        const other = ((await shellOf(e.peer)).tasks as Frame[]).find(({ id }) => id !== e.taskId);
+        if (other !== undefined) return String(other.id);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const shown = await snapshotWhen(e.peer, await its(), turnsEnded(1));
+    expect(replies(shown)).toEqual(Array(4).fill(COMPUTERS_WORDS.notAsked));
+    expect(() => e.t3.runs()).toThrow();
+  });
+
   it("#49: a read gives the thread's state and its latest messages as T3 Code's data", async () => {
     const READ = "Read the header thread";
     const e = await engineWith({
@@ -1655,6 +1682,18 @@ describe("#49: a bot hears what became of a T3 Code thread it wrote to", () => {
     expect(e.given[1]).toContain(LATE_T3_INTRO);
     expect(e.given[1]).toContain("The footer is fixed too.");
     expect(replies(shown).at(-1)).toBe(T3_WORDS.waiting("Pick a font"));
+  });
+
+  it("#4146: a run that news began is refused the owner's computers too, and told to ask the person", async () => {
+    const e = await engineWith({
+      [WRITE]: [write],
+      [T3_TURN_TEXT.done]: [tool("computers", "list_computers")],
+    });
+    await e.say(WRITE);
+    await e.ended(1);
+    e.thread("thread-a", done);
+    await e.minute(2);
+    expect(replies(await e.ended(2)).at(-1)).toBe(COMPUTERS_WORDS.notAsked);
   });
 
   it("#49: news given late with a person's next message leaves the run to whoever wrote that message: the owner may send, a device that isn't marked is told so", async () => {
