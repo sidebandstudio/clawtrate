@@ -4,6 +4,7 @@
 // fixture's (apps/desktop/src/fixture/service-waits.ts), and nothing here is a picture.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import { holdFrames, releaseFrames } from "./bots-helpers.ts";
 import {
   contextFor,
   expect,
@@ -256,8 +257,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settle(page);
       await expect(joinQuestion(page)).toBeVisible();
       await expect(chatOf(page)).toHaveText("Pip");
+      // The closed question's frame waits until the link has put the keyboard on the request, and
+      // then leaves it there (#531).
+      await holdFrames(page);
       await closeJoin(page);
       await openLink(page);
+      await expect(needs(page).first()).toBeFocused();
+      await releaseFrames(page);
       await atList(page, 1);
       await expect(joinRows(page)).toBeInViewport();
       await expect(joinQuestion(page)).toHaveCount(0);

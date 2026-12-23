@@ -94,6 +94,10 @@ export function Dialog({
     return () => {
       if (dialog.open) dialog.close();
       requestAnimationFrame(() => {
+        // Its control going dropped focus to the page. Anywhere else, something put it there since
+        // (#531): it stays.
+        const now = document.activeElement;
+        if (now !== null && now !== document.body) return;
         // Behind a dialog still open, the browser does not let it take focus: nothing happens.
         if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
         else if (fallback?.isConnected) fallback.focus();

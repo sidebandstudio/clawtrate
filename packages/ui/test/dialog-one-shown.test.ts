@@ -34,8 +34,10 @@ const stand = (element: Element) => {
       dialog.open = true;
       dialog.opens += 1;
     },
+    // What held the keyboard goes with it, so focus falls to the page, as in Chromium.
     close() {
       dialog.open = false;
+      Object.assign(document, { activeElement: document.body });
     },
     getClientRects: () => (drawn ? [{}] : []),
     querySelectorAll: () => [{ ...asks, closest: (): unknown => dialog }],
@@ -79,7 +81,7 @@ beforeEach(async () => {
   dialogs = {};
   drawn = true;
   opener.focus.mockClear();
-  vi.stubGlobal("document", { activeElement: opener });
+  vi.stubGlobal("document", { activeElement: opener, body: {} });
   vi.stubGlobal("requestAnimationFrame", (work: () => void) => work());
   await act(() => {
     tree = create(sheets(["first"]), { createNodeMock: stand });
@@ -148,4 +150,62 @@ it("#4187: a sheet opened in a pane that shows just after it takes the keyboard 
   drawn = true;
   nextFrame();
   expect(asks.focus).toHaveBeenCalledOnce();
+});
+
+it("#531: a closed sheet gives the keyboard back a frame later only if it is still on the page, over another sheet or alone", async () => {
+  const frames: (() => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (work: () => void) => frames.push(work));
+  const nextFrame = () => frames.splice(0).forEach((work) => work());
+  // Something put the keyboard elsewhere before the frame, as a link that opens a request does.
+  const row = {};
+  await draw(["first", "second"]);
+  await draw(["first"]);
+  Object.assign(document, { activeElement: row });
+  nextFrame();
+  await draw([]);
+  Object.assign(document, { activeElement: row });
+  nextFrame();
+  expect(opener.focus).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(row);
+
+  // Its control going dropped the keyboard to the page: it goes back to the opener.
+  Object.assign(document, { activeElement: opener });
+  await draw(["first"]);
+  await draw([]);
+  nextFrame();
+  expect(opener.focus).toHaveBeenCalledOnce();
+});
+
+it("#531: with its opener gone or inert, a closed sheet gives the keyboard to its fallback only if it is still on the page", async () => {
+  const frames: (() => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (work: () => void) => frames.push(work));
+  const nextFrame = () => frames.splice(0).forEach((work) => work());
+  const fallback = { isConnected: true, focus: vi.fn() };
+  const one = (on: boolean) =>
+    act(() =>
+      tree.update(
+        on &&
+          createElement(Dialog, {
+            kind: "confirm",
+            labelledBy: "one",
+            testId: "one",
+            fallbackFocus: { current: fallback as unknown as HTMLElement },
+            onClose: () => {},
+            children: null,
+          }),
+      ),
+    );
+  const gone = { isConnected: false, closest: () => null, focus: vi.fn() };
+  const inert = { isConnected: true, closest: () => ({}), focus: vi.fn() };
+  for (const away of [gone, inert])
+    for (const moved of [true, false]) {
+      fallback.focus.mockClear();
+      Object.assign(document, { activeElement: away });
+      await one(true);
+      await one(false);
+      if (moved) Object.assign(document, { activeElement: {} });
+      nextFrame();
+      expect(fallback.focus).toHaveBeenCalledTimes(moved ? 0 : 1);
+      expect(away.focus).not.toHaveBeenCalled();
+    }
 });
