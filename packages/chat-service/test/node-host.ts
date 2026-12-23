@@ -118,7 +118,9 @@ export async function startNodeHost(options: {
   const wakes = new Map<string, number>();
   const working = new Set<Promise<unknown>>();
   const day = new DayRoom(DAY_REQUESTS, now, kept("day", { read: 0, written: 0 }));
-  const meter = new DayMeter(DAY_REQUESTS, now, day);
+  // Begins at nothing, so that a few requests never fill a part and write the day's count here too.
+  // Where it begins by chance is `everybody.test.ts`'s.
+  const meter = new DayMeter(DAY_REQUESTS, now, day, () => 0);
   const tell = () => {
     const report = closed ? null : meter.report();
     if (!report) return;
