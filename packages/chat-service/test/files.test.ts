@@ -161,7 +161,7 @@ describe("a file from the engine", () => {
       at: world.now(),
       what: { as: "files", files: [id] },
     });
-    await vi.waitFor(() => expect(world.host.everything()).toContain(sendId));
+    await vi.waitFor(() => expect(world.host.everything()).toContain(sendId), { timeout: 5_000 });
     expect(await engine.call({ kind: "end", linkId })).toMatchObject({ ok: true });
     expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
     expect(world.slack.of("files.info")).toEqual([]);

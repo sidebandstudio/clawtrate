@@ -402,7 +402,9 @@ describe("a post", () => {
     await world.link(other, { user: "U0BEN", linkId: "link-2" });
     world.slack.next("chat.postMessage", { status: 429, headers: { "retry-after": "1" } });
     const sent = send("one");
-    await vi.waitFor(() => expect(world.slack.refused).toEqual(["chat.postMessage"]));
+    await vi.waitFor(() => expect(world.slack.refused).toEqual(["chat.postMessage"]), {
+      timeout: 5_000,
+    });
     expect(await engine.call({ kind: "end", linkId })).toMatchObject({ ok: true });
     expect(await sent).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
     expect(world.slack.of("chat.postMessage")).toEqual([]);

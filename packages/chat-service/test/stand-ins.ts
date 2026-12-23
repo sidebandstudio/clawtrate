@@ -26,7 +26,6 @@ export interface Posted {
 export type Turn =
   | { answer: Record<string, unknown> }
   | { status: number; headers?: Record<string, string> }
-  | { slow: number }
   /** Taken, and the connection is gone before the answer. */
   | { drop: true };
 
@@ -123,6 +122,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
   const refused: string[] = [];
   /** Where the app is: a channel it was added to, or a conversation someone began with it. */
   const joined = new Set<string>();
+  const held = new Map<string, Promise<void>>();
   const carried: Carried[] = [];
   const served = new Map<string, () => Response>();
   /** Called with all it has read of an upload so far. Slack reads on once this is done. */
@@ -199,14 +199,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     }
     calls.push(call);
     if (turn && "drop" in turn) throw new TypeError("fetch failed");
-    if (turn && "slow" in turn)
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, turn.slow);
-        init.signal?.addEventListener("abort", () => {
-          clearTimeout(timer);
-          reject(init.signal!.reason);
-        });
-      });
+    if (method === "chat.postMessage") await held.get(String(body.thread_ts));
     return Response.json(turn && "answer" in turn ? turn.answer : known(call));
   };
 
@@ -220,6 +213,15 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     carried,
     served,
     reading,
+    /** Takes posts in this thread and answers none of them until the function it returns is called. */
+    hold(thread: string): () => void {
+      let release = () => {};
+      held.set(thread, new Promise((resolve) => (release = resolve)));
+      return () => {
+        held.delete(thread);
+        release();
+      };
+    },
     next: (method: string, ...given: Turn[]) =>
       void turns.set(method, [...(turns.get(method) ?? []), ...given]),
     of: (method: string) => calls.filter((call) => call.method === method),
