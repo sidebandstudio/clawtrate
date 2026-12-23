@@ -143,6 +143,7 @@ import {
   type ComputerParams,
 } from "./computer.ts";
 import { callCommands } from "./calls.ts";
+import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesCommand } from "./service-links.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
@@ -1241,6 +1242,11 @@ export function createFixtureBridge(
     if (linked) {
       sent.push(command);
       return linked;
+    }
+    const teamed = botTeamsCommand(command, () => state, set);
+    if (teamed) {
+      sent.push(command);
+      return teamed;
     }
     const called = callCommand(command, () => state, set);
     if (called) {

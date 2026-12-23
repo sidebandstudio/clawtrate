@@ -25,6 +25,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { settingEntries, settingRow } from "../src/search/SearchPalette.tsx";
 import { findIn } from "../src/search/match.ts";
 import { offersLanguage } from "../src/speech-languages.ts";
+import { settingsGroupsOn } from "../src/settings-meta.ts";
 import { focusAtRow, Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -390,6 +391,27 @@ describe("Settings on the engine", () => {
   });
 });
 
+describe("#4322: Bot teams in Settings", () => {
+  const names = (engine: boolean, teams: boolean) =>
+    settingsGroupsOn(engine, { ...ALL_SHOWN, teams }).map(([group, entries]) => [
+      group,
+      entries.map(([id]) => id),
+    ]);
+
+  it("#4322: the page is listed in Bots between Usage and Skills, only on an engine that keeps teams", () => {
+    expect(names(true, true)).toContainEqual(["Bots", ["accounts", "usage", "teams", "skills"]]);
+    expect(names(true, false)).toContainEqual(["Bots", ["accounts", "usage", "skills"]]);
+    expect(names(false, true)).toContainEqual(["Bots", ["accounts", "usage"]]);
+  });
+
+  it("#4322: search offers Bot teams by its name, only where Settings lists it", () => {
+    const found = (teams: boolean) =>
+      settingEntries(true, { ...ALL_SHOWN, teams }).filter(([, name]) => findIn(name, "bot team"));
+    expect(found(true).map(([section]) => section)).toEqual(["teams"]);
+    expect(found(false)).toEqual([]);
+  });
+});
+
 describe("#3737: Settings in plain words", () => {
   it("#3737: General says when a reply stops", () => {
     for (const engine of [true, false]) {
@@ -479,6 +501,7 @@ describe("#3737: Settings in plain words", () => {
 const ALL_SHOWN = {
   access: true,
   computerUse: true,
+  teams: true,
   skills: true,
   notifications: true,
   voice: true,

@@ -19,6 +19,7 @@ import { AGENT_COMMANDS } from "./commands/agents.ts";
 import { ASK_COMMANDS } from "./commands/ask.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
+import { BOT_TEAM_COMMANDS } from "./commands/bot-teams.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
 import { CALL_COMMANDS } from "./commands/calls.ts";
 import { CONNECTION_COMMANDS } from "./commands/connections.ts";
@@ -117,6 +118,7 @@ export const ANSWERED: Handlers = {
   ...WORK_FILE_COMMANDS,
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
+  ...BOT_TEAM_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
   ...BOT_COPY_COMMANDS,
   ...SKILL_COMMANDS,

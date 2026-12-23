@@ -1,0 +1,94 @@
+// Bot teams (#4322) as the engine keeps them: several of a person's bots that work together, one
+// that leads, and what each does there. Settings' Bot teams page reads these and nothing else.
+import type { Bot } from "./types.ts";
+
+export const BOT_TEAM_MIN_BOTS = 2;
+export const BOT_TEAM_MAX_BOTS = 6;
+export const BOT_TEAM_NAME_MAX_CHARS = 80;
+/** The most characters of a goal, and of an example task. */
+export const BOT_TEAM_GOAL_MAX_CHARS = 300;
+export const BOT_TEAM_ROLE_MAX_CHARS = 128;
+/** The most teams an app holds. The engine sets no limit of its own. */
+export const MAX_BOT_TEAMS = 100;
+
+export interface BotTeam {
+  id: string;
+  name: string;
+  /** What the team is for, in the person's words; null for none. */
+  goal: string | null;
+  /** Null once its lead was deleted for good, until a person chooses another. */
+  leadBotId: string | null;
+  /** A task a person wrote to try the team with; null for none. */
+  example: string | null;
+  /** The team as it was read: a change names it, and is refused after any other change. */
+  revision: number;
+  /** Its newest chat with the lead and bots it has now, a task of its lead's; null for none. */
+  chatKey: string | null;
+  members: BotTeamMember[];
+}
+
+export interface BotTeamMember {
+  botId: string;
+  /** What it does in the team; empty for none. */
+  role: string;
+  /** The bot is removed, and is back in the team when it is restored: its name, as it was. */
+  removed?: string;
+  /** Why the lead can't message it now: it is closed to the lead, or on another computer. */
+  unreachable?: "closed" | "computer";
+}
+
+/** A team as a person gives it: what New team and Edit team send. */
+export interface BotTeamSettings {
+  name: string;
+  goal: string;
+  example: string;
+  leadBotId: string;
+  members: { botId: string; role: string }[];
+}
+
+/** What New team and Edit team say; the engine refuses the same in the same words. */
+export const BOT_TEAM_WORDS = {
+  unnamed: "Give the team a name.",
+  nameTaken: "Choose a name that's different from your other teams.",
+  tooFew: "Choose at least two bots.",
+  tooMany: "A team has at most six bots.",
+  chooseLead: "Choose a lead from the bots on the team.",
+  leadGone: "Choose a new lead",
+} as const;
+
+/** A row of a team: its bot, or only the name of one that was removed. */
+export type BotTeamRow = BotTeamMember & { bot: Bot | null; name: string; lead: boolean };
+
+/** The team's bots, its lead first; one the app has no word of is left out. */
+export function botTeamRows(team: BotTeam, bots: readonly Bot[]): BotTeamRow[] {
+  const rows = team.members.flatMap((member): BotTeamRow[] => {
+    const bot =
+      member.removed === undefined ? bots.find((each) => each.id === member.botId) : undefined;
+    const name = bot?.name ?? member.removed;
+    if (name === undefined) return [];
+    return [{ ...member, bot: bot ?? null, name, lead: member.botId === team.leadBotId }];
+  });
+  return [...rows.filter((row) => row.lead), ...rows.filter((row) => !row.lead)];
+}
+
+const folded = (name: string) => name.trim().toLowerCase();
+
+/** What is wrong with a team's name, or null. `self` is the team it is for, once it is made. */
+export function botTeamNameProblem(
+  name: string,
+  teams: readonly BotTeam[],
+  self: string | null,
+): string | null {
+  if (name.trim() === "") return BOT_TEAM_WORDS.unnamed;
+  return teams.some((team) => team.id !== self && folded(team.name) === folded(name))
+    ? BOT_TEAM_WORDS.nameTaken
+    : null;
+}
+
+/** What is wrong with how many bots are chosen, or null. */
+export const botTeamCountProblem = (count: number): string | null =>
+  count < BOT_TEAM_MIN_BOTS
+    ? BOT_TEAM_WORDS.tooFew
+    : count > BOT_TEAM_MAX_BOTS
+      ? BOT_TEAM_WORDS.tooMany
+      : null;

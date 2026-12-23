@@ -314,6 +314,15 @@ import type {
   BriefSummary,
   RoutineBrief,
 } from "./types.ts";
+import {
+  BOT_TEAM_GOAL_MAX_CHARS,
+  BOT_TEAM_MAX_BOTS,
+  BOT_TEAM_NAME_MAX_CHARS,
+  BOT_TEAM_ROLE_MAX_CHARS,
+  MAX_BOT_TEAMS,
+  type BotTeam,
+  type BotTeamMember,
+} from "./bot-teams.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
 
@@ -1468,6 +1477,7 @@ const connection = object<ConnectionState>()({
   canOperate: FLAG,
   replyQuotes: FLAG,
   pushKinds: FLAG,
+  botTeams: FLAG,
   routineRestore: FLAG,
   routineGuards: FLAG,
   macComputer: FLAG,
@@ -2633,6 +2643,27 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       }),
     }),
   }),
+  botTeams: list(
+    MAX_BOT_TEAMS,
+    object<BotTeam>()({
+      id: ID,
+      name: text(BOT_TEAM_NAME_MAX_CHARS),
+      goal: text(BOT_TEAM_GOAL_MAX_CHARS),
+      leadBotId: ID,
+      example: text(BOT_TEAM_GOAL_MAX_CHARS),
+      revision: NUMBER,
+      chatKey: ID,
+      members: list(
+        BOT_TEAM_MAX_BOTS,
+        object<BotTeamMember>()({
+          botId: ID,
+          role: text(BOT_TEAM_ROLE_MAX_CHARS),
+          removed: NAME,
+          unreachable: ENUM,
+        }),
+      ),
+    }),
+  ),
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,

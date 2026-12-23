@@ -297,6 +297,8 @@ interface Connection {
   /** It came in by the listener on the local network (its `host` is then `LAN_HOST`). */
   lan: boolean;
   shell: boolean;
+  /** Its shells carry the bot teams: it asked for them (`follow`). */
+  botTeams: boolean;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
   /** Each followed task's unfollow of `live`. */
@@ -560,7 +562,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection: Connection,
     shell = record.shell(clock.now(), tools?.computer !== undefined),
   ): ServerFrame => {
-    const { connections: accounts, bots, tasks, ...shared } = shell;
+    const { connections: accounts, bots, tasks, botTeams, ...shared } = shell;
     const managing = seesMachines(connection);
     const joins = devices.joins();
     return shellForKinds(
@@ -571,6 +573,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         bots: managing ? bots : bots.map(({ worksOn: _, ...bot }) => bot),
         tasks: managing ? tasks : tasks.map(({ waitsFor: _, ...task }) => task),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
+        ...(connection.botTeams && { botTeams }),
         // Each subscription with its own sign-in, from the looks of it alone.
         subscriptions: shell.subscriptions.map((each) => ({
           ...each,
@@ -719,7 +722,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
   const shellKey = (connection: Connection): string =>
-    `${seesAccounts(connection)}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${letsIn(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${letsIn(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -1236,6 +1239,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
+      connection.botTeams = frame.botTeams === true;
       send(connection, shellFrame(connection));
       tunnel?.followed();
       return programs?.followed();
@@ -1516,6 +1520,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botEdits: true,
       queueSends: true,
       ...(scopes.includes("operate") && { handTo: {} }),
+      botTeams: {},
       // A machine's own bots may be moved here on its link (`move.ts`).
       ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
@@ -1737,6 +1742,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       deviceHost,
       lan: lanDoor,
       shell: false,
+      botTeams: false,
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),

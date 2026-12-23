@@ -323,6 +323,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.limitLowered != null && {
         limitLowered: payload.limitLowered as NonNullable<Message["limitLowered"]>,
       }),
+      ...(payload.unfinished != null && {
+        unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
