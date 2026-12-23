@@ -193,7 +193,7 @@ export function updateView(
       return {
         title: `Updating Clawtrate on ${computer}…`,
         line: update.waitsForBots
-          ? "Waiting for the bots to finish before restarting."
+          ? "Waiting for the bots to finish before restarting. Updating now stops them."
           : "Downloading and checking the new version.",
         // Not while the connection is lost: Update now couldn't reach the engine.
         secondary: update.waitsForBots && connected ? [NOW] : [],

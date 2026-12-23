@@ -185,7 +185,7 @@ describe("#4704: the engine's update while it waits for the bots before its rest
   it("says it waits for the bots, with Update now while connected", () => {
     expect(engineCard(behind, at(waiting))).toEqual({
       title: "Updating the engine on Devbox…",
-      line: "Waiting for the bots to finish before restarting.",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
       actions: [{ label: "Update now", send: "now" }],
       busy: true,
     });
@@ -195,7 +195,7 @@ describe("#4704: the engine's update while it waits for the bots before its rest
     const lost = at(waiting, 0, "done", { status: "reconnecting" });
     expect(engineCard(null, lost)).toEqual({
       title: "Updating the engine on Devbox…",
-      line: "Waiting for the bots to finish before restarting.",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
       actions: [],
       busy: true,
     });

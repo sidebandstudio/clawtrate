@@ -3072,7 +3072,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "updating, the bots finishing first",
       update: { phase: "updating", waitsForBots: true },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting.",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
       buttons: [now],
     },
     {
@@ -3080,7 +3080,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "updating", waitsForBots: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting.",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
       buttons: [],
     },
     {

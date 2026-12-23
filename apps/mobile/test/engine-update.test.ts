@@ -82,7 +82,7 @@ describe("#4704: on iPhone, an update that waits for the bots before its restart
     const on = { computer: "Garden Mac", working: [], connected: true };
     expect(updateView(waiting, on)).toEqual({
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting.",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
       secondary: [
         {
           id: "engine-update-now",

@@ -143,7 +143,7 @@ export function engineCard(
         return {
           title: `Updating the engine on ${on}…`,
           line: update.waitsForBots
-            ? "Waiting for the bots to finish before restarting."
+            ? "Waiting for the bots to finish before restarting. Updating now stops them."
             : "Downloading and checking the new version.",
           // Not while the connection is lost: Update now couldn't reach the engine.
           actions:
