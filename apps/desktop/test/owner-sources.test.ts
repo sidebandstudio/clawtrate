@@ -85,6 +85,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
+  "apps/desktop/src/main/own-mark-commands.ts:KINDS":
+    "static, the five commands about this device's own mark",
   "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
     "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
@@ -123,7 +125,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/handed-files.ts:KINDS":
     "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
-  "packages/core/src/actions.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
   "packages/core/src/runs.ts:TERMINAL_RUN_STATES": "static, the terminal run states",
   "packages/core/src/runs.ts:TIMEOUT_PHASES": "static, five phases",
   "packages/core/src/runs.ts:HARD_TIMEOUT_PHASES": "static, three phases",

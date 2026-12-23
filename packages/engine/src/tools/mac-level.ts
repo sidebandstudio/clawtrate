@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { MAC_LEVEL_WORDS as W, macControlRequest } from "../bots/mac-level.ts";
+import { ownersTurn } from "../turns/speaker.ts";
 import { defineTool, goesOn, refuse, type ToolContext } from "./tool.ts";
 
 const viewOnlyNow = (context: ToolContext) =>
@@ -49,6 +50,10 @@ export const setMacLevel = defineTool({
       .describe("view_only to only look at the screen; view_and_control to ask to click and type."),
   },
   async run({ level }, context) {
+    const { record, turnId } = context;
+    // With a team, what a bot may do on this Mac is the owner's to ask for, as it is in Settings.
+    if (record.view((state) => state.team() && !(turnId && ownersTurn(state, turnId))))
+      return refuse(W.onlyTheOwner);
     if (level === "view_and_control")
       return viewOnlyNow(context) ? askForControl(context) : "You are already on View and control.";
     const { botId, taskId } = context;

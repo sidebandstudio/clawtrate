@@ -112,7 +112,11 @@ import {
 } from "./phone-wifi.ts";
 import {
   isDeviceName,
+  isMarkCode,
   type DevicesStamp,
+  type OwnMark,
+  type OwnMarkCode,
+  type OwnMarkEnd,
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
@@ -188,6 +192,7 @@ import type {
   ServiceLinkChannel,
   ServiceWaitCard,
   ServiceWaitDecision,
+  T3CodeLook,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
 import {
@@ -335,6 +340,8 @@ export type BridgeCommand =
   | { type: "otherComputerRead"; text: string }
   // `homeId`: the listed computer whose page the code was pasted on, connected again where it is.
   | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
+  /** Ends the wait for a yes of the setup under way (`MachineState.setup`), of either kind. */
+  | { type: "otherComputerCancel" }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   /**
@@ -350,9 +357,11 @@ export type BridgeCommand =
    * the desktop host alone, each for the person's press: look at it now; connect to it again
    * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
    * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
-   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds.
+   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds, and
+   * `backgroundEngineCancel` ends its wait for a yes (`BackgroundEngine.join`).
    */
   | { type: "backgroundEngineCheck" }
+  | { type: "backgroundEngineCancel" }
   | { type: "backgroundEngineLook" }
   | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
   | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
@@ -399,7 +408,26 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
-  | { type: "pairedDeviceMark"; stamp: DevicesStamp; deviceId: string; mine: boolean }
+  // `code`: what that device shows, for `mine: true`, which the engine takes only with it.
+  | {
+      type: "pairedDeviceMark";
+      stamp: DevicesStamp;
+      deviceId: string;
+      mine: boolean;
+      code?: string;
+    }
+  /**
+   * This device's own mark on the engine in use: read it, make a code to be marked with, wait for
+   * how that code's request ended, open this Mac's Terminal with its line, or take the mark back.
+   * The Terminal is asked for by the computer's id: the host has the line, and takes none.
+   */
+  | { type: "ownMark" }
+  | { type: "ownMarkCode" }
+  | { type: "ownMarkEnd"; id: string }
+  | { type: "ownMarkTerminal"; homeId: string }
+  | { type: "ownMarkDrop" }
+  /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
+  | { type: "dismissDeviceMarked"; id: string }
   /**
    * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
    * to join, or remove one.
@@ -524,6 +552,13 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   | { type: "setTurnLimit"; minutes: number }
+  /**
+   * What the engine says of T3 Code on its computer, for its row under Connections: whether it is
+   * there, and why this connection may not turn it on or off for the bots.
+   */
+  | { type: "lookT3Code"; stamp: HelloStamp }
+  /** Turns T3 Code on or off for every bot of the engine, its owner alone. One press, one write. */
+  | { type: "setT3Code"; on: boolean; stamp: HelloStamp }
   /** Clawtrate's guides in the bots' `AGENTS.md`, read now (guides.ts). */
   | { type: "readBotGuides" }
   /**
@@ -2024,6 +2059,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setupCancelCode: SetupCodeAnswer;
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
+  otherComputerCancel: void;
   otherComputerUse: void;
   otherComputerForget: MachineResult;
   otherComputerRename: MachineResult;
@@ -2031,6 +2067,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   backgroundEngineCheck: void;
+  backgroundEngineCancel: void;
   backgroundEngineLook: BackgroundEngineAnswer;
   backgroundEngineConnect: BackgroundEngineAnswer;
   backgroundEngineWithout: BackgroundEngineAnswer;
@@ -2053,6 +2090,13 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
   pairedDeviceMark: PairedDeviceChange;
+  ownMark: OwnMark;
+  ownMarkCode: OwnMarkCode;
+  ownMarkEnd: OwnMarkEnd;
+  /** Whether Terminal opened with it. */
+  ownMarkTerminal: boolean;
+  ownMarkDrop: PairedDeviceChange;
+  dismissDeviceMarked: void;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
@@ -2076,6 +2120,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
+  lookT3Code: T3CodeLook;
+  setT3Code: void;
   readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
@@ -5215,8 +5261,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiOn":
     case "sharingOff":
     case "engineKeyRenew":
+    case "otherComputerCancel":
       return { type: command.type };
     case "backgroundEngineCheck":
+    case "backgroundEngineCancel":
     case "backgroundEngineLook":
       return { type: command.type };
     case "backgroundEngineConnect":
@@ -5272,12 +5320,24 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "pairedDeviceMark":
       if (typeof command.mine !== "boolean") throw new Error("Invalid choice.");
+      if (command.code !== undefined && (!command.mine || !isMarkCode(command.code)))
+        throw new Error("Invalid code.");
       return {
         type: "pairedDeviceMark",
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
         mine: command.mine,
+        ...(command.code !== undefined && { code: command.code }),
       };
+    case "ownMark":
+    case "ownMarkCode":
+    case "ownMarkDrop":
+      return { type: command.type };
+    case "ownMarkEnd":
+    case "dismissDeviceMarked":
+      return { type: command.type, id: id(command.id, "mark") };
+    case "ownMarkTerminal":
+      return { type: "ownMarkTerminal", homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "moveBots": {
       const { botIds } = command;
       if (
@@ -5394,6 +5454,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
       return { type: "setTurnLimit", minutes: command.minutes };
+    case "lookT3Code":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "setT3Code":
+      only(command, ["type", "on", "stamp"]);
+      return { type: command.type, on: flag(command.on), stamp: phoneStampOf(command.stamp) };
     case "readBotGuides":
       return { type: "readBotGuides" };
     case "undoSkillChange":

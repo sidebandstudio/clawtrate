@@ -21,6 +21,8 @@ import {
   type PersonShown,
   type RequestAction,
   type StoredEvent,
+  type T3Call,
+  type T3CallOutcome,
   type TaskChange,
   type TaskLink,
   type Turn,
@@ -144,6 +146,35 @@ const engineCallOf = (
       : {}),
   };
 };
+
+const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
+  "unknown",
+  "sent",
+  "queued",
+  "answered",
+  "refused",
+  "failed",
+]);
+
+/** What a `t3.call.changed` event says of a call: its whole row, as the engine's projector keeps it. */
+function t3CallOf(payload: Payload): T3Call {
+  const own = (key: string) =>
+    typeof payload[key] === "string" ? { [key]: payload[key] as string } : {};
+  return {
+    tool: payload.tool === "start" ? "start" : "send",
+    project: text(payload, "project"),
+    sent: text(payload, "sent"),
+    // One this build doesn't know says nothing of how the call ended.
+    outcome: T3_OUTCOMES.has(payload.outcome) ? (payload.outcome as T3CallOutcome) : "unknown",
+    ...own("threadId"),
+    ...own("title"),
+    ...own("computer"),
+    ...own("runId"),
+    ...own("reason"),
+  };
+}
+/** A work item's key: an item's id is its turn's own. */
+const itemKey = (turnId: string, id: string) => `${turnId}\n${id}`;
 
 /** A message's command id as the engine gave it; null for a value that is not one. */
 export const commandIdOf = (value: unknown): string | null =>
@@ -920,6 +951,7 @@ export const PROJECT: Record<string, Projector> = {
       0,
       ...record.items.filter((i) => i.turnId === turnId).map((i) => i.ordinal),
     );
+    const t3Call = record.t3Calls?.[itemKey(turnId, id)];
     const item = asking(
       {
         id,
@@ -927,12 +959,28 @@ export const PROJECT: Record<string, Projector> = {
         taskId: event.taskId ?? "",
         ...fields,
         ...engine,
+        ...(t3Call === undefined ? {} : { t3Call }),
         ordinal: last + 1,
         ...(running ? { startedAt: event.occurredAt } : ended),
       },
       payload,
     );
     return { ...record, items: [...record.items, item] };
+  },
+  /** What became of a send or a start in T3 Code, on its call's item, which it may come before. */
+  "t3.call.changed"(record, event) {
+    const { payload } = event;
+    const { turnId, itemId } = payload;
+    // Not tied to its call yet: the engine sends it again, whole, once it is.
+    if (typeof turnId !== "string" || typeof itemId !== "string") return record;
+    const t3Call = t3CallOf(payload);
+    const items = change(
+      record.items,
+      (item) => item.turnId === turnId && item.id === itemId,
+      (item) => ({ ...item, t3Call }),
+    );
+    if (items !== record.items) return { ...record, items };
+    return { ...record, t3Calls: { ...record.t3Calls, [itemKey(turnId, itemId)]: t3Call } };
   },
   "request.changed"(record, event) {
     const { payload } = event;
@@ -963,6 +1011,10 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
+        ...(payload.byOwner === true ? { byOwner: true as const } : {}),
+        ...(payload.t3Code === "send" || payload.t3Code === "start"
+          ? { t3Code: payload.t3Code }
+          : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
         ...(payload.you === undefined
           ? {}

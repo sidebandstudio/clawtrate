@@ -14,7 +14,42 @@ export type JoinWait = {
    * its socket closed while it waited. Its code is used up either way.
    */
   ended?: "declined" | "expired" | "closed";
+  /**
+   * How this device reached it, for the command's last word (`joinCommand`), set by the host: from
+   * that computer itself or through SSH (`here`), on its local network, or at an address its owner
+   * gave it. Absent at its own Tailscale address, and when that can't be told.
+   */
+  way?: "here" | "lan" | "own-address";
 };
+
+/** The administrator's command with what goes with the way this device came in. Never an address. */
+export const joinCommand = ({ command, way }: JoinWait): string | undefined =>
+  command && (way === "here" || way === "lan" ? `${command} --${way}` : command);
+
+const PLAIN_PATH = /^[\w@%+=:,./-]+$/;
+/** What a person doesn't see in a line of text, or that moves the rest of it. */
+const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+/**
+ * Whether `command` is one an engine writes for its administrator (`servedCommand`): its launcher or
+ * its program, and its home, each from `~` and quoted only where a shell needs it, on one line with
+ * nothing hidden in it. Any other is not shown, and not copied.
+ */
+export function isAdministratorCommand(command: string): boolean {
+  if (command.length > MAX_JOIN_COMMAND_CHARS || HIDDEN.test(command)) return false;
+  const word = String.raw`~/([\w@%+=:,./-]+|'(?:[^']|'\\'')+')`;
+  const [, ...typed] = new RegExp(`^sudo ${word} pair --home ${word}$`).exec(command) ?? [];
+  if (typed.length === 0) return false;
+  const paths = typed.map((each) => {
+    if (!each.startsWith("'")) return each;
+    const path = each.slice(1, -1).replaceAll(`'\\''`, "'");
+    return PLAIN_PATH.test(path) ? "" : path;
+  });
+  return (
+    paths.every((path) => path.split("/").every((part) => !["", ".", ".."].includes(part))) &&
+    (paths[0] === ".local/bin/clawtrate-engine" ||
+      paths[0]!.endsWith("/current/bin/clawtrate-engine"))
+  );
+}
 
 /** A device that gave a code and waits for a yes. `name` is only what it calls itself. */
 export type JoinRequest = {

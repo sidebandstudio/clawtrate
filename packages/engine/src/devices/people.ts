@@ -1,19 +1,25 @@
 // What an email that waits for approval says to each device: whether it may send it, and who can.
-// Worked out as it is sent, never kept with the card.
+// A card only the owner may allow says the same. Worked out as it is sent, never kept with the card.
 import { mailNotYours } from "../connections/record.ts";
 import type { AgentRequest } from "../types.ts";
 import type { MailSend, PersonShown, Scope } from "../wire/frames.ts";
+import type { Standing } from "./roles.ts";
 
 /** Whose the device a card is sent to is. */
 export interface Viewer {
+  standing: Standing | undefined;
+  /** What its role leaves of the device's own. */
   scopes: readonly Scope[];
   /** The original owner's: their app, or a device they marked. */
   owner: boolean;
+  deviceId: string | undefined;
   person: string | null;
   /** Its app said it shows emails (`connection.understands`), so it is sent them whole. */
   mail: boolean;
   /** Its app said it shows an email's files too (`mailFiles`), so it is sent such an email whole. */
   mailFiles: boolean;
+  /** Its app said it shows the engine's cards for T3 Code whole (`t3Code`). */
+  t3Code: boolean;
 }
 
 /** Whether `viewer` is sent `mail` whole, with its files: only then may it send it. */

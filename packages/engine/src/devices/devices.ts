@@ -91,6 +91,7 @@ export type JoinEnd = "declined" | "expired";
 interface Join extends JoinRequest {
   cancel: () => void;
   ended: (end: JoinEnd) => void;
+  there: () => boolean;
   /** Opens the session and lets the device in. */
   letIn: () => void;
 }
@@ -101,6 +102,8 @@ export interface Asker {
   here?: boolean;
   /** It can show a wait for a yes. */
   waits?: true;
+  /** Whether it is still there to be let in: one that is leaving gets no session. */
+  there?(): boolean;
   ended(end: JoinEnd): void;
   letIn(session: Redeemed): void;
 }
@@ -525,6 +528,7 @@ export function createDevices(options: DevicesOptions): Devices {
         askedAt,
         expiresAt: askedAt + JOIN_WAIT_MS,
         ended: asker.ended,
+        there: () => asker.there?.() ?? true,
         letIn: () => asker.letIn(open(code, name, asker.here)),
         cancel: clock.after(JOIN_WAIT_MS, () => endJoin(join, "expired")),
       };
@@ -548,6 +552,7 @@ export function createDevices(options: DevicesOptions): Devices {
         return undefined;
       }
       unwait(join);
+      if (!join.there()) return NO_SUCH_REQUEST;
       join.letIn();
       return undefined;
     },
@@ -772,7 +777,7 @@ export interface DevicesLan {
  * what brings a client to its loopback, SSH among them, has told the computer already.
  * `phone: true`, from a device on this computer, asks for one a phone can use: made as the owner's
  * with no host, or refused with none. `mark` is how a device is marked as the owner's own: with
- * none, no device may ask.
+ * none, no device may ask. `nameOf` names a person of the team.
  */
 export function deviceCalls(
   devices: Devices,
@@ -782,6 +787,7 @@ export function deviceCalls(
   lan?: DevicesLan,
   key?: EngineKey,
   mark?: MarkWays,
+  nameOf?: (person: string) => string | undefined,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
@@ -901,7 +907,7 @@ export function deviceCalls(
       if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
-    // Only the owner, on the engine's own computer. A code has to be the one that device is shown.
+    // Only the owner, on the engine's own computer. A mark needs the code that device is shown.
     "device.owner.set"(payload, caller) {
       if (!caller.localOwner || caller.deviceId !== undefined) return { refused: "not allowed" };
       const id = deviceId(payload);
@@ -914,7 +920,13 @@ export function deviceCalls(
         return { refused: "Choose whether this is your device." };
       }
       if (id === undefined) return { refused: NO_SUCH_DEVICE };
-      if (withCode) {
+      if (payload.ownerDevice) {
+        // A person's device stays theirs: the mark would say it is the owner's as well.
+        const person = devices.person(id);
+        if (person !== null) {
+          return { refused: `This device belongs to ${nameOf?.(person) ?? "someone else"}.` };
+        }
+        if (!withCode) return { refused: MARK_WORDS.needsCode };
         if (mark === undefined || devices.markable(id) === undefined)
           return { refused: NO_SUCH_DEVICE };
         const taken = mark.requests.takeFor(id, payload.code);
@@ -928,11 +940,35 @@ export function deviceCalls(
           throw error;
         }
       }
-      if (!devices.setOwnerDevice(id, payload.ownerDevice)) return { refused: NO_SUCH_DEVICE };
+      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    // Whether the calling device is marked as the owner's own, and if not, where its code could be
+    // given: in the administrator's Terminal, or in the owner's app on the engine's own computer.
+    "device.owner.get"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined || mark === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      const mine = () => devices.ownerApproval(id)();
+      if (mine()) return { value: { mine: true } };
+      const none = { value: { mine: false, terminal: "no", app: false } };
+      if (devices.markable(id) === undefined) return none;
+      return mark.terminal().then((terminal): Answered => {
+        // Marked, removed or given to a person while `sudo` was asked.
+        if (mine()) return { value: { mine: true } };
+        if (devices.markable(id) === undefined) return none;
+        return { value: { mine: false, terminal, app: mark.ownerApp() } };
+      });
+    },
+    "device.owner.drop"(payload, caller) {
+      const id = caller.deviceId;
+      if (id === undefined) return { refused: MARK_WORDS.onlyDevice };
+      if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
+      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
     // The calling device asks to be marked as the owner's own: its code, shown to it alone, and
-    // whether the administrator's Terminal can confirm it here.
+    // whether the administrator's Terminal can confirm it here, or the owner's app is there for it.
     "device.owner.ask"(payload, caller) {
       const id = caller.deviceId;
       if (id === undefined || mark === undefined) return { refused: MARK_WORDS.onlyDevice };
@@ -944,7 +980,15 @@ export function deviceCalls(
           return { refused: MARK_WORDS.notMarkable };
         const { program } = mark;
         const shown = terminal === "yes" && program !== undefined ? { program } : {};
-        return { value: { ...mark.requests.ask(id), terminal, ...shown } };
+        return {
+          value: {
+            ...mark.requests.ask(id),
+            terminal,
+            app: mark.ownerApp(),
+            name: devices.name(id),
+            ...shown,
+          },
+        };
       });
     },
     // A device's own push address and its choices, which replace those it gave before: only the

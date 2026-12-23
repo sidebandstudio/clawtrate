@@ -28,6 +28,7 @@ import {
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
+import { askControlWithin } from "../../../packages/engine/src/control-client.ts";
 import type { StartUpdate } from "../../../packages/engine/src/update-calls.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import {
@@ -1323,6 +1324,85 @@ export async function serveMachineEngine() {
   } catch (error) {
     link.abort();
     await linked?.done;
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** The administrator's command the engine of `serveJoinEngine` sends with a wait, as a packaged one does. */
+export const JOIN_COMMAND = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
+
+/**
+ * An engine of a check's own whose devices wait for a yes once one has connected: its switch is on
+ * in this engine's home alone. `link` gives a code as `clawtrate-engine pair` does on its computer,
+ * through the control socket. `other` is a device let in first, which runs on another computer and
+ * says yes when asked; `join` is a device that gives a code and waits, until it is let in or not.
+ */
+export async function serveJoinEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-join-"));
+  const credential = randomBytes(32).toString("base64url");
+  const clients: EngineClient[] = [];
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      waitForYes: "always",
+      administratorCommand: JOIN_COMMAND,
+      control: { platform: process.platform },
+    });
+    const at = `127.0.0.1:${engine.port}`;
+    const url = `ws://${at}/ws`;
+    const doorCode = async () => {
+      const made = await askControlWithin(
+        join(home, "engine"),
+        { request: "code", host: at },
+        process.platform,
+        WELCOME_MS,
+      );
+      if (!made.ok) throw new Error(`The engine made no code: ${made.reason}`);
+      return made.code as string;
+    };
+    /** A device on another computer that gives a code: welcomed, or the end of its wait. */
+    const device = async (name: string) => {
+      const client = createEngineClient({
+        open,
+        pair: { code: await doorCode(), name },
+        onPaired: () => {},
+        waits: true,
+        here: false,
+      });
+      clients.push(client);
+      await client.connect({ url });
+      const { status } = await settled(client, `${name} let in or not`, ({ connection }) =>
+        connection.status === "connected" || connection.status === "error" ? connection : null,
+      );
+      return { client, welcomed: status === "connected" };
+    };
+    const other = await device("Other phone");
+    if (!other.welcomed) throw new Error("The first device wasn't let in.");
+    return {
+      url,
+      credential,
+      link: async () => pairLink(at, await doorCode()),
+      /** The other device says yes to the one device that waits. */
+      letIn: async () => {
+        const [request] = await settled(other.client, "a device waiting", (state) =>
+          state.joining?.requests.length === 1 ? state.joining.requests : null,
+        );
+        await other.client.call("device.join.answer", { requestId: request!.id, yes: true });
+      },
+      join: async (name: string) => (await device(name)).welcomed,
+      close: async () => {
+        for (const client of clients) client.stop();
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    for (const client of clients) client.stop();
     rmSync(home, { recursive: true, force: true });
     throw error;
   }

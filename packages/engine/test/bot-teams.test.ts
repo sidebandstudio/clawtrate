@@ -22,11 +22,17 @@ import {
   BOT_TEAM_TOO_FEW,
   BOT_TEAM_TOO_MANY,
   BOT_TEAM_UNNAMED,
+  BOT_TEAMS_FULL,
   botTeamClosed,
 } from "../src/bots/teams.ts";
 import { botEffectHandlers, ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
 import { BOT_TEAMS_MIGRATION } from "../src/schema.ts";
-import { decodeClientFrame, type BotTeam, type BotTeamLeft } from "../src/wire/frames.ts";
+import {
+  BOT_TEAMS_MAX,
+  decodeClientFrame,
+  type BotTeam,
+  type BotTeamLeft,
+} from "../src/wire/frames.ts";
 import { commandScope, readScope } from "../src/wire/scopes.ts";
 import { openTestRecord, recordAt, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -223,6 +229,22 @@ describe("a bot team", () => {
     expect(kept).toEqual([{ team_id: other }]);
     s.clock.now += BOT_TEAM_KEEP_MS;
     expect(s.send("botTeam.restore", { teamId: other }).error).toBe(BOT_TEAM_NOT_KEPT);
+  });
+});
+
+describe("as many bot teams as an app shows", () => {
+  it("#4746: the engine makes and puts back none past them, whichever app counted", async () => {
+    const s = await setUp();
+    const gone = s.homes({ name: "Gone" });
+    s.ok("botTeam.remove", { teamId: gone });
+    for (let at = 1; at <= BOT_TEAMS_MAX; at += 1) s.homes({ name: `Homes ${at}` });
+    const more = { name: "One more", leadBotId: "pip", members: members("pip", "june") };
+    expect(s.send("botTeam.create", more).error).toBe(BOT_TEAMS_FULL);
+    expect(s.send("botTeam.restore", { teamId: gone }).error).toBe(BOT_TEAMS_FULL);
+    expect(s.teams()).toHaveLength(BOT_TEAMS_MAX);
+    s.ok("botTeam.remove", { teamId: s.teams()[0]!.id });
+    s.ok("botTeam.restore", { teamId: gone });
+    expect(s.send("botTeam.create", more).error).toBe(BOT_TEAMS_FULL);
   });
 });
 

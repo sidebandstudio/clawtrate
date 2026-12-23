@@ -1,0 +1,5 @@
+- region "Let your bots use T3 Code on studio? Needs your answer.":
+  - heading "Let your bots use T3 Code on studio?" [level=2]
+  - paragraph: Every bot can then read your threads there, write in them and start new ones. You can turn this off under Connections.
+  - button "Allow"
+  - button "Not now"

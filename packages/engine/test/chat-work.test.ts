@@ -563,6 +563,26 @@ it("#4187: a message whose files come first is real work once it runs", async ()
   expect(f.posts.map((each) => each.text)).toEqual(["Lunch."]);
 });
 
+it("#3617: with a team, real work is held to its own rules and the team's in one session, and a Member's message gets another", async () => {
+  const { f, linked } = await atWork({ team: true });
+  addPerson(f.db, "lee");
+  const LEE: From = { allowed: "operate", owner: false, person: "lee" };
+  const { turnId, taskId } = f.ask(linked, [...asks("ls", "command", "ls"), say("Done.")]);
+  const up = await f.card(turnId);
+  expect(up.options.map((each) => each.id)).toEqual(["allow_once", "decline"]);
+  for (const from of [SAM, LEE, NOBODY])
+    expect(f.answer(turnId, up.id, "allow_once", from)).toBe(ONLY_THEIRS);
+  expect(f.answer(turnId, up.id, "allow_once")).toBeNull();
+  expect(await f.over(turnId)).toBe("finished");
+  expect(f.opened).toHaveLength(1);
+  expect(f.opened[0]).toMatchObject({ asksEveryTime: true, ownFolderOnly: true });
+
+  await f.over(f.mine(taskId, [say("Hello.")], LEE));
+  expect(f.opened).toHaveLength(2);
+  expect(f.opened[1]).toMatchObject({ permissionMode: "ask", asksEveryTime: true });
+  expect(f.opened[1]!.ownFolderOnly).toBeUndefined();
+});
+
 it("#4187: a bot set to never ask still asks for each change, command and web address, and nothing can be allowed for good", async () => {
   const { f, linked } = await atWork();
   // What the person allowed for good in Clawtrate is asked about here.

@@ -20,7 +20,14 @@ import { COULD_NOT_LOOK } from "../adapter.ts";
 import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNotFoundError } from "../find.ts";
-import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import {
+  nameOf,
+  type ProgramCall,
+  runProgram,
+  spawnProgram,
+  withDeadline,
+  type StartProgram,
+} from "../name.ts";
 import {
   codexAskCall,
   imageLaunch,
@@ -29,10 +36,12 @@ import {
   codexLaunch,
   codexNameCall,
   codexToolServerList,
+  codexToolServerSettings,
   CODEX_PLANS,
   CODEX_SIGN_IN,
   CODEX_TOOL_SERVER_LIST_MS,
   codexProgramLaunch,
+  disabledTools,
   enabledToolServers,
   findCodex,
   isToolServerList,
@@ -49,6 +58,7 @@ import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
 import {
   type BotRules,
   canTurnOff,
+  canTurnOffTool,
   deniedWords,
   heldByEngine,
   isAboutServer,
@@ -57,6 +67,7 @@ import {
   RULES_ENFORCED,
   ruleKind,
   RulesNotHeldError,
+  toolOn,
   unenforced,
 } from "../rules.ts";
 import { Secrets } from "./scrub.ts";
@@ -76,6 +87,16 @@ export interface CodexAdapterOptions {
   readonly startProgram?: StartProgram;
   /** Gives back the engine's receipt on each done call of its tool; `CODEX_ENGINE_RECEIPTS` when not given. */
   readonly engineReceipts?: boolean;
+}
+
+/** What a session with a rule about a tool server or its tools starts with. */
+interface Held {
+  /** The person's enabled tool servers. */
+  readonly own: readonly string[];
+  /** For each server with a tool to turn off, the tools the person's settings turn off. */
+  readonly theirs: ReadonlyMap<string, readonly string[]>;
+  /** For each of those servers, the tool each rule turns off, by the tool's own name. */
+  readonly ours: ReadonlyMap<string, Map<string, string>>;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -110,7 +131,9 @@ export class CodexAdapter implements AgentAdapter {
   /**
    * One process a session. Resolves once the conversation is started or resumed. Fails with
    * `ProgramNotFoundError` when there is no `codex` to start, and before starting anything when
-   * the bot's rules cannot all be held (`codexRuleArgs`, `#ownServers`).
+   * the bot's rules cannot all be held (`codexRuleArgs`, `#held`). A rule can spell a tool another
+   * way than its server does, which is known only once that server runs: then Codex is started again
+   * with the tool's own name, once for each such server, when the program before it has ended.
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
@@ -121,8 +144,43 @@ export class CodexAdapter implements AgentAdapter {
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
       throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
     input.beforeActing?.();
-    const own = await this.#ownServers(input, rules);
-    const launch = codexLaunch(input, this.#options.codexPath, THIS_HOST, own);
+    const held = await this.#held(input, rules);
+    const named = new Set<string>();
+    const stopped = Promise.withResolvers<void>();
+    for (;;) {
+      input.signal?.throwIfAborted();
+      const session = this.#start(input, held);
+      const stop = () => {
+        stopped.resolve();
+        void session.close();
+      };
+      input.signal?.addEventListener("abort", stop);
+      try {
+        await session.open(this.#options.version);
+        return session;
+      } catch (error) {
+        const again = session.otherNames.filter(({ pattern }) => !named.has(pattern));
+        if (again.length === 0 || again.length < session.otherNames.length) throw error;
+        for (const { pattern, server, tool } of again) {
+          named.add(pattern);
+          held?.ours.get(server)?.set(pattern, tool);
+        }
+        // A server of its own may hold a port the next one's needs.
+        await Promise.race([session.ended(), stopped.promise]);
+      } finally {
+        input.signal?.removeEventListener("abort", stop);
+      }
+    }
+  }
+
+  #start(input: OpenSessionInput, held: Held | undefined): CodexSession {
+    const toolsOff = new Map(
+      [...(held?.ours ?? [])].map(([name, tools]) => [
+        name,
+        [...new Set([...(held?.theirs.get(name) ?? []), ...tools.values()])],
+      ]),
+    );
+    const launch = codexLaunch(input, this.#options.codexPath, THIS_HOST, held?.own, toolsOff);
     refuseNul(launch);
     const start = this.#options.start ?? spawnCodex;
     input.beforeActing?.();
@@ -136,9 +194,9 @@ export class CodexAdapter implements AgentAdapter {
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
       throw new Error(`Codex could not be started: ${secrets.text(message)}`);
     }
-    const session = new CodexSession(process, input, this.#options.clock, this.#receipts, own);
-    await session.open(this.#options.version);
-    return session;
+    return new CodexSession(process, input, this.#options.clock, this.#receipts, held?.own, [
+      ...toolsOff.keys(),
+    ]);
   }
 
   /**
@@ -328,38 +386,64 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   /**
-   * The person's enabled tool servers, when a rule denies one: the ones Codex takes a setting for,
-   * read with the list of every server Codex has. A rule about one of those that Codex can't turn
-   * off, or about two alike, can't be held, so nothing is started; one about none that is on has
-   * nothing to hold. While a list can't be read, nothing is started either. None of it is for a rule
-   * about the engine's own tools, which the engine holds.
+   * The person's enabled tool servers, when a rule denies one or a tool of one: the ones Codex takes
+   * a setting for, read with the list of every server Codex has. A rule about one of those that Codex
+   * can't turn off, or about two alike, can't be held, so nothing is started; one about none that is
+   * on has nothing to hold. While a list can't be read, nothing is started either. None of it is for a
+   * rule about the engine's own tools, which the engine holds.
    */
-  async #ownServers(
-    input: OpenSessionInput,
-    rules: BotRules | undefined,
-  ): Promise<string[] | undefined> {
+  async #held(input: OpenSessionInput, rules: BotRules | undefined): Promise<Held | undefined> {
     const denied =
-      rules?.deny.filter((pattern) => ruleKind(pattern) === "server" && !heldByEngine(pattern)) ??
-      [];
+      rules?.deny.filter(
+        (pattern) => ["server", "tool"].includes(ruleKind(pattern)) && !heldByEngine(pattern),
+      ) ?? [];
     if (denied.length === 0) return undefined;
+    const notChecked = (patterns: readonly string[]) => () => {
+      throw new RulesNotHeldError(notCheckedLine("Codex", patterns.map(deniedWords)));
+    };
+    const signal = input.signal ?? new AbortController().signal;
     const list = (every: boolean) =>
-      this.#toolServers(input, new AbortController().signal, true, every).catch(() => {
-        throw new RulesNotHeldError(notCheckedLine("Codex", denied.map(deniedWords)));
-      });
+      this.#toolServers(input, signal, true, every).catch(notChecked(denied));
     const own = await list(false);
     input.beforeActing?.();
     const every = await list(true);
     const settable = [...own, ...(input.toolServer === undefined ? [] : [TOOL_SERVER_NAME])];
     const servers = [...new Set([...settable, ...every])];
-    const cannot = denied.filter((pattern) =>
-      servers.some(
-        (name) =>
-          isAboutServer(pattern, name) && !(settable.includes(name) && canTurnOff(name, servers)),
-      ),
+    // The engine holds its own tools, and a server that is off as a whole has none to turn off.
+    const withTools = servers.filter(
+      (name) =>
+        !(name === TOOL_SERVER_NAME && input.toolServer !== undefined) &&
+        !denied.some((pattern) => isAboutServer(pattern, name)),
+    );
+    const cannot = denied.filter(
+      (pattern) =>
+        servers.some(
+          (name) =>
+            isAboutServer(pattern, name) && !(settable.includes(name) && canTurnOff(name, servers)),
+        ) ||
+        withTools.some(
+          (name) =>
+            toolOn(pattern, name) !== undefined &&
+            !(own.includes(name) && canTurnOffTool(pattern, name, servers)),
+        ),
     );
     if (cannot.length > 0)
       throw new RulesNotHeldError(notHeldLine("Codex", cannot.map(deniedWords)), cannot);
-    return own;
+    const ours = new Map<string, Map<string, string>>();
+    const theirs = new Map<string, readonly string[]>();
+    for (const name of withTools) {
+      const tools = denied.flatMap((pattern) => {
+        const tool = toolOn(pattern, name);
+        return tool === undefined ? [] : [[pattern, tool] as const];
+      });
+      if (tools.length === 0) continue;
+      input.beforeActing?.();
+      const call = codexToolServerSettings(input, name, this.#options.codexPath);
+      const read = this.#read(call, signal).then(disabledTools);
+      theirs.set(name, await read.catch(notChecked(tools.map(([pattern]) => pattern))));
+      ours.set(name, new Map(tools));
+    }
+    return { own, theirs, ours };
   }
 
   /**
@@ -372,21 +456,26 @@ export class CodexAdapter implements AgentAdapter {
     required = false,
     every = false,
   ): Promise<string[]> {
-    const start = this.#options.startProgram ?? spawnProgram;
-    return withDeadline(
-      "Codex",
-      { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
-      async (listing) => {
-        const call = codexToolServerList(input, this.#options.codexPath, THIS_HOST, every);
-        refuseNul(call);
-        const listed = await runProgram(start, call, "Codex", listing);
-        if (required && (listed.code !== 0 || !isToolServerList(listed.stdout)))
-          throw new Error("Could not check tool servers");
-        return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
-      },
-    ).catch((error) => {
+    try {
+      const call = codexToolServerList(input, this.#options.codexPath, THIS_HOST, every);
+      const listed = await this.#read(call, signal);
+      if (required && !isToolServerList(listed)) throw new Error("Could not check tool servers");
+      return enabledToolServers(listed);
+    } catch (error) {
       if (required) throw error;
       return [];
+    }
+  }
+
+  /** What `codex mcp` says, within `CODEX_TOOL_SERVER_LIST_MS`; it throws when it fails. */
+  #read(call: ProgramCall, signal: AbortSignal): Promise<string> {
+    const start = this.#options.startProgram ?? spawnProgram;
+    const limits = { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal };
+    return withDeadline("Codex", limits, async (reading) => {
+      refuseNul(call);
+      const { code, stdout } = await runProgram(start, call, "Codex", reading);
+      if (code !== 0) throw new Error("Could not read Codex's tool servers");
+      return stdout;
     });
   }
 }

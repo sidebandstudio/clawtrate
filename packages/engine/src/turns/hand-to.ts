@@ -96,6 +96,7 @@ export const HAND_TO_DECIDERS: Record<string, Decider> = {
         ordinal:
           Number(sent.events.find(({ kind }) => kind === "message.sent")?.payload.ordinal) + 1,
         chatOrdinal: Number(kept.payload.ordinal) + 1,
+        request: command.from,
       },
       newId,
     );

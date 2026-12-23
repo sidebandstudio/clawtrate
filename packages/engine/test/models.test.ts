@@ -286,6 +286,7 @@ describe("what the record says a session ran on", () => {
     ).resolves.toEqual({
       agentSessionId: "s-1",
       subscription: "codex",
+      givenHash: expect.any(String),
       inFolder: true,
       begun: true,
       ...ran,
@@ -297,6 +298,7 @@ describe("what the record says a session ran on", () => {
     ).resolves.toEqual({
       agentSessionId: "s-2",
       subscription: "codex",
+      givenHash: expect.any(String),
       inFolder: true,
       begun: true,
       tier: "default",
@@ -310,6 +312,7 @@ describe("what the record says a session ran on", () => {
     ).resolves.toEqual({
       agentSessionId: "s-1",
       subscription: "codex",
+      givenHash: expect.any(String),
       inFolder: true,
       begun: true,
     });

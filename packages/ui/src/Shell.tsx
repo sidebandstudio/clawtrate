@@ -93,6 +93,7 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { awayMachine, seenWords, workPlace, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
+import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
 import { BringNotice } from "./import/BringParts.tsx";
@@ -971,6 +972,22 @@ export function Shell({
     // Once each: told, it is out of the list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saying]);
+  // Another device marked as the person's own, said once where the app says such things.
+  const marked = dialogShown || inert || themeNotice.notice ? undefined : state.deviceMarked;
+  const markedId = marked?.id;
+  const markSaid = useRef<string>(undefined);
+  useEffect(() => {
+    if (marked === undefined || marked.id === markSaid.current) return;
+    markSaid.current = marked.id;
+    themeNotice.tell({
+      text: OWN_MARK_WORDS.otherMarked(marked.name, marked.computer, marked.app),
+      tone: "info",
+      stays: true,
+    });
+    void bridge.send({ type: "dismissDeviceMarked", id: marked.id });
+    // Once each, by its id: a name read again says nothing new.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markedId]);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.
@@ -1583,6 +1600,8 @@ export function Shell({
           gatewayId: state.connection.gatewayId,
           taskKey: task.key,
           text: task.words,
+          // Pressed again before sending: the box holds them once.
+          over: [task.words],
         });
       if (onePane) setView("detail");
     };

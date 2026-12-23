@@ -15,6 +15,7 @@ import {
   recoveryOf,
   RULES_CHOICE,
   type AgentRequest,
+  type T3Call,
   type Turn,
   type WorkItem,
 } from "@clawtrate/engine/wire";
@@ -130,6 +131,11 @@ function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
  */
 export type Messaged = NonNullable<Step["messaged"]> & { name: string };
 
+/** A call of the engine's T3 Code tools, as its step keeps it: what its card shows. */
+function t3Step({ threadId: _thread, runId: _run, ...call }: T3Call): NonNullable<Step["t3"]> {
+  return call;
+}
+
 const messagedStep = ({ name: _name, ...messaged }: Messaged): NonNullable<Step["messaged"]> =>
   messaged;
 
@@ -197,6 +203,7 @@ export function stepOf(
           messaged: messagedStep(messaged),
         }),
     ...(startedTask === null ? {} : { startedTask }),
+    ...(item.t3Call === undefined ? {} : { t3: t3Step(item.t3Call) }),
     // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
     // Its title as the row shows it, which keeps the step within its bound.
     ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),

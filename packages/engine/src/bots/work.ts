@@ -9,6 +9,7 @@ import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
+import { memoryPart } from "../turns/made-on.ts";
 import { chatMayUseProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, StateView } from "../types.ts";
@@ -437,6 +438,9 @@ export function createBotResolver(options: {
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
     const rules = elsewhere ? (options.elsewhereRules ?? options.rules) : options.rules;
     let parts: ContextPart[];
+    let loaded: string | undefined;
+    // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
+    const unread = new Set<string>();
     try {
       // What changed in its memory since the engine last looked is not this turn's.
       if (look) {
@@ -444,13 +448,31 @@ export function createBotResolver(options: {
       }
       // The start text names those it still has.
       const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
+      // A folder on another machine has no copy of it yet (#2531), so its program is given it.
+      const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
       parts = turnParts(botsRoot, botId, {
-        // A folder on another machine has no copy of it yet (#2531), so its program is given it.
-        agentsMd: elsewhere || !loadsOf(settings).includes("AGENTS.md"),
+        agentsMd,
         references: { files, ever: record.everGivenReferences(botId) },
+        unread: (name, scope) =>
+          unread.add(
+            scope !== undefined
+              ? memoryPart(name, scope)
+              : name === "AGENTS.md"
+                ? "instructions"
+                : "job",
+          ),
         ...(taskId !== undefined && { taskId }),
         ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
       });
+      // Its program loads the file itself. Read as `bot.file` reads it: from the very folder whose
+      // `bot.json` is this bot's, or not at all.
+      if (!agentsMd && settings.agent === "codex") {
+        try {
+          loaded = readBotFile(botsRoot, botId, "AGENTS.md", row.createdAt).text.trim();
+        } catch {
+          unread.add("instructions");
+        }
+      }
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
         folderChanged(record, botId, "missing");
@@ -461,6 +483,8 @@ export function createBotResolver(options: {
       ...settings,
       instructions: joinParts(parts),
       parts,
+      ...(loaded !== undefined && { loadedInstructions: loaded }),
+      ...(unread.size > 0 && { unread: [...unread] }),
       ...(rules === "" ? {} : { rules }),
     };
   };
@@ -768,7 +792,9 @@ export function botReaders(options: {
       );
       if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
       const unnamed = task.titleSource === null;
-      const seen = await options.preview?.(task.id, unnamed ? NAME_PLACEHOLDER : undefined);
+      const sees = seesProfile(record, caller);
+      const placeholder = unnamed ? NAME_PLACEHOLDER : undefined;
+      const seen = await options.preview?.(task.id, placeholder, sees);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
       const loads = loadsOf(seen.bot).flatMap((name) => {
@@ -783,7 +809,7 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
-      const shown = seesProfile(record, caller)
+      const shown = sees
         ? seen.parts
         : seen.parts.filter((part) => part.kind !== "memory" || part.scope !== "personal");
       const value: TurnContext = {

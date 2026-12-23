@@ -7,24 +7,16 @@ import type {
   Bot,
   BotMessageCard,
   InterSessionMessage,
-  McpCallCard,
   Run,
+  T3CodeCard,
   Task,
 } from "@clawtrate/core";
-import {
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useState,
-  type AnimationEvent,
-  type ReactNode,
-} from "react";
+import { useContext, useLayoutEffect, useState, type AnimationEvent, type ReactNode } from "react";
 import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
-import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
-import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
+import { CardThoughtContext, useCardEnv, useStepHandover } from "./context.tsx";
 import {
   botFor,
   botMessageIds,
@@ -37,8 +29,6 @@ import {
   firstLineOf,
   incomingRaw,
   LIVE_STATES,
-  mcpKey,
-  mcpNote,
   MESSAGED_STATES,
   RECEIVED_STATES,
   receivedNote,
@@ -49,31 +39,22 @@ import {
   ROUTINE,
   recipientPhrase,
   recipientTask,
-  resultLink,
   senderOf,
-  sentText,
   sentVerb,
   spokenLine,
-  targetChips,
+  T3_KEYS,
+  t3Chips,
+  t3Note,
+  t3Sent,
   waitsHere,
   type MessagedKey,
 } from "./model.ts";
 import { CUT_WORDS } from "../message-words.ts";
-import { typeWords } from "../work/artifact.ts";
 import { WorkLinksContext } from "../work/links.tsx";
 import { CardExchangeReader, type CardExchange } from "./exchange.ts";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { cardDomId } from "./placement.ts";
-import {
-  AgentMark,
-  CardFoot,
-  ChevronIcon,
-  CodeBlock,
-  ExternalIcon,
-  FileIcon,
-  Glyph,
-  useRawDisclosure,
-} from "./parts.tsx";
+import { AgentMark, CardFoot, ChevronIcon, CodeBlock, Glyph, useRawDisclosure } from "./parts.tsx";
 import type { StepRawState } from "./useCards.ts";
 
 /** The state word with its mark; "Last seen …" for live work while the connection is lost. */
@@ -150,27 +131,6 @@ export function NoteItem({
 
 // "Messaged <bot>" -----------------------------------------------------------------
 
-/** A file chip's words: its name, else its address, else its kind in words; never a media type. */
-export const fileChipName = (file: {
-  name?: string | null;
-  uri?: string | null;
-  mimeType?: string | null;
-}) => file.name ?? file.uri ?? (file.mimeType ? typeWords("", file.mimeType) : "A file");
-
-function FileChips({ names }: { names: string[] }) {
-  if (names.length === 0) return null;
-  return (
-    <div className="chips" aria-label="Files">
-      {names.map((name, index) => (
-        <span className="chip" key={index}>
-          <FileIcon />
-          {name}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 export function BotMessageCardView({
   card,
   task = null,
@@ -226,19 +186,35 @@ export function BotMessageCardView({
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
+  const replied = reply && (
+    <SentItem
+      sender={recipientBot}
+      verb="replied"
+      at={reply.at}
+      text={reply.text}
+      cut={reply.cut === true}
+      chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
+    />
+  );
+
   let cameBack: ReactNode;
   if (waiting) {
+    // A question can stay open after its run replied, so the reply shows above it. Both are the first
+    // run's while no client may ask for a retry (`COMMAND_SCOPES`), the only other run of a message.
     cameBack = (
-      <NoteItem lead={<Avatar bot={recipientBot} state="waiting" />} who={recipient.name}>
-        {open && (
-          <BotRequests
-            taskKey={started!}
-            bot={recipientBot}
-            env={env}
-            runId={card.recipientRunId!}
-          />
-        )}
-      </NoteItem>
+      <>
+        {replied}
+        <NoteItem lead={<Avatar bot={recipientBot} state="waiting" />} who={recipient.name}>
+          {open && (
+            <BotRequests
+              taskKey={started!}
+              bot={recipientBot}
+              env={env}
+              runId={card.recipientRunId!}
+            />
+          )}
+        </NoteItem>
+      </>
     );
   } else if (key === "working") {
     const phrase = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
@@ -258,17 +234,8 @@ export function BotMessageCardView({
         </div>
       </li>
     );
-  } else if (reply) {
-    cameBack = (
-      <SentItem
-        sender={recipientBot}
-        verb="replied"
-        at={reply.at}
-        text={reply.text}
-        cut={reply.cut === true}
-        chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
-      />
-    );
+  } else if (replied) {
+    cameBack = replied;
   } else if (reading && key === "replied" && !card.reply) {
     cameBack = (
       <NoteItem lead={<Avatar bot={recipientBot} />} who={recipient.name}>
@@ -507,44 +474,25 @@ export function useLanded(inFlight: boolean): {
 
 // "Messaged T3 Code" ---------------------------------------------------------------
 
-export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRawState }) {
+/**
+ * A message a bot sent to a T3 Code thread, or a thread it started there, as the engine's record
+ * has it. The engine talked to T3 Code: this only shows what was sent, where, and what came of it.
+ */
+export function T3CodeCardView({ card, read }: { card: T3CodeCard; read?: StepRawState }) {
   const thought = useContext(CardThoughtContext);
   const env = useCardEnv();
-  // The ordinary step this call was drawn as until its result named it, as the reader left it.
+  // The ordinary step this call was drawn as until the engine had its record, as the reader left it.
   const handover = useStepHandover();
-  const [handed] = useState(() => {
-    const state = card.toolCallId ? handover?.stateOf(card.toolCallId) : undefined;
-    return state?.from === "step" ? state : undefined;
-  });
-  // Kept for the ordinary step this call becomes again if its result names another tool.
-  const raw = useRawDisclosure(read.load, handed?.open === true);
-  const note = (element: HTMLDetailsElement, focused: boolean, target?: Element | null) =>
-    card.toolCallId &&
-    handover?.note(card.toolCallId, {
-      open: element.open,
-      focused,
-      from: "card",
-      raw: raw.open,
-      control: focused ? controlName(target ?? document.activeElement, element) : null,
-    });
-  // Opening or closing Raw is part of how the reader left the card.
-  useEffect(() => {
-    const element = document.getElementById(cardDomId({ kind: "t3-code", id: card.id }));
-    if (element instanceof HTMLDetailsElement)
-      note(element, element.contains(document.activeElement));
-    // Only when Raw opens or closes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raw.open]);
-  const run = env.runOf(card.runId);
-  const step = run?.steps.find((each) => each.id === card.stepId);
-  const key = mcpKey(card, env.transcript.approvals, step?.status === "waiting");
+  const [handed] = useState(() =>
+    card.toolCallId ? handover?.stateOf(card.toolCallId) : undefined,
+  );
+  const key = T3_KEYS[card.state];
   const sender = env.bot ?? botFor(env.bots, null, "The bot");
   const lost = env.connection.status !== "connected";
   const [, word] = MESSAGED_STATES[key];
-  const text = sentText(card);
-  const first = firstLineOf(text);
-  const chips = targetChips(card.args);
-  const link = resultLink(card);
+  const first = firstLineOf(card.call.sent);
+  const sent = t3Sent(card, read?.state === "available" ? read.raw : null);
+  const chips = t3Chips(card);
   const domId = cardDomId({ kind: "t3-code", id: card.id });
   useLayoutEffect(() => {
     if (!handed || !(handed.open || handed.focused)) return;
@@ -555,49 +503,6 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
     if (handed.focused) element.querySelector("summary")?.focus({ preventScroll: true });
   }, [handed, domId]);
 
-  const agent = (
-    <span className="exchange-agent">
-      <AgentMark />
-    </span>
-  );
-  let cameBack: ReactNode;
-  if (key === "call-made") {
-    const replied = !!card.result && card.result.text.trim() !== "";
-    // The heading already says Call made, and the sent side may carry the card's one grey
-    // sentence (docs/design/standard.md, 16 and 20): what the return can't show sits behind an "i".
-    cameBack = (
-      <li className="exchange-item">
-        {agent}
-        <div>
-          <div className="exchange-meta">
-            <b>T3 Code</b>
-            <span>{replied ? "· the call returned" : "· the call returned no text"}</span>
-            {card.resultAt !== null && <time>{clock(card.resultAt)}</time>}
-            <InfoTip id={`${domId}-done`} about="the call" describes={false} />
-          </div>
-          <InfoCard id={`${domId}-done`}>
-            Its return doesn't show that the work is finished.
-          </InfoCard>
-          {replied && <div className="exchange-text">{card.result!.text}</div>}
-          {card.workMayContinue && (
-            <p className="exchange-continue">Work handed to T3 Code may continue there.</p>
-          )}
-        </div>
-      </li>
-    );
-  } else {
-    cameBack = (
-      <NoteItem lead={agent} who="T3 Code">
-        <p className="exchange-note">
-          {mcpNote(key, card, sender.name, env.transcript.approvals, run)}
-        </p>
-        {key === "failed" && card.error && (
-          <CodeBlock label="Error" text={card.error} copy="error" tone="danger" />
-        )}
-      </NoteItem>
-    );
-  }
-
   return (
     <details
       className="card messaged"
@@ -607,16 +512,9 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
       data-connection={lost ? "lost" : undefined}
       id={domId}
       data-testid="t3-card"
-      onToggle={(event) =>
-        note(event.currentTarget, event.currentTarget.contains(document.activeElement))
-      }
-      onFocus={(event) => note(event.currentTarget, true, event.target)}
-      onBlur={(event) => {
-        const next = event.relatedTarget as Element | null;
-        note(event.currentTarget, event.currentTarget.contains(next), next);
-      }}
+      onToggle={(event) => event.currentTarget.open && sent.cut && read?.load()}
     >
-      <summary aria-label={`Messaged T3 Code: ${first} ${word}.`} title={first}>
+      <summary aria-label={spokenLine("Messaged T3 Code", first, word)} title={first}>
         <span className="messaged-verb">Messaged</span>
         <span className="messaged-who">
           <AgentMark />
@@ -633,10 +531,11 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
             sender={sender}
             verb={sentVerb(key)}
             at={card.requestedAt}
-            text={text}
+            text={sent.text}
+            cut={sent.cut}
             chips={
               chips.length > 0 && (
-                <div className="chips" aria-label="Where it was sent">
+                <div className="chips" role="group" aria-label="Where it was sent">
                   {chips.map((chip) => (
                     <span className="chip" key={chip.label}>
                       {chip.label} <span>{chip.value}</span>
@@ -646,42 +545,17 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
               )
             }
           />
-          {cameBack}
+          <NoteItem
+            lead={
+              <span className="exchange-agent">
+                <AgentMark />
+              </span>
+            }
+            who="T3 Code"
+          >
+            <p className="exchange-note">{t3Note(card)}</p>
+          </NoteItem>
         </ol>
-        <FileChips names={card.files.map(fileChipName)} />
-        <CardFoot
-          disclosure={raw}
-          raw={callRaw(
-            read,
-            {
-              toolName: step?.toolName ?? null,
-              startedAt: card.requestedAt,
-              endedAt: card.endedAt,
-            },
-            [
-              { label: "Tool call", value: card.toolCallId },
-              { label: "Run", value: card.runId },
-              { label: "Approval", value: card.approvalId },
-            ],
-            step?.status === "failed" ? card.error : null,
-            key === "call-started" || key === "approval",
-            step?.truncated ?? false,
-          )}
-        >
-          {link && (
-            // Opened only when chosen: a plain link, nothing is fetched before that.
-            <a
-              className="link-button"
-              href={link.uri}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Open the T3 Code thread in your browser"
-            >
-              Open thread
-              <ExternalIcon />
-            </a>
-          )}
-        </CardFoot>
       </div>
     </details>
   );

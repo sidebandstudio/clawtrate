@@ -4,7 +4,6 @@
 import { isDrawnPicture } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { fileDetails, openName } from "../src/BotFiles.tsx";
-import { fileChipName } from "../src/cards/MessagedCard.tsx";
 import {
   bodyOf,
   delimiterOf,
@@ -89,14 +88,6 @@ describe("a file's kind, in words", () => {
     expect(
       fileDetails({ name: "blob", mimeType: "application/octet-stream", sizeBytes: null }),
     ).toBe("File");
-  });
-
-  it("#1370: a file chip with no name or address names its kind, never its media type", () => {
-    expect(fileChipName({ name: "notes.txt", mimeType: "text/plain" })).toBe("notes.txt");
-    expect(fileChipName({ uri: "file:///shared/notes.txt" })).toBe("file:///shared/notes.txt");
-    expect(fileChipName({ mimeType: "application/pdf" })).toBe("PDF");
-    expect(fileChipName({ mimeType: "application/octet-stream" })).toBe("File");
-    expect(fileChipName({})).toBe("A file");
   });
 
   it("#1370: an extension that names a member of a plain object is no kind of its own", () => {

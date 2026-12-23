@@ -315,6 +315,8 @@ export interface BotTools {
   tools: string[];
   /** The tool servers its agent's program can't hold a rule for (`ToolsEvent.unheld`). */
   unheld?: string[];
+  /** Tools of the others it can't hold a rule for (`ToolsEvent.unheldTools`). */
+  unheldTools?: string[];
 }
 
 /**
@@ -327,7 +329,7 @@ export function toolsReported(
   state: { bot(id: string): BotRow | undefined },
   report: Payload,
 ): { botId: string; tools: BotTools } | undefined {
-  const { botId, agent, tools, unheld } = report;
+  const { botId, agent, tools, unheld, unheldTools } = report;
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
   const named = (names: readonly unknown[], fits = isRulePattern) =>
@@ -338,6 +340,7 @@ export function toolsReported(
     agent: bot.agent,
     tools: named(tools),
     ...(Array.isArray(unheld) ? { unheld: named(unheld, isServerForm) } : {}),
+    ...(Array.isArray(unheldTools) ? { unheldTools: named(unheldTools, isServerForm) } : {}),
   };
   if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
   return { botId: bot.id, tools: kept };
@@ -377,7 +380,12 @@ export const toShellBot = (row: BotRow): ShellBot => {
       ? {}
       : {
           rules: row.rules,
-          ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? [], reported?.unheld),
+          ruleStatus: ruleStatuses(
+            row.rules,
+            RULES_ENFORCED[agent] ?? [],
+            reported?.unheld,
+            reported?.unheldTools,
+          ),
         }),
     ...(row.allowed.length === 0
       ? {}

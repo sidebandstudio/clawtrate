@@ -8,6 +8,7 @@ import {
   type BotHome,
   type ConnectionState,
 } from "@clawtrate/core";
+import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 
 /** The engine's program as an install keeps it: the full path, which every Mac finds. */
 export const ENGINE_PROGRAM = "~/.local/bin/clawtrate-engine";
@@ -170,7 +171,12 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   if (offer === undefined) return row(W.connectLine, { send: "look", label: W.connect });
   if (offer === "sharing-off" || engine.sharing === false)
     return row(W.sharingOff, { send: "connect", sharing: true, label: W.turnOnSharing });
-  return row(CONNECTS[offer] ?? null, { send: "connect", sharing: false, label: W.connectAgain });
+  const ended = engine.join?.ended;
+  return row(ended === undefined ? (CONNECTS[offer] ?? null) : JOIN_WORDS.ended[ended], {
+    send: "connect",
+    sharing: false,
+    label: W.connectAgain,
+  });
 }
 
 /**
@@ -185,6 +191,17 @@ export function backgroundRow(
   { read, listed, app }: { read: boolean; listed: boolean; app: string },
 ): BackgroundRow | null {
   if (engine === undefined) return null;
+  // Drawn as `JoinWaiting` with Cancel, wherever the card is.
+  if (waitingJoin(engine.join) !== undefined)
+    return {
+      kind: "offer",
+      moving: false,
+      title: JOIN_WORDS.waiting,
+      line: null,
+      command: null,
+      main: null,
+      without: false,
+    };
   const on = engine.app === "on";
   if (engine.state !== "open")
     return on || engine.offer !== undefined || !listed ? stateRow(engine, on, app) : null;

@@ -29,6 +29,7 @@ import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
 import { accountsEnded, chatsStillUsing, stamped, untrueEnding } from "./turns/speaker.ts";
+import { withLastUse } from "./turns/week-limit.ts";
 import type {
   Command,
   CommitResult,
@@ -266,18 +267,21 @@ export class EngineRecord {
           stateView(this.#db, this.#botsRoot, this.pendingMail),
           shellTasks(this.#db, computer),
         ),
-        bots: withArchivedTasks(
+        bots: withLastUse(
           this.#db,
-          withCheckIns(
+          withArchivedTasks(
             this.#db,
-            listBotRows(this.#db, this.#botsRoot).map((bot) => ({
-              ...toShellBot(bot),
-              ...(computer &&
-                bot.worksOn === null && {
-                  canUseMac: bot.canUseMac,
-                  macLevel: macLevelOf(bot),
-                }),
-            })),
+            withCheckIns(
+              this.#db,
+              listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                ...toShellBot(bot),
+                ...(computer &&
+                  bot.worksOn === null && {
+                    canUseMac: bot.canUseMac,
+                    macLevel: macLevelOf(bot),
+                  }),
+              })),
+            ),
           ),
         ),
         botTeams: shellBotTeams(this.#db),

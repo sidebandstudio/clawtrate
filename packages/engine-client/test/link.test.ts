@@ -11,6 +11,7 @@ import {
   parseEngineLink,
   PIN_PATTERN,
   savedEngineUrl,
+  wayOf,
 } from "../src/index.ts";
 
 const CODE = "ABCDEFGHIJKLMNOPQRST";
@@ -214,5 +215,19 @@ describe("an engine's link", () => {
   it("is written as the engine writes it", () => {
     for (const host of ["box.tailnet.example", "127.0.0.1:4410", "[::1]:4410"])
       expect(engineLink(host, CODE)).toBe(pairLink(host, CODE));
+  });
+
+  it("#4124: a link says how a device that uses it reaches the engine", () => {
+    const way = (host: string, pin?: string) =>
+      wayOf(parseEngineLink(engineLink(host, CODE, pin))!);
+    expect(way("127.0.0.1:4410")).toBe("here");
+    expect(way(dotted(192, 0, 2, 10) + ":4411", "A".repeat(43))).toBe("lan");
+    // Its own name on Tailscale, or one its owner typed: the link can't tell.
+    expect(way(dotted("Studio.example", "ts", "net"))).toBeUndefined();
+    expect(way(dotted("studio.example", "ts", "net") + ":8443")).toBeUndefined();
+    // The engine gives out no other address by itself.
+    expect(way("studio.example.com")).toBe("own-address");
+    expect(way(dotted("studio", "ts", "net", "example.com") + ":8443")).toBe("own-address");
+    expect(way(dotted(100, 64, 0, 1) + ":8443")).toBe("own-address");
   });
 });

@@ -16,8 +16,10 @@ import type {
 import {
   contextFor,
   expect,
+  holdClock,
   openFixture,
   OTTO_DISK,
+  passes,
   picture,
   settingsPage,
   showList,
@@ -390,6 +392,64 @@ async function connecting(page: Page, name: string, check: boolean) {
   );
 }
 
+/** The setup under way, `by` that window, waits for a yes there, or no longer does, as the host says it. */
+async function waitingForYes(page: Page, waits: boolean, by?: string) {
+  await page.evaluate(
+    ({ waits, by }) => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => {
+        const { setup: _, ...machine } = state.connection.machine!;
+        const command = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
+        const join = by
+          ? { expiresAt: 0, command }
+          : { expiresAt: 0, command, way: "here" as const };
+        const setup = { ...(by && { by }), join };
+        return {
+          ...state,
+          connection: { ...state.connection, machine: { ...machine, ...(waits && { setup }) } },
+        };
+      });
+    },
+    { waits, by },
+  );
+}
+
+/** The wait for a yes in `card`, with Cancel, which a press ends it with, as the host says it. */
+async function cancelsWait(page: Page, card: Locator, answer: (answer: unknown) => Promise<void>) {
+  await expect(card.getByTestId("join-wait")).toContainText(
+    "No other device? Run this in Terminal on studio:",
+  );
+  await expect(card.getByRole("button")).toHaveText(["", "Cancel"]);
+  // It takes no press in its first half second, meant for the button it took the place of.
+  const types = async () => (await calls(page)).map(({ type }) => type);
+  await passes(page, 499);
+  await card.getByRole("button", { name: "Cancel" }).click();
+  expect(await types()).toEqual(["otherComputerConnect"]);
+  await passes(page, 1);
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(types).toEqual(["otherComputerConnect", "otherComputerCancel"]);
+  await waitingForYes(page, false);
+  await answer({ kind: "cancelled" });
+  await expect(card.getByTestId("join-wait")).toHaveCount(0);
+  await expect(card.getByRole("button")).toHaveText(["Paste a setup code"]);
+  // The button pressed is gone: the keyboard's place isn't lost with it.
+  await expect(page.locator(":focus")).toHaveCount(1);
+}
+
+/** Pastes a code in `card`'s sheet, and closes the sheet while it waits for a yes. */
+async function codeWaits(page: Page, card: Locator) {
+  await card.getByRole("button", { name: "Paste a setup code" }).click();
+  const sheet = page.getByTestId("other-computer");
+  await sheet.getByRole("textbox", { name: "Setup code" }).fill("made-up-code");
+  await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect.poll(async () => (await calls(page)).length).toBe(1);
+  const { by } = (await calls(page))[0] as { by: string };
+  await holdClock(page);
+  await waitingForYes(page, true, by);
+  await expect(sheet.getByTestId("join-wait")).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).click();
+}
+
 /** The latest Connect again of `name` ended: `failed` says why it failed, else it is in. */
 async function connectEnded(page: Page, name: string, failed?: MachineResult) {
   await page.evaluate(
@@ -597,6 +657,10 @@ async function answerCodes(page: Page) {
     fixture.invoke = (command) => {
       if (command.type === "otherComputerRead")
         return Promise.resolve({ kind: "read", host: "studio.example.net", here: false });
+      if (command.type === "otherComputerCancel") {
+        host.machineCalls.push(command);
+        return Promise.resolve(undefined);
+      }
       if (command.type !== "otherComputerConnect") return invoke(command);
       host.machineCalls.push(command);
       return new Promise((resolve) => {
@@ -1001,6 +1065,15 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away.getByRole("button")).toHaveText(["Cancel"]);
         await picture(page, name("away-connecting"));
 
+        // Its engine has it wait for a yes: said on its page, with what lets it in without one.
+        await waitingForYes(page, true);
+        await expect(away.getByTestId("join-wait")).toContainText(
+          "No other device? Run this in Terminal on box:",
+        );
+        await expect(away.getByRole("button")).toHaveText(["", "Cancel"]);
+        await picture(page, name("away-waiting"));
+        await waitingForYes(page, false);
+
         // Its own check: the prompt opens for it once, and its page says it, with Verify.
         await connecting(page, "box", true);
         const prompt = page.getByTestId("tailscale-check");
@@ -1132,6 +1205,20 @@ for (const theme of ["dark", "light"] as const) {
         await endStudioAway(page);
         await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
         await expect(why).toHaveCount(0);
+      });
+
+      test("#4124: a code pasted on a computer's page that waits for a yes says so there with its sheet closed, and Cancel ends it", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["mini"]);
+        const answer = await answerCodes(page);
+        await endStudioAway(page);
+        await row(settings, "studio").locator(".mh-open").click();
+        const away = settings.getByTestId("machine-away");
+        await codeWaits(page, away);
+        await expect(away.getByTestId("machine-state")).toHaveText("Connecting…");
+        await picture(page, name("code-ended-waiting"));
+        await cancelsWait(page, away, answer);
       });
 
       test("#4269: a computer where another Clawtrate answers now says so on its page", async ({
@@ -1272,6 +1359,19 @@ for (const theme of ["dark", "light"] as const) {
         await expect(
           page.getByTestId("other-computer").getByRole("textbox", { name: "Setup code" }),
         ).toBeVisible();
+      });
+
+      test("#4124: a code pasted for the computer in use that waits for a yes says so in the window with its sheet closed, and Cancel ends it", async ({
+        page,
+      }) => {
+        await open(page, theme, ["mini"]);
+        const answer = await answerCodes(page);
+        await toBots(page);
+        await endStudio(page);
+        const card = await endedInWindow(page, "studio", "Paste a setup code");
+        await codeWaits(page, card);
+        await picture(page, name("ended-window-code-waiting"));
+        await cancelsWait(page, card, answer);
       });
 
       test("#4227: Add pressed while a removal runs says so on the form, keeps the name, and starts nothing later", async ({

@@ -2,19 +2,43 @@
 // live page, the WebView's locks and the shape of what it may send back, and Expand, which
 // shows the same running WebView in the native slot so the page keeps its state. The page
 // running, its touch controls and the slot itself are checked on the Simulator
-// (simulator/ios.test.ts, "#3227:").
+// (simulator/ios.test.ts, "#3227:"). #4229: a page the bot revised is drawn in the earlier one's
+// place, by the desktop's rules (packages/ui/src/work/page-edits.ts).
 
 import type { ChatFile } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { isInteractivePage } from "../src/presentation/bot-files.ts";
+import { ShowPageContext } from "../src/file-links.ts";
 import InteractivePage, {
   PAGE_WORDS,
   refuseNavigation,
 } from "../src/components/InteractivePage.tsx";
+import { PAGE_EDIT_WORDS } from "../../../packages/ui/src/work/page-edits.ts";
 
 const web = vi.hoisted(() => ({ mounts: 0, unmounts: 0, injected: [] as string[], reloads: 0 }));
+// The conversation the pages are in, the versions read, their bytes when not their own id's, and
+// those that can't be read. A name with the token in it shows it scrubbed.
+const chat = vi.hoisted(() => {
+  let state = { transcripts: {} as Record<string, { items: unknown[] }> };
+  const listeners = new Set<() => void>();
+  return {
+    read: [] as string[],
+    contents: new Map<string, string>(),
+    unreadable: new Set<string>(),
+    redact: (text: string) => text.replaceAll("tok-example-123", "•••"),
+    get: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    set(items: unknown[]) {
+      state = { transcripts: { "task-1": { items } } };
+      listeners.forEach((listener) => listener());
+    },
+  };
+});
 vi.mock("clawtrate-page-host", () => ({ default: "<!doctype html><title>host</title>" }));
 vi.mock("expo", () => ({ requireNativeView: () => "Slot" }));
 vi.mock("react-native-webview", async () => {
@@ -36,14 +60,27 @@ vi.mock("react-native-webview", async () => {
   };
 });
 vi.mock("../src/bot-files.ts", () => ({
-  readBotFile: async () => ({ status: "content", bytes: Uint8Array.from([60, 112, 62]) }),
+  readBotFile: async (...[, , , , id]: [unknown, unknown, unknown, unknown, string]) => {
+    chat.read.push(id);
+    return chat.unreadable.has(id)
+      ? { status: "failed", message: "Couldn't read it.", retryable: true }
+      : {
+          status: "content",
+          bytes: new TextEncoder().encode(chat.contents.get(id) ?? `<p>${id}</p>`),
+        };
+  },
 }));
-vi.mock("../src/runtime.ts", () => ({
-  useRuntime: () => ({
-    send: async () => {},
-    client: { store: { get: () => ({ connection: {} }), subscribe: () => () => {} } },
-  }),
-}));
+vi.mock("../src/runtime.ts", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useRuntime: () => ({
+      redact: chat.redact,
+      send: async () => {},
+      client: { store: { get: () => ({ connection: {} }), subscribe: () => () => {} } },
+    }),
+    useClawtrateState: () => useSyncExternalStore(chat.subscribe, chat.get),
+  };
+});
 vi.mock("../src/presentation/document-previews.ts", () => ({ samePreviewConnection: () => true }));
 vi.mock("../src/theme/index.ts", () => ({
   useTheme: () => ({
@@ -67,6 +104,10 @@ const renders: ReactTestRenderer[] = [];
 afterEach(async () => {
   await act(() => renders.splice(0).forEach((drawn) => drawn.unmount()));
   Object.assign(web, { mounts: 0, unmounts: 0, injected: [], reloads: 0 });
+  chat.read = [];
+  chat.unreadable.clear();
+  chat.contents.clear();
+  chat.set([]);
 });
 
 const PAGE: ChatFile & { artifactId: string } = {
@@ -76,25 +117,60 @@ const PAGE: ChatFile & { artifactId: string } = {
   sizeBytes: 300,
 };
 
-async function mount() {
+/** A version of the page: `updates` names the one it revises. */
+const version = (artifactId: string, updates?: string): ChatFile & { artifactId: string } => ({
+  ...PAGE,
+  artifactId,
+  ...(updates === undefined ? {} : { updates }),
+});
+const items = (...files: ChatFile[]) =>
+  files.map((file, n) => ({ id: `item-${n}`, role: "assistant", blocks: [], files: [file] }));
+/** What the WebView is handed to draw a version: its bytes as read, its title and its id. */
+const opened = (id: string, title = "Counter", bytes = `<p>${id}</p>`) =>
+  `window.page?.open(${JSON.stringify({ source: btoa(bytes), title, version: id })}); true;`;
+const opens = () => web.injected.filter((code) => code.startsWith("window.page?.open("));
+/** The version the WebView was last handed, which the host names in all its frame says. */
+const lastOpened = (): string | undefined => {
+  const code = opens().at(-1);
+  return code && JSON.parse(code.slice("window.page?.open(".length, -"); true;".length)).version;
+};
+
+async function mount(
+  file = PAGE,
+  {
+    onSave = () => {},
+    onShow = () => {},
+  }: {
+    onSave?: (file: ChatFile) => void;
+    onShow?: (page: string, title: string) => void;
+  } = {},
+) {
   let drawn: ReactTestRenderer;
   await act(async () => {
     drawn = create(
-      createElement(InteractivePage, {
-        taskKey: "task-1",
-        file: PAGE,
-        drawnOn: { gatewayId: "engine", target: 1, connectedAt: 1 } as never,
-        onScreen: true,
-        onSave: () => {},
-        saving: false,
-        note: null,
-      }),
+      createElement(
+        ShowPageContext.Provider,
+        { value: onShow },
+        createElement(InteractivePage, {
+          taskKey: "task-1",
+          file,
+          drawnOn: { gatewayId: "engine", target: 1, connectedAt: 1 } as never,
+          onScreen: true,
+          onSave,
+          saving: false,
+          note: null,
+        }),
+      ),
     );
     renders.push(drawn);
   });
   const view = () => drawn.root.find((node) => String(node.type) === "WebView");
   const say = (data: object, url = "about:blank") =>
-    act(async () => view().props.onMessage({ nativeEvent: { url, data: JSON.stringify(data) } }));
+    act(async () =>
+      view().props.onMessage({
+        nativeEvent: { url, data: JSON.stringify({ version: lastOpened(), ...data }) },
+      }),
+    );
   const button = (id: string) => drawn.root.findByProps({ testID: id });
   const height = () => button("interactive-page-box").props.style.height;
   return { drawn: drawn!, view, say, button, height };
@@ -147,9 +223,7 @@ it("#3227: the page's WebView goes nowhere, keeps nothing, and hears only the pa
 
   // The page is handed over once the host is ready, as data, with its colours after it.
   await say({ ready: true });
-  expect(web.injected[0]).toMatch(
-    /^window\.page\?\.open\(\{"source":"PHA\+","title":"Counter"\}\); true;$/,
-  );
+  expect(web.injected[0]).toBe(opened("file-1", "Counter"));
   expect(web.injected[1]).toContain('window.page?.look(true,{"--background":"#000"');
   // Its height sizes the WebView; nothing else it says does anything, nor anything its frame says.
   await say({ height: 333 });
@@ -233,6 +307,239 @@ it("#4288: a page held past the limit says it hasn't started yet, and is shown o
     expect(height()).toBe(300);
     expect(button("interactive-page-box").props.style.opacity).toBe(1);
     expect(button("interactive-page-expand").props.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#4229: a page and two revisions of it, one after the other, are drawn as one page, the last, where the first was", async () => {
+  const [first, second, third] = [
+    version("budget-1"),
+    version("budget-2", "budget-1"),
+    version("budget-3", "budget-2"),
+  ];
+  const saved: ChatFile[] = [];
+  const shown: [string, string][] = [];
+  const show = (page: string, title: string) => void shown.push([page, title]);
+  chat.set(items(first));
+  const page = await mount(first, { onSave: (file) => saved.push(file) });
+  await page.say({ ready: true });
+  await page.say({ height: 240 });
+  await page.say({ started: true });
+
+  await act(async () => chat.set(items(first, second)));
+  const two = await mount(second, { onShow: show });
+  // Its message says nothing until it has started in the page's place.
+  expect(two.drawn.toJSON()).toBeNull();
+  await page.say({ height: 300 });
+  await page.say({ started: true });
+  const said = (row: typeof two) =>
+    row.button("interactive-page-revised").findByType("Txt" as never).props.children;
+  expect(said(two)).toBe("Revised “Counter” in place.");
+  await act(async () => two.button("interactive-page-show").props.onPress({ nativeEvent: {} }));
+  expect(shown).toEqual([["budget-1", "Counter"]]);
+
+  await act(async () => chat.set(items(first, second, third)));
+  const three = await mount(third, { onShow: show });
+  await page.say({ started: true });
+  expect(said(three)).toBe(PAGE_EDIT_WORDS.revisedHere("Counter"));
+
+  // One page, in the first one's place and its WebView, each version drawn there in turn.
+  expect(opens()).toEqual([opened("budget-1"), opened("budget-2"), opened("budget-3")]);
+  expect({ mounts: web.mounts, unmounts: web.unmounts }).toEqual({ mounts: 1, unmounts: 0 });
+  for (const row of [two, three])
+    expect(row.drawn.root.findAllByProps({ testID: "interactive-page" })).toHaveLength(0);
+  // Save saves the version drawn.
+  await act(async () => page.button("interactive-page-save").props.onPress({ nativeEvent: {} }));
+  expect(saved.map((file) => file.artifactId)).toEqual(["budget-3"]);
+});
+
+it("#4229: a revision that doesn't start leaves the version before it, and says so", async () => {
+  const [first, second] = [version("study-1"), version("study-2", "study-1")];
+  chat.set(items(first));
+  const page = await mount(first);
+  await page.say({ ready: true });
+  await page.say({ height: 240 });
+  await page.say({ started: true });
+  await act(async () => chat.set(items(first, second)));
+  const row = await mount(second);
+  await page.say({ error: true });
+
+  // The version before it is drawn again, from what was read, in the same WebView.
+  expect(opens()).toEqual([opened("study-1"), opened("study-2"), opened("study-1")]);
+  expect(chat.read).toEqual(["study-1", "study-2"]);
+  expect(web.mounts).toBe(1);
+  expect(page.button("interactive-page-not-started").props.children).toBe(
+    "The revised page didn't start. This is the last version that worked.",
+  );
+  expect(page.drawn.root.findAllByProps({ testID: "interactive-page-failed" })).toHaveLength(0);
+  expect(row.drawn.toJSON()).toBeNull();
+});
+
+it("#4229: a revision that hasn't drawn in ten seconds gives way to the version before it", async () => {
+  vi.useFakeTimers();
+  try {
+    const [first, second] = [version("quiz-1"), version("quiz-2", "quiz-1")];
+    chat.set(items(first));
+    const page = await mount(first);
+    await page.say({ ready: true });
+    await page.say({ height: 240 });
+    await page.say({ started: true });
+    await act(async () => chat.set(items(first, second)));
+    await act(async () => void vi.advanceTimersByTime(9_999));
+    expect(opens()).toEqual([opened("quiz-1"), opened("quiz-2")]);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(opens()).toEqual([opened("quiz-1"), opened("quiz-2"), opened("quiz-1")]);
+    expect(page.button("interactive-page-not-started").props.children).toBe(
+      PAGE_EDIT_WORDS.notStarted,
+    );
+    // Not the note of a first version still starting.
+    expect(page.drawn.root.findAllByProps({ testID: "interactive-page-failed" })).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#4229: a revision that can't be read leaves the version before it drawn, says why, and Try again puts it in place", async () => {
+  const [first, second] = [version("plan-1"), version("plan-2", "plan-1")];
+  chat.unreadable.add("plan-2");
+  chat.set(items(first));
+  const page = await mount(first);
+  await page.say({ ready: true });
+  await page.say({ height: 240 });
+  await page.say({ started: true });
+  await act(async () => chat.set(items(first, second)));
+
+  expect(opens()).toEqual([opened("plan-1")]);
+  expect(page.height()).toBe(240);
+  expect(page.button("interactive-page-failed").props.children).toBe("Couldn't read it.");
+  chat.unreadable.clear();
+  await act(async () => page.button("interactive-page-retry").props.onPress({ nativeEvent: {} }));
+  expect(opens()).toEqual([opened("plan-1"), opened("plan-2")]);
+  expect(page.drawn.root.findAllByProps({ testID: "interactive-page-failed" })).toHaveLength(0);
+});
+
+it("#4229: two pages that don't revise each other are each drawn, as before", async () => {
+  const [one, other] = [version("notes-1"), { ...version("chart-1"), name: "Chart.html" }];
+  chat.set(items(one, other));
+  const pages = [await mount(one), await mount(other)];
+  for (const page of pages) await page.say({ ready: true });
+  expect([...chat.read].sort()).toEqual(["chart-1", "notes-1"]);
+  expect(opens().sort()).toEqual([opened("chart-1", "Chart"), opened("notes-1")].sort());
+  expect(web.mounts).toBe(2);
+  for (const page of pages)
+    expect(page.drawn.root.findAllByProps({ testID: "interactive-page-revised" })).toHaveLength(0);
+});
+
+it("#4229: what a replaced version says late is never taken as the revision's", async () => {
+  const [first, second] = [version("trip-1"), version("trip-2", "trip-1")];
+  chat.set(items(first));
+  const page = await mount(first);
+  await page.say({ ready: true });
+  await page.say({ height: 240 });
+  await page.say({ started: true });
+  await act(async () => chat.set(items(first, second)));
+  const row = await mount(second);
+
+  // The first version's frame spoke before it was replaced; its words arrive after.
+  await page.say({ started: true, version: "trip-1" });
+  await page.say({ error: true, version: "trip-1" });
+  await page.say({ height: 500, version: "trip-1" });
+  expect(row.drawn.toJSON()).toBeNull();
+  expect(opens()).toEqual([opened("trip-1"), opened("trip-2")]);
+  expect(page.button("interactive-page-loading").props.children).toBe(PAGE_WORDS.loading);
+  expect(page.height()).toBe(240);
+
+  await page.say({ started: true });
+  expect(row.button("interactive-page-revised")).toBeTruthy();
+});
+
+it("#4229: a revision with the same bytes and name as the version before it is still drawn in its place, and says so", async () => {
+  const [first, second] = [version("same-1"), version("same-2", "same-1")];
+  chat.contents.set("same-1", "<p>same</p>").set("same-2", "<p>same</p>");
+  chat.set(items(first));
+  const page = await mount(first);
+  await page.say({ ready: true });
+  await page.say({ started: true });
+  await act(async () => chat.set(items(first, second)));
+  const row = await mount(second);
+
+  expect(opens()).toEqual([
+    opened("same-1", "Counter", "<p>same</p>"),
+    opened("same-2", "Counter", "<p>same</p>"),
+  ]);
+  await page.say({ started: true });
+  expect(row.button("interactive-page-revised")).toBeTruthy();
+});
+
+it("#4229: a page's name shows with the credentials this host holds scrubbed out, on every version", async () => {
+  const secret = { ...version("key-2", "key-1"), name: "Keys tok-example-123.html" };
+  chat.set(items(version("key-1"), secret));
+  const page = await mount(version("key-1"));
+  await page.say({ ready: true });
+  await page.say({ started: true });
+
+  expect(opens()).toEqual([opened("key-2", "Keys •••")]);
+  expect(page.button("interactive-page").props.accessibilityLabel).toBe("Keys •••");
+  expect(page.button("interactive-page-save").props.spoken).toBe("Save Keys •••.html");
+  const row = await mount(secret);
+  expect(row.button("interactive-page-revised").findByType("Txt" as never).props.children).toBe(
+    "Revised “Keys •••” in place.",
+  );
+  expect(JSON.stringify(page.drawn.toJSON()) + JSON.stringify(row.drawn.toJSON())).not.toContain(
+    "tok-example",
+  );
+});
+
+it("#4229: after iOS ends the page's process, the next revision loads the page anew and starts there", async () => {
+  vi.useFakeTimers();
+  try {
+    const [first, second] = [version("ended-1"), version("ended-2", "ended-1")];
+    chat.set(items(first));
+    const page = await mount(first);
+    await page.say({ ready: true });
+    await page.say({ height: 240 });
+    await page.say({ started: true });
+    await act(async () => page.view().props.onContentProcessDidTerminate());
+    expect(page.button("interactive-page-failed").props.children).toBe(PAGE_WORDS.stopped);
+
+    await act(async () => chat.set(items(first, second)));
+    const row = await mount(second);
+    // Nothing goes to the page that is gone, and the revision isn't timed while it loads anew.
+    expect(web.reloads).toBe(1);
+    await act(async () => void vi.advanceTimersByTime(10_000));
+    expect(opens()).toEqual([opened("ended-1")]);
+    await page.say({ ready: true });
+    expect(opens()).toEqual([opened("ended-1"), opened("ended-2")]);
+    await page.say({ started: true });
+    expect(row.button("interactive-page-revised")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#4229: a revision that was only slow is tried again when its chat is opened again", async () => {
+  vi.useFakeTimers();
+  try {
+    const [first, second] = [version("again-1"), version("again-2", "again-1")];
+    chat.set(items(first));
+    const before = await mount(first);
+    await before.say({ ready: true });
+    await before.say({ height: 240 });
+    await before.say({ started: true });
+    await act(async () => chat.set(items(first, second)));
+    await act(async () => void vi.advanceTimersByTime(10_000));
+    expect(opens().at(-1)).toBe(opened("again-1"));
+
+    // The chat is closed, then opened again.
+    await act(async () => renders.splice(0).forEach((drawn) => drawn.unmount()));
+    web.injected = [];
+    const page = await mount(first);
+    const row = await mount(second);
+    await page.say({ ready: true });
+    expect(opens()).toEqual([opened("again-2")]);
+    await page.say({ started: true });
+    expect(row.button("interactive-page-revised")).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }

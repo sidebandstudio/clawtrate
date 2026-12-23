@@ -651,4 +651,98 @@ describe("a bot's questions in a long turn on the engine", () => {
       expect(block).not.toContain(`data-testid="messaged-card"`);
     }
   });
+
+  it("#48: a message to T3 Code is its card alone, with no row of its own, while the run works, once it ends and when it ended on that message failing", () => {
+    const handed = (more: () => StoredEvent[], failed: boolean, switches: typeof SHOWN) =>
+      render(
+        working(() => [
+          event("t3.call.changed", {
+            ...{ turnId: "u1", itemId: "i4", tool: "send", title: "Beds", project: "project-1" },
+            ...{ computer: "studio", sent: "Draw the back beds." },
+            ...(failed ? { outcome: "failed", reason: "It is archived." } : { outcome: "sent" }),
+          }),
+          event("item.changed", {
+            ...{ turnId: "u1", itemId: "i4", kind: "tool_call" },
+            status: failed ? "failed" : "completed",
+            title: "clawtrate: send_to_t3_thread",
+            engineTool: "send_to_t3_thread",
+            ...(failed && { detail: "It is archived." }),
+          }),
+          ...more(),
+        ]),
+        switches,
+      );
+    const finished = () => [event("turn.ended", { turnId: "u1", status: "finished" })];
+    const failed = () => [
+      event("turn.ended", {
+        ...{ turnId: "u1", status: "failed", handed: true },
+        ...{ failureKind: "other", failureMessage: "The turn ended early." },
+      }),
+    ];
+    for (const commands of [true, false])
+      for (const [ends, notSent] of [
+        [() => [], false],
+        [finished, false],
+        [finished, true],
+        [failed, true],
+      ] as const) {
+        const html = handed(ends, notSent, { commands, thinking: commands });
+        expect(html.match(/data-testid="t3-card"/g)).toHaveLength(1);
+        // The one place that names the call is the card.
+        expect(html.match(/data-(?:call|first)="i4"/g)).toHaveLength(1);
+        expect(html).toMatch(/<details class="card messaged"[^>]* data-call="i4"/);
+        // The closed card doesn't say why, so the failed turn still says where that is.
+        if (ends === failed) expect(html).toContain("The reason is under Details.");
+        if (!commands) continue;
+        const at = html.indexOf(`class="run-actions"`);
+        expect(at).toBeGreaterThan(html.indexOf(`data-testid="t3-card"`));
+        for (const call of CALLS) expect(html.slice(at)).toContain(call);
+      }
+  });
+
+  it("#48: when an agent names calls of two runs alike, each run draws its own", () => {
+    const turn = (turnId: string, ordinal: number, call: () => StoredEvent[]) => [
+      person(`m-${turnId}`, `Do ${turnId}`, ordinal, { startsTurn: turnId }),
+      event("turn.began", { turnId, canSteer: true }),
+      ...call(),
+      event("bot.message", {
+        ...{ messageId: `b-${turnId}`, turnId, text: "Done.", status: "whole" },
+        ordinal: ordinal + 1,
+      }),
+      event("turn.ended", { turnId, status: "finished" }),
+    ];
+    const sent = (turnId: string, words: string) => () => [
+      event("item.changed", {
+        ...{ turnId, itemId: "call-1", kind: "tool_call", status: "completed" },
+        ...{ title: "clawtrate: send_to_t3_thread", engineTool: "send_to_t3_thread" },
+      }),
+      event("t3.call.changed", {
+        ...{ turnId, itemId: "call-1", tool: "send", title: "Beds", project: "project-1" },
+        ...{ computer: "studio", sent: words, outcome: "sent" },
+      }),
+    ];
+    const drawn = (first: () => StoredEvent[], second: () => StoredEvent[]) => {
+      const events = [...turn("u1", 1, first), ...turn("u2", 3, second)];
+      const record = applyEvents(empty(), events);
+      return render({ ...transcriptOf(KEY, record, 5), loadedAt: 5 }, SHOWN);
+    };
+    const both = drawn(sent("u1", "First words."), sent("u2", "Second words."));
+    expect(both.match(/aria-label="Messaged T3 Code: [^"]*"/g)).toEqual([
+      'aria-label="Messaged T3 Code: First words. Sent."',
+      'aria-label="Messaged T3 Code: Second words. Sent."',
+    ]);
+    const ids = [...both.matchAll(/id="(card-t3-code-[^"]*)"/g)].map(([, id]) => id);
+    expect(new Set(ids).size).toBe(2);
+
+    // The second run's is an ordinary command: the first run's card doesn't take its row.
+    const one = drawn(sent("u1", "First words."), () => [
+      event("item.changed", {
+        ...{ turnId: "u2", itemId: "call-1", kind: "command", status: "completed", title: "ls" },
+      }),
+    ]);
+    expect(one.match(/data-testid="t3-card"/g)).toHaveLength(1);
+    const block = one.indexOf(`class="run-actions"`);
+    expect(block).toBeGreaterThan(-1);
+    expect(one.slice(block)).toContain(`data-call="call-1"`);
+  });
 });

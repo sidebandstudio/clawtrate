@@ -142,8 +142,14 @@ export function engineCard(
       case "updating":
         return {
           title: `Updating the engine on ${on}…`,
-          line: "Downloading and checking the new version.",
-          actions: [],
+          line: update.waitsForBots
+            ? "Waiting for the bots to finish before restarting. Updating now stops them."
+            : "Downloading and checking the new version.",
+          // Not while the connection is lost: Update now couldn't reach the engine.
+          actions:
+            update.waitsForBots && state.connection.status === "connected"
+              ? [{ label: "Update now", send: "now" }]
+              : [],
           busy: true,
         };
       case "restarting":

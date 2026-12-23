@@ -151,7 +151,8 @@ async function onEngine(page: Page, scene?: RunScene) {
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
                 : {}),
               nextRunAt: paused ? null : each.nextRunAt,
-              // A one-time routine its bot's daily limit skipped: off, with no run made.
+              // A one-time routine its bot's daily limit skipped: off, with no run made, and marked
+              // as not run.
               ...(paused && scene === "limited"
                 ? {
                     schedule: {
@@ -164,6 +165,7 @@ async function onEngine(page: Page, scene?: RunScene) {
                     },
                     lastStatus: "skipped" as const,
                     lastSkip: "run-limit" as const,
+                    notRun: "run-limit" as const,
                   }
                 : {}),
             };
@@ -231,13 +233,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `routines-waiting-runs-dark-${size.name}.png`);
     });
 
+    test("#4808: a one-time routine its bot's daily limit skipped says it didn't run, with Run now", async ({
+      page,
+    }) => {
+      await routines(page, phone, "limited");
+      const once = view(page).getByTestId("routine-row").filter({ hasText: "Plan the week" });
+      await expect(once.getByTestId("routine-not-run")).toContainText(
+        "Didn't run: its bot had reached its daily run limit.",
+      );
+      await expect(once.getByRole("button", { name: "Run Plan the week now" })).toBeEnabled();
+      await picture(page, `routines-limited-list-dark-${size.name}.png`);
+    });
+
     test("#4319: one its bot's daily limit skipped says so, and a one-time one stays in the list", async ({
       page,
     }) => {
       await routines(page, phone, "limited");
       const once = view(page).getByTestId("routine-row").filter({ hasText: "Plan the week" });
-      await expect(once.locator(".r-row-line")).toHaveText(/\s· Skipped$/u);
-      await picture(page, `routines-limited-list-dark-${size.name}.png`);
       await once.getByRole("button", { name: "More for Plan the week" }).click();
       await expect(page.getByRole("menuitem", { name: "Run once now" })).toBeEnabled();
       await page.keyboard.press("Escape");

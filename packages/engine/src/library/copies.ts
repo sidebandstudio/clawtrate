@@ -4,8 +4,9 @@
 // The order, for a skill at another version than the bot's copy: the row says which version is on its
 // way; the copy is built whole beside the old one under a temporary name; the old one moves aside; the
 // new one is renamed into its place; the row says it's there. So wherever that is cut short the folder
-// holds the old skill, the new one or none, and the bot's next run finishes it. Each skill is one step
-// that nothing else in the engine comes between; other work goes on between two skills.
+// holds the old skill, the new one or none, and the bot's next run finishes it. Other work of the
+// engine goes on between two skills and, as a copy is built, between two of its files. All else of a
+// skill is one step, which looks at everything anew once the copy is built (`settling`).
 //
 // What the bot or a person changed is never overwritten or deleted. A copy is compared whole, every
 // file, before it is touched, and once more after it moved aside, when no write by its name can reach
@@ -28,6 +29,7 @@ import {
   hashText,
   inTurns,
   isUnfinishedName,
+  seeFolder,
   walk,
   writeNewFile,
   type Folder,
@@ -60,6 +62,7 @@ import {
   versionHash,
   type BotCopy,
   type CopyRan,
+  type CopyVersion,
   type LibraryRows,
   type OwnAside,
   type OwnMove,
@@ -85,6 +88,25 @@ export const LIBRARY_COPY_LATER =
 
 /** Why a copy was left as it was, as a person's sentence. */
 class CopyLeft extends Error {}
+/** The engine closed, or the bot left, between two steps: all stays as in a start cut short. */
+class Stopped extends Error {}
+
+/** A version built whole beside the bot's skills, at `path`. */
+interface Built {
+  id: string;
+  path: string;
+}
+/** How the copies of one run's start go on. */
+interface Pace {
+  /** One was built and put: the first is always finished, however long it takes, or it never comes. */
+  brought: boolean;
+  /** Whether the others wait for the bot's next run. */
+  late(): boolean;
+}
+/** What a skill waits for: this version, built. */
+interface ToBuild {
+  build: CopyVersion;
+}
 
 function whyLeft(error: unknown): string {
   if (error instanceof CopyLeft) return error.message;
@@ -177,6 +199,9 @@ export function createCopies(options: {
   const going = new Map<string, Promise<void>>();
   const folderOf = (botId: string) => join(botsRoot, botId);
   const isHere = (botId: string) => record.view((state) => state.bot(botId)?.worksOn) === null;
+  /** Whether nothing more is done in the bot's folder: asked after each step other work follows. */
+  const isStopped = (botId: string): boolean =>
+    closed || !isHere(botId) || record.view((state) => state.bot(botId)?.status) !== "ready";
 
   const held = (
     botId: string,
@@ -397,18 +422,43 @@ export function createCopies(options: {
     }
   };
 
-  /** Builds the version whole in `skills/` under a temporary name, and answers its path. */
-  const build = (botId: string, skills: Folder[], { id, name, hash }: BotCopy["now"]): string => {
-    const temp = join(skills.at(-1)!.path, tempName("new", name));
+  /**
+   * Builds the version whole in `skills/` under a temporary name, a file a step. Between two steps the
+   * bot may go, and its folder with what was built: then nothing is written where it was.
+   */
+  function* build(
+    botId: string,
+    { id, name, hash }: CopyVersion,
+    pace: Pace,
+  ): Generator<void, Built> {
+    const skills = skillsOf(botId);
+    const path = join(skills.at(-1)!.path, tempName("new", name));
+    function* others(): Generator<void, void> {
+      yield;
+      if (isStopped(botId)) throw new Stopped();
+      try {
+        confirmFolders(skills.slice(0, 1));
+      } catch {
+        throw new Stopped(); // Moved to the deleted bots, which the record says only then.
+      }
+      if (pace.late()) throw new CopyLeft(LIBRARY_COPY_LATER);
+      confirmFolders(built);
+    }
+    let built = skills;
     try {
-      mkdirSync(temp);
-      confirmFolders(skills);
-      const folders = new Set([temp]);
+      mkdirSync(path);
+      built = [...skills, seeFolder(path)!];
+      confirmFolders(built);
+      const folders = new Set([path]);
       const kept = rows.files(id);
       for (const file of kept) {
-        const path = join(temp, ...file.path.split("/"));
-        for (let up = dirname(path); !folders.has(up); up = dirname(up)) folders.add(up);
-        mkdirSync(dirname(path), { recursive: true });
+        // Each folder is made by itself: with `recursive`, the bot's own would be made again.
+        let folder = path;
+        for (const part of file.path.split("/").slice(0, -1)) {
+          folder = join(folder, part);
+          if (seeFolder(folder) === undefined) mkdirSync(folder);
+          folders.add(folder);
+        }
         let bytes: Uint8Array;
         try {
           bytes = store.read(file.hash, 0, file.size);
@@ -416,25 +466,36 @@ export function createCopies(options: {
           throw new CopyLeft(LIBRARY_COPY_MISSING);
         }
         if (hashText(bytes) !== file.hash) throw new CopyLeft(LIBRARY_COPY_MISSING);
-        writeNewFile(dirname(path), basename(path), bytes);
-        if (file.executable) chmodSync(path, 0o755);
+        writeNewFile(folder, basename(file.path), bytes);
+        if (file.executable) chmodSync(join(folder, basename(file.path)), 0o755);
+        yield* others();
       }
       if (kept.length === 0) throw new CopyLeft(LIBRARY_COPY_MISSING);
-      for (const folder of folders) flushFolder(folder);
+      for (const folder of folders) {
+        flushFolder(folder);
+        yield* others();
+      }
       // As it reads back: a system may take a name for a device, or keep it as another one.
-      if (!isOneOf(held(botId, basename(temp)), [hash])) throw new CopyLeft(LIBRARY_COPY_NAME);
-      return temp;
+      if (!isOneOf(held(botId, basename(path)), [hash])) throw new CopyLeft(LIBRARY_COPY_NAME);
+      return { id, path };
     } catch (error) {
-      remove(temp);
+      remove(path);
       throw error;
     }
-  };
+  }
 
   /**
    * Puts the skill's current version in place of `old`, the bot's unchanged copy, if any, and of what
-   * gives way (`own`), if a person said so.
+   * gives way (`own`), if a person said so. Without it `built`, answers what to build first, with the
+   * rows as a start cut short there leaves them.
    */
-  const put = (botId: string, copy: BotCopy, old: string | undefined, own?: OwnMove): boolean => {
+  const put = (
+    botId: string,
+    copy: BotCopy,
+    old: string | undefined,
+    own: OwnMove | undefined,
+    built: Built | undefined,
+  ): boolean | ToBuild => {
     const { skillId, now: next } = copy;
     // In its own copy's place it takes nobody's name.
     const stays = (at: string) => own?.entries.some((entry) => entry.at === at) !== true;
@@ -443,9 +504,9 @@ export function createCopies(options: {
     // First: what stands at the name is known for the bot's own from here on (`settle`).
     if (own !== undefined) rows.setOwn(skillId, botId, own);
     rows.placing(skillId, botId, next.id);
+    if (built?.id !== next.id) return { build: next };
     const skills = skillsOf(botId);
     const at = skills.at(-1)!.path;
-    const temp = build(botId, skills, next);
     let gone: string | undefined;
     const moved: OwnAside[] = [];
     try {
@@ -459,7 +520,7 @@ export function createCopies(options: {
       try {
         if (own !== undefined) standAside(botId, own, moved);
         confirmFolders(skills);
-        renameSync(temp, join(at, next.name));
+        renameSync(built.path, join(at, next.name));
       } catch (error) {
         // The bot runs with what it had.
         if (gone !== undefined) renameSync(gone, join(at, old!));
@@ -474,7 +535,6 @@ export function createCopies(options: {
       rows.placed(skillId, botId, next.id);
       return true;
     } finally {
-      remove(temp);
       if (gone !== undefined) remove(gone);
     }
   };
@@ -497,29 +557,42 @@ export function createCopies(options: {
     return true;
   };
 
-  /** One skill as it should be in the bot's folder, with what stood aside for it, and what is there. */
-  const settle = (botId: string, skillId: string, late: boolean, room: Room): CopyRan => {
+  /** What keeps the shared one out holds back none of its own that no longer stands aside. */
+  const leftOut = (botId: string, skillId: string): void => {
+    if (rows.owns(botId)[skillId]?.move !== "away") return;
+    // First: where no copy is now, its own isn't taken for one.
+    asItIs(botId, skillId, true);
+    try {
+      giveBack(botId, skillId);
+    } catch {
+      // The first reason is the one to tell.
+    }
+  };
+
+  /**
+   * One skill as it should be in the bot's folder, with what stood aside for it, and what is there; or
+   * the version to build before that, when `built` isn't it.
+   */
+  const settle = (
+    botId: string,
+    skillId: string,
+    late: boolean,
+    room: Room,
+    built: Built | undefined,
+  ): CopyRan | ToBuild => {
     const own = rows.owns(botId)[skillId];
     const undone = comingBack(own);
     // Undone before a run moved any, or a start cut short had put them back.
     if (own?.move === "back" && !undone.some(({ as }) => isArchived(botId, as)))
       giveBack(botId, skillId);
-    let ran: CopyRan;
+    let ran: CopyRan | ToBuild;
     try {
-      ran = settleCopy(botId, skillId, late, room);
+      ran = settleCopy(botId, skillId, late, room, built);
     } catch (error) {
-      // What keeps the shared one out holds back none of its own that no longer stands aside.
-      if (own?.move === "away") {
-        // First: where no copy is now, its own isn't taken for one.
-        asItIs(botId, skillId, true);
-        try {
-          giveBack(botId, skillId);
-        } catch {
-          // The first reason is the one to tell.
-        }
-      }
+      leftOut(botId, skillId);
       throw error;
     }
+    if ("build" in ran) return ran;
     giveBack(botId, skillId);
     const { on, now: next } = rows.copy(skillId, botId);
     // Undone with the skill still on: its own keeps the name again.
@@ -527,7 +600,13 @@ export function createCopies(options: {
       throw new CopyLeft(libraryCopyTaken(next.name));
     return ran;
   };
-  const settleCopy = (botId: string, skillId: string, late: boolean, room: Room): CopyRan => {
+  const settleCopy = (
+    botId: string,
+    skillId: string,
+    late: boolean,
+    room: Room,
+    built: Built | undefined,
+  ): CopyRan | ToBuild => {
     let copy = rows.copy(skillId, botId);
     let own = rows.owns(botId)[skillId];
     if (copy.placing !== null) {
@@ -587,8 +666,8 @@ export function createCopies(options: {
     if (seen === "changed") {
       if (giving === undefined) return there(true);
       if (late) throw new CopyLeft(LIBRARY_COPY_LATER);
-      put(botId, copy, undefined, giving);
-      return { skillId, versionId: next.id, changed: false };
+      const done = put(botId, copy, undefined, giving, built);
+      return typeof done === "object" ? done : { skillId, versionId: next.id, changed: false };
     }
     if (isNext) {
       if (giving !== undefined) {
@@ -599,9 +678,46 @@ export function createCopies(options: {
       return there(false);
     }
     if (late) throw new CopyLeft(LIBRARY_COPY_LATER);
-    if (!put(botId, copy, seen === "none" ? undefined : has!.name, giving)) return there(true);
+    const done = put(botId, copy, seen === "none" ? undefined : has!.name, giving, built);
+    if (typeof done === "object") return done;
+    if (!done) return there(true);
     return { skillId, versionId: next.id, changed: false };
   };
+
+  /**
+   * `settle`, with the version it needs built between two steps of it. Anything may have changed
+   * meanwhile, so the second looks at all of it again, and asks for another version if it is that now.
+   */
+  function* settling(
+    botId: string,
+    skillId: string,
+    pace: Pace,
+    room: Room,
+  ): Generator<void, CopyRan> {
+    const had = { ...room };
+    let built: Built | undefined;
+    try {
+      for (;;) {
+        // Looked at twice, it takes from the room once.
+        Object.assign(room, had);
+        const done = settle(botId, skillId, built === undefined && pace.late(), room, built);
+        if (!("build" in done)) {
+          pace.brought ||= built !== undefined && done.versionId === built.id;
+          return done;
+        }
+        if (built !== undefined) remove(built.path);
+        try {
+          built = yield* build(botId, done.build, pace);
+        } catch (error) {
+          built = undefined;
+          if (!(error instanceof Stopped)) leftOut(botId, skillId);
+          throw error;
+        }
+      }
+    } finally {
+      if (built !== undefined) remove(built.path);
+    }
+  }
 
   /** What the bot's folder holds of a skill, left as it is; its row says so after one that `failed`. */
   const asItIs = (botId: string, skillId: string, failed: boolean, room?: Room): CopyRan => {
@@ -633,6 +749,10 @@ export function createCopies(options: {
     const ran: CopyRan[] = [];
     const left = new Map<string, string>();
     const room = newRoom();
+    const pace: Pace = {
+      brought: false,
+      late: () => pace.brought && performance.now() - began > LIBRARY_PLACE_MAX_MS,
+    };
     if (!beside) {
       try {
         tidy(botId);
@@ -641,18 +761,18 @@ export function createCopies(options: {
       }
     }
     for (const skillId of rows.copyIds(botId)) {
-      const late = performance.now() - began > LIBRARY_PLACE_MAX_MS;
       if (beside) ran.push(asItIs(botId, skillId, false, room));
       else {
         try {
-          ran.push(settle(botId, skillId, late, room));
+          ran.push(yield* settling(botId, skillId, pace, room));
         } catch (error) {
+          if (error instanceof Stopped) return;
           left.set(skillId, whyLeft(error));
           ran.push(asItIs(botId, skillId, true));
         }
       }
       yield;
-      if (closed) return;
+      if (isStopped(botId)) return;
     }
     rows.ran(botId, turnId, now(), ran, beside ? undefined : left);
   }
@@ -787,7 +907,7 @@ export function createCopies(options: {
       }
       const work = (async () => {
         await earlier;
-        if (closed || !isHere(botId)) return;
+        if (isStopped(botId)) return;
         await inTurns(placing(botId, turnId, beside));
       })()
         // The run goes on with what the folder holds.
@@ -840,7 +960,9 @@ export function createCopies(options: {
       );
       if (running) return name;
       try {
-        settle(botId, skillId, false, newRoom());
+        // At once, as the app's answer waits for it.
+        const steps = settling(botId, skillId, { brought: false, late: () => false }, newRoom());
+        while (steps.next().done !== true);
         linkBotSkills(botsRoot, botId);
       } catch {
         asItIs(botId, skillId, true); // On, and the bot's next run says why it isn't there.

@@ -44,7 +44,7 @@
     - button "Discord, Riverside Rowing Pip has access":
       - text: Discord, Riverside Rowing Riverside Rowing
       - img "Pip has access"
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - dialog "The time ran out":
     - heading "The time ran out" [level=2]
     - paragraph: Nothing was linked.

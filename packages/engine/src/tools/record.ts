@@ -458,7 +458,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         effects: [],
       };
     const events: NewEvent[] = [];
-    if (!reinstall)
+    // A yes to a card that offered no more is for its turn alone (`tools/computer.ts`).
+    if (!reinstall && request.options.some((each) => each.id === "always_allow"))
       events.push({
         kind: "computer.changed",
         payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
@@ -724,6 +725,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
               ...{ source: parent, target, taskId },
               ordinal: Number(message.payload.ordinal) + 1,
               chatOrdinal: nextOrdinal(state, parent.id),
+              request: message.payload.speaker as Payload | undefined,
             },
             newId,
           );

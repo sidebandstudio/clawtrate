@@ -1,5 +1,6 @@
 export {
   createEngineClient,
+  type DeviceMarked,
   type EngineClient,
   type EngineClientOptions,
   type PairedDevice,
@@ -45,6 +46,7 @@ export {
   PIN_PATTERN,
   savedEngineUrl,
   type EngineLink,
+  wayOf,
 } from "./link.ts";
-export type { EngineSocket } from "./socket.ts";
+export type { EngineSocket, MarkEnd } from "./socket.ts";
 export type { BotPurged, DeviceCode, DevicePaired } from "@clawtrate/engine/wire";
