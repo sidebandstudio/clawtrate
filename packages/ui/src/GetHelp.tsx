@@ -18,8 +18,10 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import {
+  agentOf,
   ATTEMPT_WORDS,
   attemptDetails,
+  fixLabel,
   HELP_WORDS,
   helpPrompt,
   OUTCOME_WORDS,
@@ -29,7 +31,6 @@ import {
 } from "./help-prompt.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
-import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { stampTime } from "./format.ts";
@@ -51,25 +52,6 @@ function statusWords(help: HelpState | null): string {
   if (!help || help.status === "checking") return HELP_WORDS.checking;
   if (help.status === "repairing") return "Reconnecting to your gateway…";
   return help.repair ? REPAIR_WORDS[help.repair] : "";
-}
-
-/** The agent a repair's subscription (`<agent>:<subscription>`) runs on. */
-const agentOf = (account: string): string => account.slice(0, account.indexOf(":"));
-
-/** Each repair's button, as the app's own pickers are named; `restart`, its own engine stopped. */
-function fixLabel(check: HelpCheck, fix: HelpFix, restart: boolean): string {
-  if (fix === "model") return "Change model";
-  if (fix === "account") return "Change account";
-  if (fix === "connect") return check.id === "sign-in" ? "Sign in again" : "Connect an account";
-  if (fix === "sign-in") return "Sign in";
-  if (fix === "install") {
-    const agent = agentOf(check.account ?? "");
-    return `Install ${ENGINE_AGENT_NAMES[agent] ?? agent}`;
-  }
-  if (fix === "subscription") return "Change subscription";
-  if (fix === "confirm-folder") return "Confirm folder";
-  if (fix === "reconnect") return restart ? OTHER_WORDS.restartEngine : "Reconnect";
-  return "Read again";
 }
 
 function CheckRow({
@@ -106,7 +88,7 @@ function CheckRow({
             data-testid={`${id}-fix`}
             onClick={() => onFix(check, fix)}
           >
-            {fixLabel(check, fix, restart)}
+            {restart && fix === "reconnect" ? OTHER_WORDS.restartEngine : fixLabel(check, fix)}
           </button>
         </span>
       )}
