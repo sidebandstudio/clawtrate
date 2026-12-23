@@ -1,9 +1,9 @@
 // A chosen notification while Work shows a file: the waiting card it names comes into view with
 // focus, also when the file had the whole window or Settings was over it. The file stays open beside
-// the chat, and closes where Work is a drawer over it. The fixture's host stands in for the system
-// (docs/design/notifications.md); its press is the one Shell listens to. Opening alone sends
-// nothing: the person's own key does.
-import { test, type Page } from "@playwright/test";
+// the chat, and closes where Work is a drawer over it, under a dialog too. The fixture's host stands
+// in for the system (docs/design/notifications.md); its press is the one Shell listens to. Opening
+// alone sends nothing: the person's own key does.
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import type { NoticeTarget } from "../packages/core/src/notifications.ts";
@@ -422,4 +422,50 @@ for (const [size, work, unfold] of [
       await chatWithoutAnswer(page);
       await expect(page.locator(".composer-input")).toBeFocused();
     });
+  });
+
+// Work goes from under a dialog, and with it the control that opened the dialog.
+const button = (name: string) => (page: Page) => page.getByRole("button", { name }).click();
+const OVER_WORK: [
+  name: string,
+  open: (page: Page) => Promise<void>,
+  dialog: (page: Page) => Locator,
+][] = [
+  ["Delete bot", button("Delete bot…"), (page) => page.getByTestId("delete-bot")],
+  ["Duplicate", button("Duplicate…"), (page) => page.getByTestId("duplicate-bot")],
+  [
+    "Search",
+    (page) => page.keyboard.press("ControlOrMeta+k"),
+    (page) => page.getByTestId("search-palette"),
+  ],
+  [
+    "the shortcuts",
+    (page) => page.keyboard.press("ControlOrMeta+/"),
+    (page) => page.getByRole("dialog", { name: "Keyboard shortcuts" }),
+  ],
+];
+for (const size of [NARROW, PHONE])
+  test.describe(`${size.name}, a dialog over Work`, () => {
+    test.use(contextFor(size));
+
+    for (const [name, open, dialog] of OVER_WORK)
+      test(`#4996: after a finished reply's notification closed Work under ${name}, closing that gives the keyboard to the chat's message field`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=artifact-pane&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`,
+        );
+        const work = page.getByTestId("work-panel");
+        // The keyboard is on a control of Work's as the dialog opens.
+        await page.getByRole("button", { name: "Delete bot…" }).focus();
+        await open(page);
+        await expect(dialog(page)).toBeVisible();
+        await choose(page, "approval", DISK, FINISHED);
+        await expect(work).toHaveCount(0);
+        await expect(dialog(page)).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog(page)).toHaveCount(0);
+        await expect(page.locator(".composer-input")).toBeFocused();
+      });
   });

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { focusChat } from "./chat-focus.ts";
 
 /** Every keyboard shortcut the window has, written for the Mac (conversation.md, section 15). */
 export const SHORTCUTS: Array<[keys: string, does: string]> = [
@@ -32,7 +33,7 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
 
 /**
  * The list of shortcuts, opened with ⌘/. It takes focus while open; Escape
- * or ⌘/ closes it and gives focus back to where it was.
+ * or ⌘/ closes it and gives focus back to where it was, or to the chat once that is gone.
  */
 export function ShortcutList({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -41,6 +42,7 @@ export function ShortcutList({ onClose }: { onClose: () => void }) {
     ref.current?.focus();
     return () => {
       if (opener?.isConnected) opener.focus();
+      else if (opener) focusChat();
     };
   }, []);
   return (
