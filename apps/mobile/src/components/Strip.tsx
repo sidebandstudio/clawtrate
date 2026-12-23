@@ -6,8 +6,8 @@
 // for a failure is behind its "Gateway's message" disclosure, a chevron in the strip
 // that opens the message under it as plain text, outside the strip's own words.
 // VoiceOver reads the words once, whole, then the chevron and the action. At the
-// usual text size the strip is one 34-point line whose explanation shortens first;
-// at the larger sizes the explanation and the buttons take lines of their own.
+// usual text size the strip is one 34-point line whose explanation shows whole or
+// not at all; at the larger sizes the explanation and the buttons take lines of their own.
 
 import type { ClawtrateState, Transcript } from "@clawtrate/core";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
@@ -143,7 +143,7 @@ export function StatusStrip({
     ? (sharedMachineLabel(runtime) ?? phoneMachine(state.connection, engineSession))
     : undefined;
   const { c } = useTheme();
-  const { height, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const large = stacked(fontScale) && !compact;
   // A line of the strip's text at the larger sizes: the dot's, and the action's own height.
   const line = lineHeight(S["text-sm"]) * fontScale;
@@ -159,6 +159,8 @@ export function StatusStrip({
   useEffect(() => announce(problem), [announce, problem]);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
+  // The layout the explanation last didn't fit whole in.
+  const [cut, setCut] = useState("");
   const opacity = useSharedValue(1);
   const reduceMotion = useReduceMotion(true);
   const visible = strip !== null;
@@ -190,6 +192,8 @@ export function StatusStrip({
   // shows its shorter words.
   const spoken = redact(stripText(strip, seconds));
   const more = strip.more === null ? null : redact(strip.more);
+  // The countdown's ticks don't count: the explanation comes back with new words or a new width.
+  const fit = JSON.stringify([width, fontScale, strip.short ?? strip.text, more]);
   const trying = strip.action === "reload" && retry?.pending === true;
   const actionWords =
     strip.action === null
@@ -316,14 +320,21 @@ export function StatusStrip({
                 {more}
               </Txt>
             ) : (
-              <Txt
-                size={S["text-sm"]}
-                color="text-muted"
-                numberOfLines={1}
-                style={{ flexShrink: GIVES_WAY }}
-              >
-                {` · ${more}`}
-              </Txt>
+              cut !== fit && (
+                // Laid out with room for a second line: one it needs means it doesn't fit whole,
+                // so it is left out rather than cut mid-phrase. VoiceOver still hears it.
+                <Txt
+                  size={S["text-sm"]}
+                  color="text-muted"
+                  numberOfLines={2}
+                  onTextLayout={({ nativeEvent: { lines } }) => {
+                    if (lines.length > 1) setCut(fit);
+                  }}
+                  style={{ flexShrink: GIVES_WAY }}
+                >
+                  {` · ${more}`}
+                </Txt>
+              )
             ))}
         </View>
         {large ? (

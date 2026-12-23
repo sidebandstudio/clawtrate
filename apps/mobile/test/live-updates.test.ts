@@ -1392,10 +1392,35 @@ describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
     const [stateText, reason] = all(byId(row, "status-strip-text"), (e) => e.type === "Text");
     // The state is never cut: on a narrow column it takes a second line instead.
     expect(stateText?.props.numberOfLines).toBeUndefined();
-    expect(reason?.props.numberOfLines).toBe(1);
+    // The explanation is laid out with room for a second line only to learn it doesn't fit.
+    expect(reason?.props.numberOfLines).toBe(2);
     expect(flat(reason?.props.style).flexShrink as number).toBeGreaterThan(
       flat(stateText?.props.style).flexShrink as number,
     );
+  });
+
+  it("#1985: at the usual size an explanation that doesn't fit whole is left out, never cut mid-phrase, and VoiceOver still hears it", () => {
+    const texts = () =>
+      all(
+        byId(stripRow(draw(strip(reconnecting()))), "status-strip-text"),
+        (e) => e.type === "Text",
+      );
+    const laidOut = (...lines: string[]) =>
+      (texts()[1]!.props.onTextLayout as (event: unknown) => void)({
+        nativeEvent: { lines: lines.map((text) => ({ text, width: 120, height: 18 })) },
+      });
+    laidOut(" · showing saved messages");
+    expect(texts().map((text) => strings(text).join(""))).toEqual([
+      "Reconnecting…",
+      " · showing saved messages",
+    ]);
+    laidOut(" · showing saved ", "messages");
+    expect(texts().map((text) => strings(text).join(""))).toEqual(["Reconnecting…"]);
+    const words = byId(stripRow(draw(strip(reconnecting()))), "status-strip-text")!;
+    expect(words.props.accessibilityLabel).toBe("Reconnecting… · showing saved messages");
+    // A wider window gives it room again.
+    WINDOW.width = 840;
+    expect(texts()).toHaveLength(2);
   });
 
   it("at the larger sizes gives the explanation and the buttons lines of their own, nothing cut", () => {

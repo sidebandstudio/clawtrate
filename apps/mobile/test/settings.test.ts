@@ -2221,13 +2221,38 @@ describe("iPhone Settings on the engine", () => {
       const shown = await usageSettings(failed, undefined, undefined, onEngine);
       try {
         await shown.button("usage-open");
-        expect(shown.text()).toContain(`${LIMITS_ERROR} Not connected to the engine.`);
+        expect(shown.text()).toContain(LIMITS_ERROR);
+        await shown.button("usage-limits-details");
+        expect(textOf(shown.byId("usage-limits-message"))).toBe("Not connected to the engine.");
         expect(shown.byId("usage-limits-retry").props.accessibilityLabel).toBe("Try again");
         expect(() => shown.byId("usage-limits-not-yet")).toThrow();
         expect(byRole(shown.renderer, "header", "Limits")).toHaveLength(1);
       } finally {
         shown.dispose();
       }
+    }
+  });
+
+  it("#1985: a failed limits read is one sentence in the app's words, the gateway's text behind Details, and Try again a grey pill", async () => {
+    const said =
+      "Error: The server could not start the request within 30 seconds. Please try again.";
+    const failed = async (command: BridgeCommand) => {
+      if (command.type === "readUsageLimits") throw new Error(said);
+      return readUsage(command);
+    };
+    const shown = await usageSettings(failed);
+    try {
+      await shown.button("usage-open");
+      expect(shown.text()).toContain(LIMITS_ERROR);
+      expect(shown.text()).not.toContain("30 seconds");
+      await shown.button("usage-limits-details");
+      expect(textOf(shown.byId("usage-limits-message"))).toBe(said);
+      const [face] = shown.byId("usage-limits-retry").props.style({ pressed: false });
+      expect(face.backgroundColor).toBe(DARK["button-fill"]);
+      await shown.button("usage-limits-details");
+      expect(() => shown.byId("usage-limits-message")).toThrow();
+    } finally {
+      shown.dispose();
     }
   });
 
