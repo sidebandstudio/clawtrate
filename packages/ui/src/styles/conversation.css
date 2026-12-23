@@ -2638,6 +2638,22 @@ button.reaction {
   padding: 2px 4px 0;
 }
 
+/* The bot a message goes to instead of the task's own, its face in front of its name. */
+.chip[data-kind="hand-to"] {
+  padding-left: 4px;
+}
+
+.chip[data-kind="hand-to"] .avatar,
+.composer-menu-name .avatar {
+  width: var(--avatar-pill);
+  height: var(--avatar-pill);
+}
+
+.composer-menu-name .avatar {
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
 [data-input="touch"] .composer-menu-row {
   min-height: 48px;
 }
