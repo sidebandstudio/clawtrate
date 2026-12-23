@@ -653,6 +653,55 @@ describe("a removal", () => {
   });
 });
 
+describe("the word that a sign-in is over", () => {
+  /** Slack is asked again and again, until nothing is left to ask about. */
+  const later = async () => {
+    for (let i = 0; i < 12; i += 1) {
+      world.pass(15 * 60_000);
+      await world.host.tick();
+      await world.host.settled();
+    }
+  };
+
+  it("#4187: reaches its engine later when it couldn't be told at once, also that it never ended", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    for (const [word, failures] of [
+      ["revoked", 1],
+      ["unrevoked", 12],
+    ] as const) {
+      const linkId = await world.link(engine, { linkId: `link-${word}` });
+      world.slack.next("auth.revoke", ...Array.from({ length: failures }, () => ({ status: 500 })));
+      world.host.lost.add(word);
+      expect(await engine.call({ kind: "end", linkId })).toMatchObject({
+        value: { revoking: true },
+      });
+      await later();
+      expect(world.host.everything()).not.toContain("sign-in");
+      expect(world.host.everything()).toContain("tell:");
+      expect(engine.frames.filter(({ t }) => t === word)).toEqual([]);
+      world.host.lost.clear();
+      await later();
+      expect(await engine.seen(word)).toMatchObject({ service: "slack", workspaceId: TEAM });
+      expect(world.host.everything()).not.toContain("tell:");
+      expect(engine.frames.filter(({ t }) => t === word)).toHaveLength(1);
+    }
+  });
+
+  it("#4187: says that Slack may still hold one the service can't open any more", async () => {
+    const own = engineKey();
+    const linkId = await world.link(await world.engine({}, own));
+    await world.restart(8);
+    const engine = await world.engine({}, own);
+    expect(await engine.call({ kind: "end", linkId })).toMatchObject({ value: { revoking: true } });
+    await later();
+    expect(await engine.seen("unrevoked")).toMatchObject({ service: "slack", workspaceId: TEAM });
+    expect(engine.frames.filter(({ t }) => t === "revoked")).toEqual([]);
+    expect(world.slack.of("auth.revoke")).toEqual([]);
+    expect(world.host.everything()).not.toContain("sign-in");
+  });
+});
+
 describe("what leaves for Slack", () => {
   it("#4187: a method that isn't on the list never leaves", async () => {
     let left = 0;

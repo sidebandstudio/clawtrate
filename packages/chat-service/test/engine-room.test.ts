@@ -1,9 +1,16 @@
 // An engine's room by itself, for what no real socket shows: an installation that can't be reached,
 // an answer that is lost, sockets nobody signs in on, and how often the store is read.
-import { CHAT_PROTOCOL, chatSignInText } from "@clawtrate/core";
+import { CHAT_PROTOCOL, chatSignInText, type ChatDelivery } from "@clawtrate/core";
 import { sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLOSED, FRAMES_A_DAY, SIGN_IN_MS } from "../src/engine-room.ts";
+import {
+  CALLS_A_DAY,
+  CALLS_KEPT,
+  CLOSED,
+  FRAMES_A_DAY,
+  IDLE_FRAMES_A_DAY,
+  SIGN_IN_MS,
+} from "../src/engine-room.ts";
 import {
   EngineRoom,
   type InstallationPort,
@@ -12,7 +19,7 @@ import {
   type RoomSocket,
 } from "../src/handler.ts";
 import { DAY, KEEP_MS, MINUTE, sweep } from "../src/room.ts";
-import { engineKey } from "./stand-ins.ts";
+import { engineKey, type EngineKey } from "./stand-ins.ts";
 
 afterEach(() => void vi.useRealTimers());
 
@@ -70,6 +77,12 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
     settled: () => Promise.all(working),
   };
 }
+/** What an engine says to the greeting of its room. */
+const signedIn = (own: EngineKey, hello: unknown) => {
+  const text = chatSignInText(hello as { origin: string; nonce: string });
+  const signature = sign(null, Buffer.from(text), own.privateKey).toString("base64url");
+  return JSON.stringify({ t: "engine", protocol: CHAT_PROTOCOL, key: own.key, signature });
+};
 const about = (values: Map<string, unknown>, linkId: string) =>
   [...values.keys()].filter((key) => key.includes(linkId));
 
@@ -202,10 +215,7 @@ describe("an engine's room", () => {
     const { made, frames, closed } = socket();
     room.opened(made);
     expect(vi.getTimerCount()).toBe(1);
-    const text = chatSignInText(frames[0] as unknown as { origin: string; nonce: string });
-    const signature = sign(null, Buffer.from(text), own.privateKey).toString("base64url");
-    const frame = { t: "engine", protocol: CHAT_PROTOCOL, key: own.key, signature };
-    await room.message(made, JSON.stringify(frame));
+    await room.message(made, signedIn(own, frames[0]));
     expect(frames.at(-1)).toMatchObject({ t: "ready" });
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(2 * SIGN_IN_MS);
@@ -213,12 +223,93 @@ describe("an engine's room", () => {
   });
 });
 
-describe("a day's frames", () => {
+describe("an engine's day", () => {
+  const got = JSON.stringify({ t: "got", linkId: "none", eventId: "e", result: "duplicate" });
+  const link: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
+
+  it("#4187: an engine nobody linked anything to is soon closed and refused until the day is over", async () => {
+    vi.useFakeTimers();
+    const own = engineKey();
+    const request = { service: "slack", until: Date.now() + MINUTE, stage: "new" };
+    // Beginning to link costs nothing, so it changes nothing.
+    const first = createRoom([["request:secret", request]], {}, own.id);
+    const { made, closed } = first.signed();
+    for (let i = 1; i < IDLE_FRAMES_A_DAY / 2; i += 1) await first.room.message(made, got);
+    // The room rests, and the socket stays.
+    const second = createRoom([...first.values], {}, own.id);
+    for (let i = IDLE_FRAMES_A_DAY / 2; i < IDLE_FRAMES_A_DAY; i += 1)
+      await second.room.message(made, got);
+    expect(closed).toEqual([]);
+    await second.room.message(made, got);
+    expect(closed).toEqual([CLOSED.busy]);
+    const comes = async (entries: [string, unknown][]) => {
+      const { room, socket } = createRoom(entries, {}, own.id);
+      const one = socket();
+      room.opened(one.made);
+      await room.message(one.made, signedIn(own, one.frames[0]));
+      return one;
+    };
+    const kept = [...second.values];
+    expect((await comes(kept)).closed).toEqual([CLOSED.busy]);
+    // With a link it is somebody's.
+    expect((await comes([...kept, link])).frames.at(-1)).toMatchObject({ t: "ready" });
+    vi.advanceTimersByTime(DAY);
+    expect((await comes(kept)).frames.at(-1)).toMatchObject({ t: "ready" });
+  });
+
+  it("#4187: an engine with a link, or whose person has just signed in, isn't taken for one of those", async () => {
+    const request = { service: "slack", until: Date.now() + MINUTE, stage: "finished" };
+    for (const one of [link, ["request:secret", request] as [string, unknown]]) {
+      const { room, signed } = createRoom([one], {});
+      const { made, closed } = signed();
+      for (let i = 0; i < IDLE_FRAMES_A_DAY + 100; i += 1) await room.message(made, got);
+      expect(closed).toEqual([]);
+    }
+  });
+
+  it("#4187: no question is taken with the day's last calls, and what ends something goes on after them", async () => {
+    const today = (calls: number): [string, unknown] => [
+      "today",
+      { since: Date.now(), calls, starts: 0, idle: 0 },
+    ];
+    const event = {
+      t: "event",
+      kind: "message",
+      linkId: "link-1",
+      eventId: "e1",
+      text: "hello",
+      files: [],
+    } as unknown as ChatDelivery;
+    const late = createRoom([link, today(CALLS_A_DAY - CALLS_KEPT)], {});
+    late.signed();
+    expect(await late.room.deliver(event)).toBe("spent");
+    const early = createRoom([link, today(CALLS_A_DAY - CALLS_KEPT - 1)], {});
+    const { made } = early.signed();
+    const taken = early.room.deliver(event);
+    const running = { t: "got", linkId: "link-1", eventId: "e1", result: "running" };
+    await early.room.message(made, JSON.stringify(running));
+    expect(await taken).toBe("running");
+
+    const over = createRoom([link, today(CALLS_A_DAY)], {
+      send: async () => ({ outcome: "posted" }),
+    });
+    const { made: socket, frames } = over.signed();
+    const send = async (what: object) => {
+      const sendId = `send-${frames.length}`;
+      const call = { t: "call", id: "c1", kind: "send", sendId, linkId: "link-1", threadId: "1" };
+      await over.room.message(socket, JSON.stringify({ ...call, at: Date.now(), what }));
+      return (frames.at(-1) as unknown as { value: { outcome: string } }).value.outcome;
+    };
+    expect(await send({ as: "post", text: "late" })).toBe("failed");
+    expect(await send({ as: "status", status: "waiting" })).toBe("failed");
+    expect(await send({ as: "status", status: "done" })).toBe("posted");
+    expect(await send({ as: "card-gone", card: "card-1" })).toBe("posted");
+  });
+
   it("#4187: an engine that never stops talking is closed for the day, however slowly it does", async () => {
     vi.useFakeTimers();
-    const { room, values, signed } = createRoom([], {});
+    const { room, values, signed } = createRoom([link], {});
     const first = signed();
-    const got = JSON.stringify({ t: "got", linkId: "none", eventId: "e", result: "duplicate" });
     for (let i = 0; i < FRAMES_A_DAY; i += 1) {
       await room.message(first.made, got);
       vi.advanceTimersByTime(4_000);
@@ -229,7 +320,7 @@ describe("a day's frames", () => {
     const second = signed();
     await room.message(second.made, got);
     expect(second.closed).toEqual([CLOSED.busy]);
-    expect(values.size).toBe(0);
+    expect([...values.keys()]).toEqual(["link:link-1"]);
     vi.advanceTimersByTime(DAY);
     const third = signed();
     await room.message(third.made, got);

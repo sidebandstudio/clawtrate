@@ -34,10 +34,10 @@ export async function createWorld(more: { listenerKey?: string } = {}) {
   let shift = 0;
   const now = () => Date.now() + shift;
   let host: NodeHost;
-  const start = async () => {
+  const start = async (seal = 7) => {
     host = await startNodeHost({
       database: join(folder, "kept.sqlite"),
-      sealKey: Buffer.alloc(32, 7).toString("base64url"),
+      sealKey: Buffer.alloc(32, seal).toString("base64url"),
       settings: {
         origin: ORIGIN,
         slack: {
@@ -72,9 +72,10 @@ export async function createWorld(more: { listenerKey?: string } = {}) {
     get host() {
       return host;
     },
-    restart: async () => {
+    /** With another `seal` nothing that was sealed before can be opened. */
+    restart: async (seal?: number) => {
       await host.close();
-      await start();
+      await start(seal);
     },
     get: (path: string, headers: Record<string, string> = {}) =>
       fetch(`http://127.0.0.1:${host.port}${path}`, { headers, redirect: "manual" }),
