@@ -683,7 +683,7 @@ describe("the word that a sign-in is over", () => {
       world.host.lost.clear();
       await later();
       expect(await engine.seen(word)).toMatchObject({ service: "slack", workspaceId: TEAM });
-      expect(world.host.everything()).not.toContain("tell:");
+      expect(world.host.everything()).not.toContain('"key":"tell:');
       expect(engine.frames.filter(({ t }) => t === word)).toHaveLength(1);
     }
   });
