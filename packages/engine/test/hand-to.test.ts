@@ -126,6 +126,12 @@ function handing() {
 }
 
 describe("a person's message handed to another bot (#4324)", () => {
+  it("#4324: the message this task keeps is named first among what the hand-off made, as a sent message is", () => {
+    const e = handing();
+    const { kept, result } = e.hand();
+    expect(result.receipt.made[0]).toBe(kept.id);
+  });
+
   it("#4324: it opens a task of the other bot with the person's own message, and the task it came from keeps it with no turn", () => {
     const e = handing();
     const { boTask, kept, result } = e.hand();

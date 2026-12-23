@@ -459,6 +459,42 @@ export function routineBriefOf(brief: Brief): RoutineBrief {
   };
 }
 
+/**
+ * The first answer to each person's message this task sent straight to another bot, by the kept
+ * message's id: that bot's message, with no turn, that came back after it from the task it opened.
+ */
+function handedAnswers(messages: readonly Message[]): Map<string, Message> {
+  const sent = new Map<string, Message>();
+  const answers = new Map<string, Message>();
+  for (const message of messages) {
+    if (message.handedTo !== undefined) sent.set(message.handedTo.taskId, message);
+    const kept = message.fromTask === undefined ? undefined : sent.get(message.fromTask);
+    if (kept === undefined || answers.has(kept.id) || message.turnId !== null) continue;
+    if (message.fromBot === kept.handedTo!.botId) answers.set(kept.id, message);
+  }
+  return answers;
+}
+
+/** Where a person's message went, and which message answered it (`TranscriptItem.handedTo`). */
+function handedOfItem(
+  message: Message,
+  answer: Message | undefined,
+): Pick<TranscriptItem, "handedTo"> {
+  if (message.handedTo === undefined) return {};
+  const { botId, taskId, state, end } = message.handedTo;
+  return {
+    handedTo: {
+      botId,
+      taskKey: taskId,
+      state,
+      ...(end !== undefined && { end }),
+      ...(answer !== undefined && {
+        answer: { messageId: answer.id, at: answer.createdAt },
+      }),
+    },
+  };
+}
+
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
@@ -478,20 +514,23 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
 
 /**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
- * `answer`: the question it answers and the answer's words (`answerOf`).
+ * `answer`: the question it answers and the answer's words (`answerOf`). `handedAnswer`: the answer
+ * that came back to a message sent straight to another bot (`handedAnswers`).
  */
 function itemOf(
   message: Message,
   brief: boolean,
   followsCall: string | undefined,
   answer: ReturnType<typeof answerOf> = null,
+  handedAnswer?: Message,
 ): TranscriptItem {
   const known = items.get(message);
   if (
     known !== undefined &&
     (known.brief === true) === brief &&
     known.followsCall === followsCall &&
-    alike(known.answers, answer?.answers)
+    alike(known.answers, answer?.answers) &&
+    known.handedTo?.answer?.messageId === handedAnswer?.id
   )
     return known;
   const role = ROLES[message.role] ?? "system";
@@ -523,6 +562,7 @@ function itemOf(
       message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
+    ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
     ...(message.limitLowered === undefined
@@ -1094,6 +1134,7 @@ function staticFoldOf(
   const messageFirstIndex = new Map<string, number>();
 
   const brief = briefOf(record);
+  const handed = handedAnswers(record.messages);
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
@@ -1131,6 +1172,7 @@ function staticFoldOf(
         message.id === brief,
         followsOf(turnIndexes.callsByTurn, message),
         answerOf(turnIndexes.requestByKey, message),
+        handed.get(message.id),
       );
       shown.push(item);
       drawn.add(item.id);

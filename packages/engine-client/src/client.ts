@@ -100,6 +100,8 @@ export type Shown = {
   queue?: true;
   /** The tasks it links, so taking it back while it waits here gives them back. */
   links?: readonly string[];
+  /** The bot it goes straight to (`task.handTo`): it neither steers nor waits for a turn here. */
+  handTo?: string;
 };
 
 /**
@@ -1276,11 +1278,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const turns = records.get(taskId)?.turns ?? [];
       const after = records.get(taskId)?.messages.at(-1)?.id;
       const running = runningTurn(records.get(taskId));
-      const steer = running?.steers && !shown.queue ? running.turn : undefined;
-      const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
+      const steer = running?.steers && !shown.queue && !shown.handTo ? running.turn : undefined;
+      const busy =
+        !shown.handTo &&
+        turns.some((turn) => turn.status === "running" || turn.status === "queued");
       // Questions can stay open after their turn ends. Only this turn can hold a send.
       const drawn = store.get().transcripts[taskId];
-      const held = drawn && activeRun(drawn)?.pendingCards.some((card) => card.kind === "question");
+      const held =
+        !shown.handTo &&
+        drawn &&
+        activeRun(drawn)?.pendingCards.some((card) => card.kind === "question");
       const row: OutgoingMessage = {
         id,
         text: shown.text,
@@ -1295,6 +1302,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
         ...(shown.callId && { callId: shown.callId }),
+        ...(shown.handTo && { handTo: shown.handTo }),
         onItsWay: true,
       };
       const went: Went = { id, sends: 0 };

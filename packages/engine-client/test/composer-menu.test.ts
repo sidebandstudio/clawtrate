@@ -7,7 +7,13 @@ import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 const atMenu = (me: Peer, query?: string) =>
   me.apply({ type: "readComposerMenu", key: null, trigger: "@", ...(query ? { query } : {}) });
 
-const row = (name: string) => ({ kind: "bot", name, description: null, insert: `@${name}` });
+const row = (name: string) => ({
+  kind: "bot",
+  name,
+  description: null,
+  insert: `@${name}`,
+  botId: expect.any(String),
+});
 
 describe("the composer's menus on the engine", () => {
   it('lists the bots, filtered by what follows "@", and no check-in', async () => {

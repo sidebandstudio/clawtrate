@@ -903,6 +903,8 @@ export type OutgoingMessage = {
    * waits for the turn before it. Absent on every other message.
    */
   callId?: string;
+  /** On the engine, the bot it goes straight to (`task.handTo`), while it goes. */
+  handTo?: string;
   /**
    * On the engine, a queued message bound to a machine bots work on (`WorkMachine.id`): its turn
    * runs there or nowhere, and waits while that machine isn't connected.

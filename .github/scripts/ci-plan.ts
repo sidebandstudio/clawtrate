@@ -216,6 +216,7 @@ export const WINDOWS_PATHS = [
   "packages/agents/test/windows-attachments.test.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
   "packages/engine/test/socket.ts",
 ];
@@ -561,6 +562,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
+  "packages/engine/test/turn-reads.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];
