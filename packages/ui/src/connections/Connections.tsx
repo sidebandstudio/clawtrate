@@ -217,6 +217,18 @@ export function useConnectionsSection({
     if (allGone) closeGone(null);
   }, [allGone]);
 
+  // A disconnected account can take with it what opened the question, "…" too, which has the keyboard
+  // back by then: the list has the account so only after the answer. Once it does, and the question
+  // has tried to give the keyboard back, one left nowhere goes where Remove's does.
+  const [endedAt, setEndedAt] = useState<string | null>(null);
+  const endedListed =
+    endedAt !== null && accounts.find((each) => each.id === endedAt)?.state === "disconnected";
+  useEffect(() => {
+    if (!endedListed) return;
+    setEndedAt(null);
+    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(endedAt)));
+  }, [endedAt, endedListed]);
+
   // A bot that's gone takes its page with it: the list, with the keyboard on its title if the page
   // held it.
   const botGone = page.page === "bot" && !pageBot;
@@ -468,8 +480,7 @@ export function useConnectionsSection({
     if (words.tone === "ok") announce(words.text);
     // That an account is disconnected, its page says itself.
     if (kind !== "disconnected") setCame({ accountId, ...words });
-    // "…" can go with the account's sign-in, while the question held the keyboard.
-    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(accountId)));
+    if (kind === "disconnected" || kind === "removed-here") setEndedAt(accountId);
   };
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
