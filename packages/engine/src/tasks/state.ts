@@ -344,6 +344,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     for (const table of [
       "files",
       "task_changes",
+      "bot_team_chats",
       "items",
       "requests",
       "turns",

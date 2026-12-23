@@ -1330,6 +1330,37 @@ A call refused for its files is marked on its item with why, and with the file's
 
 The desktop app lists the files under the message, on the sender's Messaged card, on the receiving bot's "Message from ‹bot›" line and in the full exchange, all drawn by `cards/MessageFiles.tsx`. Each opens and saves as a file a bot handed over does, read from the receiving bot's task, whose file it is.
 
+### Bot teams
+
+A bot team is several of a person's bots that work together, one that leads, and what each does there ([`bots/teams.ts`](../packages/engine/src/bots/teams.ts), migration `BOT_TEAMS_MIGRATION` in `schema.ts`). So far the engine only keeps it: nothing starts a run, no bot is told of its team, no app shows it, and the `welcome` doesn't mention it. It is not a [team](#teams), which is several people sharing one engine.
+
+**Joining gives a bot nothing.** Each bot keeps its own rules, access, memory, folder, accounts and subscription. A role is words, never a permission. No event of a team touches any row but the team's own.
+
+A team has a name no other bot team has in any case, and two to six bots, its lead among them: one run can start five tasks. It may have a goal, and an example task a person wrote. A role may be empty. `route` is how it talks: `lead`, through its lead, or `open`, where every bot is given what is said in the team's chat. `open` is refused for now. The limits are `BOT_TEAM_*` in `wire/frames.ts`.
+
+- `botTeam.create` `{ name, leadBotId, members: [{ botId, role? }], goal?, example?, route? }` makes one. Its id is the receipt's `made`.
+- `botTeam.update` `{ teamId, revision, … }` changes only the fields given; `members` is given whole. `revision` is the team's as it was read. After any other change it is refused with "This team changed since you opened it. Review it again."
+- `botTeam.remove` `{ teamId }` keeps the team for an hour (`BOT_TEAM_KEEP_MS`), and `botTeam.restore` `{ teamId }` puts it back as it was, unless another team has taken its name. The next removal after the hour deletes its rows.
+- `botTeams.list` gives each team with its `revision`. No client is sent a team unasked. A change of one moves the shell's sequence, as every change of the record does.
+- `bot.teams` `{ botId }` names the teams that deleting the bot for good would change: whether it leads each (`leads`), and how many of the team's chats are its tasks and so go with it (`chats`).
+
+The commands need `manage`, the reads `read`.
+
+What becomes of a team when one of its bots changes:
+
+| The bot is                                             | The team                                                                                                                                     |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Renamed                                                | Has it by its id, so nothing changes. A name typed in a goal or a role stays as typed.                                                       |
+| Removed, or moved to another engine                    | Still has it, marked `removed`. Restoring the bot brings it back.                                                                            |
+| Deleted for good                                       | Loses it, and the revision goes up. A team it led has `leadBotId: null` until a person chooses a lead.                                       |
+| Closed to the lead (`closedTo`)                        | Can't take it in, and a bot can't become the lead over it. A team never opens a bot. One closed later stays, marked `unreachable: "closed"`. |
+| On a computer the lead can't reach (`reachesComputer`) | Has it, marked `unreachable: "computer"`.                                                                                                    |
+| Copied                                                 | Doesn't have the copy.                                                                                                                       |
+
+A bot is checked only as it joins or when the lead changes, so one that was removed or closed since never stops another change.
+
+`bot_team_chats` is for the chats begun with a team, each a task of its lead's, with the bots and the route it began with. Nothing writes it yet.
+
 ### What two bots said to each other
 
 `task.exchange` `{ taskId, botId, before?, limit?, startedTaskId? }` is the one place a client reads two bots' messages together; it never joins them from cards. It reads the record and keeps nothing of its own.
