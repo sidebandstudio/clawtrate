@@ -539,6 +539,7 @@ function AwayCard({
                 enterLink("otherComputerCancel", link, {
                   homeId: machine.homeId!,
                   name: machine.name,
+                  thisMac: machine.thisMac,
                 })
               }
             />
@@ -1594,7 +1595,7 @@ export function useEngineMachines({
             : was,
         );
       },
-      homeId ? { homeId, name: machine.name } : undefined,
+      homeId ? { homeId, name: machine.name, thisMac: machine.thisMac } : undefined,
     );
   };
   if (

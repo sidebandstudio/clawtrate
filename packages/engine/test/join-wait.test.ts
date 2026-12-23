@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
+  DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
   JOIN_WAIT_MS,
   MAX_WAITING_JOINS,
+  PAIR_CODE_TTL_MS,
   type EngineRecord,
   type WaitForYes,
 } from "../src/index.ts";
@@ -412,6 +414,171 @@ describe("#4124: who answers", () => {
     const { each } = await waits();
     clock.advance(WAIT_TOLD_MS);
     expect(await each.next()).toEqual({ ...waiting, command: "sudo made-up pair" });
+  });
+
+  /** An engine whose account is what `administrator` says when it is looked at, and a device in it. */
+  async function known(
+    administrator: () => Promise<boolean | undefined>,
+    here: boolean,
+    record = testRecord(),
+  ) {
+    const set = await engine("always", record, {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: () => administrator(),
+    });
+    return { ...set, first: await device(set.port, (await set.doorCode()).code, here) };
+  }
+  const NOBODY = { t: "refused", reason: "credential", nobody: true };
+  const WAITING = { t: "join.waiting", expiresAt: expect.any(Number) };
+  const WITH_COMMAND = { ...WAITING, command: "sudo made-up pair" };
+
+  it("#4124: with nobody to say yes and no administrator's account, a device is told so in place of a wait, and once the account is one the same code waits with the command", async () => {
+    let administrator = false;
+    const { port, doorCode, clock, first } = await known(async () => administrator, true);
+    const { code } = await doorCode();
+    const told = await pair(port, code);
+    expect(told.frame).toEqual(NOBODY);
+    await closed(told.peer);
+    // The device there, which could say no, was asked nothing.
+    first.peer.send({ t: "follow", stream: "shell" });
+    expect((await shell(first.peer)).joining).toEqual({ letIn: false, requests: [] });
+    // A wrong code, and an app that can't show a wait, are refused as ever.
+    expect((await pair(port, "A".repeat(20))).frame).toEqual({
+      t: "refused",
+      reason: "credential",
+    });
+    expect((await pair(port, code, { older: true })).frame).toEqual({
+      t: "refused",
+      reason: "protocol",
+    });
+    administrator = true;
+    clock.advance(PAIR_CODE_TTL_MS - 1);
+    expect((await pair(port, code)).frame).toEqual(WITH_COMMAND);
+    expect((await joining(first.peer, 1))?.requests).toHaveLength(1);
+  });
+
+  it("#4124: with nobody to say yes, a device waits where the engine has no command to send", async () => {
+    const { port, doorCode } = await engine("always", testRecord(), {
+      markAdministrator: async () => false,
+    });
+    await device(port, (await doorCode()).code, true);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+  });
+
+  it("#4124: a code nobody could answer runs out as any does", async () => {
+    let administrator = false;
+    const { port, doorCode, clock } = await known(async () => administrator, true);
+    const { code } = await doorCode();
+    expect((await pair(port, code)).frame).toEqual(NOBODY);
+    administrator = true;
+    clock.advance(PAIR_CODE_TTL_MS);
+    expect((await pair(port, code)).frame).toEqual({ t: "refused", reason: "credential" });
+  });
+
+  it("#4124: with nobody to say yes, a device waits where the account is an administrator's, isn't known, or the system is slow about it", async () => {
+    let administrator: () => Promise<boolean | undefined> = async () => true;
+    const { port, doorCode, clock } = await known(() => administrator(), true);
+    const first = async () => (await pair(port, (await doorCode()).code)).frame;
+    expect(await first()).toEqual(WITH_COMMAND);
+    administrator = async () => undefined;
+    expect(await first()).toEqual(WITH_COMMAND);
+    administrator = async () => Promise.reject(new Error("no answer"));
+    expect(await first()).toEqual(WITH_COMMAND);
+    const asked = Promise.withResolvers<void>();
+    administrator = () => (asked.resolve(), new Promise(() => {}));
+    const slow = first();
+    await asked.promise;
+    clock.advance(WAIT_TOLD_MS);
+    expect(await slow).toEqual(WITH_COMMAND);
+  });
+
+  it("#4124: a device that may say yes counts while it is away, until its session has run out", async () => {
+    const { port, doorCode, clock, first } = await known(async () => false, false);
+    first.peer.socket.close();
+    await closed(first.peer);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+    clock.advance(DEVICE_SESSION_TTL_MS + 1);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(NOBODY);
+  });
+
+  it("#4124: a device that never said where it runs counts while it is away, as it may say yes once it has", async () => {
+    const { port, doorCode } = await engine("always", testRecord(), {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: async () => false,
+    });
+    const unsaid = await device(port, (await doorCode()).code);
+    unsaid.peer.socket.close();
+    await closed(unsaid.peer);
+    const waits = await pair(port, (await doorCode()).code, { name: "Studio" });
+    expect(waits.frame).toEqual(WAITING);
+    const opened = await again(port, unsaid.token, false);
+    const [request] = (await joining(opened, 1))!.requests;
+    expect(await answer(opened, request!.id, true)).toEqual({ value: null });
+    expect(await waits.peer.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4124: with a team, a device whose person may not answer is nobody who can say yes", async () => {
+    const path = recordPath();
+    const { port, doorCode, first } = await known(async () => false, false, testRecord(path));
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+    const db = new DatabaseSync(path);
+    addPerson(db);
+    db.close();
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(NOBODY);
+    await markOwn(await owner(port), first.peer, first.id);
+    expect((await pair(port, (await doorCode()).code)).frame).toEqual(WAITING);
+  });
+
+  it("#4124: what changes while the account is looked at counts: a device that may say yes, a code used or dropped, a device that leaves", async () => {
+    let looked = Promise.withResolvers<void>();
+    let say!: (administrator: boolean) => void;
+    let looks = 0;
+    const { port, server, doorCode } = await known(
+      () => new Promise((resolve) => ((looks += 1), (say = resolve), looked.resolve())),
+      true,
+    );
+    const gives = async (code: string) => {
+      const peer = await connect(port);
+      const pairing = { code, name: "Studio" };
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, waits: true, pair: pairing });
+      return peer;
+    };
+    const looking = async (code: string) => {
+      looked = Promise.withResolvers();
+      const peer = await gives(code);
+      await looked.promise;
+      return peer;
+    };
+    // It says more than its hello meanwhile: none of it is read.
+    const { code } = await doorCode();
+    const leaves = await looking(code);
+    leaves.send({ t: "follow", stream: "shell" });
+    await read(leaves);
+    leaves.socket.close();
+    await closed(leaves);
+    say(true);
+
+    // The code it left is still good. Two devices give it, and one look answers both: the first has it.
+    const one = await looking(code);
+    const two = await gives(code);
+    await read(two);
+    expect(looks).toBe(2);
+    say(true);
+    expect(await one.next()).toEqual(WITH_COMMAND);
+    expect(await two.next()).toEqual({ t: "refused", reason: "credential" });
+
+    const off = await looking((await doorCode()).code);
+    expect(await server.owner.call("sharing.off", {}, new AbortController().signal)).toEqual({
+      value: null,
+    });
+    say(false);
+    expect(await off.next()).toEqual({ t: "refused", reason: "credential" });
+
+    const joins = await looking((await doorCode()).code);
+    const { value } = await ask(await owner(port), "device.code.create", { host: null });
+    await device(port, (value as { code: string }).code, false);
+    say(false);
+    expect(await joins.next()).toEqual(WAITING);
   });
 
   it("#4124: a device that hasn't said where it runs can't say yes", async () => {

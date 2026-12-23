@@ -44,8 +44,10 @@ import {
   answering,
   closesAfter,
   boxTransport,
+  byAccount,
   doorCode,
   engineBox,
+  hadDevice,
   heldWaits,
   PHONE_CODE,
   PHONE_HOST,
@@ -358,6 +360,25 @@ describe("a machine whose engine has this app wait for a yes", () => {
       expect(fake.codes).toHaveLength(1);
     },
   );
+
+  it("#4124: with nobody there to say yes an Add stops and says so, and Try again waits once the account is an administrator's", async () => {
+    const { administrator, start } = byAccount();
+    const { box, fake, runtime } = await added({ pair: "door" }, undefined, start);
+    await hadDevice(box.owner, box.engine.port);
+    runtime.add("box");
+    const run = await ended(runtime);
+    expect(run.status).toBe("stopped");
+    expect(run.results.connect).toEqual({ state: "join-nobody" });
+    await vi.waitFor(() => expect(count(fake.calls, "close")).toBe(1));
+    administrator.now = true;
+    expect(runtime.add("box")).toEqual({ state: "started" });
+    await vi.waitFor(() =>
+      expect(runtime.client.state.connection.machine?.setup?.join).toMatchObject({
+        command: start.administratorCommand,
+      }),
+    );
+    runtime.setup.cancel();
+  });
 
   it("#4124: Cancel while an Add waits ends the wait there at once, and the next add starts", async () => {
     const { box, fake, runtime } = await waiting();

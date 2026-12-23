@@ -43,12 +43,13 @@ async function until(pick: () => boolean, what: string): Promise<void> {
 }
 
 /** An engine whose devices wait for a yes once one has connected, on a clock the test moves. */
-async function engine(command?: string) {
+async function engine(command?: string, administrator?: boolean) {
   const clock = manualClock();
   const server = await serve(testRecord(), {
     clock,
     waitForYes: "always",
     ...(command !== undefined && { administratorCommand: command }),
+    ...(administrator !== undefined && { markAdministrator: async () => administrator }),
   });
   const at = `127.0.0.1:${server.port}`;
   /** A link for a code from the control socket, as `clawtrate-engine pair` makes one. */
@@ -208,6 +209,25 @@ describe("#4647: a phone that joins waits for a yes", () => {
     expect(codeProblemWords("join-closed", set.at)).toBe(
       `The connection closed before anyone answered.\n${used}`,
     );
+  });
+
+  it("#4124: with nobody there to say yes, the phone reads a code that couldn't be used", async () => {
+    const set = await engine(COMMAND, false);
+    // The one device it has runs on its own computer, so it may not say yes.
+    const { code } = parseEngineLink(await set.doorLink())!;
+    const own = createEngineClient({
+      open,
+      here: true,
+      pair: { code, name: "Studio" },
+      onPaired: () => {},
+    });
+    onTestFinished(() => own.stop());
+    await own.connect({ url: set.url });
+    await until(() => own.state.connection.status === "connected", "the first welcome");
+
+    const found = phoneCodes().codes.inspect(await set.doorLink());
+    if (!("review" in found)) throw new Error(found.problem);
+    expect(await found.review.redeem()).toBe("code-refused");
   });
 
   it("#4124: Cancel closes the socket, which ends the wait on the engine, and says only that the code is used up", async () => {

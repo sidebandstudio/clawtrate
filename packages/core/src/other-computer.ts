@@ -130,7 +130,10 @@ export type OtherComputerAnswer =
   | { kind: "expired" }
   /** The engine refused the code, or the connection dropped once it went: it may be used up. */
   | { kind: "used" }
-  /** The engine took the code, and no yes came: how the wait ended. The code is used up. */
+  /**
+   * The code was right, and no yes came: how the wait ended. The code is used up, but for `nobody`,
+   * where none started.
+   */
   | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
   /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
   | { kind: "cancelled" }

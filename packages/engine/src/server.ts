@@ -478,7 +478,10 @@ interface Connection {
   kinds: ReadonlySet<string>;
   /** A machine's session: its link to the turns it runs. */
   work?: MachineLink | undefined;
-  /** It gave a code and waits for a yes: the request's id. It is sent nothing else meanwhile. */
+  /**
+   * It gave a code and waits for a yes: the request's id, or empty while the engine looks whether
+   * anybody could let it in. It is sent nothing else meanwhile.
+   */
   waiting?: string | undefined;
   /** It said it carries out a change to the person's computers: the engine may ask it one. */
   carrier?: ComputerCarrier;
@@ -826,13 +829,35 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * Whether the connection's role lets it answer a device waiting to join (`devices/roles.ts`): with
    * a team, one that may not isn't shown any.
    */
-  const answersJoins = ({ scopes = [], deviceId }: Connection): boolean =>
+  const answersJoins = ({ scopes = [], deviceId }: Partial<Connection>): boolean =>
     roleRefusal(standing(scopes, deviceId), "device.join.answer") === undefined;
   /** Whether the connection's device may say yes to one. */
   const letsIn = (connection: Connection): boolean =>
     connection.deviceId !== undefined &&
     devices.mayLetIn(connection.deviceId) &&
     answersJoins(connection);
+  /**
+   * Whether no device may say yes to one. One that is away counts, and so does one that hasn't said
+   * where it runs: it may once it has.
+   */
+  const nobodyLetsIn = (): boolean =>
+    !devices
+      .list(deviceConnected)
+      .some(({ id }) => devices.mightLetIn(id) && answersJoins({ deviceId: id }));
+  let looking: Promise<boolean | undefined> | undefined;
+  /**
+   * Whether the bots' account is an administrator, asked anew each time, as an account can become
+   * an administrator's; undefined where that can't be told, or not in time (`WAIT_TOLD_MS`). One
+   * look runs at a time (`look`): whoever asks meanwhile is given its answer.
+   */
+  const administratorNow = (
+    look: () => Promise<boolean | undefined>,
+  ): Promise<boolean | undefined> =>
+    new Promise((resolve) => {
+      const cancelLate = clock.after(WAIT_TOLD_MS, () => resolve(undefined));
+      looking ??= look().finally(() => (looking = undefined));
+      void looking.then(resolve, () => resolve(undefined)).finally(cancelLate);
+    });
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, and whether
    * it brings its own engine's bots here now.
@@ -1989,7 +2014,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.live.delete(taskId);
   };
 
-  const hello = (connection: Connection, frame: ClientFrame): void => {
+  /** `looked`: whether the bots' account is an administrator, where that was looked at first. */
+  const hello = (
+    connection: Connection,
+    frame: ClientFrame,
+    looked?: { administrator: boolean | undefined },
+  ): void => {
     if (frame.t !== "hello") return refuse(connection, "malformed");
     // The credential first, so a caller without it cannot learn what answers here. A wrong code
     // is refused as a wrong credential is, and so is a code of the other kind: a device code never
@@ -2015,11 +2045,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         welcome(connection, scopes, id, { device: { id, token } });
         paired({ codeId, deviceId: id, name, pairedAt: createdAt });
       };
+      const { administratorCommand: command } = options;
+      const look = command === undefined ? undefined : options.markAdministrator;
+      // With no device that may say yes, whether an administrator could let it in is looked at before
+      // a wait starts: the code stays good meanwhile, and what is so then counts. With no command to
+      // send, an administrator's account would help nobody, and it waits.
+      if (look && !looked && frame.waits && devices.waits(code) && nobodyLetsIn()) {
+        connection.waiting = "";
+        return void administratorNow(look)
+          .then((administrator) => {
+            connection.waiting = undefined;
+            if (connection.socket.readyState === WebSocket.OPEN)
+              hello(connection, frame, { administrator });
+          })
+          .catch(() => connection.socket.close(1011));
+      }
       /** Tells the device that it waits, once: with the command where `typed`. */
       let tell: ((typed: boolean) => void) | undefined;
       const redeemed = devices.redeem(code, name, {
         ...(frame.here !== undefined && { here: frame.here }),
         ...(frame.waits && { waits: true }),
+        nobody: () => looked?.administrator === false && nobodyLetsIn(),
         ended: (end) => {
           // It knows how a wait ended only once it knows that it waits.
           tell?.(false);
@@ -2028,11 +2074,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         there: () => connection.socket.readyState === WebSocket.OPEN,
         letIn,
       });
-      if ("refused" in redeemed) return refuse(connection, redeemed.refused);
+      if ("refused" in redeemed)
+        return redeemed.refused === "nobody"
+          ? cut(connection, { t: "refused", reason: "credential", nobody: true })
+          : refuse(connection, redeemed.refused);
       if ("session" in redeemed) return letIn(redeemed.session);
       const { id, expiresAt } = redeemed.waiting;
       connection.waiting = id;
-      const { administratorCommand: command, markAdministrator } = options;
       tell = (typed) => {
         tell = undefined;
         // Let in while the system was asked, or gone.
@@ -2040,15 +2088,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const shown = typed && command !== undefined;
         send(connection, { t: "join.waiting", expiresAt, ...(shown && { command }) });
       };
-      if (command === undefined || markAdministrator === undefined) return tell(true);
-      // Asked anew each time, as an account can become an administrator's.
-      const cancelLate = clock.after(WAIT_TOLD_MS, () => tell?.(true));
-      void markAdministrator()
-        .then(
-          (administrator) => tell?.(administrator !== false),
-          () => tell?.(true),
-        )
-        .finally(cancelLate);
+      if (looked !== undefined) return tell(looked.administrator !== false);
+      if (look === undefined) return tell(true);
+      void administratorNow(look).then((administrator) => tell?.(administrator !== false));
       return;
     }
     // The owner comes in only by the hosts it was given.

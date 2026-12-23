@@ -166,6 +166,27 @@ export function closesAfter<Given extends unknown[]>(
   };
 }
 
+/** An engine's start on an account that is an administrator once `administrator.now` says so. */
+export function byAccount() {
+  const administrator = { now: false };
+  return {
+    administrator,
+    start: {
+      waitForYes: "always",
+      administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+      markAdministrator: async () => administrator.now,
+      control: { platform: process.platform },
+    } as const,
+  };
+}
+
+/** That engine had a device, which is gone: a device waits there, and nobody may say yes. */
+export async function hadDevice(owner: EngineClient, port: number) {
+  await answering(owner, port);
+  for (const { id } of (await owner.read("devices.list", {})) as { id: string }[])
+    await owner.call("device.revoke", { deviceId: id });
+}
+
 /** A device connected to `owner`'s engine at `port` that runs on another computer: it may say yes. */
 export async function answering(owner: EngineClient, port: number) {
   const { code } = (await owner.call("device.code.create", { host: null })) as { code: string };
