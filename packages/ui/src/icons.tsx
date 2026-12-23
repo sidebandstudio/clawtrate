@@ -269,6 +269,14 @@ export const RowsIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A stopwatch: how long something may run. */
+export const TimerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="9.25" r="5" />
+    <path d="M6.75 1.75h2.5M8 9.25l1.75-1.75" />
+  </Icon>
+);
+
 export const ShieldIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="m8 2.25 4.75 1.75v3.9c0 2.7-1.9 4.9-4.75 5.85-2.85-.95-4.75-3.15-4.75-5.85V4L8 2.25ZM6 8l1.5 1.5 2.75-3" />

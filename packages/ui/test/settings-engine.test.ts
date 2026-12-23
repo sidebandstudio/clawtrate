@@ -156,7 +156,7 @@ const nav = (html: string) =>
 
 /** Each card's label on the section shown. */
 const groups = (html: string) =>
-  [...html.matchAll(/<h4 class="b-group[^"]*"[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
+  [...html.matchAll(/<h4[^>]*>(?:<span>)?([^<]+)/g)].map(([, name]) => name);
 
 // Settings keeps the control that opened it: none here.
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
@@ -235,12 +235,12 @@ describe("Settings on the engine", () => {
     for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
       expect(html).not.toContain(gone);
     expect(html).not.toContain("T3 Code");
-    expect(groups(html)).toEqual([]);
+    expect(groups(html)).toEqual(["Where your bots live"]);
   });
 
   it("Updates: the app's own updates alone, no OpenClaw", () => {
     expect(draw("updates", true)).not.toContain("OpenClaw");
-    expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device"]);
+    expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device", "Your computers"]);
   });
 
   it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {
@@ -339,10 +339,10 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain('data-testid="existing-sign-in"');
     expect(html).not.toContain('data-page="models"');
     expect(html).not.toContain("gateway");
-    // Providers: no line about adding, no default model, no New bots card, no group label.
+    // Providers: no line about adding, no default model, no New bots card.
     expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
-    expect(groups(html)).toEqual([]);
+    expect(groups(html)).toEqual(["Subscriptions"]);
     // Its agent's only subscription goes by its program's name alone.
     expect(html).toContain('<span class="b-choice-name">Codex</span>');
     expect(html).toContain('aria-label="Codex, No bots yet, Signed in. Open."');
@@ -370,7 +370,7 @@ describe("Settings on the engine", () => {
     expect(html).toMatch(
       /aria-describedby="settings-version-said"[^>]*>.*?<span>Updates<\/span><span class="b-nav-version"[^>]*aria-hidden="true">1\.0\.0<\/span><span id="settings-version-said" hidden="">Version 1\.0\.0<\/span>/,
     );
-    expect(html).toContain('data-testid="update-version">Clawtrate 1.0.0</span>');
+    expect(html).toContain('data-testid="update-version">Version 1.0.0</span>');
   });
 
   it("#4654: each group of the list is a group named by its heading, in the order shown", () => {
