@@ -6,8 +6,13 @@
   gap: 14px;
 }
 
+/* The step's own gap sets its lines apart. */
+.cx-task > .cx-card-line {
+  margin-bottom: 0;
+}
+
 .cx-task .cx-foot {
-  margin-top: 2px;
+  margin-top: 8px;
 }
 
 .cx-task .sp-icon[data-tile] .cx-logo {
