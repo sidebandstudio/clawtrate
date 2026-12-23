@@ -205,7 +205,9 @@ test("#4249: the owner connects a Google account, disconnects it while Google ca
     await notice.getByRole("button", { name: "Remove", exact: true }).click();
     await ask.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(notice).toContainText("Account disconnected");
-    expect(fake.revoked).toHaveLength(1);
+    // Google was asked again, about the same sign-in: the one it hadn't answered for.
+    expect(fake.revoked).toHaveLength(2);
+    expect(new Set(fake.revoked).size).toBe(1);
 
     // Signed in again: the same account, connected.
     await notice.getByRole("button", { name: "Sign in again" }).click();

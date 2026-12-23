@@ -6,6 +6,7 @@
 
 import type { Bot, GoogleAbility, GoogleAccount, GoogleGroup, GoogleOffer } from "@clawtrate/core";
 import {
+  useCallback,
   useId,
   useLayoutEffect,
   useRef,
@@ -17,6 +18,7 @@ import {
 import { Avatar } from "../Avatar.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
+import { useBridge } from "../bridge.tsx";
 import {
   CheckIcon,
   CloseIcon,
@@ -67,7 +69,7 @@ export const ICONS: Record<GoogleAbility, ReactNode> = {
  * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
  * a bot's page to the account's card. With no account, or neither there, to the page's title.
  */
-export function landOnTab(accountId: string | null) {
+function landOnTab(accountId: string | null) {
   const now = document.activeElement;
   if (now !== null && now !== document.body) return;
   const place =
@@ -77,6 +79,17 @@ export function landOnTab(accountId: string | null) {
           `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
         );
   (place ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
+}
+
+/** `landOnTab`, except when the engine went and took what held the keyboard: that moves nothing. */
+export function useLanding(): (accountId: string | null) => void {
+  const bridge = useBridge();
+  return useCallback(
+    (accountId) => {
+      if (bridge.getState().connections) landOnTab(accountId);
+    },
+    [bridge],
+  );
 }
 
 export function AccountPage({
@@ -426,12 +439,13 @@ function BotTabs({
 
 /** A control that goes with what it acts on: the keyboard on it goes to the bot's tab. */
 export function useLandOnTab(ref: RefObject<HTMLElement | null>, accountId: string | null) {
+  const land = useLanding();
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => landOnTab(accountId));
+      if (button && document.activeElement === button) queueMicrotask(() => land(accountId));
     };
-  }, [ref, accountId]);
+  }, [ref, accountId, land]);
 }
 
 /** "…", while it holds something. */
