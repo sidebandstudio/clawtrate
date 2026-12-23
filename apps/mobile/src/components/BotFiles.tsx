@@ -206,7 +206,8 @@ function BotFile({
     return links.offer(fileReference(gatewayId, taskKey, artifactId), () => open.current());
   }, [links, engine, fill, canRead, artifactId, gatewayId, taskKey]);
 
-  const save = () => {
+  // A page saves the version drawn in its place, which may be a later one.
+  const save = (saved: ChatFile = file) => {
     if (view.busy || activePreview.current) return;
     setPreviewError(null);
     const shown = viewer.current;
@@ -216,13 +217,13 @@ function BotFile({
       source,
       drawnOn,
       taskKey,
-      file,
+      saved,
       shareFile,
       (next) => {
         if (shown.gone()) return;
         setPhase(next);
         // Each state is said as it comes, as the desktop's live region says it.
-        const note = botFileView(file, next, true).note;
+        const note = botFileView(saved, next, true).note;
         if (note) AccessibilityInfo.announceForAccessibility(note);
       },
       shown,

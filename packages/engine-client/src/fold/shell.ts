@@ -179,6 +179,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
+    ...(asking.byOwner === true && { byOwner: true }),
     ...(asking.live === true && { live: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
@@ -247,6 +248,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
+    ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
@@ -385,6 +387,8 @@ export function foldShell(
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
+  // Whether the bots may use T3 Code. An engine from before the switch says nothing, as one with it off.
+  const t3Code = shell.settings?.t3Code === true;
   // Only the agents the engine offers that this app knows: a row for another is never listed here.
   const offers = offeredBy(shell);
   const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
@@ -426,6 +430,8 @@ export function foldShell(
   const looked = available || (reason !== undefined && reason !== "failed");
   const tunnel = looked ? { on, available } : undefined;
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
+  const ownersDevice = shell.ownersDevice === true;
+  const sameOwner = ownersDevice === (state.connection.ownersDevice === true);
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
   const serviceLinks = serviceLinksOf(state, shell);
@@ -443,6 +449,7 @@ export function foldShell(
     sameImport &&
     sameLan &&
     sameTunnel &&
+    sameOwner &&
     sameMachines &&
     sameWork &&
     sameJoining
@@ -452,7 +459,7 @@ export function foldShell(
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
   const { botTeams: _teams, ...rest } = others;
-  const { lan: _gone, tunnel: _tunnel, ...connection } = state.connection;
+  const { lan: _gone, tunnel: _tunnel, ownersDevice: _was, ...connection } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
@@ -463,12 +470,20 @@ export function foldShell(
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
+    ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
-    ...(sameLan && sameTunnel
+    ...(sameLan && sameTunnel && sameOwner
       ? {}
-      : { connection: { ...connection, ...(lan && { lan }), ...(tunnel && { tunnel }) } }),
+      : {
+          connection: {
+            ...connection,
+            ...(lan && { lan }),
+            ...(tunnel && { tunnel }),
+            ...(ownersDevice && { ownersDevice }),
+          },
+        }),
   };
 }

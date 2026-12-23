@@ -34,6 +34,7 @@ import {
 } from "../name.ts";
 import { readClaudeStatus, versionIn } from "./status.ts";
 import {
+  CLAUDE_ENGINE_TICKETS,
   CLAUDE_PERMISSION_MODES,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
@@ -117,7 +118,11 @@ export class ClaudeAdapter implements AgentAdapter {
   capabilities(): AgentCapabilities {
     const seen = this.#seen;
     const known = seen !== undefined && seen.stamp === stampOf(seen.path);
-    return { ...CAPABILITIES, asksEveryTime: known ? askingOn(seen.version) : "unknown" };
+    return {
+      ...CAPABILITIES,
+      ...((this.#options.engineTickets ?? CLAUDE_ENGINE_TICKETS) && { engineTickets: true }),
+      asksEveryTime: known ? askingOn(seen.version) : "unknown",
+    };
   }
 
   async asksEveryTimeNow(input: ProgramInput): Promise<boolean> {
@@ -171,7 +176,8 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /** Whether the version `executable` says now is late enough; no when it says none. */
   async #readAsks(executable: string, input: ProgramInput): Promise<boolean> {
-    return asksEveryTimeOn(await this.#readVersion(executable, input)) && this.#asks(executable);
+    // What this call was told: `#seen` may already be of another folder asked meanwhile.
+    return asksEveryTimeOn(await this.#readVersion(executable, input));
   }
 
   /**

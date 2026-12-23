@@ -343,6 +343,8 @@ export type ConnectionState = {
    * looked, and from one that can't.
    */
   tunnel?: { on: boolean; available: boolean };
+  /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
+  ownersDevice?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -673,6 +675,8 @@ export type TaskAsking = {
   action?: TaskAskingAction;
   /** Only the engine's owner may allow it (`ApprovalCard.ownerOnly`). */
   ownerOnly?: true;
+  /** Only the engine's owner may allow it, on any device of theirs (`ApprovalCard.byOwner`). */
+  byOwner?: true;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
@@ -772,6 +776,8 @@ export type Task = {
   stillSettingUp?: string;
   /** On the engine, a number that goes up whenever the task's list of changed files does. */
   filesRev?: number;
+  /** On the engine, the task holds no message yet: its chat is empty before its record comes. */
+  noMessages?: true;
   /**
    * On the engine, its latest run's machine disconnected before that run's end was known
    * (`machine-away`): present and true only while it is `failed` so.
@@ -2026,6 +2032,12 @@ export type BotHome = {
   sidebar?: SidebarState;
 };
 
+/**
+ * What the engine says of T3 Code on its computer: whether it is there, and why this connection may
+ * not turn it on or off for the bots, in the engine's words. Null from an engine that has none of it.
+ */
+export type T3CodeLook = { found: boolean; why?: string } | null;
+
 export type ClawtrateState = {
   connection: ConnectionState;
   /** Stable across reconnects, including when this is the only home. */
@@ -2073,6 +2085,8 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** On the engine, whether its owner lets its bots use T3 Code; absent while never on here. */
+  t3Code?: boolean;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
   engineAgents?: EngineAgent[];
   /** On the engine, to a connection that manages it: the machines bots work on. */

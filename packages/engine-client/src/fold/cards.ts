@@ -227,6 +227,8 @@ function shownAction(request: AgentRequest, action: RequestAction): ApprovalActi
 }
 
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
+  const no = request.byOwner === true ? optionFor(request, "deny") : undefined;
+  const declineLabel = request.options.find((option) => option.id === no)?.label;
   return {
     id: cardId(request),
     kind: "plugin",
@@ -265,6 +267,9 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     },
     ...(request.action === undefined ? {} : { action: shownAction(request, request.action) }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
+    ...(request.byOwner === true && { byOwner: true }),
+    ...(declineLabel !== undefined && { declineLabel }),
+    ...(request.t3Code !== undefined && { t3Code: request.t3Code }),
     ...(request.stopAsking !== undefined && { stopAsking: request.stopAsking }),
     ...(request.you !== undefined && { you: request.you }),
     ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),

@@ -23,8 +23,9 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { AgentMark } from "../cards/parts.tsx";
 import { SearchIcon } from "../icons.tsx";
-import { SettingsCard, SettingsOpenRow } from "../settings/parts.tsx";
+import { SettingsCard, SettingsOpenRow, SettingsRow } from "../settings/parts.tsx";
 import { Sheet } from "./AccountPage.tsx";
 import {
   accessAfter,
@@ -50,7 +51,7 @@ import { SendAskOffered } from "./SendRow.tsx";
 import { SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
 import type { ServiceApp } from "./ServiceLinks.tsx";
 import { ServiceMark } from "./service-marks.tsx";
-import { ACCESS_WORDS } from "./words.ts";
+import { ACCESS_WORDS, T3_WORDS } from "./words.ts";
 
 /** How long a finished sign-in waits for its account to be listed as the engine now has it. */
 const LISTED_MS = 5000;
@@ -78,6 +79,7 @@ export function AddAppDialog({
   offer,
   connected,
   services,
+  t3MissingOn,
   onGoogle,
   onService,
   onClose,
@@ -87,6 +89,8 @@ export function AddAppDialog({
   /** A Google account is listed already. */
   connected: boolean;
   services: readonly ServiceApp[];
+  /** T3 Code isn't on this computer, which its bots run on: how it is added is said. */
+  t3MissingOn: string | null;
   onGoogle: () => void;
   onService: (app: ServiceApp) => void;
   onClose: () => void;
@@ -108,6 +112,15 @@ export function AddAppDialog({
   const others = services.filter(({ service }) =>
     found(SERVICE_NAMES[service], SERVICE_WORDS.offer[service]),
   );
+  const t3Code = t3MissingOn !== null && found(T3_WORDS.name) && (
+    <SettingsRow
+      icon={<AgentMark />}
+      tile
+      title={T3_WORDS.name}
+      line={T3_WORDS.install(t3MissingOn)}
+      testId="t3-code-missing"
+    />
+  );
   return (
     <Sheet title={CONNECT_WORDS.addAnApp} testId="connections-add" onClose={onClose}>
       {services.length > 0 && (
@@ -127,7 +140,7 @@ export function AddAppDialog({
           />
         </div>
       )}
-      {(google || others.length > 0) && (
+      {(google || t3Code || others.length > 0) && (
         <SettingsCard>
           {google}
           {others.map((app) => (
@@ -146,11 +159,12 @@ export function AddAppDialog({
               onOpen={() => onService(app)}
             />
           ))}
+          {t3Code}
         </SettingsCard>
       )}
       {services.length > 0 && (
         <p className="cx-none-found" role="status">
-          {!google && others.length === 0 && CONNECT_WORDS.noApp(find.trim())}
+          {!google && !t3Code && others.length === 0 && CONNECT_WORDS.noApp(find.trim())}
         </p>
       )}
     </Sheet>

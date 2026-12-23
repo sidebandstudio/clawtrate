@@ -16,7 +16,7 @@ export interface SettingsView {
 export const TURN_LIMIT_REFUSED = `The turn limit is whole minutes from ${TURN_LIMIT_MIN_MINUTES} to ${TURN_LIMIT_MAX_MINUTES}.`;
 
 /** Why a turn of the T3 Code switch is refused: only the owner turns it (#49). */
-export const T3_CODE_OWNER_ONLY = "Only the owner can turn T3 Code on or off for the bots.";
+export const T3_CODE_OWNER_ONLY = "Only the owner can turn this on or off.";
 
 /** The settings as kept; the defaults where the row has none. */
 export function readSettings(db: DatabaseSync): EngineSettings {

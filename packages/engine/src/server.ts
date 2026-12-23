@@ -45,7 +45,7 @@ import { allowedBy, type From } from "./turns/speaker.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import type { EngineUpdates } from "./update-calls.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
-import { sentTo, viewEvent, viewHeld } from "./older-view.ts";
+import { sentTo, T3_CARD_ELSEWHERE, viewEvent, viewHeld } from "./older-view.ts";
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENTS,
@@ -398,6 +398,12 @@ interface Connection {
    * from it. Fixed as `retries` is.
    */
   mailFiles: boolean;
+  /**
+   * It said it shows the engine's cards for T3 Code whole (`connection.understands` with `t3Code`),
+   * before anything of a task was sent to it; otherwise it is offered no yes to one
+   * (`older-view.ts`), and none is taken from it. Fixed as `retries` is.
+   */
+  t3Code: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -556,8 +562,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           send(connection, { t: "device.marked", deviceId: id, name, app: marks.ownerApp() });
         }
       }
-      // Its open emails say anew whether it may send them.
-      const open = record.view((state) => state.unansweredMail().map(({ taskId }) => taskId));
+      // Its open emails, and the cards for the owner alone, say anew whether it may allow them.
+      const open = record.view((state) => [
+        ...state.unansweredMail().map(({ taskId }) => taskId),
+        ...state.ownersCards(),
+      ]);
       for (const connection of connections) {
         if (connection.deviceId !== id || connection.refused) continue;
         for (const taskId of new Set(open))
@@ -691,6 +700,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(managing &&
           joins.length > 0 && { joining: { letIn: letsIn(connection), requests: joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
+        ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
       },
       connection.kinds,
     );
@@ -707,6 +717,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(person !== null && { person }),
     };
   };
+  /** Whether the connection is of a device marked as the owner's. */
+  const isOwnersDevice = ({ scopes = [], deviceId }: Connection): boolean =>
+    deviceId !== undefined && isOwners(scopes, deviceId);
   /** Whether the connection's device may say yes to a device waiting to join. */
   const letsIn = (connection: Connection): boolean =>
     connection.deviceId !== undefined && devices.mayLetIn(connection.deviceId);
@@ -767,12 +780,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const isYours = (connection: Connection, startedBy: string | null | undefined): boolean =>
     isTheirCall(startedBy ?? null, connection.scopes ?? [], connection.deviceId);
   /** Who an email's card is for (`devices/people.ts`). */
-  const viewerOf = ({ scopes = [], deviceId, mail, mailFiles }: Connection): Viewer => ({
+  const viewerOf = ({ scopes = [], deviceId, mail, mailFiles, t3Code }: Connection): Viewer => ({
     scopes,
     owner: isOwners(scopes, deviceId),
     person: deviceId === undefined ? null : devices.person(deviceId),
     mail,
     mailFiles,
+    t3Code,
   });
   /** The send waiting on the request, for the email it shows. */
   const pendingOf = ({ id, turnId, action }: AgentRequest) => {
@@ -795,9 +809,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       decline,
     });
   };
-  /** An email that waits for its Send: each connection is told whether it may send it. */
-  const opensMail = ({ status, action }: { status?: unknown; action?: unknown }) =>
-    status === "open" && (action as RequestAction | undefined)?.mail !== undefined;
+  /**
+   * An open card only some may allow, an email's Send or one for the owner alone (`byOwner`): each
+   * connection is told whether it may.
+   */
+  const opensTheirs = (request: { status?: unknown; action?: unknown; byOwner?: unknown }) =>
+    request.status === "open" &&
+    (request.byOwner === true || (request.action as RequestAction | undefined)?.mail !== undefined);
+  /** What such a card says to `viewer`, by what `command` takes from them. */
+  const cardSays = (state: StateView, request: AgentRequest, viewer: Viewer) => {
+    if (request.action?.mail !== undefined) return mailSays(state, request, viewer);
+    const decline = viewer.scopes.includes("operate");
+    return mailFor(viewer, { answer: decline && viewer.owner && viewer.t3Code, decline });
+  };
   /** A snapshot or a page of history as this connection is sent it. */
   const heldFor = <T extends Parameters<typeof viewHeld>[0] & { calls?: Call[] }>(
     held: T,
@@ -805,12 +829,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): T => {
     const seen = viewHeld(held, connection);
     // By the request as held: an email is left out of `seen` for an app that can't show one.
-    if (held.requests?.some(opensMail)) {
+    if (held.requests?.some(opensTheirs)) {
       const viewer = viewerOf(connection);
       seen.requests = record.view((state) =>
         held.requests!.map((request, at) => ({
           ...seen.requests![at]!,
-          ...(opensMail(request) && mailSays(state, request, viewer)),
+          ...(opensTheirs(request) && cardSays(state, request, viewer)),
         })),
       );
     }
@@ -846,9 +870,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }),
     };
   };
-  /** An event that opens an email's card. */
+  /** An event that opens such a card. */
   const opensCard = ({ kind, payload }: StoredEvent): boolean =>
-    kind === "request.changed" && opensMail(payload);
+    kind === "request.changed" && opensTheirs(payload);
   /** An event as this connection is sent it. */
   const eventFor = (event: StoredEvent, connection: Connection): StoredEvent => {
     const seen = viewEvent(event, connection);
@@ -856,7 +880,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const { turnId, requestId } = event.payload;
       const says = record.view((state) => {
         const request = state.request(String(turnId), String(requestId));
-        return request && opensMail(request) && mailSays(state, request, viewerOf(connection));
+        return request && opensTheirs(request) && cardSays(state, request, viewerOf(connection));
       });
       return { ...seen, payload: { ...seen.payload, ...says } };
     }
@@ -876,7 +900,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
   const shellKey = (connection: Connection): string =>
-    `${seesAccounts(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${watchesMac(connection)}|${changesMac(connection)}|${letsIn(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${connection.botTeams}|${lan !== undefined && seesLan(connection)}|${seesMachines(connection)}|${watchesMac(connection)}|${changesMac(connection)}|${letsIn(connection)}|${isOwnersDevice(connection)}|${whoseLinks(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -1025,6 +1049,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             return { t: "result", id, ok: false, reason: "not allowed" };
           if (request?.byOwner && !declines && !isOwners(scopes, deviceId))
             return { t: "result", id, ok: false, reason: "not allowed" };
+          // Nor by an app that may not show the message it sends.
+          if (request?.byOwner && !declines && !viewer.t3Code)
+            return { t: "result", id, ok: false, reason: T3_CARD_ELSEWHERE };
           // Turning a bot's asking off is a change to its settings: whoever may send that may.
           const settings = commandScope("bot.update");
           if (request?.stopAsking && !declines && !(settings && scopes.includes(settings)))
@@ -1285,6 +1312,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.mailFiles !== undefined && typeof payload.mailFiles !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.t3Code !== undefined && typeof payload.t3Code !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -1320,6 +1350,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.mailFiles !== undefined) {
       connection.mailFiles = payload.mailFiles;
     }
+    if (!connection.delivered && payload.t3Code !== undefined) {
+      connection.t3Code = payload.t3Code;
+    }
     if (payload.computers === true) carries(connection);
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
@@ -1342,6 +1375,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(payload.progress === undefined ? {} : { progress: connection.progress }),
         ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
+        ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -1431,9 +1465,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .filter((event) => sentTo(event, connection))
         .map((event) => eventFor(event, connection));
       send(connection, { t: "task.events", taskId, events: sent });
-      // A device marked, or no longer, while it was away: no event says so, so its open email does.
-      const waits = ({ unansweredMail }: StateView) =>
-        unansweredMail().some((each) => each.taskId === taskId);
+      // A device marked, or no longer, while it was away: no event says so, so its open email
+      // or card for the owner alone does.
+      const waits = ({ unansweredMail, ownersCards }: StateView) =>
+        unansweredMail().some((each) => each.taskId === taskId) || ownersCards().includes(taskId);
       if (connection.deviceId !== undefined && record.view(waits))
         sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
       return;
@@ -1953,6 +1988,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       files: false,
       progress: false,
       mailFiles: false,
+      t3Code: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -2301,8 +2337,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.tasks.set(event.taskId, event.sequence);
       if (!sentTo(event, connection)) continue;
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}`;
-      // A call's start says whether it is each person's own, and an email whether they may send it.
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}`;
+      // A call's start says whether it is each person's own, and an email or a card
+      // for the owner alone whether they may allow it.
       let text = event.kind === "call.started" || opensCard(event) ? undefined : texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({ t: "task.events", taskId, events: [eventFor(event, connection)] });
