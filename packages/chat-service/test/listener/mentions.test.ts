@@ -248,6 +248,34 @@ describe("A mention in a server", () => {
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.noAnswer()]));
   });
 
+  it("#4187: after Stop the line says so too when the wait for it ends a little early by the clock", async () => {
+    const { engine, message, delivery } = await mentioned();
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    server.world.pass(-50);
+    await server.world.host.settled();
+    expect(server.gateway.texts(message.id)).toEqual([LINES.noAnswer()]);
+  });
+
+  it("#4187: a line whose last words found the listener away still gets them", async () => {
+    const { engine, listener, message, delivery } = await mentioned();
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+    listener.stop();
+    await listener.done;
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    await server.world.host.settled();
+    expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]);
+    await server.ready(server.listen());
+    server.world.pass(MINUTE);
+    await server.world.host.tick();
+    expect(server.gateway.texts(message.id)).toEqual([LINES.noAnswer()]);
+    // Once is enough.
+    const asked = server.gateway.asked.length;
+    server.world.pass(MINUTE);
+    await server.world.host.tick();
+    expect(server.gateway.asked).toHaveLength(asked);
+  });
+
   it("#4187: Stop goes through however much was asked that minute", async () => {
     const { message } = await mentioned();
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
