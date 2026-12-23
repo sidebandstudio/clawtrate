@@ -1,7 +1,15 @@
 // The connection: catching up after a drop, a command sent again with its id, and refusals.
 import type { ClawtrateState } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
-import { NOT_CONNECTED, OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
+import {
+  createEngineClient,
+  NOT_CONNECTED,
+  OutcomeUnknownError,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
+  type EngineSocket,
+} from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const texts = (me: Peer, key: string) =>
@@ -118,7 +126,8 @@ describe("the connection to the engine", () => {
     // Seen at once: the next engine's start awaits file work, and a rejection left unseen that
     // long is reported as unhandled. Both checks below still read it.
     sending.catch(() => {});
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     // It never went: not sent, so the composer gives it back.
     await expect(sending).rejects.toThrow(NOT_CONNECTED);
@@ -128,6 +137,7 @@ describe("the connection to the engine", () => {
       (state) => state.transcripts[key]?.status === "error" && state.transcripts[key],
     );
     expect(gone.items).toEqual([]);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     expect(me.client.state.connection.gatewayId).toBe(fresh.engineId);
     expect(me.client.state.bots).toEqual([]);
     expect(me.sockets.at(-1)!.sent.some((frame) => frame.t === "command")).toBe(false);
@@ -155,9 +165,11 @@ describe("the connection to the engine", () => {
     await expect(
       me.apply({ type: "sendMessage", key, text: "More", mode: "auto", attachmentIds: [] }),
     ).rejects.toThrow(NOT_CONNECTED);
-    await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home, port: first.port });
+    const restarted = await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home });
+    me.routeTo(restarted);
     me.clock.advance(RETRY_FIRST_MS);
     await connected(me.client);
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
     // Back and caught up: nothing went by itself.
     await until(
       me.client,
@@ -197,11 +209,14 @@ describe("the connection to the engine", () => {
       (state) => state.connection.status === "reconnecting" && state.connection,
     );
     expect(dropped.retryAt).toBeNull();
-    await engine([], { home: first.home, port: first.port });
+    const restarted = await engine([], { home: first.home });
+    own.routeTo(restarted);
+    held.routeTo(restarted);
     own.clock.advance(RETRY_MAX_MS);
     held.clock.advance(RETRY_MAX_MS);
     await connected(own.client);
     expect(own.sockets).toHaveLength(2);
+    expect(own.sockets.at(-1)!.requested).toBe(first.address);
     expect(held.sockets).toHaveLength(1);
     expect(held.client.state.connection.status).toBe("reconnecting");
 
@@ -209,6 +224,7 @@ describe("the connection to the engine", () => {
     await held.client.connect({ url: first.address });
     await connected(held.client);
     expect(held.sockets).toHaveLength(2);
+    expect(held.sockets.at(-1)!.requested).toBe(first.address);
   });
 
   it("waits the first step again after Retry now, however long the waits had grown", async () => {
@@ -332,6 +348,63 @@ describe("the connection to the engine", () => {
     expect(me.client.state.connection.gatewayName).toBeNull();
     const name = await until(me.client, (state) => state.connection.gatewayName);
     expect(name).toBe("Ada's Mac");
+    expect(me.client.state.connection.computer).toBe("this Mac");
+  });
+
+  it("#4509: a paired phone's client says studio.local, and one told what is shown beside it says studio, the full name kept", async () => {
+    const e = await engine([], {
+      computer: { host: "studio.local", os: "macOS 26.1", arch: "arm64" },
+    });
+    const me = await peer(e.address);
+    await connected(me.client);
+    const named = async (beside?: string[]) => {
+      const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+      const paired = createEngineClient({
+        pair: { code, name: "Ada's" },
+        onPaired: () => {},
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      });
+      onTestFinished(() => paired.stop());
+      if (beside) paired.computersBeside(beside);
+      void paired.connect({ url: e.address });
+      await until(paired, (state) => state.connection.status === "connected");
+      const { computer, gatewayName } = paired.state.connection;
+      return { computer, gatewayName };
+    };
+    // The iPhone app never tells its client: it says and keeps what the engine said.
+    expect(await named()).toEqual({ computer: "studio.local", gatewayName: "studio.local" });
+    expect(await named([])).toEqual({
+      computer: "studio",
+      gatewayName: "studio.local",
+    });
+  });
+
+  it("#4568: a computer's name in the connection, a task and a subscription's line follows what is shown beside it", async () => {
+    const e = await engine([[{ type: "say", pieces: ["Done."] }]], {
+      computer: { host: "studio.local", os: "macOS 26.1", arch: "arm64" },
+      look: async () => ({ found: true, signedIn: true, models: [] }),
+    });
+    const me = await peer(e.address);
+    const { key } = await me.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+    const { client } = await peer(e.address, { pair: { code, name: "Ada's" } });
+    client.follow(key);
+    const says = ({ connection, transcripts, accounts }: ClawtrateState) => [
+      connection.computer,
+      transcripts[key]?.runsOn,
+      accounts.accounts.find((each) => each.provider === "codex")?.detail,
+    ];
+    const full = ["studio.local", "studio.local", "Through Codex on studio.local."];
+    const short = ["studio", "studio", "Through Codex on studio."];
+    await until(client, (state) => says(state).join() === full.join());
+    client.computersBeside(["mini"]);
+    expect(says(client.state)).toEqual(short);
+    client.computersBeside(["mini", "studio"]);
+    expect(says(client.state)).toEqual(full);
+    client.computersBeside([]);
+    expect(says(client.state)).toEqual(short);
+    // To its owner it is this Mac, whatever is beside it.
+    me.client.computersBeside(["studio"]);
     expect(me.client.state.connection.computer).toBe("this Mac");
   });
 });

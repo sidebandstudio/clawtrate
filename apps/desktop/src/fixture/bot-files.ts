@@ -1,11 +1,10 @@
 // Files a bot handed over that aren't pictures, in the conversation (F-115).
-// The history is written in the gateway's own shapes, as a development gateway
-// recorded them (OpenClaw 2026.10.6, the `#attach` scenario): the bot's answer
-// ends with `MEDIA:` lines, and the gateway's history gives its row an
-// `attachment` block for each document, an `audio` block for a recording, and
-// an `attachment_error` block for a file it couldn't hand over. A later answer
-// is only a file. This host has a save of its own, as the desktop app does, so
-// "Saved" shows once it has saved.
+// The conversation is the engine's record: the bot's turn writes its reply with
+// the first file it hands over (`send_file`), and each other file is a message
+// of its own. A later answer is only a file. A scene opened on a gateway
+// (`gateway=on`) has the same conversation in the gateway's own shapes
+// (`gatewayHistory`). This host has a save of its own, as the desktop app does,
+// so "Saved" shows once it has saved.
 
 import {
   mapHistory,
@@ -15,9 +14,12 @@ import {
   type ChatFileRead,
   type ClawtrateState,
   type EngineContext,
+  type HandedFilesSaveResult,
+  type HandedSaveResult,
   type SaveResult,
 } from "@clawtrate/core";
-import { reviewsDraftPdf } from "../../../../tools/dev-gateway/src/scripted-files.ts";
+import type { TaskFile } from "@clawtrate/engine/wire";
+import { reviewsDraftPdf } from "../../../../tools/scripted-files.ts";
 import {
   KINDS_BROKEN_JSON,
   KINDS_DEEP_JSON,
@@ -33,11 +35,20 @@ import { turnedPdf } from "./bot-turned.ts";
 import { compareAnswer, compareRows, longAnswer, longRows } from "./bot-compare.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
-import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
+import { citedRows, rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import {
+  bookletDocx,
+  borderedTablesDocx,
+  essayDocx,
+  layoutReportDocx,
+  letterDocx,
+  longEssayDocx,
+  numberedListDocx,
+  noticeDocx,
   reportDocx,
   reviewedDocx,
   siteNotesDocx,
+  styledEssayDocx,
 } from "../../../../packages/ui/test/docx-fixtures.ts";
 import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
 import {
@@ -48,12 +59,16 @@ import {
   talkPptx,
 } from "../../../../packages/ui/test/pptx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
-import { chartPicture } from "./files.ts";
+import { exchanged, type Exchange } from "./engine-task.ts";
+import { chartPicture, crewMark } from "./files.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
 // address outside the gateway and one the gateway lists without its content, for the Work
-// pane's view of each (work-pane.md, section 13).
+// pane's view of each (work-pane.md, section 13). Only a gateway answers those two so.
 // `artifact-table` instead adds an answer with a table to sort and filter (`bot-tables.ts`).
+// `artifact-cited` is `artifact-table` with a question that quotes the table and an answer that
+// names its row 5, which it offers to open there (`bot-tables.ts`, #3880); `artifact-cited-older`
+// is the same with the conversation's older messages not loaded.
 // `artifact-chart` instead adds an answer with a table of no numbers, for the chart's "nothing to
 // chart" (`bot-tables.ts`, F-640).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
@@ -77,6 +92,19 @@ import { chartPicture } from "./files.ts";
 // `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
 // comment, a text box and a chart, one that isn't a document (F-650), and site notes whose first
 // paragraph has no heading over it, under a long heading a table (#1370).
+// `artifact-word-pages` instead adds an answer with two Word documents set as their files set them,
+// drawn as their pages: an essay (a centred title, double spacing, first-line indents, references
+// after a page break with hanging indents), a survey on A4 and then a landscape page, and a
+// four-page essay with no break of its own, once with where Word last broke its pages and once
+// without.
+// `artifact-word-frames` instead adds an answer with Word documents that draw headers and footers:
+// the four-page essay with a running head and a page number, with and without where Word last broke
+// its pages, and again with "Page n of m" in its footer; a letter whose first page has its own, its
+// letterhead in a heading style; a booklet whose even pages have their own; and a notice with a
+// picture in its header and a text box the preview doesn't draw.
+// `artifact-word-styles` instead adds an answer with Word documents styled as their files style
+// them: an essay whose bold and italic come from its styles, lists at their numbering's indents,
+// tables with their own borders, and the crew rota, which still has what the preview leaves out.
 // `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
@@ -86,9 +114,17 @@ import { chartPicture } from "./files.ts";
 // fit, for zoom and pan (F-117; `bot-screenshot.ts`).
 // `artifact-earlier` sends the first files two days ago and those of `artifact-kinds` today, so the
 // Library shows "Today" over the earlier files folded under "N earlier files".
+// `artifact-document` sends the first files and a guide in PDF and Word two days ago, then today a
+// trail report in PDF and Word and a crew rota in Word alone. The engine recorded each guide's and
+// report's formats as one document (`ChatFile.document`); the rota, and the guide's and report's
+// names, say nothing of it.
+// `artifact-word-document` is `artifact-document` with a creek survey sent today in Word and
+// Markdown, whose one cover is its Word file's first page (#3063).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
+  "artifact-cited",
+  "artifact-cited-older",
   "artifact-chart",
   "artifact-pane",
   "artifact-limits",
@@ -97,6 +133,9 @@ export const BOT_FILE_SCENES = [
   "artifact-read",
   "artifact-outline",
   "artifact-word",
+  "artifact-word-pages",
+  "artifact-word-styles",
+  "artifact-word-frames",
   "artifact-sheet",
   "artifact-deck",
   "artifact-diagram",
@@ -105,6 +144,8 @@ export const BOT_FILE_SCENES = [
   "artifact-compare",
   "artifact-compare-long",
   "artifact-earlier",
+  "artifact-document",
+  "artifact-word-document",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -143,6 +184,19 @@ const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01
 const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
 const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
 const WORD_NOTES = "artifact_managed_media_d0c50a14-1b2c-4d3e-8f40-5a6b7c8d9e04";
+const WORD_ESSAY = "artifact_managed_media_d0c50a15-1b2c-4d3e-8f40-5a6b7c8d9e05";
+const WORD_SURVEY = "artifact_managed_media_d0c50a16-1b2c-4d3e-8f40-5a6b7c8d9e06";
+const WORD_RAVINE = "artifact_managed_media_d0c50a17-1b2c-4d3e-8f40-5a6b7c8d9e07";
+const WORD_RAVINE_UNMARKED = "artifact_managed_media_d0c50a18-1b2c-4d3e-8f40-5a6b7c8d9e08";
+const WORD_STYLED = "artifact_managed_media_d0c50a21-1b2c-4d3e-8f40-5a6b7c8d9e21";
+const WORD_LISTS = "artifact_managed_media_d0c50a22-1b2c-4d3e-8f40-5a6b7c8d9e22";
+const WORD_TABLES = "artifact_managed_media_d0c50a23-1b2c-4d3e-8f40-5a6b7c8d9e23";
+const WORD_HEADED = "artifact_managed_media_d0c50a19-1b2c-4d3e-8f40-5a6b7c8d9e09";
+const WORD_HEADED_UNMARKED = "artifact_managed_media_d0c50a1a-1b2c-4d3e-8f40-5a6b7c8d9e0a";
+const WORD_LETTER = "artifact_managed_media_d0c50a1b-1b2c-4d3e-8f40-5a6b7c8d9e0b";
+const WORD_BOOKLET = "artifact_managed_media_d0c50a1c-1b2c-4d3e-8f40-5a6b7c8d9e0c";
+const WORD_NOTICE = "artifact_managed_media_d0c50a1d-1b2c-4d3e-8f40-5a6b7c8d9e0d";
+const WORD_COUNTED = "artifact_managed_media_d0c50a1e-1b2c-4d3e-8f40-5a6b7c8d9e0e";
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
@@ -286,25 +340,15 @@ const DIAGRAM_TEXT = [
 ].join("\n");
 
 function diagramRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "How does signing in reach the gateway? And send the deploy report.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: `Like this:\n\n${SIGN_IN_DIAGRAM}\n\nAnd the report:` },
-        attachment(DIAGRAM_REPORT, "deploy-report.md", "text/markdown", DIAGRAM_TEXT.length),
-        attachment(FLOW_REPORT, "disk-flowcharts.md", "text/markdown", FLOW_TEXT.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  return later(
+    start,
+    "How does signing in reach the gateway? And send the deploy report.",
+    `Like this:\n\n${SIGN_IN_DIAGRAM}\n\nAnd the report:`,
+    [
+      file(DIAGRAM_REPORT, "deploy-report.md", "text/markdown", DIAGRAM_TEXT.length),
+      file(FLOW_REPORT, "disk-flowcharts.md", "text/markdown", FLOW_TEXT.length),
+    ],
+  );
 }
 
 /** The diagram scene's read: the deploy report's text. */
@@ -336,40 +380,20 @@ const deckFile = (id: string) => {
 
 /** The presentation scene's later answer: six decks. */
 function deckRows(start: number) {
-  return [
-    {
-      role: "user",
-      content:
-        "Send the crew talk, the repairs report, the rota briefing, the launch deck, the readings and the old slides.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are." },
-        attachment(DECK_TALK, "crew-talk.pptx", PPTX_TYPE, deckFile(DECK_TALK)!.length),
-        attachment(
-          DECK_PICTURES,
-          "repairs-report.pptx",
-          PPTX_TYPE,
-          deckFile(DECK_PICTURES)!.length,
-        ),
-        attachment(
-          DECK_INHERITED,
-          "rota-briefing.pptx",
-          PPTX_TYPE,
-          deckFile(DECK_INHERITED)!.length,
-        ),
-        attachment(DECK_LAUNCH, "volunteers-launch.pptx", PPTX_TYPE, deckFile(DECK_LAUNCH)!.length),
-        attachment(DECK_LONG, "gauge-readings.pptx", PPTX_TYPE, deckFile(DECK_LONG)!.length),
-        attachment(DECK_BROKEN, "old-slides.pptx", PPTX_TYPE, deckFile(DECK_BROKEN)!.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  const deck = (id: string, name: string) => file(id, name, PPTX_TYPE, deckFile(id)!.length);
+  return later(
+    start,
+    "Send the crew talk, the repairs report, the rota briefing, the launch deck, the readings and the old slides.",
+    "Here they are.",
+    [
+      deck(DECK_TALK, "crew-talk.pptx"),
+      deck(DECK_PICTURES, "repairs-report.pptx"),
+      deck(DECK_INHERITED, "rota-briefing.pptx"),
+      deck(DECK_LAUNCH, "volunteers-launch.pptx"),
+      deck(DECK_LONG, "gauge-readings.pptx"),
+      deck(DECK_BROKEN, "old-slides.pptx"),
+    ],
+  );
 }
 
 /** The presentation scene's reads: each deck's bytes as the host hands them over. */
@@ -407,10 +431,110 @@ const wordFile = (id: string) => {
     [WORD_ROTA]: reviewedDocx(),
     [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
     [WORD_NOTES]: siteNotesDocx(),
+    [WORD_ESSAY]: essayDocx(),
+    [WORD_SURVEY]: layoutReportDocx(),
+    [WORD_RAVINE]: longEssayDocx(true),
+    [WORD_RAVINE_UNMARKED]: longEssayDocx(false),
+    [WORD_STYLED]: styledEssayDocx(),
+    [WORD_LISTS]: numberedListDocx(),
+    [WORD_TABLES]: borderedTablesDocx(),
+    [WORD_HEADED]: longEssayDocx(true, undefined, "course"),
+    [WORD_HEADED_UNMARKED]: longEssayDocx(false, undefined, "course"),
+    [WORD_COUNTED]: longEssayDocx(true, undefined, "count"),
+    [WORD_LETTER]: letterDocx(),
+    [WORD_BOOKLET]: bookletDocx(),
+    [WORD_NOTICE]: noticeDocx(crewMark()),
   };
   return wordFiles[id] ?? null;
 };
 const SHOT = "artifact_managed_media_c0ffee12-5a7b-4c3d-9e8f-1a2b3c4d5e60";
+const DOC_REPORT_PDF = "artifact_managed_media_d0c0a001-1b2c-4d3e-8f40-5a6b7c8d9e41";
+const DOC_REPORT_WORD = "artifact_managed_media_d0c0a002-1b2c-4d3e-8f40-5a6b7c8d9e42";
+const DOC_ROTA = "artifact_managed_media_d0c0a003-1b2c-4d3e-8f40-5a6b7c8d9e43";
+const DOC_GUIDE_PDF = "artifact_managed_media_d0c0a004-1b2c-4d3e-8f40-5a6b7c8d9e44";
+const DOC_GUIDE_WORD = "artifact_managed_media_d0c0a005-1b2c-4d3e-8f40-5a6b7c8d9e45";
+const DOC_SURVEY_WORD = "artifact_managed_media_d0c0a006-1b2c-4d3e-8f40-5a6b7c8d9e46";
+const DOC_SURVEY_NOTES = "artifact_managed_media_d0c0a007-1b2c-4d3e-8f40-5a6b7c8d9e47";
+
+/** The trail report as one Letter page, in the words of its Word copy (`reportDocx`). ASCII only. */
+function trailReportPdf(): string {
+  const lines = [
+    "Prepared for the volunteer crew after the spring walk of the ridge loop.",
+    "Two bridges need work before summer, and one sign is missing.",
+    "",
+    "What we found",
+    "Fern gully bridge: two boards cracked. The left rail is loose.",
+    "Ridge top: the trail sign is gone.",
+    "Old mill: the path is clear.",
+    "",
+    "Work, in order",
+    "1. Replace the cracked boards.",
+    "2. Put up a new sign at the ridge top.",
+  ];
+  const body = [
+    "0.16 0.35 0.29 rg 0 652 612 140 re f",
+    "BT /F2 28 Tf 1 1 1 rg 56 712 Td (Trail maintenance report) Tj ET",
+    "BT /F1 12 Tf 1 1 1 rg 56 680 Td (Ridge loop, spring walk) Tj ET",
+    ...lines.map((line, index) =>
+      line ? `BT /F1 12 Tf 0.1 0.1 0.1 rg 56 ${600 - index * 22} Td (${line}) Tj ET` : "",
+    ),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((each, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${each}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) out += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return out;
+}
+
+/** The document scene's files, made once. */
+let documentFiles: Record<string, { data: Uint8Array; type: string }> | null = null;
+const documentFile = (id: string) => {
+  const pdf = (text: string) => ({
+    data: new TextEncoder().encode(text),
+    type: "application/pdf",
+  });
+  documentFiles ??= {
+    [DOC_REPORT_PDF]: pdf(trailReportPdf()),
+    [DOC_REPORT_WORD]: { data: reportDocx(chartPicture()), type: DOCX_TYPE },
+    [DOC_ROTA]: { data: reviewedDocx(), type: DOCX_TYPE },
+    [DOC_GUIDE_PDF]: pdf(fieldGuidePdf()),
+    [DOC_GUIDE_WORD]: { data: essayDocx(), type: DOCX_TYPE },
+    [DOC_SURVEY_WORD]: { data: layoutReportDocx(), type: DOCX_TYPE },
+    [DOC_SURVEY_NOTES]: {
+      data: new TextEncoder().encode(
+        "# Alder Creek water survey\n\nReadings from the footbridge, the orchard bend and the culvert, first week of July.\n",
+      ),
+      type: "text/markdown",
+    },
+  };
+  return documentFiles[id] ?? null;
+};
+
+/** Which document each of the scene's files is a format of, as the engine recorded it: by a UUID. */
+const DOCUMENTS: Record<string, { id: string; name: string }> = {
+  [DOC_REPORT_PDF]: { id: "d0c0e001-1b2c-4d3e-8f40-5a6b7c8d9e51", name: "Trail report" },
+  [DOC_REPORT_WORD]: { id: "d0c0e001-1b2c-4d3e-8f40-5a6b7c8d9e51", name: "Trail report" },
+  [DOC_GUIDE_PDF]: { id: "d0c0e002-1b2c-4d3e-8f40-5a6b7c8d9e52", name: "Ridge loop guide" },
+  [DOC_GUIDE_WORD]: { id: "d0c0e002-1b2c-4d3e-8f40-5a6b7c8d9e52", name: "Ridge loop guide" },
+  [DOC_SURVEY_WORD]: { id: "d0c0e003-1b2c-4d3e-8f40-5a6b7c8d9e53", name: "Creek survey" },
+  [DOC_SURVEY_NOTES]: { id: "d0c0e003-1b2c-4d3e-8f40-5a6b7c8d9e53", name: "Creek survey" },
+};
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
 export function manyPagesPdf(count: number): string {
@@ -533,229 +657,121 @@ const RIDGE_PNG =
 const RIDGE_HTML =
   "<!doctype html><html><body><h1>Ridge day</h1><p>The ridge was the best part of the loop.</p></body></html>";
 
-/** The address a block names: never loaded, only the download the gateway issues is. */
-const outgoing = (artifactId: string) =>
-  `/api/chat/media/outgoing/${encodeURIComponent(OPEN_TASK)}/${artifactId.slice(-36)}/full`;
-const attachment = (artifactId: string, label: string, mimeType: string, sizeBytes: number) => ({
-  type: "attachment",
-  attachment: {
-    artifactId,
-    url: outgoing(artifactId),
-    kind: "document",
-    label,
-    mimeType,
-    sizeBytes,
-  },
+const file = (id: string, name: string, type: string, size: number): TaskFile => ({
+  id,
+  name,
+  type,
+  size,
 });
 
-function rows(start: number) {
-  const meta = (id: string, runId: string | null, seq: number) => ({
-    id,
-    seq,
-    ...(runId ? { runId } : {}),
-  });
+/** A later answer, two minutes after the first: the person's ask, the bot's reply and its files. */
+const later = (start: number, ask: string, reply: string, files: TaskFile[]): Exchange[] => [
+  {
+    ask,
+    at: start + 120 * SECOND,
+    turn: "run-files-3",
+    reply,
+    repliedAt: start + 122 * SECOND,
+    files,
+  },
+];
+
+function rows(start: number): Exchange[] {
   const pdf = reviewsDraftPdf();
   return [
     {
-      role: "user",
-      content: "Put both trail reviews in one PDF and attach it.",
-      timestamp: start,
-      __openclaw: meta("row-1", null, 1),
-    },
-    {
-      role: "assistant",
-      content: [
+      ask: "Put both trail reviews in one PDF and attach it.",
+      at: start,
+      turn: "run-files-1",
+      work: [
         {
-          type: "toolCall",
           id: "call_write_1",
-          name: "write",
-          arguments: { path: "reports/reviews-draft.pdf", content: pdf },
+          kind: "file_change",
+          title: "reports/reviews-draft.pdf",
+          changes: [{ path: "reports/reviews-draft.pdf", kind: "made" }],
         },
       ],
-      timestamp: start + SECOND,
-      model: "scripted/dev-1",
-      __openclaw: meta("row-2", "run-files-1", 2),
-    },
-    {
-      role: "toolResult",
-      toolCallId: "call_write_1",
-      toolName: "write",
-      content: [{ type: "text", text: `Successfully wrote ${pdf.length} bytes` }],
-      isError: false,
-      timestamp: start + 2 * SECOND,
-      __openclaw: meta("row-3", "run-files-1", 3),
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Both reviews are in this two-page draft." },
-        attachment(PDF, "reviews-draft.pdf", "application/pdf", pdf.length),
-        attachment(NOTES, "reviews.txt", "text/plain", 55),
-        attachment(PHOTOS, "trail-photos.zip", "application/zip", 6_291_456),
-        {
-          type: "audio",
-          artifactId: MEMO,
-          url: outgoing(MEMO),
-          openUrl: outgoing(MEMO),
-          fileName: "voice-note.wav",
-          mimeType: "audio/wav",
-          playback: "native",
-          sizeBytes: 182_444,
-        },
-        {
-          type: "attachment_error",
-          attachment: {
-            code: "delivery-failed",
-            kind: "document",
-            label: "gps-track.bin",
-            mimeType: "application/octet-stream",
-          },
-        },
+      reply: "Both reviews are in this two-page draft.",
+      repliedAt: start + 3 * SECOND,
+      files: [
+        file(PDF, "reviews-draft.pdf", "application/pdf", pdf.length),
+        file(NOTES, "reviews.txt", "text/plain", 55),
+        file(PHOTOS, "trail-photos.zip", "application/zip", 6_291_456),
+        file(MEMO, "voice-note.wav", "audio/wav", 182_444),
       ],
-      timestamp: start + 3 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: meta("row-4", "run-files-1", 4),
     },
     {
-      role: "user",
-      content: "And the route as a spreadsheet?",
-      timestamp: start + 60 * SECOND,
-      __openclaw: meta("row-5", null, 5),
-    },
-    {
-      role: "assistant",
-      content: [attachment(ROUTE, "route.csv", "text/csv", 1_204)],
-      timestamp: start + 62 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: meta("row-6", "run-files-2", 6),
+      ask: "And the route as a spreadsheet?",
+      at: start + 60 * SECOND,
+      turn: "run-files-2",
+      reply: "",
+      repliedAt: start + 62 * SECOND,
+      files: [file(ROUTE, "route.csv", "text/csv", 1_204)],
     },
   ];
 }
 
 /** The pane scene's later answer: a report, a script, a file elsewhere and one with no content. */
 function paneRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Write up the disk report, and the script you used.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here are the report and the script." },
-        attachment(REPORT, "disk-report.md", "text/markdown", PANE_REPORT.length),
-        attachment(SCRIPT, "disk_sizes.py", "text/x-python", PANE_SCRIPT.length),
-        attachment(FAQ, "lending-faq.pdf", "application/pdf", 48_213),
-        attachment(LOG, "cleanup.log", "text/plain", 2_048),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  return later(
+    start,
+    "Write up the disk report, and the script you used.",
+    "Here are the report and the script.",
+    [
+      file(REPORT, "disk-report.md", "text/markdown", PANE_REPORT.length),
+      file(SCRIPT, "disk_sizes.py", "text/x-python", PANE_SCRIPT.length),
+      file(FAQ, "lending-faq.pdf", "application/pdf", 48_213),
+      file(LOG, "cleanup.log", "text/plain", 2_048),
+    ],
+  );
 }
-
-/** A recording or a video as the gateway's history gives it (`buildManagedMediaBlock`). */
-const media = (
-  type: "audio" | "video",
-  artifactId: string,
-  fileName: string,
-  mimeType: string,
-  sizeBytes: number,
-) => ({
-  type,
-  artifactId,
-  url: outgoing(artifactId),
-  openUrl: outgoing(artifactId),
-  fileName,
-  mimeType,
-  playback: "native",
-  sizeBytes,
-});
 
 /** The kinds scene's later answer: a table, JSON three ways, an SVG, a recording and a video. */
 function kindRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Send the loop as a table, the plan, the map and the recordings.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are." },
-        attachment(TABLE, "loop-stops.csv", "text/csv", KINDS_TABLE.length),
-        attachment(PLAN, "plan.json", "application/json", KINDS_JSON.length),
-        attachment(BROKEN, "draft-plan.json", "application/json", KINDS_BROKEN_JSON.length),
-        attachment(DEEP, "nested.json", "application/json", KINDS_DEEP_JSON.length),
-        attachment(MAP, "loop-map.svg", "image/svg+xml", KINDS_SVG.length),
-        media("audio", TONE, "trail-tone.wav", "audio/wav", toneWav().length),
-        media("video", CLIP, "ridge-clip.webm", "video/webm", 2_201),
-        attachment(READINGS, "readings.csv", "text/csv", KINDS_LARGE_TABLE.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  return later(
+    start,
+    "Send the loop as a table, the plan, the map and the recordings.",
+    "Here they are.",
+    [
+      file(TABLE, "loop-stops.csv", "text/csv", KINDS_TABLE.length),
+      file(PLAN, "plan.json", "application/json", KINDS_JSON.length),
+      file(BROKEN, "draft-plan.json", "application/json", KINDS_BROKEN_JSON.length),
+      file(DEEP, "nested.json", "application/json", KINDS_DEEP_JSON.length),
+      file(MAP, "loop-map.svg", "image/svg+xml", KINDS_SVG.length),
+      file(TONE, "trail-tone.wav", "audio/wav", toneWav().length),
+      file(CLIP, "ridge-clip.webm", "video/webm", 2_201),
+      file(READINGS, "readings.csv", "text/csv", KINDS_LARGE_TABLE.length),
+    ],
+  );
 }
 
 /** The guide scene's later answer: a field guide of 40 pages. */
 function guideRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Put the whole field guide in one PDF.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here is the guide, all forty pages." },
-        attachment(
-          GUIDE,
-          "lake-and-ridge-field-guide.pdf",
-          "application/pdf",
-          fieldGuidePdf().length,
-        ),
-        attachment(SKETCH, "loop-sketch.pdf", "application/pdf", sketchPdf().length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  return later(
+    start,
+    "Put the whole field guide in one PDF.",
+    "Here is the guide, all forty pages.",
+    [
+      file(GUIDE, "lake-and-ridge-field-guide.pdf", "application/pdf", fieldGuidePdf().length),
+      file(SKETCH, "loop-sketch.pdf", "application/pdf", sketchPdf().length),
+    ],
+  );
 }
 
 /** The read scene's later answer: a script, notes, a report, a picture and a page. */
 function readRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Send the leg script, your notes and the report, with the ridge picture and page.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are." },
-        attachment(STATS, "trail_stats.py", "text/x-python", READ_SCRIPT.length),
-        attachment(TRIP, "trip-notes.txt", "text/plain", READ_NOTES.length),
-        attachment(TRIP_REPORT, "trip-report.md", "text/markdown", READ_REPORT.length),
-        attachment(RIDGE_PICTURE, "ridge.png", "image/png", 217),
-        attachment(RIDGE_PAGE, "ridge-day.html", "text/html", RIDGE_HTML.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  return later(
+    start,
+    "Send the leg script, your notes and the report, with the ridge picture and page.",
+    "Here they are.",
+    [
+      file(STATS, "trail_stats.py", "text/x-python", READ_SCRIPT.length),
+      file(TRIP, "trip-notes.txt", "text/plain", READ_NOTES.length),
+      file(TRIP_REPORT, "trip-report.md", "text/markdown", READ_REPORT.length),
+      file(RIDGE_PICTURE, "ridge.png", "image/png", 217),
+      file(RIDGE_PAGE, "ridge-day.html", "text/html", RIDGE_HTML.length),
+    ],
+  );
 }
 
 /** The read scene's reads: each file's bytes as the host hands them over. */
@@ -785,95 +801,42 @@ function readAnswer(artifactId: string): ChatFileRead | null {
 
 /** The Word scene's later answer: three documents. */
 function wordRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Send the trail report, the crew rota, last month's minutes and the site notes.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are." },
-        attachment(WORD_REPORT, "trail-report.docx", DOCX_TYPE, wordFile(WORD_REPORT)!.length),
-        attachment(WORD_ROTA, "crew-rota.docx", DOCX_TYPE, wordFile(WORD_ROTA)!.length),
-        attachment(WORD_BROKEN, "old-minutes.docx", DOCX_TYPE, wordFile(WORD_BROKEN)!.length),
-        attachment(WORD_NOTES, "site-notes.docx", DOCX_TYPE, wordFile(WORD_NOTES)!.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  const word = (id: string, name: string) => file(id, name, DOCX_TYPE, wordFile(id)!.length);
+  return later(
+    start,
+    "Send the trail report, the crew rota, last month's minutes and the site notes.",
+    "Here they are.",
+    [
+      word(WORD_REPORT, "trail-report.docx"),
+      word(WORD_ROTA, "crew-rota.docx"),
+      word(WORD_BROKEN, "old-minutes.docx"),
+      word(WORD_NOTES, "site-notes.docx"),
+    ],
+  );
 }
 
 /** The picture scene's later answer: a screenshot as a file. */
 function pictureRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Send me a screenshot of the cache report.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here it is." },
-        attachment(SHOT, "cache-report.png", "image/png", cacheScreenshot().length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  return later(start, "Send me a screenshot of the cache report.", "Here it is.", [
+    file(SHOT, "cache-report.png", "image/png", cacheScreenshot().length),
+  ]);
 }
 
 /** The turned scene's later answer: a PDF of turned pages. */
 function turnedRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Send the map notes as a PDF.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are, laid out as the map is." },
-        attachment(TURNED, "map-notes.pdf", "application/pdf", turnedPdf().length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  return later(start, "Send the map notes as a PDF.", "Here they are, laid out as the map is.", [
+    file(TURNED, "map-notes.pdf", "application/pdf", turnedPdf().length),
+  ]);
 }
 
 /** The spreadsheet scene's later answer: three workbooks. */
 function sheetRows(start: number) {
-  return [
-    {
-      role: "user",
-      content: "Send the trail budget, the gauge log and the old rota.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are." },
-        attachment(SHEET_BUDGET, "trail-budget.xlsx", XLSX_TYPE, sheetFile(SHEET_BUDGET)!.length),
-        attachment(SHEET_LOG, "gauge-log.xlsx", XLSX_TYPE, sheetFile(SHEET_LOG)!.length),
-        attachment(SHEET_BROKEN, "old-rota.xlsx", XLSX_TYPE, sheetFile(SHEET_BROKEN)!.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
-    },
-  ];
+  const sheet = (id: string, name: string) => file(id, name, XLSX_TYPE, sheetFile(id)!.length);
+  return later(start, "Send the trail budget, the gauge log and the old rota.", "Here they are.", [
+    sheet(SHEET_BUDGET, "trail-budget.xlsx"),
+    sheet(SHEET_LOG, "gauge-log.xlsx"),
+    sheet(SHEET_BROKEN, "old-rota.xlsx"),
+  ]);
 }
 
 /** The spreadsheet scene's reads: each workbook's bytes as the host hands them over. */
@@ -887,6 +850,56 @@ function sheetAnswer(artifactId: string): ChatFileRead | null {
         transfer: { id: null, chunks: 1, data: toBase64(data) },
       }
     : null;
+}
+
+/** The Word pages scene's answer: an essay and a survey, each set as its file sets it. */
+function wordPageRows(start: number) {
+  const word = (id: string, name: string) => file(id, name, DOCX_TYPE, wordFile(id)!.length);
+  return later(
+    start,
+    "Send the fern essay, the creek survey and both copies of the ravine essay.",
+    "Here they are.",
+    [
+      word(WORD_ESSAY, "fern-essay.docx"),
+      word(WORD_SURVEY, "creek-survey.docx"),
+      word(WORD_RAVINE, "ravine-essay.docx"),
+      word(WORD_RAVINE_UNMARKED, "ravine-essay-unmarked.docx"),
+    ],
+  );
+}
+
+/** The Word frames scene's answer: documents that draw headers and footers. */
+function wordFrameRows(start: number) {
+  const word = (id: string, name: string) => file(id, name, DOCX_TYPE, wordFile(id)!.length);
+  return later(
+    start,
+    "Send the essay with its running head, the autumn letter, the booklet and the notice.",
+    "Here they are.",
+    [
+      word(WORD_HEADED, "ravine-essay-headed.docx"),
+      word(WORD_HEADED_UNMARKED, "ravine-essay-headed-unmarked.docx"),
+      word(WORD_COUNTED, "ravine-essay-counted.docx"),
+      word(WORD_LETTER, "autumn-letter.docx"),
+      word(WORD_BOOKLET, "ridge-booklet.docx"),
+      word(WORD_NOTICE, "crew-notice.docx"),
+    ],
+  );
+}
+
+/** The Word styles scene's answer: an essay styled, lists at their indents, tables with borders. */
+function wordStyleRows(start: number) {
+  const word = (id: string, name: string) => file(id, name, DOCX_TYPE, wordFile(id)!.length);
+  return later(
+    start,
+    "Send the moss essay, the work list, the readings tables and the crew rota.",
+    "Here they are.",
+    [
+      word(WORD_STYLED, "moss-essay.docx"),
+      word(WORD_LISTS, "work-list.docx"),
+      word(WORD_TABLES, "readings-tables.docx"),
+      word(WORD_ROTA, "crew-rota.docx"),
+    ],
+  );
 }
 
 /** The Word scene's reads: each document's bytes as the host hands them over. */
@@ -949,30 +962,139 @@ function kindAnswer(artifactId: string): ChatFileRead | null {
 
 /** The limits scene's later answer: a PDF of 120 pages and a text of 6,000 lines. */
 function limitRows(start: number) {
+  return later(
+    start,
+    "Attach the survey scans and the field log.",
+    "Here are the scans and the log.",
+    [
+      file(SCANS, "survey-scans.pdf", "application/pdf", manyPagesPdf(LIMITS_PDF_PAGES).length),
+      file(NOTES_LONG, "field-log.txt", "text/plain", LIMITS_NOTES.length),
+    ],
+  );
+}
+
+/** The document scene's answers: a guide earlier, then today a report in two formats and a rota. */
+/** A file of the document scenes, with the document it is one format of when it is one. */
+const sent = (id: string, name: string): TaskFile => ({
+  ...file(id, name, documentFile(id)!.type, documentFile(id)!.data.length),
+  ...(DOCUMENTS[id] && { document: DOCUMENTS[id] }),
+});
+
+function documentRows(earlier: number, start: number): Exchange[] {
+  return [
+    ...later(
+      earlier,
+      "Make me a guide to the ridge loop I can print and edit.",
+      "Here is the guide, to print and to edit.",
+      [sent(DOC_GUIDE_PDF, "ridge-guide.pdf"), sent(DOC_GUIDE_WORD, "ridge-guide.docx")],
+    ),
+    {
+      ask: "Finish the trail report and send an editable copy too, with the crew rota.",
+      at: start + 120 * SECOND,
+      turn: "run-files-4",
+      reply: "Here is the report as a PDF and in Word, and the rota.",
+      repliedAt: start + 122 * SECOND,
+      files: [
+        sent(DOC_REPORT_PDF, "trail-report.pdf"),
+        sent(DOC_REPORT_WORD, "trail-report.docx"),
+        sent(DOC_ROTA, "crew-rota.docx"),
+      ],
+    },
+  ];
+}
+
+/** The Word document scene's answer: a survey in Word and Markdown, so its cover is its Word file's. */
+function wordDocumentRows(start: number): Exchange[] {
   return [
     {
-      role: "user",
-      content: "Attach the survey scans and the field log.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
+      ask: "Send the creek survey to edit, and its notes.",
+      at: start + 180 * SECOND,
+      turn: "run-files-5",
+      reply: "Here is the survey in Word, with its notes.",
+      repliedAt: start + 182 * SECOND,
+      files: [
+        sent(DOC_SURVEY_WORD, "creek-survey.docx"),
+        sent(DOC_SURVEY_NOTES, "creek-survey.md"),
+      ],
     },
+  ];
+}
+
+/** The document scene's reads: each file's bytes as the host hands them over. */
+function documentAnswer(artifactId: string): ChatFileRead | null {
+  const file = documentFile(artifactId);
+  return file
+    ? {
+        status: "content",
+        mimeType: file.type,
+        bytes: file.data.length,
+        transfer: { id: null, chunks: 1, data: toBase64(file.data) },
+      }
+    : null;
+}
+
+/**
+ * The conversation as a gateway's history gives it, for a scene opened on one (`gateway=on`): each
+ * reply is one row, with an `attachment` block for each file it handed over, a picture among them,
+ * and the first ends with the file the gateway couldn't hand over (an `attachment_error` block).
+ * The engine draws a picture as one and records no file it didn't hand over.
+ */
+function gatewayHistory(exchanges: readonly Exchange[]) {
+  let seq = 0;
+  const meta = (runId?: string) => ({ id: `row-${++seq}`, seq, ...(runId && { runId }) });
+  return exchanges.flatMap(({ ask, at, turn, work = [], reply, repliedAt, files = [] }, n) => [
+    { role: "user", content: ask, timestamp: at, __openclaw: meta() },
+    ...work.flatMap(({ id, title }) => [
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id, name: "write", arguments: { path: title } }],
+        timestamp: at,
+        model: "scripted/dev-1",
+        __openclaw: meta(turn),
+      },
+      {
+        role: "toolResult",
+        toolCallId: id,
+        toolName: "write",
+        content: [{ type: "text", text: `Successfully wrote ${title}` }],
+        isError: false,
+        timestamp: at,
+        __openclaw: meta(turn),
+      },
+    ]),
     {
       role: "assistant",
       content: [
-        { type: "text", text: "Here are the scans and the log." },
-        attachment(
-          SCANS,
-          "survey-scans.pdf",
-          "application/pdf",
-          manyPagesPdf(LIMITS_PDF_PAGES).length,
-        ),
-        attachment(NOTES_LONG, "field-log.txt", "text/plain", LIMITS_NOTES.length),
+        ...(reply ? [{ type: "text", text: reply }] : []),
+        ...files.map(({ id, name, type, size }) => ({
+          type: "attachment",
+          attachment: {
+            artifactId: id,
+            kind: "document",
+            label: name,
+            mimeType: type,
+            sizeBytes: size,
+          },
+        })),
+        ...(n === 0
+          ? [
+              {
+                type: "attachment_error",
+                attachment: {
+                  code: "delivery-failed",
+                  kind: "document",
+                  label: "gps-track.bin",
+                  mimeType: "application/octet-stream",
+                },
+              },
+            ]
+          : []),
       ],
-      timestamp: start + 122 * SECOND,
+      timestamp: repliedAt,
       model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+      __openclaw: meta(turn),
     },
-  ];
+  ]);
 }
 
 export function botFileScene(
@@ -981,10 +1103,23 @@ export function botFileScene(
   scene: BotFileScene = "bot-files",
 ): ClawtrateState {
   const start = now - 20 * 60 * SECOND;
-  const history = [
-    ...rows(scene === "artifact-earlier" ? now - 2 * 24 * 60 * 60 * SECOND : start),
-    ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
-    ...(scene === "artifact-chart" ? rotaRows(start, attachment) : []),
+  const earlier = now - 2 * 24 * 60 * 60 * SECOND;
+  const cited = scene === "artifact-cited" || scene === "artifact-cited-older";
+  const exchanges = [
+    ...rows(
+      scene === "artifact-earlier" ||
+        scene === "artifact-document" ||
+        scene === "artifact-word-document"
+        ? earlier
+        : start,
+    ),
+    ...(scene === "artifact-document" || scene === "artifact-word-document"
+      ? documentRows(earlier, start)
+      : []),
+    ...(scene === "artifact-word-document" ? wordDocumentRows(start) : []),
+    ...(scene === "artifact-table" || cited ? tableRows(start) : []),
+    ...(cited ? citedRows(start) : []),
+    ...(scene === "artifact-chart" ? rotaRows(start) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
     ...(scene === "artifact-kinds" || scene === "artifact-earlier" ? kindRows(start) : []),
@@ -992,35 +1127,60 @@ export function botFileScene(
     ...(scene === "artifact-read" ? readRows(start) : []),
     ...(scene === "artifact-outline" ? outlineRows(start) : []),
     ...(scene === "artifact-word" ? wordRows(start) : []),
+    ...(scene === "artifact-word-pages" ? wordPageRows(start) : []),
+    ...(scene === "artifact-word-styles" ? wordStyleRows(start) : []),
+    ...(scene === "artifact-word-frames" ? wordFrameRows(start) : []),
     ...(scene === "artifact-sheet" ? sheetRows(start) : []),
     ...(scene === "artifact-deck" ? deckRows(start) : []),
     ...(scene === "artifact-diagram" ? diagramRows(start) : []),
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
     ...(scene === "artifact-turned" ? turnedRows(start) : []),
-    ...(scene === "artifact-compare" ? compareRows(start, attachment) : []),
-    ...(scene === "artifact-compare-long" ? longRows(start, attachment) : []),
+    ...(scene === "artifact-compare" ? compareRows(start) : []),
+    ...(scene === "artifact-compare-long" ? longRows(start) : []),
   ];
+  const history = base.connection.engine ? null : gatewayHistory(exchanges);
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
-  const transcript = base.transcripts[OPEN_TASK]!;
   return {
     ...base,
     transcripts: {
       ...base.transcripts,
-      [OPEN_TASK]: {
-        ...transcript,
-        items: mapHistory(history),
-        runs: runsFromHistory(history, null, ctx),
-        outbox: [],
-        approvals: [],
-        questions: [],
-      },
+      [OPEN_TASK]: history
+        ? {
+            ...base.transcripts[OPEN_TASK]!,
+            items: mapHistory(history),
+            runs: runsFromHistory(history, null, ctx),
+            outbox: [],
+            approvals: [],
+            questions: [],
+          }
+        : {
+            ...exchanged(OPEN_TASK, "otto", exchanges, now),
+            ...(scene === "artifact-cited-older" && { hasMore: true }),
+          },
     },
   };
 }
 
+/**
+ * The made-up files of an email a bot asks to send (visual/mail-card-engine.visual.spec.ts), by the
+ * id the engine gives its own copy of each: their bytes as the host reads them.
+ */
+export const MAIL_FILE_TEXTS: Readonly<Record<string, { text: string; mimeType: string }>> = {
+  "mail-file-racks": {
+    text: "rack,used,free\nOne,71%,290 GB\nTwo,64%,360 GB\nThree,58%,420 GB\nFour,77%,230 GB\n",
+    mimeType: "text/csv",
+  },
+  "mail-file-notes": {
+    text: "Tuesday's cleanup\n\nOld logs on rack one were moved to the archive.\nRack four is next.\n",
+    mimeType: "text/plain",
+  },
+  "mail-file-photos": { text: "PK not a real archive", mimeType: "application/zip" },
+};
+
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
 export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
+    documentAnswer(command.artifactId) ??
     kindAnswer(command.artifactId) ??
     compareAnswer(command.artifactId) ??
     longAnswer(command.artifactId) ??
@@ -1051,7 +1211,8 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   if (command.artifactId === LOG)
     return { status: "unsupported", message: "The gateway lists this file, but not its content." };
   const pane =
-    command.artifactId === SCANS
+    MAIL_FILE_TEXTS[command.artifactId] ??
+    (command.artifactId === SCANS
       ? { text: manyPagesPdf(LIMITS_PDF_PAGES), mimeType: "application/pdf" }
       : command.artifactId === NOTES_LONG
         ? { text: LIMITS_NOTES, mimeType: "text/plain" }
@@ -1059,7 +1220,7 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
           ? { text: PANE_REPORT, mimeType: "text/markdown" }
           : command.artifactId === SCRIPT
             ? { text: PANE_SCRIPT, mimeType: "text/x-python" }
-            : null;
+            : null);
   if (pane)
     return {
       status: "content",
@@ -1083,8 +1244,11 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   };
 }
 
-/** What this host saved, by name, as base64: a check reads it back. */
-export type SavedFile = { name: string; data: string };
+/**
+ * What this host saved, by name, as base64: a check reads it back. A file saved by its ids has its
+ * id and no bytes.
+ */
+export type SavedFile = { name: string; data: string; fileId?: string };
 
 /** The host's save: it says "saved" only once it has the bytes, and waits while answers are held. */
 export function botFileSave(
@@ -1098,6 +1262,37 @@ export function botFileSave(
         for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
         saved.push({ name: file.name, data: btoa(binary) });
         resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
+/** The host's save of a handed file by its ids, as the desktop app's on the engine: no bytes read. */
+export function botFileSaveHanded(
+  saved: SavedFile[],
+  later: (run: () => void) => void,
+): (file: { fileId: string; name: string }) => Promise<HandedSaveResult> {
+  return (file) =>
+    new Promise((resolve) =>
+      later(() => {
+        saved.push({ name: file.name, data: "", fileId: file.fileId });
+        resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
+/** The host's save of several of them into one folder, each named here by its id: no bytes read. */
+export function botFilesSaveHanded(
+  saved: SavedFile[],
+  later: (run: () => void) => void,
+): (files: { fileIds: string[] }) => Promise<HandedFilesSaveResult> {
+  return ({ fileIds }) =>
+    new Promise((resolve) =>
+      later(() => {
+        for (const fileId of fileIds) saved.push({ name: fileId, data: "", fileId });
+        resolve({
+          status: "done",
+          files: fileIds.map((fileId) => ({ status: "saved", name: fileId })),
+        });
       }),
     );
 }

@@ -60,6 +60,7 @@
         - option "Once"
       - text: Time New York
       - textbox "Time": 08:00
+      - slider "Time of day": "480"
       - paragraph: Next run · Tue Nov 17 at 8:00 AM
       - text: Time zone
       - combobox "Time zone":

@@ -58,7 +58,6 @@
       - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: Worked 1 action 1 failed
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
@@ -73,7 +72,6 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":

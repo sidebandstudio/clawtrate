@@ -29,6 +29,7 @@ import {
   type ClawtrateState,
   type EngineContext,
   type LinkedRun,
+  type Step,
   type Task,
   type TaskActivity,
   type Transcript,
@@ -42,12 +43,6 @@ export const CARD_RUN = "run_7f3a91c2";
 export const QUESTION_ID = askUserQuestionId(CARD_RUN, "call_ask");
 const USER_ITEM = "u-7f3a:0";
 const MINUTE = 60_000;
-
-/**
- * The tool server T3 Code is on in the card scenes. The cards know it is T3
- * Code from the tool's published name, not from this name.
- */
-export const T3_SERVER = "t3code";
 
 export const CARD_SCENES = [
   "approval-pending",
@@ -113,14 +108,24 @@ export const CARD_SCENES = [
   "received-failed",
   "received-stopped",
   "incoming-line",
-  "t3-started",
   "t3-approval",
-  "t3-call-made",
-  "t3-empty",
-  "t3-work-may-continue",
-  "t3-delivery-unknown",
+  "t3-sending",
+  "t3-last-seen",
+  "t3-sent",
+  "t3-queued",
+  "t3-answered",
+  "t3-started",
+  "t3-refused",
   "t3-failed",
-  "t3-not-sent",
+  "t3-unknown",
+  "t3-long",
+  "t3-working",
+  "t3-waiting",
+  "t3-finished",
+  "t3-run-failed",
+  "t3-run-stopped",
+  "t3-expired",
+  "t3-heard",
 ] as const;
 
 export type CardSceneName = (typeof CARD_SCENES)[number];
@@ -492,81 +497,41 @@ function linked(state: LinkedRun["state"], now: number): Record<string, LinkedRu
 
 // T3 Code -------------------------------------------------------------------------
 
-/** T3 Code's own tool, as the gateway names a simple server's tool. */
-const T3_TOOL = `${T3_SERVER}__t3_thread_launch`;
-/** The gateway's map of tool-server tools for the task, as `tools.effective` reports it. */
-const T3_MAP: Transcript["mcpTools"] = {
-  [T3_TOOL]: { server: T3_SERVER, tool: "t3_thread_launch" },
-};
 const T3_SENT =
-  "In backup-scripts, make the weekly check skip machines that are asleep instead of failing, and add a test for it.";
+  "Make the weekly check skip machines that are asleep instead of failing, and add a test for it.\n\n" +
+  "Leave the monthly report as it is.";
+/** What the engine writes in the chat once the thread is done. */
+const T3_NEWS =
+  "The T3 Code thread “Weekly check” is done.\n\nIts last message:\n\n" +
+  "The weekly check now skips machines that are asleep, and a test covers it.";
+const T3_REASON = "“Weekly check” is waiting for your answer in T3 Code. Nothing was sent.";
 
-function t3Call(now: number, b = new Builder(CARD_TASK, now).start(now - 3 * MINUTE)): Builder {
-  return b.toolStart(
-    T3_TOOL,
-    "call_t3",
-    {
-      environmentId: "local",
-      projectId: "backup-scripts",
-      title: "Skip machines that are asleep",
-      workspaceStrategy: { type: "root", branch: "main" },
-      message: T3_SENT,
-    },
-    now - 2 * MINUTE,
-  );
-}
-
-function t3Result(b: Builder, now: number, isError = false) {
-  return b.toolResult(
-    T3_TOOL,
-    "call_t3",
-    isError
-      ? {
-          content: text("connect ECONNREFUSED: the coding agent's server did not answer"),
-          details: { mcpServer: T3_SERVER, mcpTool: "t3_thread_launch" },
-        }
-      : {
-          content: [
-            ...text("Started thread 18 in backup-scripts on main. Working on the change now."),
-            {
-              type: "resource",
-              resource: { name: "plan.md", mimeType: "text/markdown", uri: "file:///plan.md" },
-            },
-          ],
-          details: {
-            mcpServer: T3_SERVER,
-            mcpTool: "t3_thread_launch",
-            structuredContent: {
-              threadId: "thread-18",
-              link: "https://t3.example.test/projects/backup-scripts/threads/18",
-              projectId: "backup-scripts",
-              runId: "run-t3-1",
-              status: "starting",
-            },
-          },
-        },
-    now - MINUTE,
-    isError,
-  );
-}
-
-function t3Approval(now: number) {
-  return {
-    id: "apr_t3",
-    request: {
-      title: "message T3 Code",
-      description: "Send work to T3 Code in backup-scripts.",
-      pluginId: "mcp-approvals",
-      toolName: T3_TOOL,
-      agentId: "otto",
-      sessionKey: CARD_TASK,
-      runId: CARD_RUN,
-      toolCallId: "call_t3",
-      allowedDecisions: ["allow-once", "deny"],
-    },
-    createdAtMs: now - 2 * MINUTE,
-    expiresAtMs: now + 28 * MINUTE,
+/** The bot's call of the engine's T3 Code tool, with what the engine's record says of it. */
+function t3Call(now: number, change: Partial<NonNullable<Step["t3"]>> = {}): Builder {
+  const t3: NonNullable<Step["t3"]> = {
+    tool: "send",
+    ...(change.tool !== "start" && { title: "Weekly check" }),
+    project: "0c2e6f0a-6f3c-4b0e-9a55-3f3f2a1d7c11",
+    computer: "studio",
+    sent: T3_SENT,
+    outcome: "unknown",
+    ...change,
   };
+  const tool = t3.tool === "send" ? "send_to_t3_thread" : "start_t3_thread";
+  const b = new Builder(CARD_TASK, now)
+    .start(now - 3 * MINUTE)
+    .toolStart(tool, "call_t3", {}, now - 2 * MINUTE);
+  if (t3.outcome !== "unknown") {
+    const refused = t3.outcome === "refused" || t3.outcome === "failed";
+    b.toolResult(tool, "call_t3", { content: text(t3.reason ?? "Sent.") }, now - MINUTE, refused);
+  }
+  return b.update((activity) => ({
+    ...activity,
+    runs: activity.runs.map((run) => ({
+      ...run,
+      steps: run.steps.map((step) => (step.toolCallId === "call_t3" ? { ...step, t3 } : step)),
+    })),
+  }));
 }
 
 function msgApproval(now: number) {
@@ -909,7 +874,7 @@ function build(
         }),
       };
     case "messaged-replied": {
-      // An earlier exchange with Marlow in the same run, for "Show full exchange".
+      // An earlier exchange with Marlow in the same run.
       const earlier = new Builder(CARD_TASK, now)
         .start(ago(3))
         .toolStart(
@@ -1052,69 +1017,92 @@ function build(
     case "incoming-line":
       return { b: new Builder(CARD_TASK, now).start(ago(3)).end(ago(2)) };
 
-    case "t3-started":
-      return { extra: { mcpTools: T3_MAP }, b: t3Call(now) };
     case "t3-approval":
+      // Until the yes the call is an ordinary action, and the engine asks its owner.
       return {
-        extra: { mcpTools: T3_MAP },
-        b: t3Call(now)
-          .event("lifecycle", { phase: "waiting-approval", approvalId: "apr_t3" }, ago(2))
-          .update(requested(t3Approval(now))),
+        b: waitingApproval(now, {}, pluginRecord as never).update((a) => ({
+          ...a,
+          runs: a.runs.map((run) => ({
+            ...run,
+            steps: run.steps.map((step) => ({ ...step, toolName: "send_to_t3_thread" })),
+          })),
+          approvals: a.approvals.map((card) => ({
+            ...card,
+            expiresAt: null,
+            byOwner: true as const,
+            declineLabel: "Don't allow",
+            t3Code: "send" as const,
+            plugin: {
+              title:
+                "Send a message to the T3 Code thread “Weekly check”?\nIt runs with the access that thread has in T3 Code.",
+              description: null,
+              detail: T3_SENT,
+              severity: null,
+              pluginId: null,
+              toolName: null,
+            },
+            you: { answer: true, decline: true },
+          })),
+        })),
       };
-    case "t3-call-made":
-      return { extra: { mcpTools: T3_MAP }, b: t3Result(t3Call(now), now) };
-    // The gateway kept no text of what was sent, and the call returned none.
-    case "t3-empty":
+    case "t3-sending":
+    case "t3-last-seen":
+      return { b: t3Call(now) };
+    case "t3-sent":
+      return { b: t3Call(now, { outcome: "sent" }) };
+    case "t3-queued":
+      return { b: t3Call(now, { outcome: "queued" }) };
+    case "t3-answered":
+      return { b: t3Call(now, { outcome: "answered" }) };
+    case "t3-started":
       return {
-        extra: { mcpTools: T3_MAP },
-        b: new Builder(CARD_TASK, now)
-          .start(now - 3 * MINUTE)
-          .toolStart(
-            T3_TOOL,
-            "call_t3",
-            { environmentId: "local", projectId: "backup-scripts" },
-            now - 2 * MINUTE,
-          )
-          .toolResult(
-            T3_TOOL,
-            "call_t3",
-            { content: [], details: { mcpServer: T3_SERVER, mcpTool: "t3_thread_launch" } },
-            now - MINUTE,
-            false,
-          ),
+        b: t3Call(now, {
+          tool: "start",
+          outcome: "sent",
+          project: ["", "Users", "sam", "Projects", "backup-scripts"].join("/"),
+        }),
       };
-    case "t3-work-may-continue":
-      return {
-        extra: { mcpTools: T3_MAP },
-        b: t3Result(t3Call(now), now)
-          .update((a) => ({
-            ...a,
-            runs: a.runs.map((run) => ({ ...run, stopRequestedAt: ago(1) })),
-          }))
-          .end(ago(1), "end", { aborted: true, stopReason: "aborted" }),
-      };
-    case "t3-delivery-unknown":
-      return {
-        extra: { mcpTools: T3_MAP },
-        b: t3Call(now)
-          .update((a) => ({
-            ...a,
-            runs: a.runs.map((run) => ({ ...run, stopRequestedAt: ago(1) })),
-          }))
-          .end(ago(1), "end", { aborted: true, stopReason: "aborted" }),
-      };
+    case "t3-refused":
+      return { b: t3Call(now, { outcome: "refused", reason: T3_REASON }) };
     case "t3-failed":
-      return { extra: { mcpTools: T3_MAP }, b: t3Result(t3Call(now), now, true) };
-    case "t3-not-sent":
       return {
-        extra: { mcpTools: T3_MAP },
-        b: t3Call(now)
-          .event("lifecycle", { phase: "waiting-approval", approvalId: "apr_t3" }, ago(2))
-          .update(requested(t3Approval(now)))
-          .update((a) =>
-            applyApprovalResolved(a, { ...resolution("denied", "deny", ago(1)), id: "apr_t3" }),
-          )
-          .toolResult(T3_TOOL, "call_t3", { content: text("Denied by the user.") }, ago(1), true),
+        b: t3Call(now, { outcome: "failed", reason: "T3 Code said: The thread is archived." }),
+      };
+    case "t3-unknown":
+      return {
+        b: t3Call(now, {
+          reason:
+            "T3 Code didn't answer in time, so it may or may not have got this. Check the thread before you send it again.",
+        }).end(ago(1)),
+      };
+    case "t3-working":
+      return { b: t3Call(now, { outcome: "sent", watch: "working" }).end(ago(1)) };
+    case "t3-waiting":
+      return { b: t3Call(now, { outcome: "sent", watch: "waiting" }).end(ago(1)) };
+    case "t3-finished":
+      return { b: t3Call(now, { outcome: "sent", watch: "finished" }).end(ago(1)) };
+    case "t3-run-failed":
+      return { b: t3Call(now, { outcome: "sent", watch: "failed" }).end(ago(1)) };
+    case "t3-run-stopped":
+      return { b: t3Call(now, { outcome: "sent", watch: "stopped" }).end(ago(1)) };
+    case "t3-expired":
+      return { b: t3Call(now, { outcome: "sent", watch: "expired" }).end(ago(1)) };
+    case "t3-heard":
+      return {
+        b: new Builder(RECEIVING_TASK, now).start(ago(2), MARLOW_RUN),
+        task: RECEIVING_TASK,
+      };
+    case "t3-long":
+      return {
+        b: t3Call(now, {
+          outcome: "sent",
+          title:
+            "Weekly check: skip every machine that is asleep, away or switched off, and say so",
+          computer: "the-studio-computer-in-the-back-room-by-the-window",
+          sent: Array.from({ length: 24 }, (_, at) => `${at + 1}. ${T3_SENT.split("\n")[0]}`).join(
+            "\n",
+          ),
+        }),
       };
   }
 }
@@ -1163,13 +1151,13 @@ function senderItems(now: number): TranscriptItem[] {
   ];
 }
 
-function receiverItems(now: number): TranscriptItem[] {
+function receiverItems(now: number, said: string): TranscriptItem[] {
   return [
     {
       id: "m-in:0",
       role: "user",
       timestamp: now - 2 * MINUTE,
-      blocks: [{ kind: "text", text: SENT }],
+      blocks: [{ kind: "text", text: said }],
       model: null,
     },
   ];
@@ -1223,7 +1211,7 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
     })),
   };
   const items = receiving
-    ? receiverItems(now)
+    ? receiverItems(now, name === "t3-heard" ? T3_NEWS : SENT)
     : name === "messaged-return"
       ? [
           ...filler(now - 40 * MINUTE, 18, "e"),
@@ -1235,12 +1223,16 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
     ? [
         {
           itemId: "m-in:0",
-          text: SENT,
-          sourceSessionKey: CARD_TASK,
-          sourceTool: "sessions_send",
-          senderLabel: "Otto",
-          senderAgentId: "otto",
           timestamp: now - 2 * MINUTE,
+          ...(name === "t3-heard"
+            ? {
+                ...{ text: T3_NEWS, sourceSessionKey: null, sourceTool: null },
+                ...{ senderLabel: "T3 Code", senderAgentId: null, t3Code: true as const },
+              }
+            : {
+                ...{ text: SENT, sourceSessionKey: CARD_TASK, sourceTool: "sessions_send" },
+                ...{ senderLabel: "Otto", senderAgentId: "otto" },
+              }),
         },
       ]
     : name === "incoming-line"
@@ -1277,7 +1269,7 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
   const transcript: Transcript = {
     ...activity,
     linkedRuns: extra?.linkedRuns ?? {},
-    mcpTools: extra?.mcpTools ?? {},
+    mcpTools: {},
     interSession,
     sessionKey: task,
     // A late question's press names the session its record is of.
@@ -1317,7 +1309,7 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
         marlow: add(state.tasksByBot.marlow, taskRow(CARD_TASKS.marlow, now)),
       };
       const readOnly = name.endsWith("readonly");
-      const reconnecting = name === "messaged-last-seen";
+      const reconnecting = name === "messaged-last-seen" || name === "t3-last-seen";
       const scopes = readOnly
         ? ["operator.read", "operator.write"]
         : ["operator.read", "operator.write", "operator.approvals", "operator.questions"];
@@ -1327,10 +1319,13 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
           ...state.connection,
           status: reconnecting ? "reconnecting" : state.connection.status,
           retryAt: reconnecting ? now + 4000 : state.connection.retryAt,
-          scopes,
-          canWrite: true,
-          canApprove: !readOnly,
-          canAnswer: !readOnly,
+          // This Mac's engine already lets its owner approve and answer.
+          ...(!state.connection.engine && {
+            scopes,
+            canOperate: true,
+            canApprove: !readOnly,
+            canAnswer: !readOnly,
+          }),
         },
         tasksByBot: withTasks,
         transcripts: { ...state.transcripts, [task]: transcript },

@@ -1,6 +1,6 @@
 // What each card says, decided from the engine's state alone. These functions
 // take the engine's records (`ApprovalCard`, `QuestionCard`, `BotMessageCard`,
-// `McpCallCard`) and return words and flags; the components only draw them.
+// `T3CodeCard`) and return words and flags; the components only draw them.
 // Nothing here infers more than a record establishes (conversation.md
 // sections 10 to 13).
 
@@ -9,19 +9,38 @@ import type {
   ApprovalDecision,
   Bot,
   BotMessageCard,
+  ConnectionState,
   InterSessionMessage,
-  McpCallCard,
   QuestionCard,
   QuestionItem,
   Run,
   RunState,
   StartedTaskState,
   StepRaw,
+  T3CodeCard,
   Task,
+  Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
-import { approvalHeadline, cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
+import {
+  approvalHeadline,
+  cleanLine,
+  commandStart,
+  cutText,
+  firstUnseen,
+  MAX_PLUGIN_DETAIL_CHARS,
+  MAX_TITLE_CHARS,
+  shownExactly,
+  startedTaskOf,
+  WEB_ASK_CHARS,
+  webAsk,
+} from "@clawtrate/core";
+import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
+import { firstWords } from "./first-words.ts";
+import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
+import { titleWords } from "./question-draft.ts";
+import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
 import type { StepRawState } from "./raw-reads.ts";
@@ -116,13 +135,22 @@ export type ApprovalView = {
     middle: string;
     machine: string | null;
   };
+  /**
+   * The address or the search a web request is for, or the start of a command that waits for an
+   * answer, under the title; Details has all of a long one.
+   */
+  asked: { text: string; address: boolean; command?: true } | null;
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
-  /** Why the agent says it asks, under the call, when it gave a reason. */
+  /** Why the agent says it asks, when it gave a reason; or what a yes to one of the engine's own cards does. */
   reason: string | null;
+  /** What allowing it ends, where the engine says so. */
+  ends: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
   exact: { label: string; text: string } | null;
+  /** What a yes to one of the engine's own cards sends, whole, shown above its buttons. */
+  message: string | null;
   /** The command's arguments, one by one, when the request gives them. */
   argv: string[] | null;
   rows: Row[];
@@ -136,6 +164,16 @@ export type ApprovalView = {
   form: { rows: Row[]; sentence: string; days: boolean; defaultDays: number | null };
   /** Whether the thing decided on is a command, for the outcome sentences. */
   noun: "command" | "action";
+  /**
+   * An engine approval of the agent's call, or a card of the engine's own: plain words first, the
+   * call behind Details, and "Always allow" the engine's own, with no form.
+   */
+  engine: boolean;
+  /**
+   * The bot asks for a setting of its own, its Ask before changes off or control of its Mac:
+   * `notHere` where only another person may.
+   */
+  ownSetting?: { notHere: string };
 };
 
 export function approvalView(
@@ -148,15 +186,35 @@ export function approvalView(
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
   const asking = card.relation === "helper" ? `A helper of ${own}` : asker;
+  const asks =
+    card.stopAsking !== undefined
+      ? stopAskingWords(asker)
+      : card.action?.macControl !== undefined
+        ? macControlWords(asker, on)
+        : null;
+  // The engine's own question to its owner: the question on its first line, then what a yes allows.
+  const [question, ...allows] = card.byOwner ? (card.plugin?.title ?? "").split("\n") : [];
   // A plugin's request names its action in the plugin's own words, shown as sent in the summary;
   // an engine request whose call the engine recorded, in the shared plain words.
   const headline =
-    card.action && card.plugin ? approvalHeadline(card.action, card.plugin.title ?? "") : null;
-  const title = headline
-    ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
-    : card.kind === "plugin"
-      ? `${asking} asks for approval`
-      : `${asking} wants to ${what(card)}`;
+    card.action && card.plugin && !asks
+      ? approvalHeadline(card.action, card.plugin.title ?? "")
+      : null;
+  const web = headline && webAsk(card.action, card.plugin?.title ?? "");
+  // A command still to be allowed: what would not show is written as its code, here and in Details.
+  const command =
+    headline && card.status === "pending" && card.action?.kind === "command" && card.action.command
+      ? shownExactly(card.action.command)
+      : null;
+  const title = asks
+    ? asks.title
+    : question
+      ? question
+      : headline
+        ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
+        : card.kind === "plugin"
+          ? `${asking} asks for approval`
+          : `${asking} wants to ${what(card)}`;
   const askerLine =
     card.relation === "helper"
       ? `Asked by a helper ${own} started for this task.`
@@ -167,6 +225,7 @@ export function approvalView(
   const grant = standingGrant(card);
   let summary: ApprovalView["summary"];
   let exact: ApprovalView["exact"] = null;
+  let message: string | null = null;
   const argv = card.exec?.commandArgv?.length ? card.exec.commandArgv : null;
   const rows: Row[] = [];
   if (card.exec) {
@@ -188,7 +247,7 @@ export function approvalView(
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
     if (card.exec.warningText) rows.push({ label: "Warning", value: card.exec.warningText });
   } else if (headline) {
-    const code = compact(headline.call);
+    const code = web ? web.short(SUMMARY_COMMAND_CHARS) : compact(headline.call);
     summary = {
       lead: "",
       code,
@@ -197,8 +256,20 @@ export function approvalView(
       machine: null,
     };
     const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
-    exact = { label: label[card.action!.kind], text: headline.call };
+    exact = { label: label[card.action!.kind], text: command ?? headline.call };
     if (card.agentId) rows.push({ label: "Asked by", value: asker });
+  } else if (asks || question) {
+    summary = {
+      lead: asks?.settled ?? question!,
+      code: null,
+      codeFull: null,
+      middle: "",
+      machine: null,
+    };
+    if (!asks && card.plugin?.detail) {
+      message = shownExactly(card.plugin.detail);
+      rows.push(...hiddenRow(card.plugin.detail));
+    }
   } else if (card.plugin) {
     summary = {
       lead:
@@ -209,7 +280,13 @@ export function approvalView(
       middle: "",
       machine: null,
     };
-    if (card.plugin.detail) exact = { label: "Detail", text: card.plugin.detail };
+    // Exactly as it will be sent, what would not show written as its code, and said to be.
+    if (card.plugin.detail) exact = { label: "Detail", text: shownExactly(card.plugin.detail) };
+    rows.push(...hiddenRow(card.plugin.detail ?? ""));
+    if (card.plugin.detail && card.plugin.detailCut) {
+      const most = MAX_PLUGIN_DETAIL_CHARS.toLocaleString("en-US");
+      rows.push({ label: "Cut", value: `Only its first ${most} characters are shown.` });
+    }
     if (card.plugin.pluginId) rows.push({ label: "Plugin", value: card.plugin.pluginId });
     if (card.plugin.toolName) rows.push({ label: "Tool", value: card.plugin.toolName, mono: true });
     if (card.plugin.severity) rows.push({ label: "Severity", value: card.plugin.severity });
@@ -256,10 +333,21 @@ export function approvalView(
   return {
     title,
     summary,
+    asked: command
+      ? { text: commandStart(command), address: false, command: true }
+      : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
     askerLine,
-    reason: (headline && card.action?.reason) || null,
+    reason: asks
+      ? asks.line
+      : question
+        ? allows.join(" ") || null
+        : (headline && card.action?.reason) || null,
+    ends: card.action?.closesAccounts
+      ? `If you allow this, ${own} can't use your accounts in this chat any more.`
+      : null,
     warnings: approvalWarnings(card),
     exact,
+    message,
     argv,
     rows,
     once: card.allowedDecisions.includes("allow-once"),
@@ -272,7 +360,21 @@ export function approvalView(
       defaultDays: card.kind === "plugin" ? null : (grant?.defaultDays ?? null),
     },
     noun: card.kind === "exec" ? "command" : "action",
+    engine: headline !== null || asks !== null || !!question,
+    ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
+}
+
+/** Says that text shown by `shownExactly` holds characters written as their codes; none when it holds none. */
+function hiddenRow(text: string): Row[] {
+  const unseen = firstUnseen(text);
+  if (unseen === undefined) return [];
+  return [
+    {
+      label: "Hidden",
+      value: `This has characters that don't show, or that change the order of the text. Each is written here as its code, such as ${unseen}. They're sent as they are.`,
+    },
+  ];
 }
 
 function what(card: ApprovalCard): string {
@@ -304,6 +406,13 @@ function compact(text: string): string {
 /** The decision buttons' words: "Allow" when there is no reusable rule to offer. */
 export function allowLabel(view: Pick<ApprovalView, "always">): string {
   return view.always ? "Allow once" : "Allow";
+}
+
+/** Who may allow a card only the engine's owner may (`byOwner`), said where this device can't. */
+export function ownerAllows({ canAnswer }: ApprovalCard, machine: string): string {
+  const who = canAnswer?.[0];
+  if (who && !who.you) return `Only ${who.name ?? "the owner"} can allow this.`;
+  return `Only the owner can allow this. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
 }
 
 /** "Expires in 28 minutes; the command is not run if it does." */
@@ -339,7 +448,7 @@ export function resolvedView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
-  run: Pick<Run, "state" | "stopRequestedAt" | "restarted"> | undefined,
+  run: Pick<Run, "state" | "stopRequestedAt" | "restarted" | "recovery"> | undefined,
   /** On the engine, the machine the request was for. */
   on?: string,
 ): ResolvedView {
@@ -351,6 +460,17 @@ export function resolvedView(
     card.error && /already been settled/.test(card.error)
       ? `${card.resolvedBy ? `Decided by ${card.resolvedBy}${card.resolvedAt ? ` at ${clock(card.resolvedAt)}` : ""}. ` : ""}Your decision was not applied.`
       : null;
+  if (card.stopAsking !== undefined) {
+    const restarted = card.reason === "engine-restarted" || run?.restarted === true;
+    const outcome = stopAskingOutcome(card, name, restarted);
+    const tone = card.status === "allowed" ? "accent" : null;
+    return { ...outcome, tone, saved: null, winner: null };
+  }
+  if (card.action?.macControl !== undefined) {
+    const outcome = macControlOutcome(card, name, on);
+    const tone = outcome.tag === "Allowed" ? "accent" : null;
+    return { ...outcome, tone, saved: null, winner: null };
+  }
   const grant = standingGrant(card);
   const machine = machineOf(card);
   switch (card.status) {
@@ -368,7 +488,8 @@ export function resolvedView(
           winner,
         };
       }
-      if (card.decision === "allow-once") {
+      // A yes the engine asked its owner for itself isn't asked again: it settled the question.
+      if (card.decision === "allow-once" && !card.byOwner) {
         return {
           tag: "Allowed once",
           tone: "accent",
@@ -378,14 +499,16 @@ export function resolvedView(
         };
       }
       return { tag: "Allowed", tone: "accent", sentence: `Allowed. ${can}`, saved: null, winner };
-    case "denied":
-      return {
-        tag: "Denied",
-        tone: null,
-        sentence: `Denied. ${notRun}`,
-        saved: null,
-        winner,
-      };
+    case "denied": {
+      if (card.t3Code !== undefined) {
+        const none = card.t3Code === "start" ? "Nothing was started." : "Nothing was sent.";
+        const sentence = `Not allowed. ${none}`;
+        return { tag: "Not allowed", tone: null, sentence, saved: null, winner };
+      }
+      // "Not now" was the answer to a card that offered it, and not a no for good.
+      const denied = card.declineLabel ?? "Denied";
+      return { tag: denied, tone: null, sentence: `${denied}. ${notRun}`, saved: null, winner };
+    }
     case "expired": {
       const at = card.resolvedAt ?? card.expiresAt;
       return {
@@ -409,15 +532,17 @@ export function resolvedView(
       };
     case "closed":
     case "pending": {
-      // On the engine, a request its run was waiting on when the engine restarted.
-      if (run?.restarted)
+      // On the engine, an approval the restart closed (`engine-restarted`): it authorizes nothing.
+      // A run an engine from before restart summaries stopped says it of each it left.
+      if (card.reason === "engine-restarted" || (run?.restarted && run.recovery === undefined)) {
         return {
-          tag: "Not answered",
+          tag: "Closed",
           tone: null,
-          sentence: `This can't be answered any more because the run stopped. ${notRun}`,
+          sentence: "Closed when the engine restarted.",
           saved: null,
           winner: null,
         };
+      }
       // Closed: the gateway settled it without saying how (`outcomeUnknown`, a
       // settlement that allows nothing), or a reload no longer listed it
       // (`inferred`, which says nothing about how it ended).
@@ -479,15 +604,21 @@ export function decisionPhase(card: ApprovalCard): DecisionPhase {
   return "choose";
 }
 
-/** Which decisions may be sent now. Deny always; nothing else while the outcome is unknown or the text was cut. */
+/**
+ * Which decisions may be sent now. Deny always; nothing else while the outcome is unknown or the text
+ * was cut. On the engine "Always allow" changes what the bot does from now on, so the engine takes it
+ * only from a connection that may manage bots.
+ */
 export function sendableDecisions(
   card: ApprovalCard,
   wholeTextRead: boolean,
+  connection: Pick<ConnectionState, "engine" | "canManage">,
 ): Set<ApprovalDecision> {
   const out = new Set<ApprovalDecision>(["deny"]);
   if (card.status !== "pending" || card.decisionError === "unknown") return out;
   if (card.decisionCut && !wholeTextRead) return out;
-  for (const each of card.allowedDecisions) out.add(each);
+  const always = connection.engine !== true || connection.canManage;
+  for (const each of card.allowedDecisions) if (each !== "allow-always" || always) out.add(each);
   return out;
 }
 
@@ -512,10 +643,7 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
 }
 
 /** What a settled question says under each title. */
-export function questionNote(
-  card: QuestionCard,
-  run: Pick<Run, "state" | "restarted"> | undefined,
-): string {
+export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
   switch (card.status) {
     case "dismissed":
       return "Dismissed";
@@ -524,7 +652,6 @@ export function questionNote(
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":
-      if (run?.restarted) return "Can't be answered any more: the run stopped";
       return run?.state === "failed" ? "Closed: the run failed" : "Closed: the run ended";
     default:
       return "";
@@ -534,7 +661,7 @@ export function questionNote(
 /** The card's accessible name. */
 export function questionName(card: QuestionCard, botName: string): string {
   const first = card.questions[0];
-  return `${botName} asks: ${first?.question || first?.header || "a question"}`;
+  return `${botName} asks: ${(first && titleWords(card, first)) || "a question"}`;
 }
 
 // Messaged cards --------------------------------------------------------------------
@@ -554,8 +681,9 @@ export type MessagedKey =
   | "failed"
   | "blocked"
   | "not-sent"
+  | "refused"
   | "unknown"
-  | "call-made"
+  | "sending"
   | "delivery-unknown";
 
 /** [mark, word, tone] for each state. */
@@ -576,8 +704,9 @@ export const MESSAGED_STATES: Record<
   failed: ["failed", "Failed", "danger"],
   blocked: ["failed", "Blocked by policy", "danger"],
   "not-sent": ["stopped", "Not sent", null],
+  refused: ["failed", "Not sent", "danger"],
   unknown: ["queued", "Unknown", null],
-  "call-made": ["check", "Call made", null],
+  sending: ["sending", "Sending", null],
   "delivery-unknown": ["queued", "Delivery unknown", null],
 };
 
@@ -596,7 +725,6 @@ const DELIVERED: ReadonlySet<MessagedKey> = new Set([
   "replied",
   "recipient-stopped",
   "recipient-failed",
-  "call-made",
 ]);
 
 /** The verb of the outgoing row on a Messaged card. */
@@ -605,13 +733,18 @@ export function sentVerb(key: MessagedKey): string {
 }
 
 /** States that the connection's loss turns into "Last seen …": they stand for work under way. */
-export const LIVE_STATES: ReadonlySet<MessagedKey> = new Set(["call-started", "working"]);
+export const LIVE_STATES: ReadonlySet<MessagedKey> = new Set([
+  "call-started",
+  "working",
+  "sending",
+]);
 
 /**
  * The one line a message to another bot folds to: its verb, whether the exchange is in flight
  * (a working recipient and a sweep), and the state word it shows. While the call has only started,
  * the verb says so ("Messaging") and no word claims more; once the connection is lost nothing
- * moves and live states read "Last seen …". `name` is the word for the line's accessible name.
+ * moves and live states read "Last seen …". A message the engine sent to no bot says so in its verb
+ * alone. `name` is the word for the line's accessible name.
  */
 export function botLine(
   key: MessagedKey,
@@ -622,6 +755,7 @@ export function botLine(
   const [, word] = MESSAGED_STATES[key];
   const name = lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
   const started = key === "call-started";
+  if (key === "refused") return { verb: "Couldn't message", live: false, word: null, name };
   return {
     verb: started ? (followUp ? "Sending to" : "Messaging") : followUp ? "Sent to" : "Messaged",
     live: LIVE_STATES.has(key) && !lost,
@@ -662,40 +796,39 @@ export function botMessageKey(card: BotMessageCard): MessagedKey {
     case "failed":
       // The send was accepted and the recipient's own run then failed: the failure is the recipient's.
       return card.recipientRunState === "failed" &&
-        card.resultStatus !== null &&
-        card.resultStatus !== "error"
+        (card.engine || (card.resultStatus !== null && card.resultStatus !== "error"))
         ? "recipient-failed"
         : "failed";
     case "blocked-by-policy":
       return "blocked";
     case "not-sent":
-      return "not-sent";
+      return card.engine ? "refused" : "not-sent";
     case "unknown":
       return "unknown";
   }
 }
 
 /** The design's state for a "Messaged T3 Code" card, from the engine's. */
-export function mcpKey(
-  card: McpCallCard,
-  approvals: ApprovalCard[],
-  waiting: boolean,
-): MessagedKey {
-  switch (card.state) {
-    case "started":
-      return waiting && approvalOf(card.approvalId, approvals)?.status === "pending"
-        ? "approval"
-        : "call-started";
-    case "returned":
-      return "call-made";
-    case "unknown":
-      return "delivery-unknown";
-    case "failed":
-      return "failed";
-    case "not-sent":
-      return "not-sent";
-  }
-}
+export const T3_KEYS: Record<T3CodeCard["state"], MessagedKey> = {
+  sending: "sending",
+  sent: "sent",
+  queued: "sent",
+  answered: "sent",
+  working: "working",
+  waiting: "recipient-waiting",
+  finished: "finished",
+  failed: "recipient-failed",
+  stopped: "recipient-stopped",
+  expired: "sent",
+  "not-sent": "refused",
+  unknown: "delivery-unknown",
+};
+
+/** Its state word: a thread that waits for the person, failed or was stopped has a bot's task's. */
+export const t3Word = ({ state }: T3CodeCard): string =>
+  state === "waiting" || state === "failed" || state === "stopped"
+    ? STARTED_STATES[state][1]
+    : MESSAGED_STATES[T3_KEYS[state]][1];
 
 function senderStopped(run: Pick<Run, "state"> | undefined): boolean {
   return run?.state === "stopped" || run?.state === "stopping" || run?.state === "cancelled";
@@ -714,7 +847,17 @@ function notSentLine(
   return `${sender} moved on before making this call. Nothing was sent.`;
 }
 
-/** What the open card says came back from the recipient, for every state but Working and Replied. */
+/**
+ * The engine's refusal of a bot that isn't allowed to message another, whole. It speaks to the bot,
+ * and nothing else in the record marks this reason, so it is known by its sentence. The name in it
+ * is the bot's at the time, which may have changed since.
+ */
+const NOT_ALLOWED = /^You can't message .+\.$/u;
+
+/**
+ * What the open card says came back from the recipient, for every state but Working, and Replied when
+ * the card holds the reply.
+ */
 export function botMessageNote(
   key: MessagedKey,
   card: BotMessageCard,
@@ -728,14 +871,25 @@ export function botMessageNote(
     case "approval":
       return "This message waits for your approval. Nothing has been sent.";
     case "call-started":
-      return `${s} began this call. Nothing yet shows that it was made.`;
+      return card.engine
+        ? `No answer from ${r} yet.`
+        : `${s} began this call. Nothing yet shows that it was made.`;
     case "sent":
       // A gateway's send that went always carries its status; the engine's carries none, and no
       // reply tied to it, so it claims none.
-      return card.resultStatus === null ? conversationLine(r) : `${r} received it. No reply yet.`;
+      return card.resultStatus === null
+        ? conversationLine(r, card.unavailable)
+        : `${r} received it. No reply yet.`;
+    case "replied":
+      return card.engine ? conversationLine(r, card.unavailable) : "";
     case "recipient-waiting":
       return `${r} is waiting on its user in its own task: it asked a question, or it needs an approval.`;
     case "no-reply":
+      // On the engine, a call that failed gave up on the reply; one ended with its run did not.
+      if (card.engine)
+        return card.error === null
+          ? `No answer from ${r} yet.`
+          : "The message was sent, and no reply came in time.";
       return `${card.resultStatus === "timeout" ? "The message was sent, and no reply came in time." : `${r}'s run finished without a reply.`} A reply that names this message appears here; any other arrives as a message from ${r}.`;
     case "finished":
       return card.recipientRunHasAnswer
@@ -751,6 +905,10 @@ export function botMessageNote(
       return `A messaging rule stopped this${card.error ? `: ${card.error}` : ""}. Nothing was sent.`;
     case "not-sent":
       return notSentLine(approvalOf(card.approvalId, approvals), s, run);
+    case "refused":
+      if (card.error && NOT_ALLOWED.test(card.error))
+        return `${s} can't message ${r}. To allow it, open ${r}'s settings, ${BOT_MESSAGES_LABEL}.`;
+      return card.error || "The call failed.";
     case "unknown":
       return senderStopped(run)
         ? `${s} was stopped before the call returned. The gateway cannot say whether ${r} received it.`
@@ -760,75 +918,67 @@ export function botMessageNote(
   }
 }
 
-/** What the open T3 Code card says came back. */
-export function mcpNote(
-  key: MessagedKey,
-  card: McpCallCard,
-  sender: string,
-  approvals: ApprovalCard[],
-  run: Pick<Run, "state"> | undefined,
-): string {
-  switch (key) {
-    case "call-started":
-      return `${sender} began this call. Nothing yet shows that it was made, and nothing more is reported until it returns.`;
-    case "approval":
-      return "This call waits for your approval. Nothing has been sent.";
-    case "delivery-unknown":
-      return senderStopped(run)
-        ? `${sender} was stopped before the call returned. The gateway cannot say whether T3 Code received it.`
-        : "The call ended without a result that says whether T3 Code received it.";
+/** What the open T3 Code card says became of it: the engine's word, or the record's reason. */
+/**
+ * What was sent, for its card: the step's start of a long one until its call is read (`raw`), then
+ * whole. An agent may name calls alike in two runs, so only a text with this very start is its own.
+ */
+export function t3Sent({ call, textCut }: T3CodeCard, raw?: StepRaw | null): SentText {
+  if (textCut !== true) return { text: call.sent, cut: false };
+  const whole = record(raw?.call)?.sent;
+  return typeof whole === "string" && whole.startsWith(call.sent)
+    ? { text: whole, cut: false }
+    : { text: call.sent, cut: true };
+}
+type SentText = { text: string; cut: boolean };
+
+export function t3Note({ call, state }: T3CodeCard, bot: string): string {
+  switch (state) {
+    case "sending":
+      return "T3 Code hasn't answered yet.";
+    case "sent":
+      return call.tool === "start"
+        ? "T3 Code started a new thread with it."
+        : "T3 Code got it and started on it in that thread.";
+    case "queued":
+      return "T3 Code got it. It starts once the thread finishes what it's doing.";
+    case "answered":
+      return "T3 Code took it as the answer it was waiting for.";
+    case "working":
+      return `T3 Code is working on it. ${bot} hears when it's done.`;
+    case "waiting":
+      return "That thread is waiting for your answer in T3 Code.";
+    case "finished":
+      return "That thread is done.";
     case "failed":
-      return "The call failed.";
+      return "T3 Code got it, and its run in that thread failed.";
+    case "stopped":
+      return "T3 Code got it, and its run in that thread was stopped.";
+    case "expired":
+      return "Clawtrate stopped checking on this after a day. See how it went in T3 Code.";
     case "not-sent":
-      return notSentLine(approvalOf(card.approvalId, approvals), sender, run);
-    default:
-      return "";
+      return call.reason ?? "Nothing was sent.";
+    case "unknown":
+      // The engine's reason says all of it; a call cut off has none.
+      return call.reason ?? "It isn't known whether T3 Code got this.";
   }
 }
 
-/** Target fields a T3 Code call's arguments carry, as chips: only those present. */
-export function targetChips(args: unknown): Row[] {
-  const a = record(args);
-  if (!a) return [];
-  const out: Row[] = [];
-  const pick = (label: string, ...keys: string[]) => {
-    for (const key of keys) {
-      const value = a[key];
-      if (typeof value === "string" && value.trim()) return out.push({ label, value });
-      if (typeof value === "number") return out.push({ label, value: String(value) });
-    }
-    return undefined;
-  };
-  pick("Project", "project", "projectId", "projectName");
-  pick("Thread", "thread", "threadId", "threadTitle");
-  if (!pick("Branch", "branch")) {
-    // T3 Code takes the branch inside `workspaceStrategy`.
-    const strategy = record(a.workspaceStrategy);
-    const branch = strategy?.branch;
-    if (typeof branch === "string" && branch.trim()) out.push({ label: "Branch", value: branch });
-  }
-  return out;
-}
+/** The person's own folder at the start of a path, as macOS, Linux and Windows have it. */
+const HOME = /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/u;
 
 /**
- * The link a T3 Code call's result carries: a `resource_link` in its content,
- * or the `link` its structured result names. Never fetched; opened only when chosen.
+ * Where a call to T3 Code went, as chips. T3 Code names a project by an id of its own, which says
+ * nothing to a person: only a project named by its folder is shown, from the person's home on.
  */
-export function resultLink(card: McpCallCard): { uri: string; title: string | null } | null {
-  if (card.links[0]) return card.links[0];
-  const link = record(card.structuredContent)?.link;
-  return typeof link === "string" && /^https?:\/\//.test(link) ? { uri: link, title: null } : null;
-}
-
-/** A T3 Code call's sent text: its `message`, or the first text argument it carries. */
-export function sentText(card: McpCallCard): string | null {
-  if (card.text) return card.text;
-  const a = record(card.args);
-  for (const key of ["text", "prompt", "instructions", "task"]) {
-    const value = a?.[key];
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return null;
+export function t3Chips({ call }: T3CodeCard): Row[] {
+  const path = /^(?:\/|~\/|[A-Za-z]:\\)/u.test(call.project);
+  const thread = call.tool === "start" ? "New" : call.title;
+  return [
+    ...(thread ? [{ label: "Thread", value: thread }] : []),
+    ...(path ? [{ label: "Project", value: call.project.replace(HOME, "~") }] : []),
+    ...(call.computer ? [{ label: "Computer", value: call.computer }] : []),
+  ];
 }
 
 /** Who a "Messaged <bot>" card names, from the recipient the call or its result gave. */
@@ -893,9 +1043,24 @@ export function conversationLine(recipient: string, unavailable?: BotMessageCard
     : `The conversation is in ${recipient}'s task.`;
 }
 
-/** The first line of a message, for the folded card. */
+/**
+ * The first line of a message, for the folded card: its words without its Markdown's marks, or the
+ * line as it was written when the message has none, as one that is only a picture or a table.
+ */
 export function firstLineOf(text: string | null): string {
-  return text ? (text.split("\n").find((line) => line.trim()) ?? "").trim() : "";
+  if (!text) return "";
+  return firstWords(text) || (text.split("\n").find((line) => line.trim()) ?? "").trim();
+}
+
+/** A request's first line is read out up to about this long. */
+const SPOKEN_CHARS = 160;
+
+/** The accessible name of a line: what it did, the request's first line as a sentence, the state. */
+export function spokenLine(did: string, first: string, state: string): string {
+  if (!first) return `${did}. ${state}.`;
+  const kept = cutText(first, SPOKEN_CHARS);
+  const said = kept === first ? first : `${kept.replace(/\s+\S*$/u, "") || kept}…`;
+  return `${did}: ${said}${/[.!?…。！？]["'”’)\]]*$/u.test(said) ? "" : "."} ${state}.`;
 }
 
 /** A bot for an avatar: the listed one, or one drawn from its id. */
@@ -947,21 +1112,27 @@ export function callRaw(
   error: string | null,
   running: boolean,
   truncated: boolean,
+  /** The message the call sent, to the letter, where its arguments may not have it. */
+  message: string | null = null,
 ): RawContent {
   if (read.state !== "available") return read.content;
   const raw = read.raw;
   // The engine's record names its own tool (`call.tool`) and keeps no input; a gateway's names none.
   const own = (raw?.call as Record<string, unknown> | null | undefined)?.tool;
   const engine = typeof own === "string" ? own : null;
+  const args = rawArgs(raw);
   return {
     state: "loaded",
     ...(read.cut ? { notes: [read.cut] } : {}),
     tool: engine ?? step.toolName,
     ...(engine === null
-      ? { args: rawArgs(raw) ?? null }
+      ? args === undefined && message !== null
+        ? {}
+        : { args: args ?? null }
       : { missing: [{ label: "Arguments", text: "Arguments weren't kept." }] }),
     result: rawResult(raw),
     error,
+    ...(message === null ? {} : { events: [["Message", message]] }),
     running,
     truncated: truncated || read.cut !== undefined,
     timing: [
@@ -1013,6 +1184,27 @@ export function recipientTask(card: BotMessageCard): { botId: string; key: strin
   return card.recipient.source === "result" && card.recipient.sessionKey !== null && id !== null
     ? { botId: id, key: card.recipient.sessionKey }
     : null;
+}
+
+/**
+ * Whether the run an engine's Messaged card's message went to waits on the person now, as the
+ * recipient's row in the list says: what else that task asks, from a run of its own, is not this
+ * message's. Where a later message joined the same run, only the later card has it.
+ */
+export function waitsHere(
+  card: BotMessageCard,
+  theirs: Task | undefined,
+  transcript: Pick<Transcript, "runs"> | undefined,
+): boolean {
+  const runId = card.recipientRunId;
+  if (!card.engine || runId === null || theirs?.waitingFor === undefined) return false;
+  // A request's id begins with its run's (`cardId` in the engine client).
+  const open = theirs.openRequests ?? [theirs.asking?.requestId ?? ""];
+  if (!open.some((id) => id.startsWith(`${runId}:`))) return false;
+  const last = transcript?.runs
+    .flatMap((run) => run.steps)
+    .findLast((step) => step.messaged?.turnId === runId);
+  return last === undefined || last.id === card.stepId;
 }
 
 /** What a card says of a task the list here doesn't hold, which it can't open. */
@@ -1162,14 +1354,19 @@ export function receivedNote(
 /**
  * Raw for a message from another session. The engine keeps the message's text
  * and where it came from, not the history row itself, so Raw says so and shows
- * the identifiers it does keep; it invents no record.
+ * the identifiers it does keep, and the `text` to the letter where it is given; it invents no record.
  */
-export function incomingRaw(message: InterSessionMessage, run: Run | undefined): RawContent {
+export function incomingRaw(
+  message: InterSessionMessage,
+  run: Run | undefined,
+  text: string | null = null,
+): RawContent {
   return {
     state: "loaded",
     notes: [
-      "This app does not keep the history row this message came from: only its text, shown above, and the identifiers below.",
+      "This app does not keep the history row this message came from: only its text and the identifiers below.",
     ],
+    ...(text === null ? {} : { events: [["Message", text]] }),
     ids: [
       { label: "Message", value: message.itemId },
       ...(message.sourceSessionKey

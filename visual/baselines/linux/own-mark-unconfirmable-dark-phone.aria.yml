@@ -1,0 +1,28 @@
+- status
+- region "homelab Your bots":
+  - button "Back to Computers"
+  - heading "homelab Your bots" [level=3]
+  - text: Connected · over SSH
+  - button "Bring your bots over None found on homelab yet"
+  - text: Mark this Mac as yours homelab doesn't ask for a password in Terminal, so it can't confirm that you're its owner. Turn the password for sudo back on there to mark a device as yours.
+  - heading "Phones and other apps" [level=4]
+  - text: Connect a phone Makes a setup code for homelab.
+  - button "Make a code"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: MacBook ProThis device Connected · Joined Oct 7, 6:40 PM
+    - button "Rename MacBook Pro": Rename
+    - text: iPhone Last seen yesterday 5:40 PM · Joined Oct 17, 6:40 PM
+    - button "Rename iPhone, joined Oct 17, 6:40 PM": Rename
+    - button "Remove iPhone, joined Oct 17, 6:40 PM": Remove
+    - text: iPhone Connected · Joined Nov 14, 5:40 PM
+    - button "Rename iPhone, joined Nov 14, 5:40 PM": Rename
+    - button "Remove iPhone, joined Nov 14, 5:40 PM": Remove
+    - text: iPad Last seen Wed, Nov 11 5:40 PM · Joined Nov 4, 5:40 PM
+    - button "Rename iPad": Rename
+    - button "Remove iPad": Remove
+  - button "Details"
+  - button "Remove Clawtrate from homelab…"
+  - status
+- status

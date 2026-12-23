@@ -1,0 +1,7 @@
+- region "Otto asks for approval. Needs approval.":
+  - heading "Otto asks for approval" [level=2]
+  - text: Needs approval
+  - paragraph: Open the sign-in page for Codex · Work on the bot's computer
+  - group: Show full request
+  - button "Allow"
+  - button "Deny"

@@ -2618,11 +2618,15 @@ function wornAt(choice              , state             , sockets               
 
 
 
+/** Shared with the mechanic in the engine update. */
+const CLAWLING_DOME =
+  "M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z";
+
 const CLAWLING_BODY                                         = {
   dome: {
     shape: {
       kind: "path",
-      d: "M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z",
+      d: CLAWLING_DOME,
     },
     shoulders: [10.1, 29.9, 27.5],
     stalks: [16.6, 23.4, 21.5],
@@ -3484,5 +3488,5 @@ function outline(shape             , colour        )                     {
     round: true,
   };
 }
-window.ClawtrateCreatures = { AVATAR_FAMILIES, AVATAR_COLORS, AVATAR_ALL_COLOR_NAMES, AVATAR_COLOR_NAMES, AVATAR_EDGE, CLAWLING_BODIES, CLAWLING_EYES, CLAWLING_CLAWS, SHELLFOLK_SHELLS, LANTERN_BODIES, LANTERN_LURES, LANTERN_EYES, AVATAR_HEADWEAR, AVATAR_FACEWEAR, AVATAR_NECKWEAR, AVATAR_ACCESSORIES, AVATAR_TRIM_DEFAULT, AVATAR_GOLD, AVATAR_PARTS, firstChoice, AVATAR_INK, AVATAR_INK_ON_BLACK, AVATAR_WHITE, AVATAR_BALL, AVATAR_BALL_RIM, AVATAR_BALL_DIM, SHELLFOLK_CREAM, AVATAR_FINE_MIN_PX, AVATAR_STATES, avatarPose, avatarHash, defaultAvatar, avatarVariation, AVATAR_CHOICE_VERSION, encodeAvatarChoice, decodeAvatarChoice, parseAvatarChoice, AVATAR_PNG_KEYWORD, AVATAR_PNG_KEYWORD_V2, AVATAR_PNG_KEYWORD_V3, MAX_PICTURE_CHARS, readPicture, choiceFromPicture, isKeepablePicture, pictureWithChoice, avatarFor, isGuardedColor, shade, AVATAR_MOTIONS, avatarFitKey, avatarOutfitKey, AVATAR_EYE_CLIP, HEAD_SOCKETS, NECK_SOCKETS, LANTERN_HEADPHONES, avatarScene };
+window.ClawtrateCreatures = { AVATAR_FAMILIES, AVATAR_COLORS, AVATAR_ALL_COLOR_NAMES, AVATAR_COLOR_NAMES, AVATAR_EDGE, CLAWLING_BODIES, CLAWLING_EYES, CLAWLING_CLAWS, SHELLFOLK_SHELLS, LANTERN_BODIES, LANTERN_LURES, LANTERN_EYES, AVATAR_HEADWEAR, AVATAR_FACEWEAR, AVATAR_NECKWEAR, AVATAR_ACCESSORIES, AVATAR_TRIM_DEFAULT, AVATAR_GOLD, AVATAR_PARTS, firstChoice, AVATAR_INK, AVATAR_INK_ON_BLACK, AVATAR_WHITE, AVATAR_BALL, AVATAR_BALL_RIM, AVATAR_BALL_DIM, SHELLFOLK_CREAM, AVATAR_FINE_MIN_PX, AVATAR_STATES, avatarPose, avatarHash, defaultAvatar, avatarVariation, AVATAR_CHOICE_VERSION, encodeAvatarChoice, decodeAvatarChoice, parseAvatarChoice, AVATAR_PNG_KEYWORD, AVATAR_PNG_KEYWORD_V2, AVATAR_PNG_KEYWORD_V3, MAX_PICTURE_CHARS, readPicture, choiceFromPicture, isKeepablePicture, pictureWithChoice, avatarFor, isGuardedColor, shade, AVATAR_MOTIONS, avatarFitKey, avatarOutfitKey, AVATAR_EYE_CLIP, HEAD_SOCKETS, NECK_SOCKETS, LANTERN_HEADPHONES, CLAWLING_DOME, avatarScene };
 })();

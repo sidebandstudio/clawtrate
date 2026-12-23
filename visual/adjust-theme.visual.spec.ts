@@ -36,7 +36,6 @@ const feedback = (page: Page) =>
   );
 const saved = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.saved-themes"));
 const rows = [
-  ["Wallpaper", ["Quiet", "Balanced", "Vivid"], "Balanced"],
   ["Typeface", ["Sans", "Rounded", "Serif", "Mono"], "Rounded"],
   ["Bubbles", ["Square", "Soft", "Round"], "Round"],
   ["Spacing", ["Compact", "Regular", "Airy"], "Regular"],
@@ -52,7 +51,18 @@ test("the live preview responds to every Interface choice and Cancel restores th
   const dialog = sheet(page);
   const sample = dialog.getByRole("img", { name: "Conversation preview" });
   await expect(sample).toContainText("Ready for a first draft?");
-  await expect(dialog.getByRole("group")).toHaveCount(rows.length);
+  await expect(dialog.locator(".ap-adjust-options").getByRole("group")).toHaveCount(rows.length);
+  // Wallpaper strength belongs to the Scene tab alone.
+  await expect(dialog.getByRole("group", { name: "Wallpaper", exact: true })).toHaveCount(0);
+  await press(page, "Scene");
+  const strength = dialog.getByRole("group", { name: "Wallpaper", exact: true });
+  await expect(strength.getByRole("button")).toHaveText(["Quiet", "Balanced", "Vivid"]);
+  await expect(strength.getByRole("button", { pressed: true })).toHaveText("Balanced");
+  for (const value of ["Quiet", "Balanced", "Vivid"]) {
+    await press(page, value);
+    await expect(strength.getByRole("button", { pressed: true })).toHaveText(value);
+  }
+  await press(page, "Interface");
   for (const [name, values, initial] of rows) {
     const group = dialog.getByRole("group", { name, exact: true });
     await expect(group.getByRole("button")).toHaveText([...values]);
@@ -83,7 +93,10 @@ test("a saved copy styles the chat, composer and sidebar, survives reload, and C
   page,
 }) => {
   await start(page);
-  for (const value of ["Vivid", "Serif", "Soft", "Compact", "Solid", "Framed", "Outline"])
+  await press(page, "Scene");
+  await press(page, "Vivid");
+  await press(page, "Interface");
+  for (const value of ["Serif", "Soft", "Compact", "Solid", "Framed", "Outline"])
     await press(page, value);
   await press(page, "Save copy");
   await expect(sheet(page)).toHaveCount(0);
@@ -117,7 +130,7 @@ test("a saved copy styles the chat, composer and sidebar, survives reload, and C
   );
   await press(page, "Airy");
   await press(page, "Save");
-  await page.getByTitle("Undo theme edit").click();
+  await page.getByRole("button", { name: "Undo theme edit", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-look-density", "compact");
 });
 
@@ -142,6 +155,7 @@ test("without Studio, a copy can be undone and closing or escaping leaves the se
 
 test("Wallpaper exports a real full-size PNG without saving the draft", async ({ page }) => {
   await start(page);
+  await press(page, "Scene");
   await press(page, "Quiet");
   const downloading = page.waitForEvent("download");
   await press(page, "Export wallpaper as PNG");
@@ -286,6 +300,7 @@ test("a full gallery leaves an unsaved adjustment open with all 200 themes uncha
   await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
   await appearance(page);
   await adjust(page).click();
+  await press(page, "Scene");
   await press(page, "Quiet");
   await feedback(page);
   await press(page, "Save copy");
@@ -313,10 +328,13 @@ test("Adjust previews and exports the local picture, saves its new strength and 
   expect(before.wallpaperContrast).toBe("quiet");
   await adjust(page).click();
   const dialog = sheet(page);
+  // The picture is saved framed in full, so Adjust opens on Scene and previews that frame.
   const image = dialog.locator(".conversation-wallpaper canvas");
-  await expect(image).toBeVisible();
+  await expect(image).toBeAttached();
+  await expect(dialog.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
   await expect(dialog.locator(".chat-landscape")).toHaveCount(0);
   await press(page, "Vivid");
+  await press(page, "Interface");
   await press(page, "Solid");
   await expect(dialog.locator(".conversation-wallpaper")).toHaveCSS("--picture-strength", "1");
   const downloading = page.waitForEvent("download");
@@ -342,6 +360,6 @@ test("Adjust previews and exports the local picture, saves its new strength and 
   await expect(layer).toHaveCSS("--picture-strength", "1");
   await expect(page.locator(".conversation > .chat-landscape")).toHaveCount(0);
   await appearance(page);
-  await page.getByTitle("Undo theme edit").click();
+  await page.getByRole("button", { name: "Undo theme edit", exact: true }).click();
   expect(JSON.parse((await saved(page))!)[0]).toEqual(before);
 });

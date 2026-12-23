@@ -35,7 +35,18 @@ import {
   usedBy,
 } from "./words.ts";
 
-export type SectionView = { title: ReactNode; back: ReactNode; body: ReactNode; foot: ReactNode };
+export type SectionView = {
+  title: ReactNode;
+  back: ReactNode;
+  body: ReactNode;
+  foot: ReactNode;
+  /** Buttons at the right end of the title row. */
+  actions?: ReactNode;
+  /** A logo or icon in front of the title. */
+  mark?: ReactNode;
+  /** On a page inside a section, that section's name: its way back stands above the title. */
+  backTo?: string | undefined;
+};
 
 /** The section's page: the list, an account, the connect component, or an existing sign-in. */
 type Page =
@@ -81,7 +92,7 @@ export function useAccountsSection({
   const [busy, setBusy] = useState(false);
   const [now] = useState(() => Date.now());
   const granted = useGranted(connection);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const engine = connection.engine === true;
   const computer = engine ? (connection.computer ?? "this computer") : undefined;
   useFindAccounts(connection, shown);

@@ -82,7 +82,7 @@ function MotionElement({
   useEffect(() => {
     const start = Date.now();
     let request = 0;
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let previous = avatarFrame(motion, 0, delay, ease);
     const tick = () => {
       const elapsed = Date.now() - start;
@@ -101,7 +101,7 @@ function MotionElement({
     request = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(request);
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [motion, ease, delay]);
   return <SvgElement element={avatarElement(shape, options, frame)}>{children}</SvgElement>;

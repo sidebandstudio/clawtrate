@@ -10,12 +10,19 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
+import { CHAT_LINK_SCHEME } from "../../../packages/core/src/chat-link.ts";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
-import { buildHaptics } from "./haptics.ts";
+import { buildConnections, connectionVariableProblem } from "./connections.ts";
+import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
+import { checkDesktopTrial, type ComputerProof } from "./computer-proof.ts";
+import { buildModules, MODULE_FILES } from "./haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
+import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } from "./mac-sign.ts";
 import { packageOutput } from "./output.ts";
-import { macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
+import { linkTeam, macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
+import { buildSpeech, SPEECH_FILE, USAGE_STRINGS } from "./speech.ts";
 
 export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
 
@@ -43,15 +50,29 @@ export function fuses(platform: string): FuseV1Config {
 }
 
 /** Flip the fuses, then, on an unsigned macOS build, sign ad hoc so the app runs on Apple silicon. */
-export function afterPack(env: Env) {
+export function afterPack(env: Env, proof?: ComputerProof) {
   return async (context: AfterPackContext): Promise<void> => {
     const platform = context.electronPlatformName;
+    if (!proof) requireOrdinaryBuild(env);
+    if (proof) {
+      checkDesktopTrial(proof, env);
+      if (platform !== "darwin" || !COMPUTER_USE)
+        throw new Error("The private trial needs the Mac computer host.");
+    }
+    const problem = platform === "darwin" && connectionVariableProblem(env);
+    if (problem) throw new Error(problem);
     await context.packager.addElectronFuses(context, fuses(platform));
-    // Built before the app is signed, so its signature covers the module too.
-    if (platform === "darwin")
-      buildHaptics(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
-    if (platform === "darwin" && COMPUTER_USE)
-      stageComputer(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
+    // Built before the app is signed, so its signature covers the modules and the speech helper too.
+    if (platform === "darwin") {
+      const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
+      buildModules(helpers);
+      await buildConnections(join(helpers, "connections.node"), env);
+      buildSpeech(helpers);
+      // The release passes the team it pinned for this engine. Other builds have no trusted peer.
+      const team = linkTeam(env);
+      buildLinkModule(helpers, team, proof);
+      if (COMPUTER_USE) stageComputer(helpers, team, proof);
+    }
     if (platform === "darwin" && macSigningRequested(env)) {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       mkdirSync(helpers, { recursive: true });
@@ -76,12 +97,15 @@ export function afterPack(env: Env) {
         join(helpers, "ClawtrateUpdateInspection"),
       ]);
     }
-    if (platform === "darwin" && !macSigningRequested(env)) {
-      const app = join(context.appOutDir, `${PRODUCT_NAME}.app`);
-      // "-" is the ad-hoc identity: no certificate and no keychain are involved.
-      execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "inherit" });
-      execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });
-    }
+    if (platform === "darwin" && !macSigningRequested(env))
+      // Every file put in Helpers above; an unsigned build has no update inspection helper.
+      signAdHoc(join(context.appOutDir, `${PRODUCT_NAME}.app`), [
+        ...MODULE_FILES,
+        "connections.node",
+        SPEECH_FILE,
+        LINK_MODULE,
+        ...(COMPUTER_USE ? ["ClawtrateConsole", "cua-driver"] : []),
+      ]);
   };
 }
 
@@ -98,7 +122,13 @@ export function winFastCompressionRequested(env: Env): boolean {
   return signingPlan(env).windows === "unsigned" && env.CLAWTRATE_PACKAGE_FAST === "1";
 }
 
-export function builderConfig(env: Env, electronVersion: string): Configuration {
+export function builderConfig(
+  env: Env,
+  electronVersion: string,
+  proof?: ComputerProof,
+): Configuration {
+  if (proof) checkDesktopTrial(proof, env);
+  else requireOrdinaryBuild(env);
   const signMac = macSigningRequested(env);
   const macArches: ("arm64" | "x64")[] = macHostOnlyRequested(env)
     ? [process.arch === "arm64" ? "arm64" : "x64"]
@@ -107,6 +137,7 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
     appId: APP_ID,
     productName: PRODUCT_NAME,
     electronVersion,
+    ...(proof && { extraMetadata: { version: proof.version } }),
     // apps/desktop/dist, or a beta release's own folder (output.ts).
     directories: { output: packageOutput(env).label, buildResources: "resources" },
     // The main process, preload and renderer are bundled by electron-vite and
@@ -126,22 +157,31 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
     npmRebuild: false,
     // Releasing is the owner's: nothing is uploaded and no update feed is written.
     publish: null,
-    afterPack: afterPack(env),
+    afterPack: afterPack(env, proof),
     artifactName: "${productName}-${version}-${os}-${arch}.${ext}",
     mac: {
       category: "public.app-category.productivity",
       icon: "resources/icon.icns",
       target: [
-        { target: "dmg", arch: macArches },
+        ...(proof ? [] : [{ target: "dmg", arch: macArches }]),
         { target: "zip", arch: macArches },
       ],
       // null skips electron-builder's signing and its keychain lookup; the
       // afterPack hook signs ad hoc instead. Unset, it signs with CSC_LINK or
       // CSC_NAME, and notarizes only when a complete set of APPLE_* variables
-      // is present (packaging/signing.ts).
-      ...(signMac ? {} : { identity: null }),
+      // is present (packaging/signing.ts). Its signing gives the speech helper
+      // its own entitlements (mac-sign.ts).
+      ...(signMac
+        ? { sign: (options) => signDeveloperId(options, electronBuilderSign()) }
+        : { identity: null }),
       hardenedRuntime: true,
+      // The app's alone: nested code keeps electron-builder's default entitlements.
+      entitlements: APP_ENTITLEMENTS,
+      // What macOS shows when the speech helper asks for the microphone and speech recognition.
+      extendInfo: { ...USAGE_STRINGS, ...(linkTeam(env) && { ClawtrateComputerLink: "1" }) },
       notarize: signMac && notarizeWith(env) !== null,
+      // A trial shares the regular app's identifier and could take its links.
+      ...(!proof && { protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }] }),
     },
     dmg: { writeUpdateInfo: false },
     win: {
@@ -153,7 +193,8 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
       perMachine: false,
       allowToChangeInstallationDirectory: true,
       differentialPackage: false,
-      // The uninstaller also removes the copy of the installer kept for an updater.
+      // The installer registers Clawtrate's links; the uninstaller removes them and the copy of the
+      // installer kept for an updater.
       include: "packaging/installer.nsh",
     },
   };

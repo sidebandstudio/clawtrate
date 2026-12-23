@@ -476,13 +476,21 @@
   cursor: pointer;
 }
 
+/* A run's own line stands where its working line stood and is as tall, so nothing moves as the run
+   ends (#4730; `.status-line`, conversation.css). */
+.run-line[data-run] {
+  margin-top: 10px;
+}
+
+.run-line[data-run] > summary {
+  display: flex;
+  width: fit-content;
+  min-height: 40px;
+}
+
 .run-line > summary.event-line:hover {
   background: var(--bg-hover);
   color: var(--text);
-}
-
-.run-failed {
-  color: var(--danger);
 }
 
 /* The gateway's skill notes, folded into the line of the run they follow (F-560): their words on
@@ -497,6 +505,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A saved draft's line goes on to another row, so how many others it is to is never cut (#4471). */
+.run-line > summary.event-line[data-wraps] {
+  padding-block: 4px;
+  border-radius: var(--radius-md);
+}
+
+.event-line[data-wraps] > .run-skill {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .skill-notes {
@@ -532,7 +551,7 @@
   color: var(--text-faint);
 }
 
-/* Without commands shown (7.11): the run's actions, in plain words, under its line. */
+/* The run's block: its actions, under its line. */
 .run-actions {
   padding: 0 0 6px;
 }
@@ -545,11 +564,30 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  /* Leave the keyboard focus ring clear of the dot even with the button pulled back. */
+  gap: 6px 14px;
   margin: 2px 0 4px;
   padding: 0 6px;
   font-size: var(--text-xs);
   color: var(--text-faint);
+}
+
+/* "Copy run id": quiet words at the line's own size. Pulled back by their padding, the words start
+   where the record does when alone or wrapped, and sit the line's gap after the dot. */
+.run-record .button.copy-words {
+  height: 24px;
+  margin-left: -8px;
+  padding: 0 8px;
+  font-size: inherit;
+}
+
+.run-record .copy-words-warning {
+  position: absolute;
+  color: var(--danger);
+}
+
+[data-input="touch"] .run-record .button.copy-words {
+  height: 32px;
 }
 
 /* Readable views particular to a kind. */
@@ -766,4 +804,151 @@
 .action-detail .mono,
 .step-detail .mono {
   font-size: var(--text-xs);
+}
+
+/* A run that called a Clawtrate tool (feed.tsx, `Feeds.toolRuns`): its line is its fold, its
+   actions and the time it worked in one quiet pill, ending in the chevron every run's line
+   has. The tool row's live pill (conversation.css) is the same pill. */
+.run-line[data-fold] > summary.tool-fold {
+  padding: 0;
+  gap: 8px;
+}
+
+.run-line[data-fold] > summary.tool-fold:hover {
+  background: transparent;
+}
+
+/* A fold of one action is its finished row: the mark, its words, then the time and chevron. */
+.tool-fold[data-single] > .clawtrate-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* Held to the conversation's width, so a long row is cut short and its time stays in view. */
+.tool-fold[data-single] {
+  max-width: 100%;
+}
+
+.run-single {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+/* A learned skill's row (SkillLine.tsx): a finished tool row whose pill is its Undo. */
+.skill-line {
+  gap: 8px;
+  max-width: 100%;
+}
+
+.skill-line > .tool-pill {
+  padding: 0 10px;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.tool-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent-line) 5%, var(--bg-hover));
+  font-size: 12.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.tool-fold:hover > .tool-pill,
+.run-line[data-fold][open] > summary > .tool-pill {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.tool-pill > i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--accent-line);
+  opacity: 0.9;
+}
+
+.run-line[data-fold] > summary .tool-pill > .chevron {
+  margin-left: -2px;
+}
+
+/* A live row opened (StatusLine.tsx): the action it is on, its name in bold and one plain
+   sentence beside a quiet rule, then the run's earlier actions. */
+.action-now {
+  margin: 2px 0 0;
+}
+
+.action-now > summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border-left: 1px solid var(--border-strong);
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-faint);
+}
+
+.action-now > summary::-webkit-details-marker {
+  display: none;
+}
+
+.action-now > summary:hover {
+  color: var(--text-muted);
+}
+
+.action-now-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.action-now-name {
+  font-weight: var(--weight-strong);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.action-now-sentence {
+  overflow-wrap: anywhere;
+}
+
+.action-now > summary > .chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.action-now[open] > summary > .chevron {
+  transform: rotate(90deg);
+}
+
+.live-earlier {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-now > summary > .chevron {
+    transition: none;
+  }
 }

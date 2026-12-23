@@ -48,7 +48,14 @@ textarea {
   outline-offset: 2px;
 }
 
-::selection {
+/* Desktop inherits selection and highlight styles from the container. Bare
+   rules make every span in a document pay for every highlight, even with
+   Find closed. Restart at surfaces with their own palette. Keep the
+   descendant rules for browsers without inheritance. */
+:root::selection,
+.docx-sheet::selection,
+.computer-dark::selection,
+:where([data-host="web"]) ::selection {
   background: var(--accent-soft);
 }
 
@@ -88,6 +95,10 @@ textarea {
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.icon-24 {
+  stroke-width: 1.82;
 }
 
 /* Controls ---------------------------------------------------------------- */
@@ -229,7 +240,7 @@ textarea {
 }
 
 .button[data-variant="primary"]:hover {
-  background: color-mix(in srgb, var(--bg-inverse) 86%, var(--bg));
+  background: var(--primary-hover, color-mix(in srgb, var(--bg-inverse) 86%, var(--bg)));
 }
 
 .button[data-variant="quiet"] {
@@ -264,7 +275,7 @@ textarea {
 .button[aria-disabled="true"]:hover {
   background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
   box-shadow: none;
-  color: var(--text-muted);
+  color: var(--button-disabled-label, var(--text-muted));
   cursor: default;
 }
 
@@ -323,6 +334,24 @@ textarea {
 
 /* Shell -------------------------------------------------------------------- */
 
+/* Only the grid, its handle and the Work pane need the changing widths. Inheriting
+   them through a long chat would restyle every message on every move. With no
+   initial value the live widths fall back to the saved ones on release. */
+@property --rail {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --rail-live {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --panel-width-live {
+  syntax: "*";
+  inherits: false;
+}
+
 /* Two columns: the rail and the main pane. The task list column is gone. */
 .shell {
   --rail: var(--rail-width);
@@ -337,6 +366,7 @@ textarea {
 /* The main pane holds the conversation and the Work pane, and is the
    container their layout responds to. */
 .main-pane {
+  --panel-width-live: inherit;
   position: relative;
   display: flex;
   min-width: 0;
@@ -602,12 +632,13 @@ textarea {
   color: var(--text-faint);
 }
 
+/* As tall as what it holds: a time taller than a set height would hang below the title's line. */
 .task-mark {
   display: grid;
   flex: none;
   place-items: center;
   width: 12px;
-  height: 12px;
+  min-height: 12px;
 }
 
 .task-more .task-mark,
@@ -843,8 +874,8 @@ textarea {
   position: fixed;
   z-index: 30;
   width: 232px;
-  /* A list longer than a short window scrolls inside it rather than past its foot. */
-  max-height: calc(100vh - 16px);
+  /* A long list scrolls between the two margins, below the Windows title row. */
+  max-height: calc(100vh - var(--titlebar-height, 0px) - 16px);
   overflow-y: auto;
 }
 
@@ -913,15 +944,14 @@ textarea {
 
 /* new: who you are talking to, and about what. A small floating identifier,
    never a toolbar: the bot's name, a middle dot, the task, as wide as its words up
-   to 480px. The bot's name never shrinks; the title is cut with an ellipsis at
-   480px, or sooner when the pane is narrow. */
+   to 480px. The task title gives way before the bot's name. */
 .title-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
   max-width: 480px;
-  height: 36px;
+  height: var(--title-pill-height);
   padding: 0 14px 0 7px;
   border: 0;
   border-radius: var(--radius-pill);
@@ -940,6 +970,37 @@ textarea {
 .title-pill-name {
   flex: none;
   font-weight: var(--weight-medium);
+}
+
+/* In the chat, give the task what the name leaves. Even the name alone can
+   be too wide for the space between the header buttons. */
+.conversation-header .title-pill-name {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title-pill-home {
+  display: grid;
+  min-width: 0;
+  text-align: start;
+  line-height: 1.1;
+}
+
+.title-pill-machine {
+  max-width: 22ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.conversation-header .title-pill-task {
+  flex: 1 1 0;
 }
 
 .title-pill-task {
@@ -966,38 +1027,52 @@ textarea {
 }
 
 /* One protected band at the top holds both floating controls: the title pill
-   and, under it, the status strip. Text scrolling up fades out before it
-   reaches the pill, and when the strip is showing it fades out before it
-   reaches the strip. The transcript itself never reflows. */
+   and, under it, the status strip. Text scrolling up is gone through the
+   pill's lower edge, so nothing reads beside or behind it and its shadow falls
+   on no message, and fades in under it; when the strip is showing it fades out
+   before it reaches the strip. The fade is a mask on the messages themselves,
+   so it works over any background, a scene included. The transcript itself
+   never reflows. */
 .transcript {
-  --clear: calc(var(--header-height) + 6px);
+  /* The pill sits in the middle of the header: its lower edge, and a little room. Text fades in
+     over the 32px under it, eased, so it reads as a fade even on a bright bubble; a message
+     brought into view lands where it is whole. */
+  --under-pill: calc((var(--header-height) + var(--title-pill-height)) / 2 + 2px);
+  --clear: calc(var(--under-pill) + 32px);
   position: relative;
   flex: 1;
   overflow-y: auto;
   /* The reader's place is held in code (useHoldPlace), so the browser's own
      scroll anchoring would correct the same reflow twice. */
   overflow-anchor: none;
-  /* A message brought into view lands below the header, not under it. */
+  /* A message brought into view lands below the band, where it is whole. */
   scroll-padding-top: var(--clear);
   scroll-padding-bottom: var(--space-8);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent calc(var(--clear) - 34px),
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
     #000 var(--clear)
   );
-  mask-image: linear-gradient(to bottom, transparent calc(var(--clear) - 34px), #000 var(--clear));
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--under-pill),
+    rgb(0 0 0 / 15%) calc(var(--under-pill) + 12px),
+    rgb(0 0 0 / 55%) calc(var(--under-pill) + 22px),
+    #000 var(--clear)
+  );
 }
 
 /* The floor under a followed end (TranscriptView's pinAt): the scrollable
    area reaches at least the pinned scroll position plus the view's own height,
    which tracks the view as the composer or shelf resizes it. */
-.transcript::after {
+.transcript-floor {
   position: absolute;
   top: 0;
   width: 1px;
-  height: calc(var(--follow-floor, 0px) + 100%);
+  height: 100%;
   pointer-events: none;
-  content: "";
 }
 
 /* While the strip shows, text stays fully hidden through the strip's bottom
@@ -1038,18 +1113,79 @@ textarea {
 /* One transcript item: its bubbles and its folded work, in order. The shell's
    .turn, now only a wrapper. */
 .theme-exchange:not(:first-child),
-.theme-exchange + .turn,
-.turn + .turn {
+.theme-exchange + .turn {
   margin-top: var(--space-4);
-}
-
-.turn[data-role="assistant"] + .turn[data-role="assistant"],
-.turn[data-role="user"] + .turn[data-role="user"] {
-  margin-top: 4px;
 }
 
 .turn > :first-child {
   margin-top: 0;
+}
+
+/* Let the browser skip distant messages without taking them away from
+   Find, keyboard navigation or selection. It remembers each measured
+   height. The action bar can extend beyond the text on either side. */
+.history-section {
+  contain: layout style paint;
+  overflow-clip-margin: 160px;
+}
+
+/* Keep the start laid out. New history and a change to the first message
+   need to shift the reading line by their real height, even far above it. */
+.history-section + .history-section:not([data-jump]) {
+  content-visibility: auto;
+}
+
+/* Keep the same gap between messages across a section boundary. */
+.turn + .turn,
+.history-section:has(> .turn:last-child) + .history-section > .turn:first-child,
+.history-section:has(> .turn:last-child) + .turn {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
+.turn[data-role="assistant"] + .turn[data-role="assistant"],
+.turn[data-role="user"] + .turn[data-role="user"],
+.history-section:has(> .turn[data-role="assistant"]:last-child)
+  + .history-section
+  > .turn[data-role="assistant"]:first-child,
+.history-section:has(> .turn[data-role="assistant"]:last-child) + .turn[data-role="assistant"],
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + .history-section
+  > .turn[data-role="user"]:first-child,
+.history-section:has(> .turn[data-role="user"]:last-child) + .turn[data-role="user"] {
+  margin-top: var(--own-gap);
+}
+
+/* Each thing a bot says is a message of its own: further from the one before than a paragraph is
+   from the next (#4730). An action it took next stays with the words before it. */
+.turn {
+  --own-gap: var(--chat-continuation-gap, 4px);
+}
+
+.turn[data-role="assistant"]:not(:has(> .action:first-child)) {
+  --own-gap: calc(var(--chat-continuation-gap, 4px) + 8px);
+}
+
+/* The person's message, after what the bot did before it (`followsCall`). */
+:is(.action, .thought, .run-line, .card, .messaged, .peer-line) + .turn[data-role="user"] {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
+/* And what the bot does after the person's message, as far from it: every card of the family, a
+   question's and an approval's among them (#4731). */
+.turn[data-role="user"] + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + .history-section
+  > :is(.action, .thought, .run-line, .card, .messaged, .peer-line):first-child {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
+.history-section:has(> .card:last-child)
+  + .history-section
+  > .turn[data-role="assistant"]:first-child,
+.history-section:has(> .card:last-child) + .turn[data-role="assistant"] {
+  margin-top: 8px;
 }
 
 /* new: time is a centred stamp between blocks, never beside a message. */
@@ -1060,8 +1196,15 @@ textarea {
   color: var(--text-faint);
 }
 
-.task-line + .stamp {
+.task-line + .stamp,
+.task-line + .history-section > .stamp:first-child {
   margin-top: 0;
+}
+
+/* The section keeps the preceding label's 4px margin from collapsing. */
+.task-context + .history-section > .stamp:first-child,
+.started-by + .history-section > .stamp:first-child {
+  margin-top: 2px;
 }
 
 /* A time is never drawn with nothing under it (#1670): over a bot's item that draws nothing (each
@@ -1109,7 +1252,8 @@ textarea {
   white-space: pre-wrap;
 }
 
-.msg[data-role="user"] .bubble ::selection {
+.msg[data-role="user"] .bubble::selection,
+:where([data-host="web"]) .msg[data-role="user"] .bubble ::selection {
   background: color-mix(in srgb, var(--bubble-user-text) 28%, transparent);
 }
 
@@ -1139,9 +1283,42 @@ textarea {
   margin-left: auto;
 }
 
+/* A quiet line that opens what it says when pressed. */
+.engine-line-open {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.engine-line-open > span {
+  white-space: nowrap;
+}
+
+.engine-line-open .icon {
+  width: 12px;
+  height: 12px;
+  margin-left: 5px;
+  color: var(--text-faint);
+  vertical-align: -1px;
+}
+
+.engine-line-open:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* The shell's .jump-latest: a pill centred over the foot of the transcript,
-   shown when new output lands while the reader is elsewhere. */
-.jump-latest {
+   shown when new output lands while the reader is elsewhere. The way back from
+   a search result is the same pill, over its top. */
+.jump-latest,
+.way-back {
   position: absolute;
   bottom: 10px;
   left: 50%;
@@ -1160,7 +1337,8 @@ textarea {
   transform: translateX(-50%);
 }
 
-.jump-latest .icon {
+.jump-latest .icon,
+.way-back .icon {
   width: 13px;
   height: 13px;
   color: var(--text-muted);
@@ -1862,13 +2040,17 @@ button.thread-link:hover {
   margin: 0;
 }
 
-/* Your own bubble keeps its links and code readable on the accent. */
+/* Your own bubble keeps its links, code and list numbers readable on the accent. */
 .msg[data-role="user"] .md a {
   color: inherit;
 }
 
 .msg[data-role="user"] .md code {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+}
+
+.msg[data-role="user"] .md li::marker {
+  color: inherit;
 }
 
 /* "Choose a task" belongs to the one-pane layout. */
@@ -1885,6 +2067,7 @@ button.thread-link:hover {
 /* A drawer over the right edge until the main pane is wide enough to dock it
    and still leave the conversation 568px. */
 .work-panel {
+  --panel-width-live: inherit;
   position: absolute;
   top: 0;
   right: 0;
@@ -2354,12 +2537,6 @@ button.thread-link:hover {
   margin-bottom: var(--space-2);
 }
 
-.field-hint {
-  margin: 10px 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-faint);
-}
-
 .actions {
   display: grid;
   gap: var(--space-2);
@@ -2380,8 +2557,7 @@ button.thread-link:hover {
   display: none;
 }
 
-.form-error strong,
-.form-error-line {
+.form-error strong {
   display: block;
 }
 
@@ -2494,24 +2670,6 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
-.b-disclosure.connect-ids {
-  display: grid;
-  justify-items: center;
-  margin: 0;
-}
-
-.b-disclosure.connect-ids > summary {
-  min-height: 24px;
-  padding: 0 8px 0 4px;
-  font-size: var(--text-xs);
-  color: var(--text-faint);
-}
-
-.b-disclosure.connect-ids > summary .icon {
-  width: 11px;
-  height: 11px;
-}
-
 /* new: the bots, lined up along the foot of the page, after the form. */
 .ensemble {
   display: flex;
@@ -2548,18 +2706,6 @@ button.thread-link:hover {
   color: var(--text-muted);
 }
 
-.field-hint code {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-}
-
-.form-error-code {
-  display: block;
-  margin-top: 2px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
 /* Motion ---------------------------------------------------------------- */
 
 @keyframes pulse {
@@ -2577,6 +2723,49 @@ button.thread-link:hover {
 @keyframes orbit {
   to {
     --orbit: 360deg;
+  }
+}
+
+/* A theme or mode switch: for a moment (the root's .ts-switching, set by the appearance store) the
+   surfaces fade to their new colours. Otherwise colours change at once, hover included. */
+@media (prefers-reduced-motion: no-preference) {
+  :root.ts-switching
+    :is(
+      .app,
+      .titlebar,
+      .shell,
+      .rail,
+      .main-pane,
+      .conversation,
+      .settings-pane,
+      .work-panel,
+      .settings-card,
+      .ap-card,
+      .ap-choose,
+      .card,
+      .bubble,
+      .composer-box,
+      .tabs,
+      .tab,
+      .task,
+      .bot,
+      .pin,
+      .b-nav-item
+    ) {
+    transition:
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
+  }
+
+  /* A settling row keeps its own fade and step aside. */
+  :root.ts-switching .task-list .task {
+    transition:
+      opacity var(--dur-quick) var(--ease-out),
+      transform var(--dur-quick) var(--ease-out),
+      background-color 0.16s ease,
+      color 0.16s ease,
+      border-color 0.16s ease;
   }
 }
 
@@ -2686,6 +2875,7 @@ button.thread-link:hover {
   --avatar-row: 44px;
   --avatar-bot: 52px;
   --header-height: 60px;
+  --title-pill-height: 40px;
 }
 
 [data-input="touch"] .icon-button {
@@ -2709,7 +2899,6 @@ button.thread-link:hover {
 }
 
 [data-input="touch"] .title-pill {
-  height: 40px;
   font-size: var(--text-base);
 }
 
@@ -3167,6 +3356,59 @@ button.thread-link:hover {
   overflow-x: auto;
 }
 
+/* A table or a code line wider than its box fades at each edge it continues past, since the system
+   hides scrollbars at rest (#3091). The fade follows the scroll position, not time, so it is not
+   motion and outranks the reduced-motion rule that stops every animation. With no overflow the
+   timeline is inactive and nothing fades. A mask would cut off the focus ring, so the fade gives
+   way to it. */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes edge-fade {
+  from {
+    --fade-start: 0px;
+    --fade-end: 32px;
+  }
+  5% {
+    --fade-start: 32px;
+  }
+  95% {
+    --fade-end: 32px;
+  }
+  to {
+    --fade-start: 32px;
+    --fade-end: 0px;
+  }
+}
+
+:is(.table-wrap, .md .reply-code:not([data-wraps]) > pre):not(:focus-visible) {
+  animation: edge-fade linear both !important;
+  animation-timeline: scroll(self inline) !important;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
 .md .table-wrap {
   margin: 0 0 0.6em;
 }
@@ -3259,46 +3501,44 @@ button.thread-link:hover {
 }
 
 /* Matches darken or lighten the text's own surface, so they read on every
-   bubble, yours included; the current one more strongly. */
-::highlight(clawtrate-find) {
+   bubble, yours included; the current one more strongly. The words searched for
+   in the message a result opened are marked the same way. */
+.transcript::highlight(clawtrate-find),
+.transcript::highlight(clawtrate-found),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-found) {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 
-::highlight(clawtrate-find-current) {
+.transcript::highlight(clawtrate-find-current),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find-current) {
   background-color: color-mix(in srgb, currentColor 32%, transparent);
 }
 
-/* Setting up a gateway: connecting, pairing this device, loading its bots. */
-.setup-steps {
-  display: grid;
-  gap: 2px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 4px auto 0;
-  padding: 0;
-  list-style: none;
-  text-align: left;
+/* Your own bubble names its text's colour: a mark's `currentColor` can be painted as the chat's,
+   which hardly shows there. A held message has the chat's colours. A little weaker than in the
+   chat, so the bubble's text keeps 4.5:1 on it; the current one swaps the bubble's two colours,
+   since no stronger mark keeps that. */
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find),
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-found),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-found) {
+  background-color: color-mix(in srgb, var(--bubble-user-text) 14%, transparent);
 }
 
-.setup-steps li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 28px;
-  font-size: var(--text-md);
-  color: var(--text-muted);
-}
-
-.setup-steps li[data-state="current"] {
-  color: var(--text);
-}
-
-.setup-steps li[data-state="pending"] {
-  color: var(--text-faint);
-}
-
-.setup-steps .status-dot {
-  margin: 0 2px;
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find-current),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find-current) {
+  background-color: var(--bubble-user-text);
+  color: var(--bubble-user);
 }
 
 .form-error .button {
@@ -3383,7 +3623,7 @@ button.thread-link:hover {
 }
 
 /* A section's rows: cards with room between them. */
-.settings-rows > * + * {
+.settings-rows > :where(:not(:first-child)) {
   margin-top: var(--space-4);
 }
 
@@ -3608,48 +3848,6 @@ button.thread-link:hover {
 
 .settings-card {
   container-type: inline-size;
-}
-
-/* General's cards: a row's name is its title, with its grey line under it; a field's error and the
-   quiet hours' times sit inside the card under their row. */
-.settings-general .settings-card > .b-row > span:first-child,
-.settings-general .settings-card button.b-open > span:first-child {
-  font-size: var(--text-base);
-  font-weight: var(--weight-strong);
-  line-height: 1.3;
-}
-
-.settings-general .settings-card small {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-regular);
-  line-height: 1.4;
-  color: var(--text-muted);
-}
-
-.settings-card fieldset[role="radiogroup"] {
-  display: flex;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.settings-card fieldset[role="radiogroup"] label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  font-size: var(--text-md);
-}
-
-/* As an "i"'s card in a card is inset. */
-.settings-general .settings-card > .form-error {
-  display: block;
-  padding: 10px 12px;
-}
-
-.settings-general .settings-card > .quiet-hours-times {
-  gap: 8px 20px;
 }
 
 /* "Details ›" and "Open ›": a quiet word with its chevron, never a pill. */
@@ -4073,35 +4271,6 @@ button.settings-card-open:hover {
   flex: none;
 }
 
-/* Plain ws:// to another computer, said above Connect before any token goes. */
-.form-warning {
-  margin: var(--space-3) 0 0;
-  padding-left: 10px;
-  border-left: 2px solid var(--warn);
-  font-size: var(--text-sm);
-  text-align: left;
-  color: var(--text-muted);
-}
-
-/* What Clawtrate asks for at a plain ws:// address, as one grey line with its "i": on the address
-   form, under the read-only bar and in Settings (#1880). */
-.asks-read {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-sm);
-  text-align: left;
-  color: var(--text-muted);
-}
-
-.asks-read > p,
-.asks-read .info-tip-card p {
-  margin: 0;
-}
-
-/* Above the paragraphs' own zero margin, at every depth of the card. */
-.asks-read .info-tip-card :is(p, .command, .tailscale-way):not(:first-child) {
-  margin-top: var(--space-2);
-}
-
 .info-tip-card .command {
   margin-bottom: 0;
 }
@@ -4146,112 +4315,6 @@ button.settings-card-open:hover {
   margin-top: 4px;
 }
 
-/* The one-time offer of full control (FullControl.tsx): wide enough for the consent line. */
-.b-dialog[data-kind="confirm"]:has(.full-offer) {
-  width: min(480px, calc(100vw - 32px));
-}
-
-.full-offer .consent {
-  margin: 0 0 var(--space-5);
-}
-
-.full-offer .consent-line,
-.full-offer .consent-points {
-  margin-bottom: 0;
-  font-size: var(--text-sm);
-}
-
-.full-offer .command {
-  margin-bottom: var(--space-5);
-}
-
-/* A waiting device (DeviceApproval.tsx): what it reports, what it would be allowed, the pick. */
-.b-dialog[data-kind="confirm"]:has(.device-ask) {
-  width: min(480px, calc(100vw - 32px));
-}
-
-.device-ask {
-  max-height: calc(100dvh - 48px);
-  overflow-y: auto;
-}
-
-/* Focus starts on the title so no decision has it; the title is not a control, so no ring. */
-.device-ask h2[tabindex="-1"]:focus {
-  outline: none;
-}
-
-.device-facts {
-  display: grid;
-  gap: 6px;
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-sm);
-}
-
-.device-facts div {
-  display: grid;
-  grid-template-columns: 9.5em minmax(0, 1fr);
-  gap: var(--space-3);
-}
-
-.device-facts dt {
-  color: var(--text-muted);
-}
-
-.device-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.b-confirm .device-allowed-title {
-  margin: 0 0 4px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
-.device-allowed {
-  margin: 0 0 var(--space-5);
-  padding-left: 1.2em;
-  font-size: var(--text-sm);
-}
-
-/* A device already paired: what it holds beside what it asks to add, stacked when narrow. */
-.device-more {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11em, 1fr));
-  gap: 0 var(--space-4);
-}
-
-.device-pick {
-  margin: 0 0 var(--space-5);
-  padding: 0;
-  border: 0;
-}
-
-.device-pick legend {
-  margin-bottom: var(--space-3);
-  padding: 0;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-}
-
-.device-refusals,
-.device-codes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.device-refusals {
-  margin-bottom: var(--space-3);
-}
-
-.device-refusals .button {
-  height: auto;
-  min-height: var(--tap-min);
-  padding-inline: var(--space-2);
-  white-space: normal;
-}
-
 .button.device-code {
   min-height: var(--tap-min);
   font-family: var(--font-mono);
@@ -4262,10 +4325,6 @@ button.settings-card-open:hover {
 /* The code whose decision is under way stays marked while the others wait with it. */
 .button.device-code[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
-  color: var(--text);
-}
-
-.b-confirm .device-outcome {
   color: var(--text);
 }
 
@@ -4292,58 +4351,6 @@ button.settings-card-open:hover {
     color: var(--text);
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-}
-
-/* Where focus returns when a sheet's own row was decided and left the list: not a control. */
-.device-requests-place:focus {
-  outline: none;
-}
-
-/* The devices asking: one card, a row a device (rule 12). */
-.device-requests ul {
-  margin: 0 0 var(--space-3);
-  padding: 0 14px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-bubble);
-  list-style: none;
-}
-
-.device-requests li + li {
-  border-top: 1px solid var(--border);
-}
-
-.device-requests .button {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 48px;
-  padding-inline: 0;
-  border-radius: 0;
-  text-align: start;
-}
-
-.device-request-seen {
-  color: var(--text-muted);
-}
-
-/* The waiting device's own code, under the lede of its pairing screen. */
-.pair-code {
-  margin: 0 0 var(--space-5);
-  text-align: center;
-}
-
-.pair-code-value {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-title-sm);
-  letter-spacing: 0.08em;
-}
-
-.pair-code-note {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 .settings-full {
@@ -4427,7 +4434,7 @@ button.settings-card-open:hover {
 /* The pane's code colours (`work/files.css`), on a reply's block. */
 .md .reply-code .hljs-comment,
 .md .reply-code .hljs-quote {
-  color: var(--text-faint);
+  color: var(--code-comment, var(--text-faint));
   font-style: italic;
 }
 
@@ -4436,7 +4443,7 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-built_in,
 .md .reply-code .hljs-meta,
 .md .reply-code .hljs-section {
-  color: var(--accent);
+  color: var(--code-keyword, var(--accent));
 }
 
 .md .reply-code .hljs-string,
@@ -4444,14 +4451,14 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-symbol,
 .md .reply-code .hljs-template-variable,
 .md .reply-code .hljs-addition {
-  color: var(--warn);
+  color: var(--code-string, var(--warn));
 }
 
 .md .reply-code .hljs-number,
 .md .reply-code .hljs-literal,
 .md .reply-code .hljs-deletion,
 .md .reply-code .hljs-variable {
-  color: var(--danger);
+  color: var(--code-literal, var(--danger));
 }
 
 .md .reply-code .hljs-title,
@@ -4460,7 +4467,7 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-attribute,
 .md .reply-code .hljs-type,
 .md .reply-code .hljs-property {
-  color: var(--text);
+  color: var(--code-name, var(--text));
   font-weight: var(--weight-medium);
 }
 
@@ -4534,6 +4541,8 @@ button.settings-card-open:hover {
 }
 
 .rail-edge {
+  --rail: inherit;
+  --rail-live: inherit;
   position: absolute;
   z-index: 3;
   top: 0;
@@ -4610,25 +4619,17 @@ button.settings-card-open:hover {
   background: var(--accent-line);
 }
 
-/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
-   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
-   pointer (the edge holds it anyway). */
+/* The edge captures the press and prevents selection. Keep the cursor and the
+   shield over framed pages on this overlay alone. Setting pointer-events,
+   cursor or user-select on the shell restyles every message on press and release. */
 .shell[data-resizing]::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: 40;
   cursor: col-resize;
-}
-
-.shell[data-resizing] {
-  cursor: col-resize;
   -webkit-user-select: none;
   user-select: none;
-}
-
-.shell[data-resizing] > .main-pane {
-  pointer-events: none;
 }
 
 .rail {
@@ -4867,8 +4868,26 @@ button.settings-card-open:hover {
   flex: 1;
 }
 
+/* Size the row's two boxes directly. Changing an inherited variable here
+   would restyle every part of every avatar each time the rail folds. */
 .rail:not([data-width="pictures"]) .bot {
-  --avatar-row: var(--bot-avatar);
+  grid-template-columns: var(--bot-avatar) minmax(0, 1fr);
+}
+
+.rail:not([data-width="pictures"]) .bot > .presence {
+  width: var(--bot-avatar);
+  height: var(--bot-avatar);
+}
+
+.rail .bot > .presence,
+.rail .bot > .presence > .avatar {
+  display: block;
+}
+
+/* The picture's box stays measurable for the fold. Only the visible
+   pictures and their travelling copies need to draw while dragging. */
+.shell[data-resizing] > .rail .rail-roster .presence:not([data-onscreen]) > .avatar {
+  content-visibility: hidden;
 }
 
 .bot-head:has(.bot-toggle) .bot {
@@ -4908,6 +4927,44 @@ button.settings-card-open:hover {
 
 .rail .bot .bot-line {
   max-width: 100%;
+}
+
+.rail .bot:has(.bot-machine) {
+  row-gap: 0;
+}
+
+.rail .bot:has(.bot-machine) > .presence {
+  grid-row: 1 / 3;
+}
+
+.bot-machine {
+  display: flex;
+  gap: 0.3em;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.bot-machine bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-offline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.rail-offline .button {
+  flex: none;
 }
 
 .rail .bot[aria-current="true"] .bot-name {
@@ -4959,6 +5016,12 @@ button.settings-card-open:hover {
 
 .bot-chats {
   overflow: clip;
+}
+
+/* The closing animation ends before React removes the rows. Keep them
+   collapsed in that gap so the next task stays under the pointer. */
+.bot-chats[inert] {
+  height: 0;
 }
 
 .bot-chats > .task-list {
@@ -5022,6 +5085,11 @@ button.settings-card-open:hover {
 
 .task-list .task-more {
   font-size: var(--text-sm);
+}
+
+/* A routine's runs start under its name, past its clock. */
+.task-list > li[data-run] > .task {
+  padding-left: 33px;
 }
 
 .task-list .archived-group {
@@ -5740,6 +5808,12 @@ button.settings-card-open:hover {
 .help-fix {
   grid-column: 2;
   margin-top: var(--space-2);
+}
+
+/* In place of a repair this person can't make from here: who can, or where. */
+.help-instead {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 /* Studio can offer both Open and Undo. Give a long theme name its own line. */

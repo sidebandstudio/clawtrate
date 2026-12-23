@@ -1,0 +1,674 @@
+/* A brief in its bot's chat (BriefReply.tsx): a head, what it read, cards for what needs the
+   person, and rows for today and overnight, each row's sources unfolding in place. The app's own
+   surfaces, type and buttons; transform and opacity are all that move, and nothing moves under
+   reduced motion (app.css). A row's words can be selected to quote, though the row is a button. */
+
+.rbrief {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  width: 100%;
+  max-width: 720px;
+  overflow-wrap: anywhere;
+  padding: var(--space-2) 0 var(--space-4);
+  color: var(--text);
+}
+
+.rbrief-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* Its right end is kept for the message's actions (conversation.css), at rest too, so the name and
+   the time wrap before it and nothing moves when they show. */
+.rbrief-from {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-right: calc(var(--msg-actions-width) + var(--space-2));
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* At phone width the day goes without its weekday. Only drawn so: what is read out, found and
+   copied, and the tooltip, keep the whole date. */
+@container app (max-width: 687px) {
+  .rbrief-sent::before {
+    content: attr(data-short) / "";
+  }
+
+  .rbrief-sent-whole {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+.rbrief-from b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.rbrief .rbrief-avatar {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.rbrief-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.rbrief-read {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+/* The "i" follows the line's last word, wherever it wraps. */
+.rbrief-read .info-tip-button {
+  vertical-align: middle;
+  margin-left: var(--space-1);
+}
+
+.rbrief-head .info-tip-card {
+  margin: 0;
+}
+
+.rbrief-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rbrief-section-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  color: var(--text-muted);
+}
+
+/* Amber: something needs the person (standard, rule 13). */
+.rbrief-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+}
+
+.rbrief-empty {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.rbrief-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rbrief-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.rbrief-card-text {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.rbrief-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rbrief-acts .rbrief-more {
+  margin-left: auto;
+}
+
+/* A card with nothing to press has no row of buttons: its sources stand beside the sentence's
+   first line, and what opens under it spans the card. */
+.rbrief-card[data-bare] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  align-items: start;
+}
+
+.rbrief-card[data-bare] > :not(.rbrief-card-text, .rbrief-acts) {
+  grid-column: 1 / -1;
+}
+
+/* Centred on the first line, and only that high, so the row is the sentence's own. */
+.rbrief-card[data-bare] > .rbrief-acts {
+  height: calc(var(--text-base) * 1.45);
+}
+
+/* The question a card offers to answer, as its own card, rising in under the card's words. */
+.rbrief-question {
+  animation: rbrief-quote-in var(--dur-base) var(--ease-out) both;
+}
+
+.rbrief-question .card {
+  max-width: none;
+  margin-top: 0;
+  background: var(--bg-inset);
+  --presence-surface: var(--bg-inset);
+}
+
+.rbrief-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rbrief-row-item + .rbrief-row-item {
+  border-top: 1px solid var(--border);
+}
+
+.rbrief-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 14px;
+  align-items: start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rbrief-lead {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.rbrief-row-text {
+  text-wrap: pretty;
+  user-select: text;
+}
+
+.rbrief .rbrief-row-chevron {
+  width: 12px;
+  height: 12px;
+  margin-top: 5px;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.rbrief-row[aria-expanded="true"] .rbrief-row-chevron {
+  transform: rotate(90deg);
+}
+
+.rbrief-row:hover .rbrief-row-text {
+  color: var(--text);
+}
+
+.rbrief-rows .rbrief-sources {
+  padding: 0 0 var(--space-3) calc(76px + var(--space-3));
+}
+
+.rbrief-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rbrief-source-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.rbrief-sources-label {
+  color: var(--text-faint);
+}
+
+.rbrief-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.rbrief-source:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rbrief-source[aria-expanded="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rbrief-source[data-kind="unknown"] {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.rbrief-source-time {
+  color: var(--text-faint);
+}
+
+.rbrief .rbrief-source-face {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.rbrief .rbrief-source-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--text-faint);
+}
+
+/* One quote open at a time: the next rises in as the one before it fades. */
+.rbrief-quote {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  animation: rbrief-quote-in var(--dur-base) var(--ease-out) both;
+}
+
+.rbrief-quote[data-leaving] {
+  position: absolute;
+  visibility: visible;
+  pointer-events: none;
+  animation: rbrief-quote-out var(--dur-quick) var(--ease-out) both;
+}
+
+.rbrief-sources {
+  position: relative;
+}
+
+.rbrief-quote-head {
+  color: var(--text-faint);
+}
+
+.rbrief-quote-head b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.rbrief-quote-words {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+}
+
+.rbrief-quote-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+@keyframes rbrief-quote-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes rbrief-quote-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* Under the newest brief (Repeat.tsx): the offer, the card that repeats it, and the line once it is
+   on. The card opens and the line arrives on opacity and a small rise, still under reduced motion. */
+.rrepeat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+/* A bot's proposal of a brief on a schedule (Proposal.tsx): the Repeat card, or a line in its place. */
+.rproposal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  margin-block: var(--space-3);
+}
+
+.rproposal p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.rproposal .rrepeat-on-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.rproposal-said {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rproposal-text {
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.rproposal-now {
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rproposal-now b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+/* The chat's end held where it was while a closed card's room is kept (Repeat.tsx). */
+.rrepeat-room {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Nothing to offer or say here: no rule under the brief either. */
+.rrepeat:empty {
+  display: none;
+}
+
+/* Only where the keyboard waits while an Undo is answered: not a stop of its own. */
+.rrepeat:focus {
+  outline: none;
+}
+
+.rrepeat p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.rrepeat-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rrepeat-offer .button {
+  gap: var(--space-2);
+}
+
+.rrepeat-on,
+.rrepeat-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  animation: rrepeat-in var(--dur-base) var(--ease-out) both;
+}
+
+.rrepeat-on p,
+.rrepeat-status p {
+  flex: 1;
+  min-width: 0;
+}
+
+.rrepeat-on b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.rrepeat .rrepeat-on-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.rrepeat-status {
+  background: var(--warn-soft);
+  box-shadow: none;
+  color: var(--text);
+}
+
+.rrepeat-card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px var(--border);
+  animation: rrepeat-in var(--dur-base) var(--ease-out) both;
+}
+
+.rrepeat-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+}
+
+.rrepeat-card-head h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  outline: none;
+}
+
+.rrepeat-field {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.rrepeat-label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rrepeat-value {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+
+.rrepeat-field .b-select,
+.rrepeat-field .input {
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.rrepeat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rrepeat-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rrepeat-chip[data-on] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+}
+
+.rrepeat-chip[data-fixed] {
+  cursor: default;
+}
+
+.rrepeat-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rrepeat-days button {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rrepeat-days button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+}
+
+.rrepeat-time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rrepeat-time .input {
+  width: auto;
+}
+
+.rrepeat-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rrepeat-first {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.rrepeat-first b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.rrepeat-note {
+  color: var(--danger);
+}
+
+.rrepeat-acts {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* A narrow card puts each name over its controls. */
+@container (max-width: 460px) {
+  .rrepeat-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rrepeat .rail-notice {
+  align-self: center;
+  max-width: 100%;
+}
+
+@keyframes rrepeat-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}

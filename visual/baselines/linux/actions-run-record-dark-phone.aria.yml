@@ -2,7 +2,6 @@
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
-  - button "Otto's computer. Show the computer"
   - button "Show work panel"
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
@@ -11,47 +10,57 @@
     - group "You":
       - paragraph: "Get the heat pump decision ready: what fits the house, what it costs after the rebate, and book a survey if it is worth it."
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: On it. Checking what we already know about the house first.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Searched memory 2 times "loft insulation", "heating bills"
-    - group: Read 3 files couldn't read epc-2019.pdf 1 failed
-    - group: Looked in quotes
-    - group: Made a plan 3 steps
     - group "Otto":
       - paragraph: The house loses most heat through the loft. Now what the market says about cold, damp winters.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Searched the web 3 times "air source heat pump cold damp climate", "heat pump sizing 100 m2 house", "heat pump rebate 2026"
-    - group: Opened 5 pages energy.example.org, sizing.example.com, grants.example.org, forum.example.net
-    - group: Searched posts on X for "heat pump rebate 2026 wait times" 2 sources
     - group "Otto":
       - paragraph: Prices next. The installer's site only quotes through its form, so I am using the browser.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Used the browser · 9 actions installer.example
-    - group: Saved the plan 1 of 3 done
-    - group: Ran 5 commands python3 payback.py --price 9800 --rebate 7500 --saving 250
-    - group: Edited 2 files · 3 edits +6 −0
-    - group: "Saved to memory \"Heat pump: worth it once the…\""
-    - group: Created routine Rebate deadline Mondays at 9:00 AM, gateway's time
-    - group: Saved the plan 3 of 3 done
-    - group: Message on Telegram Heat pump survey booked for Dec 2. Summary in the house folder. Sent
-    - group: Made a voice clip "Your heat pump survey is booked…"
     - group "Otto":
       - paragraph: Worth it, once the loft is insulated. An 8 kW unit fits. After the 2026 rebate it costs about £2,300 and saves about £250 a year, so it pays back in roughly nine years. I couldn't find the 2019 energy certificate; the 2023 one says D.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group:
-      - text: Worked 40 actions 1 failed
+      - text: Worked 40 actions
+      - group: Searched memory 2 times "loft insulation", "heating bills"
+      - group: Read 3 files couldn't read epc-2019.pdf 1 failed
+      - group: Looked in quotes
+      - group: Made a plan 3 steps
+      - group: Searched the web 3 times "air source heat pump cold damp climate", "heat pump sizing 100 m2 house", "heat pump rebate 2026"
+      - group: Opened 5 pages energy.example.org, sizing.example.com, grants.example.org, forum.example.net
+      - group: Searched posts on X for "heat pump rebate 2026 wait times" 2 sources
+      - group: Used the browser · 9 actions installer.example
+      - group: Saved the plan 1 of 3 done
+      - group: Ran 5 commands python3 payback.py --price 9800 --rebate 7500 --saving 250
+      - group: Edited 2 files · 3 edits +6 −0
+      - group: "Saved to memory \"Heat pump: worth it once the…\""
+      - group: Created routine Rebate deadline Mondays at 9:00 AM, gateway's time
+      - group: Saved the plan 3 of 3 done
+      - group: Message on Telegram Heat pump survey booked for Dec 2. Summary in the house folder. Sent
+      - group: Made a voice clip "Your heat pump survey is booked…"
       - paragraph:
-        - text: scripted/dev-1 run-1
+        - text: scripted/dev-1
         - button "Copy run id"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

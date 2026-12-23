@@ -18,7 +18,6 @@ import {
   type BotDeleteRead,
   type ConnectionState,
   type GatewayStamp,
-  type HostInfo,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -32,17 +31,22 @@ import {
   deletedOnClose,
   deleteOffer,
   finalLine,
+  finalUndoLine,
   STOPS_WORK,
   folderLabel,
   folderOption,
   keepsHeading,
+  leadLine,
   mainBotLine,
   newestOnly,
   removesHeading,
   resultView,
+  undoable,
+  undoLine,
 } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
 import { forgetInstructions } from "./Instructions.tsx";
+import { forgetPageDrafts } from "./page-drafts.ts";
 import { Note, Wait } from "./parts.tsx";
 
 type Phase =
@@ -69,15 +73,17 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export function DeleteBot({
   bot,
   connection,
-  info,
   onClose,
 }: {
   /** The bot as it was when Delete bot… was chosen; the dialog stays about it after it is gone. */
   bot: { id: string; name: string; isDefault: boolean };
   connection: ConnectionState;
-  info: HostInfo;
-  /** `deleted`: the gateway answered that it deleted the bot, and its list no longer has it. */
-  onClose: (deleted: boolean) => void;
+  /**
+   * `deleted`: the gateway answered that it deleted the bot, and its list no longer has it. `undo`:
+   * its folder was kept, so it can be put back: the name it had, and the engine it was on. Then a
+   * bot the engine no longer has counts as deleted, though the answer was lost.
+   */
+  onClose: (deleted: boolean, undo?: { name: string; stamp: GatewayStamp }) => void;
 }) {
   const bridge = useBridge();
   // The bot as the latest read names it: what is shown is what a confirmation sends.
@@ -184,6 +190,13 @@ export function DeleteBot({
           setSaid(line);
           return;
         }
+        // Gone after all, its folder kept: said with Undo, as when the answer comes.
+        if (
+          outcome.kind === "unconfirmed" &&
+          !fresh.listed &&
+          undoable(facts, outcome.deleteFiles, on)
+        )
+          return onClose(true, { name: nameOf(facts), stamp: facts.stamp });
         const { listedAs: _before, ...rest } = outcome;
         const next = {
           ...rest,
@@ -268,9 +281,20 @@ export function DeleteBot({
             if (line) setSaid(line);
             return;
           }
-          // Gone from the gateway's settings: its unsaved instructions go with it.
-          if (outcome.kind === "answered" || outcome.kind === "unfinished")
+          const undo = undoable(facts, deleteFiles, on);
+          // Gone from the gateway's settings: what was typed for it and not saved goes with it. Kept
+          // for a bot Undo can bring back, whose id no later bot can have.
+          if ((outcome.kind === "answered" && !undo) || outcome.kind === "unfinished") {
             forgetInstructions(facts.stamp.gatewayId, bot.id);
+            forgetPageDrafts(facts.stamp.gatewayId, bot.id);
+          }
+          // The sidebar says it is gone, with Undo: no result to close first.
+          if (
+            undo &&
+            deletedOnClose(outcome) &&
+            sameStamp(gatewayStamp(bridge.getState().connection), facts.stamp)
+          )
+            return onClose(true, { name, stamp: facts.stamp });
           setPhase({ at: "result", read: facts, outcome });
           const view = resultView(name, outcome, on);
           if (view) setSaid(view.title);
@@ -298,7 +322,7 @@ export function DeleteBot({
   const invalid = elsewhere !== null && phase.at !== "deleting";
   // What this connection allows: when it changes (a dropped connection, say), the confirmation's
   // controls change with it, and focus goes where the new ones start.
-  const offer = deleteOffer(bot, connection, info);
+  const offer = deleteOffer(bot, connection);
   useEffect(() => {
     const target =
       invalid || phase.at === "confirm"
@@ -322,6 +346,8 @@ export function DeleteBot({
   let foot: ReactNode;
   // On the engine, the sentence of what happens to the bot's work, once it is on screen (F-050).
   let stopsShown = false;
+  // The teams the bot leads, a sentence for each, said with the dialog.
+  let teamsShown = false;
   if (elsewhere && !busy) {
     // A delete under way is the host's to finish; its answer isn't shown over another gateway.
     title = `Delete ${name}?`;
@@ -329,7 +355,7 @@ export function DeleteBot({
       <Note tone="warn" testId="delete-elsewhere">
         <p>
           {elsewhere === "gateway"
-            ? `Clawtrate is now connected to another ${on === undefined ? "gateway" : "machine"}, so this dialog no longer applies. Nothing more was sent.`
+            ? `Clawtrate is now connected to another ${on === undefined ? "gateway" : "computer"}, so this dialog no longer applies. Nothing more was sent.`
             : `The connection to ${on ?? "the gateway"} changed since this dialog opened, so it no longer applies. Nothing more was sent.`}
         </p>
       </Note>
@@ -450,13 +476,16 @@ export function DeleteBot({
     const facts = phase.read;
     const option = folderOption(name, facts, on);
     const ticked = removeFolder && option.enabled;
-    const lines = deleteLines(name, facts, ticked, on);
+    const undo = undoable(facts, ticked, on);
+    const lines = deleteLines(name, facts, ticked, on, undo);
     const blocked = facts.main || !facts.listed;
     // Typed exactly, case and all.
     const target = facts.confirm;
     // A delete under way stays shown as under way, whatever the connection offers meanwhile.
     const offered = !blocked && (busy || offer === "ready");
     stopsShown = offered && on !== undefined;
+    const leads = blocked ? [] : (facts.leads ?? []);
+    teamsShown = leads.length > 0;
     const canDelete =
       offered &&
       !busy &&
@@ -466,8 +495,17 @@ export function DeleteBot({
     body = (
       <>
         <p className="b-delete-lead" id="b-delete-lead">
-          Deleting {name} can't be undone.
+          {undoLine(name, undo)}
         </p>
+        {teamsShown && (
+          <div id="b-delete-teams" data-testid="delete-teams">
+            {leads.map((each, n) => (
+              <p className="b-delete-lead" key={n}>
+                {leadLine(name, each)}
+              </p>
+            ))}
+          </div>
+        )}
         {phase.at === "confirm" && phase.note && (
           <Note tone={phase.tone} testId="delete-note">
             <p>{phase.note}</p>
@@ -524,7 +562,7 @@ export function DeleteBot({
         {offered && (
           <div className="b-delete-confirm">
             <p className="b-delete-final" data-testid="delete-final">
-              {finalLine(name, ticked, on)}
+              {undo ? finalUndoLine(name) : finalLine(name, ticked, on)}
             </p>
             {stopsShown && (
               <p className="b-delete-lead" id="b-delete-stops" data-testid="delete-stops">
@@ -595,9 +633,7 @@ export function DeleteBot({
       describedBy={
         phase.at !== "confirm"
           ? undefined
-          : stopsShown
-            ? "b-delete-lead b-delete-stops"
-            : "b-delete-lead"
+          : `b-delete-lead${teamsShown ? " b-delete-teams" : ""}${stopsShown ? " b-delete-stops" : ""}`
       }
       role={phase.at === "confirm" || phase.at === "deleting" ? "alertdialog" : undefined}
       onClose={close}

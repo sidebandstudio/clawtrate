@@ -1,8 +1,33 @@
-import { loopbackHost } from "@clawtrate/core";
+import { loopbackHost, type Bot, type ConnectionState } from "@clawtrate/core";
+import { BOTS_COMPUTER } from "./bots-computer.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+// Reuse the formatters across rows. Constructing one for every timestamp
+// takes longer than drawing the messages in a large conversation.
+function dateFormat(options: Intl.DateTimeFormatOptions) {
+  let formatter: Intl.DateTimeFormat | undefined;
+  return (timestamp: number) => {
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) return date.toString();
+    formatter ??= new Intl.DateTimeFormat(undefined, options);
+    return formatter.format(date);
+  };
+}
+
+const weekday = dateFormat({ weekday: "short" });
+const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
+const stampDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
+const clock = dateFormat({ hour: "numeric", minute: "2-digit" });
+const longDayFormat = dateFormat({ weekday: "long", month: "short", day: "numeric" });
+const dateAndTime = dateFormat({
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
 
 function dayIndex(timestamp: number): number {
   const date = new Date(timestamp);
@@ -21,11 +46,9 @@ export function daysAgo(timestamp: number, now = Date.now()): number {
 export function rowTime(timestamp: number | null, now = Date.now()): string {
   if (timestamp === null) return "";
   const days = daysAgo(timestamp, now);
-  const date = new Date(timestamp);
   if (days <= 0) return clockTime(timestamp);
   if (days === 1) return "Yesterday";
-  if (days < 7) return date.toLocaleDateString(undefined, { weekday: "short" });
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return days < 7 ? weekday(timestamp) : dayOfMonth(timestamp);
 }
 
 /** A stamp between messages: "Today 5:36 PM", "Yesterday 9:02 AM", "Mon, Nov 9 2:14 PM". */
@@ -33,52 +56,106 @@ export function stampTime(timestamp: number, now = Date.now()): string {
   const days = daysAgo(timestamp, now);
   if (days <= 0) return `Today ${clockTime(timestamp)}`;
   if (days === 1) return `Yesterday ${clockTime(timestamp)}`;
-  const date = new Date(timestamp);
-  const day = date.toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  });
-  return `${day} ${clockTime(timestamp)}`;
+  return `${stampDay(timestamp)} ${clockTime(timestamp)}`;
+}
+
+/** A day as a brief's head names it: "Thursday, Dec 17". */
+export function longDay(timestamp: number): string {
+  return longDayFormat(timestamp);
+}
+
+/** The same day with no weekday, as a brief's head names it at phone width: "Dec 17". */
+export function shortDay(timestamp: number): string {
+  return dayOfMonth(timestamp);
+}
+
+const dayAndYear = dateFormat({ month: "short", day: "numeric", year: "numeric" });
+
+/** A day in a list that may go back years: "Dec 17", and "Dec 17, 2025" in another year. */
+export function listDay(timestamp: number, now = Date.now()): string {
+  const sameYear = new Date(timestamp).getFullYear() === new Date(now).getFullYear();
+  return sameYear ? dayOfMonth(timestamp) : dayAndYear(timestamp);
 }
 
 export function clockTime(timestamp: number | null): string {
-  if (timestamp === null) return "";
-  return new Date(timestamp).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return timestamp === null ? "" : clock(timestamp);
 }
 
 export function fullDate(timestamp: number | null): string {
-  if (timestamp === null) return "";
-  return new Date(timestamp).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return timestamp === null ? "" : dateAndTime(timestamp);
 }
 
 /**
  * On the engine, the machine its bots live on, as a sentence names it: "this Mac" or "this PC" for
- * the engine's own owner, the machine's name to a paired app, and "your machine" when it isn't
- * told (`connection.computer`). `start`: at the head of a sentence, "This Mac", "Your machine".
+ * the engine's own owner, the machine's name to a paired app, and "your computer" when it isn't
+ * told (`connection.computer`). `start`: at the head of a sentence, "This Mac", "Your computer".
  */
 export function machineName(connection: { computer?: string | undefined }, start = false): string {
   const name =
     connection.computer === undefined || connection.computer === "this computer"
-      ? "your machine"
+      ? "your computer"
       : connection.computer;
   return start ? atStart(name) : name;
 }
 
-/** A machine's name at the head of a sentence: "This Mac", "Your machine"; a host name as it is. */
+/**
+ * This computer as Settings › Computers names it: "this Mac", "this PC"; with no name, by the
+ * host's platform.
+ */
+export const hereOf = (connection: ConnectionState, platform?: string): string =>
+  connection.otherComputer?.here ??
+  connection.computer ??
+  (platform === "darwin" ? "this Mac" : "this computer");
+
+/** The computer as the sidebar names it, including the local fallback. */
+export const computerLabel = (computer: string | undefined): string =>
+  (computer ?? "this computer").replace(/^this /, "This ");
+
+/** A machine's name at the head of a sentence: "This Mac", "Your computer"; a host name as it is. */
 export const atStart = (name: string): string =>
   name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
+
+/** Text a person wrote, ended as a sentence: its own final mark kept, else a period added. */
+export const sentence = (text: string): string => (/[.!?…。！？]$/u.test(text) ? text : `${text}.`);
 
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {
   engine?: true | undefined;
   computer?: string | undefined;
 }): string | undefined => (connection.engine === true ? machineName(connection) : undefined);
+
+/**
+ * On a device that isn't the owner's, the computer where what only the owner may allow is allowed:
+ * the one the bots live on, as the sidebar names it. Undefined on the owner's own app.
+ */
+export const allowedOn = (connection: {
+  scopes: readonly string[];
+  computer?: string | undefined;
+}): string | undefined => {
+  if (connection.scopes.includes("owner")) return undefined;
+  const { computer } = connection;
+  return computer === undefined || computer === "this computer" ? BOTS_COMPUTER : computer;
+};
+
+/** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
+export function availableMac(connection: ConnectionState): string | undefined {
+  if (connection.scopes.includes("owner")) return "this Mac";
+  if (connection.macComputer && connection.scopes.includes("manage"))
+    return machineName(connection);
+  return undefined;
+}
+
+export function availableScreen(
+  connection: ConnectionState,
+  bot: Bot | undefined,
+): string | undefined {
+  if (!connection.engine || !bot) return;
+  if (connection.virtualScreen && connection.scopes.includes("manage"))
+    return machineName(connection);
+  return bot.canUseMac === undefined || connection.macAccessOnly
+    ? undefined
+    : availableMac(connection);
+}
 
 export function gatewayLabel(url: string | null): string {
   if (!url) return "No gateway";

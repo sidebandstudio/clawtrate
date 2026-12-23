@@ -103,6 +103,10 @@ vi.mock("../src/components/VerticalBar.tsx", async (load) => ({
   ...(await load<Record<string, unknown>>()),
   useVerticalBar: () => false,
 }));
+vi.mock("../src/components/NavBar.tsx", async (load) => ({
+  ...(await load<Record<string, unknown>>()),
+  useNavBar: () => false,
+}));
 vi.mock("react-native", async () => ({
   ...(await import("./animated-native.ts")).animatedNative(),
   AccessibilityInfo: {
@@ -123,7 +127,16 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   useWindowDimensions: () => WINDOW,
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/system-sheet.ts", () => ({
   dismissSheet: () => {},
@@ -893,7 +906,7 @@ describe("#652: on iPhone, only the connection says offline", () => {
       "Can't reach Garden Mac",
     ]);
     // With no name from the machine yet, the phone's own word for it.
-    expect(heard(on({}))).toEqual(["Settings", "Connected to your machine"]);
+    expect(heard(on({}))).toEqual(["Settings", "Connected to your computer"]);
     // A gateway keeps its words in the label, with no value.
     expect(heard(load)).toEqual([
       `Settings. Gateway ${GATEWAY_APPEARANCE.connected.label.toLowerCase()}.`,
@@ -1067,7 +1080,7 @@ describe("#652: Try again on iPhone, in one place at a time", () => {
   });
 });
 
-describe("#652: the reader's place on iPhone when the note comes or goes", () => {
+describe("F-665: the reader's place on iPhone when the note comes or goes", () => {
   const VIEW = 500;
   const ROW = 100;
   const NOTE = 96;
@@ -1083,8 +1096,8 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
   type Layout = {
     nativeEvent: { layout: { x: number; y: number; width: number; height: number } };
   };
-  const layout = (y: number, height: number): Layout => ({
-    nativeEvent: { layout: { x: 0, y, width: 390, height } },
+  const layout = (y: number, height: number, width = 390): Layout => ({
+    nativeEvent: { layout: { x: 0, y, width, height } },
   });
   type Handler<T> = (event: T) => void;
 
@@ -1097,19 +1110,35 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
     const scrollTo = vi.fn<(to: { y: number; animated: boolean }) => void>();
     const scrollToEnd = vi.fn<(to: { animated: boolean }) => void>();
     let height = 0;
+    let offset = 0;
+    const setVisibleContentAnchorOffset = (change: (value: number) => number) => {
+      offset = change(offset);
+    };
     let first = true;
     let screen: Element;
     const scroller = () => byId(screen, "transcript")!;
     /** Draw `shown`; then the rows report where they are, the content its size, and a frame runs. */
-    const show = (shown: ClawtrateState, before?: () => void) => {
+    const show = (
+      shown: ClawtrateState,
+      before?: () => void,
+      width = 390,
+      measureSavedRow = true,
+    ) => {
       screen = draw(chat(shown));
       const view = scroller();
-      (view.props.ref as { current: unknown }).current = { scrollTo, scrollToEnd };
-      const [line, body] = Children.toArray(view.props.children).filter(isValidElement<Props>);
-      const note = byId(body, "refresh-note") !== undefined;
-      const rows = Children.toArray(body!.props.children)
-        .filter(isValidElement<Props>)
-        .filter((row) => row.props.testID !== "refresh-note");
+      (view.props.ref as (node: unknown) => void)({
+        scrollTo,
+        scrollToEnd,
+        setVisibleContentAnchorOffset,
+      });
+      const [header, ...items] = Children.toArray(view.props.children).filter(
+        isValidElement<Props>,
+      );
+      const [line] = Children.toArray(header!.props.children).filter(isValidElement<Props>);
+      const note = byId(header, "refresh-note") !== undefined;
+      const rows = items.flatMap((item) =>
+        Children.toArray(item.props.children).filter(isValidElement<Props>),
+      );
       expect(rows).toHaveLength(12);
       const top = BODY_TOP + (note ? NOTE + 4 : 0);
       height = top + rows.length * ROW + 24;
@@ -1119,10 +1148,14 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
         first = false;
       }
       before?.();
-      rows.forEach((row, i) =>
-        (row.props.onLayout as Handler<Layout>)(layout(top + i * ROW, ROW - 8)),
-      );
-      (view.props.onContentSizeChange as (width: number, height: number) => void)(390, height);
+      (header!.props.onLayout as Handler<Layout>)(layout(0, note ? NOTE + 8 : 8));
+      rows.forEach((row, i) => {
+        if (!measureSavedRow && i === 5) return;
+        (row.props.onLayout as Handler<Layout>)(
+          layout(top + i * ROW, width === 390 ? ROW - 8 : (ROW - 8) / 2, width - 32),
+        );
+      });
+      (view.props.onContentSizeChange as (width: number, height: number) => void)(width, height);
       for (const frame of frames.splice(0)) frame(0);
     };
     /** The reader scrolls to `y`. */
@@ -1138,16 +1171,42 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
     return {
       show,
       scroll,
+      transcript: scroller,
       scrollTo,
       scrollToEnd,
-      layout: (top: number, height: number) =>
-        (view().props.onLayout as Handler<Layout>)(layout(top, height)),
+      resize: (width: number) => (view().props.onLayout as Handler<Layout>)(layout(0, VIEW, width)),
+      frame: () => frames.splice(0).forEach((frame) => frame(0)),
+      offset: () => offset,
+      strip: (height: number) => {
+        (byId(screen, "chat-notice")!.props.onLayout as Handler<Layout>)(layout(0, height));
+        (view().props.onLayout as Handler<Layout>)(layout(0, VIEW - height));
+      },
       drag: () => (view().props.onScrollBeginDrag as () => void)(),
     };
   }
 
   const failed = withTask(connected(), unsubscribed({ items: MESSAGES }));
   const loaded = withTask(connected(), transcript({ items: MESSAGES }));
+
+  it.each([false, true])(
+    "F-555: waits for the list's second layout and yields to a drag (drag=%s)",
+    (drag) => {
+      const chatShown = onScreen();
+      chatShown.show(loaded);
+      chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+      chatShown.show(loaded, undefined, 600);
+      expect(chatShown.scrollTo).not.toHaveBeenCalled();
+      chatShown.resize(600);
+      if (drag) chatShown.drag();
+      chatShown.frame();
+      if (drag) expect(chatShown.scrollTo).not.toHaveBeenCalled();
+      else
+        expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+          y: BODY_TOP + 5 * ROW + 23,
+          animated: false,
+        });
+    },
+  );
 
   it("keeps a message in place as the connection strip appears and clears", () => {
     const chatShown = onScreen();
@@ -1157,28 +1216,115 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
     chatShown.scrollTo.mockClear();
     chatShown.scrollToEnd.mockClear();
     chatShown.show(withTask(reconnecting(), transcript({ items: MESSAGES })));
-    chatShown.layout(STRIP_HEIGHT, VIEW - STRIP_HEIGHT);
-    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 700 + STRIP_HEIGHT, animated: false });
+    chatShown.strip(STRIP_HEIGHT);
+    expect(chatShown.offset()).toBe(STRIP_HEIGHT);
     chatShown.show(loaded);
-    chatShown.layout(0, VIEW);
-    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 700, animated: false });
+    chatShown.strip(0);
+    expect(chatShown.offset()).toBe(0);
     expect(chatShown.scrollToEnd).not.toHaveBeenCalled();
   });
+
+  it("#3273: keeps the original reading place when a resize scroll arrives before row layout", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    (chatShown.transcript().props.onLayout as Handler<Layout>)(layout(0, VIEW, 600));
+    chatShown.scroll(BODY_TOP + 2 * ROW);
+    chatShown.show(loaded, undefined, 600);
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({
+      y: BODY_TOP + 5 * ROW + 23,
+      animated: false,
+    });
+  });
+
+  it("#3273: a late content layout at the previous width cannot finish the next resize", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    chatShown.resize(600);
+    chatShown.resize(720);
+    chatShown.show(loaded, undefined, 600);
+    chatShown.frame();
+    chatShown.frame();
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+    chatShown.scroll(BODY_TOP + 2 * ROW);
+    chatShown.show(loaded, undefined, 720);
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      y: BODY_TOP + 5 * ROW + 23,
+      animated: false,
+    });
+  });
+
+  it("#3273: keeps the original place when content lays out several frames before the viewport", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    chatShown.show(loaded, undefined, 600);
+    chatShown.frame();
+    chatShown.scroll(BODY_TOP + 2 * ROW);
+    chatShown.frame();
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+    chatShown.resize(600);
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      y: BODY_TOP + 5 * ROW + 23,
+      animated: false,
+    });
+  });
+
+  it("#3273: recovers when the saved row leaves the render window during a resize", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+    chatShown.resize(600);
+    chatShown.show(loaded, undefined, 600, false);
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
+    chatShown.frame();
+    expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      y: BODY_TOP + 5 * ROW + 46,
+      animated: false,
+    });
+    chatShown.scroll(BODY_TOP + 12 * ROW + 24 - VIEW);
+    chatShown.show(loaded, undefined, 600, false);
+    expect(chatShown.transcript().props.keyboardLiftBehavior).toBe("always");
+  });
+
+  it.each([false, true])(
+    "#3273: corrects the fallback when the folded row measures unless the reader dragged (drag=%s)",
+    (drag) => {
+      const chatShown = onScreen();
+      chatShown.show(loaded);
+      chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+      chatShown.resize(600);
+      chatShown.show(loaded, undefined, 600, false);
+      chatShown.frame();
+      chatShown.scroll(BODY_TOP + 5 * ROW + 46);
+      chatShown.scrollTo.mockClear();
+      if (drag) chatShown.drag();
+      chatShown.show(loaded, undefined, 600);
+      chatShown.show(loaded, undefined, 600);
+      if (drag) expect(chatShown.scrollTo).not.toHaveBeenCalled();
+      else
+        expect(chatShown.scrollTo).toHaveBeenCalledExactlyOnceWith({
+          y: BODY_TOP + 5 * ROW + 23,
+          animated: false,
+        });
+    },
+  );
 
   it("keeps the message being read where it was when the note goes after a retry", () => {
     const chatShown = onScreen();
     chatShown.show(failed);
-    // Away from the end: the fifth row, 70 points into it, is at the top of the view.
     chatShown.drag();
     chatShown.scroll(700);
     chatShown.scrollTo.mockClear();
     chatShown.show(loaded);
-    // The rows moved up by the note's 100 points; the view goes up with them.
-    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 600, animated: false });
-    // Once settled, a later change of the rows moves nothing.
-    chatShown.scrollTo.mockClear();
-    chatShown.show(loaded);
+    expect(chatShown.offset()).toBe(-NOTE);
+    expect(chatShown.transcript().props.maintainVisibleContentPosition).toBe(true);
     expect(chatShown.scrollTo).not.toHaveBeenCalled();
+    expect(chatShown.scrollToEnd).not.toHaveBeenCalled();
   });
 
   it("keeps it when the note comes", () => {
@@ -1188,7 +1334,10 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
     chatShown.scroll(600);
     chatShown.scrollTo.mockClear();
     chatShown.show(failed);
-    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 700, animated: false });
+    expect(chatShown.offset()).toBe(NOTE);
+    expect(byId(chatShown.transcript(), "refresh-note")).toBeDefined();
+    expect(chatShown.transcript().props.maintainVisibleContentPosition).toBe(true);
+    expect(chatShown.scrollTo).not.toHaveBeenCalled();
   });
 
   it("keeps a reader who follows the end at the end", () => {
@@ -1197,7 +1346,8 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
     chatShown.scroll(BODY_TOP + NOTE + 4 + 12 * ROW + 24 - VIEW);
     chatShown.scrollTo.mockClear();
     chatShown.show(loaded);
-    expect(chatShown.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(chatShown.offset()).toBe(0);
+    expect(chatShown.transcript().props.maintainScrollAtEnd).toBe(true);
     expect(chatShown.scrollTo).not.toHaveBeenCalled();
   });
 
@@ -1306,9 +1456,9 @@ describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
       expect(toggle.width! / toggle.height!).toBeCloseTo(
         DETAIL_TOGGLE.width / DETAIL_TOGGLE.height,
       );
-      expect(chevron).toBeCloseTo(14 * fontScale);
-      // The chevron stays inside its button.
-      expect(chevron as number).toBeLessThan(toggle.height!);
+      // The icon grows with the text itself (`icons.tsx`), and stays inside its button.
+      expect(chevron).toBe(14);
+      expect(14 * Math.min(fontScale, 2)).toBeLessThan(toggle.height!);
     }
   });
 });

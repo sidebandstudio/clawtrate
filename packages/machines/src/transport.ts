@@ -363,7 +363,8 @@ export interface Reached {
  * - `sign-in-failed`: the box refused the sign-in.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
- * - `ssh-failed`: any other failure, including an answer that could not be read.
+ * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`
+ *   refused the key of a host it knows, as when that key changed, so only the person can go on.
  */
 export type ReachFailure =
   | { readonly state: "bad-name" }
@@ -372,7 +373,7 @@ export type ReachFailure =
   | { readonly state: "key-not-kept" }
   | { readonly state: "sign-in-failed" }
   | { readonly state: "unreachable" }
-  | { readonly state: "ssh-failed" };
+  | { readonly state: "ssh-failed"; readonly hostKey?: true };
 
 export type ReachResult = Reached | ReachFailure;
 
@@ -575,6 +576,7 @@ export type ConnectResult =
       readonly ended: Promise<Answer>;
       /** Ends the forward. */
       close(): Promise<void>;
+      /** Empty, as `expiresAt` is, when none was asked for. */
       readonly code: string;
       /** When the code ends, as an ISO 8601 time. */
       readonly expiresAt: string;
@@ -601,6 +603,7 @@ export type PhoneCodeStep = "status" | "pair";
  *   code to the person, for their phone, and keeps it nowhere**: the package keeps nothing, and
  *   puts it in no other field or error.
  * - `no-phone`: the engine has no address a phone can reach (Tailscale can't serve it); no code.
+ * - `no-key`: the engine's own key, which devices check, is `gone` or `unreadable`; no code.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
  * - `phone-code-failed`: with `at`.
@@ -618,8 +621,11 @@ export type PhoneCodeResult =
        * when the engine is too old to give one.
        */
       readonly codeId?: string;
+      /** The engine's own key's pin, for the phone to check; absent when the engine names none. */
+      readonly key?: string;
     }
   | { readonly state: "no-phone" }
+  | { readonly state: "no-key"; readonly why: "gone" | "unreadable" }
   | { readonly state: "not-installed" }
   | { readonly state: "not-running" }
   | { readonly state: "phone-code-failed"; readonly at: PhoneCodeStep }
@@ -636,8 +642,16 @@ export type UpdateResult =
   | Exclude<InstallResult, { readonly state: "installed" }>
   | Exclude<KeepRunningResult, { readonly state: "running" }>;
 
-/** Where a removal stopped. */
-export type RemoveStep = "service" | "running" | "root" | "home" | "link" | "program" | "no-answer";
+/** Where a removal stopped: at `reach`, `ssh` never got in, and nothing was removed. */
+export type RemoveStep =
+  | "reach"
+  | "service"
+  | "running"
+  | "root"
+  | "home"
+  | "link"
+  | "program"
+  | "no-answer";
 
 /**
  * `remove`: `removed` once the service is uninstalled and `~/.clawtrate-engine/program` and the

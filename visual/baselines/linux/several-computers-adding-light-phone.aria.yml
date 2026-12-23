@@ -1,0 +1,29 @@
+- status
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on This Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - dialog "Where your bots live":
+    - button "Back"
+    - heading "Where your bots live" [level=2]
+    - list:
+      - listitem:
+        - paragraph: mac-mini
+        - paragraph: Step 2 of 4
+        - list:
+          - listitem:
+            - paragraph: Connected over SSH
+          - listitem:
+            - paragraph: Installing Clawtrate on mac-mini…
+            - paragraph: In your own folder there. Nothing needs admin rights.
+          - listitem:
+            - paragraph: Keep it running
+            - paragraph: It starts with mac-mini and keeps going.
+          - listitem:
+            - paragraph: Connect This Mac
+    - paragraph: You can leave this page. Setup carries on.
+    - status
+  - status
+- status

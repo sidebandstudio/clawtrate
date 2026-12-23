@@ -1,11 +1,11 @@
-// The files a person sent, under their message and on its side (F-557), as the
-// desktop shows them (`packages/ui/src/SentFiles.tsx`). A picture is read once it
-// is on screen: a quiet placeholder keeps its place while it loads, and a tap opens
-// it larger. A line shows only when it can't be shown, with Try again when the read
-// failed. Any other file is its name and size.
+// The files a person sent, on their message's side (F-557), as the desktop shows them
+// (`packages/ui/src/SentFiles.tsx`): every file above the words, in the order sent. A picture is
+// read once it is on screen: a quiet placeholder keeps its place while it loads, and a tap opens
+// it larger. A line shows only when it can't be shown, with Try again when the read failed. Any
+// other file is its name and size.
 
 import type { SentAttachment } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { NameValueRow } from "./NameValueRow.tsx";
@@ -201,13 +201,14 @@ function SentPicture({
   useEffect(() => {
     if (shown.status === "failed") console.error(pictureLogLine(shown));
   }, [shown]);
-  const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [open, setOpen] = useState(false);
   // Where this chat was drawn: a picture read back goes only to that gateway.
   const drawnOn = useRef<ShownStamp | null>(null);
+  // Only a picture still loading is read: Try again sets it loading again.
+  const loading = shown.status === "loading";
   useEffect(() => {
-    if (!messageKey || !onScreen) return;
+    if (!messageKey || !onScreen || !loading) return;
     let current = true;
     drawnOn.current ??= shownStamp(client.store.get().connection);
     const source = { getState: client.store.get, subscribe: client.store.subscribe };
@@ -219,7 +220,7 @@ function SentPicture({
     return () => {
       current = false;
     };
-  }, [send, client, taskKey, messageKey, index, onScreen, attempt]);
+  }, [send, client, taskKey, messageKey, index, onScreen, loading]);
 
   const alt = sentPictureAlt(file);
   // In a message that can be held: its actions for VoiceOver, and the hold over its own press.
@@ -272,49 +273,56 @@ function SentPicture({
       file={file}
       line={sentPictureLine(shown.status, machine)}
       testID="sent-picture"
-      onRetry={
-        shown.status === "failed"
-          ? () => {
-              setShown({ status: "loading" });
-              setAttempt((n) => n + 1);
-            }
-          : undefined
-      }
+      onRetry={shown.status === "failed" ? () => setShown({ status: "loading" }) : undefined}
     />
   );
 }
 
 /**
- * Every file of your message, in its order, on the message's side. `messageKey` names the
- * message; `onScreen` says the message has come on screen, so its pictures are read.
+ * Every file of your message, in the order sent, on the message's side and above its words.
+ * `messageKey` names the message, null when there is none to read its pictures by; `onScreen` says
+ * the message has come on screen, so its pictures are read.
  */
 export function SentFiles({
   taskKey,
   messageKey,
   files,
   onScreen,
+  children,
 }: {
   taskKey: string;
   messageKey: string | null;
   files: readonly SentAttachment[];
   onScreen: boolean;
+  /** The person's words, when the message has them. */
+  children?: ReactNode;
 }) {
   return (
-    <View testID="sent-files" style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}>
-      {files.map((file, index) =>
-        drawsAsPicture(file) ? (
-          <SentPicture
-            key={index}
-            taskKey={taskKey}
-            messageKey={messageKey}
-            index={index}
-            file={file}
-            onScreen={onScreen}
-          />
-        ) : (
-          <FileLine key={index} file={file} line={null} testID="sent-file" />
-        ),
+    <>
+      {files.length > 0 && (
+        // A new message's pictures start over rather than keep another message's states.
+        <View
+          key={messageKey}
+          testID="sent-files"
+          style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}
+        >
+          {files.map((file, index) =>
+            drawsAsPicture(file) ? (
+              <SentPicture
+                key={index}
+                taskKey={taskKey}
+                messageKey={messageKey}
+                index={index}
+                file={file}
+                onScreen={onScreen}
+              />
+            ) : (
+              <FileLine key={index} file={file} line={null} testID="sent-file" />
+            ),
+          )}
+        </View>
       )}
-    </View>
+      {children}
+    </>
   );
 }

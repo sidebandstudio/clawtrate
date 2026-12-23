@@ -1,0 +1,70 @@
+- dialog "Adjust theme":
+  - banner:
+    - heading "Adjust theme" [level=3]
+    - button "Close without saving"
+  - group "Adjust":
+    - button "Scene"
+    - button "Interface" [pressed]
+  - img "Conversation preview":
+    - strong: Morning notes
+    - text: Ready for a first draft? Let’s see it. Message Marlow ↑
+  - text: Typeface
+  - group "Typeface":
+    - button "Sans"
+    - button "Rounded" [pressed]
+    - button "Serif"
+    - button "Mono"
+  - text: Bubbles
+  - group "Bubbles":
+    - button "Square"
+    - button "Soft"
+    - button "Round" [pressed]
+  - text: Spacing
+  - group "Spacing":
+    - button "Compact"
+    - button "Regular" [pressed]
+    - button "Airy"
+  - text: Surface
+  - group "Surface":
+    - button "Paper"
+    - button "Glass" [pressed]
+    - button "Solid"
+  - text: Composer
+  - group "Composer":
+    - button "Framed"
+    - button "Floating" [pressed]
+    - button "Bar"
+  - text: Sidebar
+  - group "Sidebar":
+    - button "Line" [pressed]
+    - button "Tint"
+    - button "Outline"
+  - text: Headings
+  - group "Headings":
+    - button "Sans" [pressed]
+    - button "Serif"
+    - button "Rounded"
+    - button "Monospace"
+  - text: Motif
+  - combobox "Motif":
+    - option "None" [selected]
+    - option "Flower"
+    - option "Sun"
+    - option "Crescent"
+    - option "Leaf"
+    - option "Compass"
+    - option "Spark"
+  - text: Edges
+  - group "Edges":
+    - button "Quiet"
+    - button "Etched" [pressed]
+    - button "Luminous"
+  - text: Message box
+  - group "Message box":
+    - button "Plain" [pressed]
+    - button "Glow"
+    - button "Artwork"
+  - contentinfo:
+    - button "Export wallpaper as PNG": Wallpaper
+    - button "Cancel"
+    - button "Save copy"

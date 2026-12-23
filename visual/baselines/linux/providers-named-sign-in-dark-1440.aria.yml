@@ -1,0 +1,46 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Codex · Side project":
+  - button "Back to Providers"
+  - heading "Codex · Side project" [level=3]
+  - paragraph: Sign in with the account for Side project.
+  - list:
+    - listitem:
+      - paragraph: Sign in
+      - paragraph: Codex opens its sign-in page in your browser. Clawtrate never sees your sign-in.
+      - button "Sign in"
+  - button "Name Side project"
+  - term: New bots start here
+  - definition:
+    - switch "New bots start here"
+  - term: Bots on it
+  - definition: None yet
+  - button "Remove…"
+  - status
+- status

@@ -7,7 +7,7 @@ import { FAST_MODE_COST } from "../packages/core/src/fast-mode.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
-const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=write&taskmodel=set`;
+const DETAILS = `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=details&access=write&taskmodel=set`;
 const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin`;
 
 for (const size of [SIZES[0]!, SIZES.at(-1)!]) {

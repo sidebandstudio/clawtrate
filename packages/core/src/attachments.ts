@@ -23,6 +23,11 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
 export const MAX_PENDING_ATTACHMENTS = 64;
 /** Bytes the host keeps waiting at once, counting ones still arriving. */
 export const MAX_PENDING_ATTACHMENT_BYTES = 32 * 1024 * 1024;
+/**
+ * Decoded bytes of files kept for messages in outboxes, across every task, until history
+ * confirms them or the user deletes them.
+ */
+export const MAX_RETAINED_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 /** How long an added file waits for a message. */
 export const ATTACHMENT_TTL_MS = 15 * 60_000;
 
@@ -76,8 +81,15 @@ export function validateAttachmentMeta(
   return { fileName, mimeType };
 }
 
-type Entry = { info: AttachmentInfo; attachment: OutgoingAttachment; expiresAt: number };
+type Entry = {
+  homeId?: string;
+  info: AttachmentInfo;
+  attachment: OutgoingAttachment;
+  expiresAt: number;
+};
 
+/** Why a message is refused when a file it names is no longer kept. */
+export const FILE_NOT_KEPT = "A file is no longer available; add it again.";
 /** Why a file is refused when there is no room left for it, unless the store is given its own. */
 const NO_ROOM = "Too many files are waiting to be sent.";
 
@@ -186,9 +198,10 @@ export class AttachmentStore {
     meta: { fileName: unknown; mimeType: unknown },
     sizeBytes: number,
     encode: () => string,
+    homeId?: string,
   ): AttachmentInfo {
     const { fileName, mimeType } = this.check(meta, sizeBytes);
-    return this.keep(fileName, mimeType, sizeBytes, encode());
+    return this.keep(fileName, mimeType, sizeBytes, encode(), homeId);
   }
 
   private keep(
@@ -196,9 +209,11 @@ export class AttachmentStore {
     mimeType: string,
     sizeBytes: number,
     base64: string,
+    homeId?: string,
   ): AttachmentInfo {
     const info: AttachmentInfo = { id: this.options.newId(), fileName, mimeType, sizeBytes };
     this.entries.set(info.id, {
+      ...(homeId && { homeId }),
       info,
       attachment: {
         type: isImageType(mimeType) ? "image" : "file",
@@ -211,6 +226,17 @@ export class AttachmentStore {
     return info;
   }
 
+  /** Engine-held files are checked by their own viewer. Only host-held files share this store. */
+  belongTo(ids: readonly string[], homeId: string | undefined): boolean {
+    return ids.every((id) => !this.entries.has(id) || this.entries.get(id)?.homeId === homeId);
+  }
+
+  /** Those of these ids the store holds no file for: unknown, or expired. */
+  missing(ids: readonly string[]): string[] {
+    this.sweep();
+    return ids.filter((id) => !this.entries.has(id));
+  }
+
   /** The files for these ids, in order. Throws if any is unknown or expired. */
   get(ids: readonly string[]): OutgoingAttachment[] {
     this.sweep();
@@ -218,7 +244,7 @@ export class AttachmentStore {
       throw new Error("Too many files for one message.");
     return ids.map((id) => {
       const entry = this.entries.get(id);
-      if (!entry) throw new Error("A file is no longer available; add it again.");
+      if (!entry) throw new Error(FILE_NOT_KEPT);
       return entry.attachment;
     });
   }

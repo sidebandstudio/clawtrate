@@ -5,6 +5,7 @@
 // calls answers it, or, at `older`, as one without them.
 
 import type { BridgeCommand, ClawtrateState, EngineUpdateState } from "@clawtrate/core";
+import { withEngineTier } from "./engine-connection.ts";
 
 /** The engine's version, and the one it updates to: the fixture app's own (`updates.ts`). */
 const OLD = "0.0.9";
@@ -18,6 +19,8 @@ const SCENES = {
   working: AVAILABLE,
   waiting: { phase: "waiting" },
   updating: { phase: "updating" },
+  // Downloaded, and the engine waits for its bots before it restarts.
+  finishing: { phase: "updating", waitsForBots: true },
   restarting: { phase: "restarting" },
   updated: { phase: "updated", from: OLD, to: NEW },
   installed: { phase: "updated", from: OLD, to: NEW, atNextStart: true },
@@ -65,10 +68,8 @@ export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateStat
           )
         : state.tasksByBot,
     connection: {
-      ...state.connection,
-      engine: true,
+      ...withEngineTier(state.connection, "manage"),
       computer: "Devbox",
-      scopes: ["read", "operate", "manage"],
       serverVersion: scene === "updated" ? NEW : OLD,
       ...(scene === "restarting" && { status: "reconnecting" as const, retryAt: null }),
     },
@@ -78,7 +79,8 @@ export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateStat
 
 /**
  * The check answers that a newer release is out, or not at all where the engine has no calls; Update
- * waits while a bot works, unless it is now; Cancel ends a wait or clears an end.
+ * waits while a bot works, unless it is now, which ends the engine's own wait too; Cancel ends a wait
+ * or clears an end.
  */
 export function engineUpdateCommand(
   command: BridgeCommand,
@@ -100,6 +102,13 @@ export function engineUpdateCommand(
     set({ ...state, engineUpdate: { ...unanswered, asked: true } });
     return Promise.resolve();
   }
+  if (
+    command.type === "updateEngine" &&
+    command.now &&
+    engineUpdate?.phase === "updating" &&
+    engineUpdate.waitsForBots
+  )
+    set({ ...state, engineUpdate: { phase: "restarting" } });
   if (command.type === "dismissEngineUpdate" && phase !== "updating" && phase !== "restarting")
     set(state);
   if (command.type === "updateEngine" && phase !== "updating" && phase !== "restarting")

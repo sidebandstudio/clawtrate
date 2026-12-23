@@ -55,21 +55,26 @@ const task: Task = {
 };
 
 let sequence = 0;
-const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+/** The minute from START an event came in: one each, but a steer's handover comes with it. */
+let minute = 0;
+const event = (kind: string, payload: Record<string, unknown>, at = ++minute): StoredEvent => ({
   sequence: ++sequence,
   eventId: `e${sequence}`,
   commandId: `c${sequence}`,
   taskId: TASK,
   kind,
-  occurredAt: START + sequence * 60_000,
+  occurredAt: START + at * 60_000,
   payload,
 });
 
 let ordinal = 0;
 const person = (messageId: string, text: string, more: Record<string, unknown> = {}) =>
   event("message.sent", { messageId, role: "person", text, ordinal: ++ordinal, ...more });
-const steer = (messageId: string, text: string) =>
-  person(messageId, text, { status: "steered", turnId: "u1" });
+/** A steer of the turn, given to the agent's program as it came (`message.handed`). */
+const steer = (messageId: string, text: string) => [
+  person(messageId, text, { status: "steered", turnId: "u1" }),
+  event("message.handed", { messageId }, minute),
+];
 const said = (messageId: string, text: string) =>
   event("bot.message", { messageId, turnId: "u1", text, status: "whole", ordinal: ++ordinal });
 const asked = (requestId: string, prompt: string, options: { id: string; label: string }[]) =>
@@ -97,6 +102,7 @@ type Scene = "asking" | "answered" | "path" | "messaged" | "queued" | "stopped";
 function folded(scene: Scene): Transcript {
   // The same times in every scene, whichever ran before it in this worker.
   sequence = 0;
+  minute = 0;
   ordinal = 0;
   const empty = fromSnapshot({
     t: "task.snapshot",
@@ -122,19 +128,20 @@ function folded(scene: Scene): Transcript {
             kind: "tool_call",
             status,
             title: "clawtrate: message_bot",
+            engineTool: "message_bot",
             startedTaskId: "p2",
             messagedBotId: "pip",
           }),
         )
       : []),
-    steer("s1", STEERS.logs),
+    ...steer("s1", STEERS.logs),
     asked("q1", FIRST, [
       { id: "cache", label: ANSWERS.first },
       { id: "images", label: "Old container images" },
     ]),
     ...answered("q1", { optionId: "cache" }, "a1", ANSWERS.first),
     said("b2", SAID.clearing),
-    steer("s2", STEERS.backups),
+    ...steer("s2", STEERS.backups),
     said("b3", SAID.backups),
     asked("q2", scene === "path" ? LONG : SECOND, []),
   ];
@@ -257,13 +264,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test(`F-468: the composer with an open question, ${scene}`, async ({ page }) => {
         await onScene(page, scene, "dark");
         await expect(page.getByTestId("question-card")).toBeVisible();
-        if (scene === "queued") await expect(page.getByTestId("shelf-row")).toContainText("Queued");
+        if (scene === "queued")
+          await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
         else await page.getByTestId("composer-input").fill("Send the plan");
         const notice = page.getByTestId("needs-you").locator(".shelf-text");
         expect(await notice.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await shoot(page, `engine-question-${scene}-composer-dark-${size.name}.png`);
         if (scene === "asking") {
-          await page.getByRole("button", { name: "How to send: Hold" }).click();
+          await page.getByRole("button", { name: "How to send: Answer" }).click();
           await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
           await shoot(page, `engine-question-menu-dark-${size.name}.png`);
         }

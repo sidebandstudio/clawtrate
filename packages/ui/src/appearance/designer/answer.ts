@@ -3,6 +3,7 @@
 // as a six-digit hex, and its name cleaned. No string from it ever reaches a style.
 
 import {
+  DEFAULT_LOOK,
   LAYOUT,
   LOOK,
   SCENES,
@@ -73,10 +74,20 @@ export const THEME_SCHEMA: Record<string, unknown> = {
  * What the agent is asked: the person's words as they wrote them, and when refining, the theme in
  * use now as data after them. The engine puts all of it between its own marks.
  */
-export function themeQuestion(words: string, refining?: DesignedTheme): string {
+export function themeQuestion(words: string, refining?: DesignedTheme, extended = false): string {
   const asked = words.trim();
   if (refining === undefined) return asked;
-  return `${asked}\n\nThe theme in use now:\n${JSON.stringify(refining)}`;
+  const { name, light, dark, scene, look, layout, art } = refining;
+  const reference = {
+    name,
+    light,
+    dark,
+    scene,
+    style: look ?? (extended ? DEFAULT_LOOK : undefined),
+    layout,
+    art: art && { top: art.top, bottom: art.bottom, layers: art.layers },
+  };
+  return `${asked}\n\nThe theme in use now:\n${JSON.stringify(reference)}`;
 }
 
 /** `#rgb` or `#rrggbb`, with or without its `#`, as `#rrggbb` written here; else undefined. */
@@ -151,6 +162,14 @@ export type ExtendedTheme = DesignedTheme & {
 } & ({ change: "ui"; art?: never } | { change: "art" | "both"; art: Drawing });
 
 const DESIGN_BYTES = 24576;
+const oversized = Symbol("oversized");
+export const ANSWER_TOO_LONG =
+  "The reply was too large to open. Your theme is unchanged. Try a simpler scene.";
+export const INVALID_LAYOUT = "The layout didn’t pass validation. Your current theme is unchanged.";
+const INVALID_EDIT =
+  "The model returned an invalid edit. Your design is unchanged. Try one change at a time.";
+const INVALID_ART =
+  "The model couldn’t finish the wallpaper. Your current theme is unchanged. Try a simpler scene.";
 const choicesFor = (request: DesignRequest) =>
   CHANGES.filter((change) => request === "refine" || change === request);
 
@@ -215,7 +234,7 @@ export function extendedThemeSchema(request: DesignRequest = "both") {
   };
   return {
     type: "object",
-    description: `Design a chat theme in at most ${DESIGN_BYTES} UTF-8 bytes. Keep everything the question does not ask to change. Include art exactly when change is art or both.`,
+    description: `Design a chat theme in at most ${DESIGN_BYTES} UTF-8 bytes. Copy every field the question does not ask to change from the current theme. Return complete palettes, style and layout. For art or both include the entire drawing, copying unchanged layers exactly. For ui omit art.`,
     properties,
     required: Object.keys(properties).filter(
       (key) => key !== "art" || request === "both" || request === "art",
@@ -228,8 +247,9 @@ export function extendedThemeSchema(request: DesignRequest = "both") {
 function designValue(answer: unknown): unknown {
   try {
     const text = typeof answer === "string" ? answer : JSON.stringify(answer);
-    if (!text || text.length > DESIGN_BYTES || new TextEncoder().encode(text).length > DESIGN_BYTES)
-      return;
+    if (!text) return;
+    if (text.length > DESIGN_BYTES || new TextEncoder().encode(text).length > DESIGN_BYTES)
+      return oversized;
     return valueOf(text);
   } catch {
     return undefined;
@@ -240,10 +260,21 @@ export function readExtendedTheme(
   answer: unknown,
   request: DesignRequest = "both",
 ): ExtendedTheme | undefined {
+  const result = checkExtendedTheme(answer, request);
+  return result && "refused" in result ? undefined : result;
+}
+
+/** Keep incomplete replies on the session's usual path. A specific failed check
+ * can tell the person which part to retry without displaying text from the answer. */
+export function checkExtendedTheme(
+  answer: unknown,
+  request: DesignRequest,
+): ExtendedTheme | { refused: string } | undefined {
   const value = designValue(answer);
-  if (!isRecord(value)) return;
+  if (value === oversized) return { refused: ANSWER_TOO_LONG };
+  if (!isRecord(value) || !("change" in value)) return;
   const change = choicesFor(request).find((option) => option === value.change);
-  if (!change) return;
+  if (!change) return { refused: INVALID_EDIT };
   const { name, inspiration } = value;
   if (
     typeof name !== "string" ||
@@ -254,10 +285,17 @@ export function readExtendedTheme(
     !inspiration.trim() ||
     inspiration.length > 240
   )
-    return;
+    return {
+      refused: "The model returned an invalid theme name or description. Your theme is unchanged.",
+    };
   const light = coloursOf(value.light, fullHex);
   const dark = coloursOf(value.dark, fullHex);
-  if (!light || !dark || ("style" in value && "look" in value)) return;
+  if (!dark)
+    return { refused: "The dark palette has a missing or invalid color. Your theme is unchanged." };
+  if (!light)
+    return {
+      refused: "The light palette has a missing or invalid color. Your theme is unchanged.",
+    };
   const { scene, look, layout } = themeSettings(
     {
       scene: value.scene,
@@ -266,7 +304,10 @@ export function readExtendedTheme(
     },
     "read",
   );
-  if (!scene || !look || !layout) return;
+  if (!scene)
+    return { refused: "The model returned an unsupported scene. Your theme is unchanged." };
+  if (!look || ("style" in value && "look" in value)) return { refused: INVALID_ART };
+  if (!layout) return { refused: INVALID_LAYOUT };
   const theme = {
     name: name.trim(),
     inspiration: inspiration.trim(),
@@ -280,11 +321,11 @@ export function readExtendedTheme(
   if (change === "ui") {
     // An empty layer list also means to leave the current drawing alone.
     if (art !== undefined && !(isRecord(art) && Array.isArray(art.layers) && !art.layers.length))
-      return;
+      return { refused: INVALID_EDIT };
     return { ...theme, change };
   }
   const drawing = readDrawing(art);
-  if (!drawing) return;
+  if (!drawing) return { refused: INVALID_ART };
   return { ...theme, change, art: drawing };
 }
 
@@ -329,5 +370,5 @@ export function readArtwork(answer: unknown, kind: ArtworkRequest) {
   // The same design fields are required, with the brief taking the drawing's place.
   const design = readExtendedTheme({ ...value, change: "ui" }, "ui");
   if (!design) return;
-  return { ...design, change, imageBrief: imageBrief.trim() };
+  return { ...design, change, imageBrief: imageBrief.trim() } as const;
 }

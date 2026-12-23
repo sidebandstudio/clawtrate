@@ -256,7 +256,7 @@ test("F-323: a page closed while a turn waits, and opened again, shows the turn 
   await expect(botRow(again, "Eyebright")).not.toHaveAccessibleName(/working|waiting/);
 });
 
-test("F-054 F-073: the host restarted under an open page: a finished turn once, the turn in flight said once to have stopped at the restart, with Try again, and the draft still there", async ({
+test("F-054 F-073: the host restarted under an open page: a finished turn once, the turn in flight said once to have been unable to continue, with Review work, and the draft still there", async ({
   page,
   context,
 }) => {
@@ -285,11 +285,17 @@ test("F-054 F-073: the host restarted under an open page: a finished turn once, 
       { name: "clawtrate_access", value: token, url: new URL(host.url).origin },
     ]);
 
-    // The turn in flight says once that it stopped at the restart, with Try again.
-    const restarted = transcript(page).getByText("Feverfew stopped when Clawtrate restarted.");
+    // The turn in flight had its message and was answering: what it did is not known, so it says
+    // once that it couldn't continue, with Review work and never Try again.
+    const restarted = transcript(page).getByText(
+      "Feverfew couldn't continue after the engine restarted.",
+    );
     await expect(restarted).toHaveCount(1, { timeout: 30_000 });
-    await expect(transcript(page).getByText(/engine restarted|no local Stop/)).toHaveCount(0);
-    await expect(transcript(page).getByRole("button", { name: "Try again" })).toHaveCount(1);
+    await expect(
+      transcript(page).getByText(/stopped when Clawtrate restarted|no local Stop/),
+    ).toHaveCount(0);
+    await expect(transcript(page).getByRole("button", { name: "Review work" })).toHaveCount(1);
+    await expect(transcript(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Stop Feverfew" })).toHaveCount(0);
     // Each message and reply once.
     await expect(userRows(page)).toHaveText(["Say hello", "Please wait"]);

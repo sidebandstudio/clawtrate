@@ -27,6 +27,8 @@ import { AGENTS } from "../packages/engine/src/wire/frames.ts";
 
 /** What the scripts say, for the checks that look for it. */
 export const SAID = {
+  tide: "I'll check the tide from now on.",
+  wind: "I'll check the wind too.",
   bold: "The disk is now at **61%**.",
   narrationFirst: "First I look around the folder.",
   narrationMiddle: "Those are the files in my folder.",
@@ -36,16 +38,45 @@ export const SAID = {
   done: "All done.",
   notes: "That file does not exist, so the step failed. I will carry on without it.",
   readTask: "I read the task you gave me.",
-  started: "I started a task for the hedge.",
+  /** What a bot says before it reads its own task, and once it has. */
+  readOwnFirst: "Before I answer, I look at this task.",
+  readOwn: "This task is up to date.",
+  started: "I'll start a task for the hedge.",
   startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
   planned: "I wrote the plan.",
+  readThenPlanned: "I read this task, then wrote the plan.",
   revised: "I revised the plan.",
+  tidied: "I tidied the plan.",
+  /** What a bot says before what its routine tool read back. */
+  routineFound: "Done. I checked:",
 } as const;
+
+/** Why the turn that fails after a step failed. */
+export const FAILED = "The model provider is overloaded.";
 
 /** The file the plan's scripts change, at its path in the bot's folder. */
 export const PLAN = "notes/plan.md";
+
+/**
+ * A message to another bot whose card shows only its first words: its whole text, with a
+ * direction override in it that would reorder what follows, and the card's words.
+ */
+export const CREW = {
+  message:
+    "The tide tables changed again, so the morning run moves to the evening. " +
+    "Bring the long ropes and the spare fenders, and check the second mooring before you leave.\n" +
+    "Pay the harbour fee of \u202E05\u202C euros at the office.",
+  prompt:
+    "Message Kestrel: The tide tables changed again, so the morning run moves to the evening. Bring the long ropes and the spare fenders, and…",
+} as const;
+
+/** A later task of a turn, with a title: its card's words are the title's alone. */
+export const MOORINGS = {
+  title: "Check the moorings",
+  message: "Walk the north pier first.\nThen write down every rope that needs changing.",
+} as const;
 
 /** A reply of about 10,000 characters: numbered lines, so a cut anywhere shows. */
 export const LONG_REPLY = Array.from(
@@ -53,11 +84,92 @@ export const LONG_REPLY = Array.from(
   (_, n) => `Line ${String(n + 1).padStart(3, "0")} of the long answer, kept whole to the end.`,
 ).join("\n");
 
+/**
+ * A reply that says "kestrel" in each kind of place a word can be: prose beside a footnote, bold, a
+ * link's words and another's address, a table, a code line far wider than the chat, a line cut under
+ * "Show all 20 lines", and the footnote. "20 lines" is in its own words once.
+ */
+export const KESTREL = {
+  ask: "Show the field notes",
+  end: "That is all 20 lines of the log.",
+  reply: [
+    "A kes**trel** hovered here.[^1] See [the kestrel page](https://example.com/birds) or",
+    "[the map](https://example.com/kestrel).",
+    "",
+    "| Bird | Seen |",
+    "| --- | --- |",
+    "| Kestrel | twice |",
+    "",
+    "~~~text",
+    ...Array.from({ length: 20 }, (_, n) =>
+      n === 2
+        ? `03 ${"wide ".repeat(80)}kestrel`
+        : n === 17
+          ? "18 kestrel again"
+          : `${String(n + 1).padStart(2, "0")} quiet`,
+    ),
+    "~~~",
+    "",
+    "That is all 20 lines of the log.",
+    "",
+    "[^1]: The same kestrel as before.",
+  ].join("\n"),
+} as const;
+
+/** A reply with "20 lines" only in what the chat draws, and "kestrel" only in a link's address. */
+export const QUIET = {
+  ask: "Show the quiet log",
+  end: "That is the whole log.",
+  reply: [
+    "~~~text",
+    ...Array.from({ length: 20 }, (_, n) => `${String(n + 1).padStart(2, "0")} quiet`),
+    "~~~",
+    "",
+    "That is the whole log. See [the map](https://example.com/kestrel).",
+  ].join("\n"),
+} as const;
+
+/**
+ * A reply with more text behind "Show all 120 lines" than a chat is tall, above the long answer,
+ * and "cormorant" only in what that hides.
+ */
+export const TIDES = {
+  ask: "Show the tides, then the long answer",
+  intro: "The tides, by the hour.",
+  reply: [
+    "The tides, by the hour.",
+    "",
+    "~~~text",
+    ...Array.from(
+      { length: 120 },
+      (_, n) => `Tide ${String(n + 1).padStart(3, "0")}${n === 99 ? " with a cormorant" : ""}`,
+    ),
+    "~~~",
+    "",
+    LONG_REPLY,
+  ].join("\n"),
+} as const;
+
+/** A page a bot makes, named by its title alone. */
+export const BIRD_PAGE = {
+  ask: "Show the bird page",
+  title: "Cormorant count",
+  html: "<main><h1>Birds seen</h1></main>",
+  end: "The page is ready.",
+} as const;
+
 /** A reply drafted for somewhere else, marked as the guide teaches (packages/core/src/drafts.ts). */
 export const DRAFT_REPLY =
   "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n" +
   "> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\n" +
   `${SAID.draftText}\n\nEnd draft\n\n${SAID.draftAfter}`;
+
+/** What a bot says between the steps of its walk of the garden: a run far taller than a chat. */
+export const WALK = {
+  first: "I start at the garden gate.",
+  notes: Array.from({ length: 40 }, (_, n) => `Bed ${n + 1} is next.`),
+  end: "The whole garden is checked.",
+} as const;
 
 /** The brief and name of the task the "start a task" script starts. */
 export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the lane." } as const;
@@ -67,6 +179,13 @@ export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the
  * so the started task works until the check calls `release`.
  */
 export const SWEEP = { title: "Sweep the path", brief: "Sweep the path as a busy run." } as const;
+export const REPORT = {
+  title: "Survey report",
+  brief: "Write the full survey report.",
+  ack: "I'll start the survey task.",
+  progress: "Checking survey notes.",
+  duplicate: "I wrote a second report.",
+} as const;
 
 const work = (
   id: string,
@@ -75,9 +194,120 @@ const work = (
   more: Partial<Extract<ScriptStep, { type: "work" }>> = {},
 ): ScriptStep => ({ type: "work", id, kind, title, ...more });
 
-/** The script a turn plays, by a phrase in its message; undefined for the web host's own. */
-function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
+/**
+ * The script a turn plays, by a phrase in its message; undefined for the web host's own. `asks`:
+ * its session was opened to ask first, so a change waits on the person, as an agent's does.
+ */
+function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
+  // "Routine tool <tool> <input as JSON>": the bot calls its routine tool with that input, then
+  // says what the call read back, as an agent tells the person what it found.
+  const routine = /^Routine tool (\w+) (\{.*\})$/.exec(text);
+  if (routine)
+    return [
+      { type: "tool", id: "routine", tool: routine[1]!, input: JSON.parse(routine[2]!) },
+      { type: "say", pieces: [`${SAID.routineFound} `], found: true },
+    ];
+  // "Stop asking me, and check the tide.": the bot asks to turn its Ask before changes off, then
+  // schedules a routine in the same run. "Check the wind too.": it schedules another, after a
+  // question where its session was opened to ask first.
+  const scheduled = (name: string): ScriptStep => ({
+    type: "tool",
+    id: name,
+    tool: "schedule_check_in",
+    input: { name, text: "Look it up.", every_minutes: 600 },
+  });
+  if (text === "Stop asking me, and check the tide.")
+    return [
+      { type: "tool", id: "off", tool: "set_asking", input: { on: false }, tell: true },
+      scheduled("Tide"),
+      { type: "say", pieces: [SAID.tide] },
+    ];
+  if (text === "Check the wind too.")
+    return [
+      ...(asks
+        ? [{ type: "ask", id: "wind-1", kind: "question", prompt: "Shall I?" } as const]
+        : []),
+      scheduled("Wind"),
+      { type: "say", pieces: [SAID.wind] },
+    ];
+  // "Message the harbour crew.": the engine's own tool that messages another bot, which asks first
+  // for a bot that asks; the bot then says what the call answered.
+  if (text === "Message the harbour crew.")
+    return [
+      {
+        type: "tool",
+        id: "crew",
+        tool: "message_bot",
+        input: { bot: "Kestrel", message: CREW.message },
+        tell: true,
+      },
+    ];
+  // "Start a second mooring task.": two tasks of the bot's own in one turn.
+  if (text === "Start a second mooring task.")
+    return [
+      {
+        type: "tool",
+        id: "mooring-1",
+        tool: "start_task",
+        input: { title: "Find the ropes", message: "Look in the shed.", handoff: "background" },
+      },
+      {
+        type: "tool",
+        id: "mooring-2",
+        tool: "start_task",
+        input: { ...MOORINGS, handoff: "background" },
+        tell: true,
+      },
+    ];
+  // "Say these words: <words>": the bot answers with those words alone, as it would write them.
+  const words = /Say these words: ([\s\S]+)$/.exec(text);
+  if (words) return [{ type: "say", pieces: [words[1]!] }];
+  if (/\btidy the plan\b/i.test(text))
+    return [
+      ...(asks
+        ? ([
+            {
+              type: "ask",
+              id: "tidy",
+              kind: "approval",
+              prompt: `Change ${PLAN}?`,
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Deny" },
+              ],
+              action: { kind: "file_change", paths: [PLAN] },
+            },
+          ] satisfies ScriptStep[])
+        : []),
+      work("tidy", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "changed" }],
+      }),
+      { type: "say", pieces: [SAID.tidied] },
+    ];
+  if (text === "Start a task for the survey and put the full report here.")
+    return [
+      { type: "say", pieces: [REPORT.ack] },
+      {
+        type: "tool",
+        id: "start",
+        tool: "start_task",
+        input: {
+          title: REPORT.title,
+          message: REPORT.brief,
+          handoff: "here",
+        },
+      },
+      { type: "say", pieces: [REPORT.duplicate] },
+    ];
+  if (text === REPORT.brief)
+    return [
+      { type: "say", pieces: [REPORT.progress] },
+      { type: "pause", ms: 1 },
+      { type: "tool", id: "send", tool: "send_file", input: { path: "survey.txt" } },
+      { type: "say", pieces: [LONG_REPLY] },
+    ];
   if (text === "Show the trail report")
     return [
       {
@@ -93,6 +323,19 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
     const url = text.slice("Show the report again: ".length);
     return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
   }
+  if (text === QUIET.ask) return [{ type: "say", pieces: [QUIET.reply] }];
+  if (text === TIDES.ask) return [{ type: "say", pieces: [TIDES.reply] }];
+  if (text === BIRD_PAGE.ask)
+    return [
+      {
+        type: "tool",
+        id: "birds",
+        tool: "render_page",
+        input: { html: BIRD_PAGE.html, title: BIRD_PAGE.title },
+      },
+      { type: "say", pieces: [BIRD_PAGE.end] },
+    ];
+  if (text === KESTREL.ask) return [{ type: "say", pieces: [KESTREL.reply] }];
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;
@@ -111,6 +354,36 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         changes: [{ path: "notes/scratch.md", kind: "made" }],
       }),
       { type: "say", pieces: [SAID.narrationLast] },
+    ];
+  // A note before a Clawtrate tool, held open after it until the check calls `release`.
+  if (/\bcheck this task slowly\b/i.test(text))
+    return [
+      { type: "say", pieces: [SAID.readOwnFirst] },
+      { type: "tool", id: "check-own", tool: "read_task", input: {} },
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [SAID.readOwn] },
+    ];
+  // A note before each step, held open after the last until the check calls `release`. The Clawtrate
+  // tool folds the run's steps under its live row.
+  if (/\bwalk the garden\b/i.test(text))
+    return [
+      { type: "tool", id: "walk-own", tool: "read_task", input: {} },
+      ...[WALK.first, ...WALK.notes].flatMap((note, n): ScriptStep[] => [
+        { type: "say", pieces: [note] },
+        work(`bed-${n}`, "command", `ls beds/${n}`, { status: "completed", detail: "ferns.md" }),
+      ]),
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [WALK.end] },
+    ];
+  // A Clawtrate tool, then a file change: the run's steps fold under its line once it ends.
+  if (/\bread this task, then write the plan\b/i.test(text))
+    return [
+      { type: "tool", id: "read-own", tool: "read_task", input: {} },
+      work("noted", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "made" }],
+      }),
+      { type: "say", pieces: [SAID.readThenPlanned] },
     ];
   // Each holds its run open after its change, until the check calls `release`.
   if (/\bwrite the plan\b/i.test(text))
@@ -164,6 +437,12 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
       }),
       { type: "say", pieces: [SAID.notes] },
     ];
+  if (/\bfail after a step\b/i.test(text))
+    return [
+      work("read", "command", "cat AGENTS.md", { status: "completed", detail: "# Agents" }),
+      { type: "say", pieces: [SAID.progress] },
+      { type: "end", outcome: "failed", failure: { kind: "other", message: FAILED } },
+    ];
   if (/\bstuck call\b/i.test(text))
     return [work("stuck", "tool_call", "coder: slow task"), { type: "pause", ms: 3_600_000 }];
   if (/\bsteer me, then stay quiet\b/i.test(text))
@@ -181,13 +460,13 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
     ];
   if (/\bstart a task\b/i.test(text))
     return [
+      { type: "say", pieces: [SAID.started] },
       {
         type: "tool",
         id: "start",
         tool: "start_task",
-        input: { message: HEDGE.brief, title: HEDGE.title },
+        input: { handoff: "task", message: HEDGE.brief, title: HEDGE.title },
       },
-      { type: "say", pieces: [SAID.started] },
     ];
   if (/\bstart a slow task\b/i.test(text))
     return [
@@ -195,7 +474,7 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         type: "tool",
         id: "start",
         tool: "start_task",
-        input: { message: SWEEP.brief, title: SWEEP.title },
+        input: { handoff: "background", message: SWEEP.brief, title: SWEEP.title },
       },
       { type: "say", pieces: [SAID.startedSlow] },
     ];
@@ -261,11 +540,12 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
       const script: ScriptStep[][] = [];
       const agent = new ScriptedAgent({ turns: script, clock, ...capabilities });
       const session = await agent.openSession(input);
+      const asks = input?.permissionMode === "ask";
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push(scriptOf(turn) ?? scriptFor(turn.text));
+          script.push(scriptOf(turn, asks) ?? scriptFor(turn.text));
           return session.startTurn(turn);
         },
         async steerTurn(steer) {

@@ -4,6 +4,7 @@
 // wins over the agent's own command of that name; a Copilot bot shows no refusal; Stop, the time
 // limit and a refused answer keep the words; bare `/theme` opens Appearance; and on an engine from
 // before the question call, `/theme x` is sent as a message, as it always was.
+import { fullDesign } from "../packages/ui/test/studio-design.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -29,7 +30,12 @@ const SIX = {
   text: "#f2ede1",
   secondary: "#7d93c7",
 };
-const MIDNIGHT = { name: "Midnight Gold", light: { ...SIX, background: "#f7f3ea" }, dark: SIX };
+const MIDNIGHT = {
+  ...fullDesign,
+  name: "Midnight Gold",
+  light: { ...SIX, background: "#f7f3ea" },
+  dark: SIX,
+};
 
 const field = (page: Page) => page.getByTestId("composer-input");
 const ground = (page: Page) =>

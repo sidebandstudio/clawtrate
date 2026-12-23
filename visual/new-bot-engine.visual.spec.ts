@@ -5,20 +5,31 @@
 // engine's as its client folds it (packages/engine-client/src/fold/accounts.ts); the accounts are
 // made up.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import {
+  unreadEvidence,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
   openFixture,
   OTTO_DISK,
+  picture,
   settle,
   SIZES,
   type Theme,
 } from "./fixture.ts";
+import { reconnect } from "./link-chips-helpers.ts";
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
-/** New bot's Runs on step on the engine, with "Your ChatGPT plan" chosen: its radio group. */
+/** Codex's own subscription, by its one name: its program's. Another of its goes on with " · ". */
+const CODEX = /^Codex(,|$)/;
+
+/** New bot's Runs on step on the engine, with "Codex" chosen: its radio group. */
 async function accountStep(page: Page, theme: Theme = "dark") {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
   await onEngine(page);
@@ -28,13 +39,13 @@ async function accountStep(page: Page, theme: Theme = "dark") {
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
-  await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
-  await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
+  await choices.getByRole("radio", { name: CODEX }).click();
+  await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
   // Each account beside its agent's logo, one that can't answer too; its name is its own.
   for (const [name, logo] of [
-    [/^Your ChatGPT plan/, "codex"],
-    [/^Your Claude Max plan/, "claude-code"],
-    [/^Work/, "codex"],
+    [CODEX, "codex"],
+    [/^Claude Code(,|$)/, "claude-code"],
+    [/^Codex\s·\sWork(,|$)/, "codex"],
   ] as const)
     await expect(
       choices.getByRole("radio", { name }).locator(`.agent-tile[data-logo="${logo}"] svg`),
@@ -103,12 +114,12 @@ async function onEngine(page: Page, listed = false) {
         ],
         models: listed
           ? [
-              model("codex", "Codex's default", "default", efforts),
+              model("codex", "Codex picks", "default", efforts),
               model("codex", "GPT-5.5", "gpt-5.5", efforts),
               model("codex", "GPT-5.5 mini", "gpt-5.5-mini"),
-              model("claude", "Claude Code's default"),
+              model("claude", "Claude Code picks"),
             ]
-          : [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
+          : [model("codex", "Codex picks"), model("claude", "Claude Code picks")],
       },
     }));
   }, listed);
@@ -119,7 +130,10 @@ async function onEngine(page: Page, listed = false) {
  * on the engine (with `agents`, the rows that let this person set agents up), or on a gateway.
  */
 async function emptyAccountStep(page: Page, engine: boolean, agents = engine) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown`);
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown${engine ? "" : "&gateway=on"}`,
+  );
   if (engine)
     await page.evaluate(
       (agents) =>
@@ -203,12 +217,41 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // One that can't answer can't be chosen.
       for (const name of [/Not on this Mac$/, /Not signed in$/])
         await expect(choices.getByRole("radio", { name })).toBeDisabled();
-      await expect(newBot(page).getByTestId("model-plain")).toHaveText("Codex's default");
+      await expect(newBot(page).getByTestId("model-plain")).toHaveText("Codex picks");
       await expect(newBot(page).getByTestId("create")).toBeEnabled();
       await expect(newBot(page).getByText(/gateway/i)).toHaveCount(0);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-dark-${size.name}.png`);
+    });
+
+    test("#4119: a long subscription name wraps whole on New bot's Runs on step", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      const long = "Side project for the spring catalogue and the shop";
+      await page.evaluate((long) => {
+        (
+          window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:work" ? { ...each, label: long, title: long } : each,
+            ),
+          },
+        }));
+      }, long);
+      const title = choices
+        .locator('[data-value="codex:work"] .b-choice-title')
+        .filter({ hasText: long });
+      await expect(title).toHaveText(`Codex · ${long}`);
+      // Whole: nothing of it is cut off at its end.
+      expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      await picture(page, `new-bot-engine-long-name-dark-${size.name}.png`);
     });
 
     test("New bot's Runs on step on an agent that lists its models: model and effort", async ({
@@ -221,13 +264,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
-      await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+      await choices.getByRole("radio", { name: CODEX }).click();
       await expect(newBot(page).getByTestId("model-plain")).toHaveCount(0);
       await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleName(
-        "Model: Codex's default",
+        "Model: Codex picks",
       );
       await expect(newBot(page).getByTestId("effort-select")).toHaveAccessibleName(
-        "Effort: Medium",
+        "How hard it thinks: Medium",
       );
       await expect(newBot(page).getByText(/gateway/i)).toHaveCount(0);
       await page.mouse.move(0, 0);
@@ -259,7 +302,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(
         newBot(page)
           .getByRole("radiogroup", { name: "Subscriptions" })
-          .getByRole("radio", { name: /^Your ChatGPT plan/ }),
+          .getByRole("radio", { name: CODEX }),
       ).toBeVisible();
       await page.mouse.move(0, 0);
       await settle(page);
@@ -278,7 +321,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("button", { name: "Next" }).click();
       const dialog = newBot(page);
       await expect(dialog.getByText(NONE_READY, { exact: true })).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "Create and set up" })).toBeDisabled();
+      await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-none-ready-dark-${size.name}.png`);
@@ -321,10 +364,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await openFixture(page, "scene=first-bot&access=admin&accounts=none");
       await onEngine(page);
+      await page.getByRole("button", { name: "Get started" }).click();
       const dialog = newBot(page);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
       const choices = dialog.getByRole("radiogroup", { name: "Subscription" });
-      await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
+      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
       for (const name of [/Not on this Mac$/, /Not signed in$/])
         await expect(choices.getByRole("radio", { name })).toBeDisabled();
       await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
@@ -381,4 +425,567 @@ test.describe("New bot with no accounts", () => {
       await expect(dialog.getByTestId("claude-plan-offer")).toHaveCount(0);
       expect(await claudeChecks(page)).toBe(0);
     });
+});
+
+type HomesFixture = {
+  clawtrateFixture: ClawtrateBridge & {
+    setState(change: (state: ClawtrateState) => ClawtrateState): void;
+    sent: BridgeCommand[];
+  };
+  answerFocus: (accepted: boolean) => void;
+  releaseCreate: () => void;
+  releasePicture: () => Promise<void>;
+};
+
+const commands = (page: Page) =>
+  page.evaluate(() => (window as unknown as HomesFixture).clawtrateFixture.sent);
+
+const machine = (page: Page) => newBot(page).getByRole("button", { name: /^Machine:/ });
+
+async function chooseMachine(
+  page: Page,
+  { message, refuseSetup }: { message?: string; refuseSetup?: boolean } = {},
+) {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&create=release${refuseSetup ? "&firstmsg=refused" : ""}`,
+  );
+  await onEngine(page, true);
+  await page.evaluate(() => {
+    const fixture = window as unknown as HomesFixture;
+    const bridge = fixture.clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    let local: ClawtrateState;
+    bridge.invoke = ((command: BridgeCommand) => {
+      if (command.type !== "useBotHome") return invoke(command);
+      bridge.sent.push(command);
+      if (command.homeId === "local") {
+        bridge.setState(() => local);
+        return Promise.resolve(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        fixture.answerFocus = resolve;
+      });
+    }) as ClawtrateBridge["invoke"];
+    bridge.setState((state) => {
+      const { gatewayId, target, connectedAt } = state.connection;
+      return {
+        ...state,
+        botHomeId: "local",
+        botHomes: [
+          {
+            id: "local",
+            name: "This Mac",
+            current: true,
+            connected: true,
+            gatewayId,
+            bots: state.bots,
+            tasksByBot: state.tasksByBot,
+          },
+          {
+            id: "remote",
+            name: "Studio",
+            current: false,
+            connected: true,
+            gatewayId: "studio-engine",
+            bots: [],
+            tasksByBot: {},
+          },
+          {
+            id: "away",
+            name: "Laptop",
+            current: false,
+            connected: false,
+            bots: [],
+            tasksByBot: {},
+          },
+        ],
+        accounts: { ...state.accounts, readOn: { gatewayId, target, connectedAt } },
+      };
+    });
+    local = bridge.getState();
+  });
+  if (message) await page.getByTestId("composer-input").fill(message);
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = newBot(page);
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Wren");
+  await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keep a reading list.");
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("radio", { name: CODEX }).click();
+  await expect(dialog.getByTestId("create")).toBeEnabled();
+  await machine(page).press("ArrowDown");
+  await expect(dialog.getByRole("menuitemradio", { name: "This Mac" })).toBeFocused();
+}
+
+const STUDIO_PLAN = /^Codex, ChatGPT Pro$/;
+
+// Studio has a subscription with the same id but no model list.
+async function showStudio(page: Page, fresh: boolean) {
+  await page.evaluate((fresh) => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => {
+      const read = { gatewayId: "studio-engine", target: 12, connectedAt: Date.now() };
+      return {
+        ...state,
+        botHomeId: "remote",
+        botHomes: state.botHomes!.map((each) => ({ ...each, current: each.id === "remote" })),
+        connection: { ...state.connection, ...read, computer: "Studio" },
+        bots: [],
+        tasksByBot: {},
+        discovery: { ...state.discovery, botsRead: read, tasksRead: read },
+        accounts: fresh
+          ? {
+              ...state.accounts,
+              readOn: read,
+              accounts: [
+                {
+                  ...state.accounts.accounts[0]!,
+                  title: "Studio plan",
+                  detail: "Through Codex on Studio.",
+                  plan: "pro",
+                },
+              ],
+              models: [state.accounts.models[0]!],
+            }
+          : state.accounts,
+      };
+    });
+  }, fresh);
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`New bot across machines at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#3721: choosing a machine keeps the draft and opens the new bot after a reconnect", async ({
+      page,
+    }) => {
+      await chooseMachine(page);
+      const dialog = newBot(page);
+      await picture(dialog, `new-bot-machines-dark-${size.name}.png`);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(machine(page)).toHaveAccessibleName("Machine: Studio");
+      await expect(dialog.getByRole("radio")).toHaveCount(0);
+      await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+      await expect(dialog.getByRole("radio")).toHaveCount(0);
+      await showStudio(page, false);
+      await expect(dialog.getByText("Checking subscriptions…")).toBeVisible();
+      await expect(dialog.getByRole("radio")).toHaveCount(0);
+      await showStudio(page, true);
+      await expect(dialog.getByRole("radio")).toHaveCount(1);
+      const plan = dialog.getByRole("radio", { name: STUDIO_PLAN });
+      await expect(plan).not.toBeChecked();
+      await expect(dialog.getByTestId("create")).toBeDisabled();
+      await dialog.getByRole("button", { name: "Back to the picture" }).click();
+      await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Wren");
+      await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+        "Keep a reading list.",
+      );
+      await dialog.getByRole("button", { name: "Next" }).click();
+      await plan.click();
+      await expect(dialog.getByTestId("model-select")).toHaveCount(0);
+      await picture(dialog, `new-bot-studio-dark-${size.name}.png`);
+      // A first request, so Create and ask has something to send on the chosen machine.
+      await dialog.getByRole("textbox", { name: "First request" }).fill("Start my reading list.");
+      await dialog.getByRole("button", { name: "Create and ask" }).click();
+      await reconnect(page, "dropped");
+      await reconnect(page, "greeted");
+      await reconnect(page, "read");
+      await page.evaluate(() => (window as unknown as HomesFixture).releaseCreate());
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Wren/);
+      await expect
+        .poll(async () => (await commands(page)).filter((c) => c.type === "sendSetupMessage"))
+        .toMatchObject([
+          { text: "Start my reading list.", stamp: { gatewayId: "studio-engine", target: 12 } },
+        ]);
+      const sent = await commands(page);
+      expect(sent.filter((c) => c.type === "useBotHome")).toEqual([
+        { type: "useBotHome", homeId: "remote" },
+      ]);
+      expect(sent.filter((c) => c.type === "createBot")).toMatchObject([
+        {
+          name: "Wren",
+          job: "Keep a reading list.",
+          account: "codex:codex",
+          provider: "codex",
+          model: "default",
+          stamp: { gatewayId: "studio-engine", target: 12 },
+        },
+      ]);
+    });
+
+    test("#3721: an offline machine offers its own reconnect and a removed machine never falls back", async ({
+      page,
+    }) => {
+      await chooseMachine(page);
+      const dialog = newBot(page);
+      await dialog.getByRole("menuitemradio", { name: /Laptop.*Offline/ }).click();
+      await picture(dialog, `new-bot-offline-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Reconnect" }).click();
+      const sent = await commands(page);
+      expect(sent).toContainEqual({ type: "retryBotHome", homeId: "away" });
+      await page.evaluate(() =>
+        (window as unknown as HomesFixture).clawtrateFixture.setState(
+          ({ botHomes: _homes, ...state }) => state,
+        ),
+      );
+      await expect(machine(page)).toHaveAccessibleName("Machine: Choose a machine");
+      await expect(dialog.getByRole("radio")).toHaveCount(0);
+      await expect(dialog.getByTestId("create")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("ControlOrMeta+n");
+      await expect(machine(page)).toHaveAccessibleName("Machine: Choose a machine");
+      await expect(dialog.getByText(/no longer available/)).toBeVisible();
+    });
+  });
+}
+
+test("#3721: a matching snapshot cannot replace a refused switch, even with large text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await chooseMachine(page);
+  const dialog = newBot(page);
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(false));
+  await expect(dialog.getByText(/Couldn’t confirm/)).toBeVisible();
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
+  await page.addStyleTag({
+    content:
+      ":root { --text-xs: 17px; --text-sm: 18px; --text-md: 20px; --text-base: 21px; --text-lg: 23px; }",
+  });
+  await picture(dialog, "new-bot-studio-large-dark-320.png");
+  expect(
+    await dialog.locator(".b-body").evaluate((body) => body.scrollWidth <= body.clientWidth),
+  ).toBe(true);
+  await expect(dialog.getByTestId("create")).toBeInViewport({ ratio: 1 });
+});
+
+for (const pending of [true, false]) {
+  test(`#3721: closing New bot restores the conversation while a switch is ${pending ? "pending" : "confirmed"}`, async ({
+    page,
+  }) => {
+    const message = "Leave this in the conversation.";
+    await chooseMachine(page, { message });
+    const dialog = newBot(page);
+    await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+    if (pending) {
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+    } else {
+      await showStudio(page, true);
+      await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+      await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
+    await expect(dialog).toHaveCount(0);
+    const sent = await commands(page);
+    expect(sent.filter((c) => c.type === "useBotHome")).toEqual([
+      { type: "useBotHome", homeId: "remote" },
+      { type: "useBotHome", homeId: "local" },
+    ]);
+    await expect(page.getByTestId("composer-input")).toHaveValue(message);
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(machine(page)).toHaveAccessibleName("Machine: Studio");
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Back to the picture" }).click();
+    await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Wren");
+    await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+      "Keep a reading list.",
+    );
+  });
+}
+
+test("#3721: a change of machine while drawing the picture neither creates nor takes back focus", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  const dialog = newBot(page);
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
+  await dialog.getByRole("button", { name: "Back to the picture" }).click();
+  await dialog.getByRole("radio", { name: "Shellfolk" }).click();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await page.evaluate(() => {
+    const real = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      return new Promise<void>((resolve, reject) => {
+        (window as unknown as HomesFixture).releasePicture = () =>
+          real.call(this).then(resolve, reject);
+      });
+    };
+  });
+  await dialog.getByTestId("create").click();
+  await expect(dialog.getByTestId("create")).toHaveText("Creating…");
+  await page.evaluate(async () => {
+    const fixture = window as unknown as HomesFixture;
+    // Even identical gateway stamps on another home must not authorize this write.
+    fixture.clawtrateFixture.setState((state) => ({
+      ...state,
+      botHomeId: "away",
+      botHomes: state.botHomes!.map((home) => ({
+        ...home,
+        connected: true,
+        current: home.id === "away",
+      })),
+    }));
+    await fixture.releasePicture();
+  });
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  const sent = await commands(page);
+  expect(sent.filter((c) => c.type === "useBotHome" || c.type === "createBot")).toEqual([
+    { type: "useBotHome", homeId: "remote" },
+  ]);
+});
+
+test("#3721: missing access hides subscriptions, and Set up stays on the chosen machine", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  const dialog = newBot(page);
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
+  const access = (allowed: boolean) =>
+    page.evaluate((allowed) => {
+      (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: allowed },
+      }));
+    }, allowed);
+  await access(false);
+  await expect(dialog.getByText(/You can’t create bots/)).toBeVisible();
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await expect(dialog.getByTestId("create")).toHaveCount(0);
+  await access(true);
+  await expect(dialog.getByRole("radio", { name: STUDIO_PLAN })).not.toBeChecked();
+  await noneReady(page);
+  await dialog.getByRole("button", { name: SET_UP_AGENTS }).click();
+  const setup = page.getByTestId("first-run");
+  await expect(setup).toBeVisible();
+  await setup.getByRole("button", { name: "Done" }).click();
+  await expect(machine(page)).toHaveAccessibleName("Machine: Studio");
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) =>
+        home.current ? { ...home, connected: false } : home,
+      ),
+      connection: {
+        ...state.connection,
+        status: "error",
+        error: { code: "DEVICE_SESSION_ENDED", message: "Access ended.", hint: null },
+      },
+    }));
+  });
+  await expect(dialog.getByText(/no longer available/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  const sent = await commands(page);
+  expect(sent.filter((c) => c.type === "useBotHome")).toEqual([
+    { type: "useBotHome", homeId: "remote" },
+  ]);
+});
+
+test("#3721: a first request that failed on one machine is never offered to a matching bot on another", async ({
+  page,
+}) => {
+  await chooseMachine(page, { refuseSetup: true });
+  await page.keyboard.press("Escape");
+  await newBot(page).getByRole("textbox", { name: "First request" }).fill("Start my reading list.");
+  await newBot(page).getByRole("button", { name: "Create and ask" }).click();
+  await page.evaluate(() => (window as unknown as HomesFixture).releaseCreate());
+  const ask = page.getByRole("button", { name: "Ask Wren", exact: true });
+  await expect(ask).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      botHomeId: "remote",
+      botHomes: state.botHomes!.map((home) => ({
+        ...home,
+        current: home.id === "remote",
+        gatewayId: state.connection.gatewayId,
+        bots: state.bots,
+        tasksByBot: state.tasksByBot,
+      })),
+    }));
+  });
+  await expect(ask).toHaveCount(0);
+  expect(
+    (await commands(page)).filter((command) => command.type === "sendSetupMessage"),
+  ).toHaveLength(1);
+});
+
+test("#3734: a lost Create, after a reconnect to the same engine, goes again with the subscription and model its press chose, not the plan suggested since", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  await page.keyboard.press("Escape");
+  // Work can answer now, and the last bot made is on it: a plan suggested after a reconnect
+  // would be Work, with its default model.
+  await page.evaluate((evidence) => {
+    const fixture = window as unknown as HomesFixture & { creates: BridgeCommand[] };
+    const bridge = fixture.clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    fixture.creates = [];
+    // Every Create is kept; the first one's answer is lost before it reaches the engine.
+    bridge.invoke = ((command: BridgeCommand) => {
+      if (command.type !== "createBot") return invoke(command);
+      fixture.creates.push(command);
+      if (fixture.creates.length === 1)
+        return Promise.reject(new Error("The engine didn't confirm it."));
+      return new Promise(() => {});
+    }) as ClawtrateBridge["invoke"];
+    bridge.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) =>
+          each.id === "codex:work" ? { ...each, status: "ok" as const } : each,
+        ),
+        bindings: [
+          {
+            botId: state.bots[0]!.id,
+            primary: "codex/default@codex:work",
+            provider: "codex",
+            model: "default",
+            account: "codex:work",
+            mode: "account",
+            fallbacks: null,
+            suffixLost: false,
+            accountMissing: false,
+            effort: null,
+            order: null,
+            evidence,
+            fallbacksUnwritten: false,
+          },
+        ],
+      },
+    }));
+  }, unreadEvidence);
+  const dialog = newBot(page);
+  await expect(dialog.getByRole("radio", { name: CODEX })).toBeChecked();
+  await dialog.getByTestId("model-select").click();
+  await page
+    .getByRole("menu", { name: "Model" })
+    .getByRole("menuitemradio", { name: /^GPT-5\.5(?! mini)\b/ })
+    .click();
+  await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(/GPT-5\.5/);
+  await dialog.getByTestId("create").click();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+
+  // The same engine on the same target, newly connected and read again; then a bot listed that
+  // wasn't, so the Create goes again by itself.
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => {
+      const read = {
+        gatewayId: state.connection.gatewayId,
+        target: state.connection.target,
+        connectedAt: (state.connection.connectedAt ?? 0) + 1,
+      };
+      return {
+        ...state,
+        connection: { ...state.connection, connectedAt: read.connectedAt },
+        accounts: { ...state.accounts, readOn: read },
+      };
+    });
+  });
+  await expect(dialog.getByRole("radio", { name: CODEX })).toBeChecked();
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [...state.bots, { ...state.bots[0]!, id: "pell", name: "Pell" }],
+    }));
+  });
+  const creates = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
+    );
+  await expect.poll(async () => (await creates()).length).toBe(2);
+  const [pressed, again] = await creates();
+  expect(pressed).toMatchObject({ account: "codex:codex", model: "gpt-5.5" });
+  expect(again!.commandId).toBe(pressed!.commandId);
+  const { stamp: _pressed, ...sent } = pressed!;
+  const { stamp: _again, ...tried } = again!;
+  expect(tried).toEqual(sent);
+});
+
+test("#3931: a lost Create waits while the window is on another machine: New bot is empty there, and back on the chosen one it goes again once, as its press sent it", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  const dialog = newBot(page);
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
+  await page.evaluate(() => {
+    const fixture = window as unknown as HomesFixture & { creates: BridgeCommand[] };
+    const bridge = fixture.clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    fixture.creates = [];
+    bridge.invoke = ((command: BridgeCommand) => {
+      if (command.type !== "createBot") return invoke(command);
+      fixture.creates.push(command);
+      // The first Create's answer is lost; the next waits.
+      if (fixture.creates.length === 1)
+        return Promise.reject(new Error("The engine didn't confirm it."));
+      return new Promise(() => {});
+    }) as ClawtrateBridge["invoke"];
+  });
+  await dialog.getByTestId("create").click();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+  // Closing goes back to This Mac, another engine: the Create waits for Studio.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as HomesFixture).clawtrateFixture.getState().botHomeId,
+      ),
+    )
+    .toBe("local");
+  await page.keyboard.press("ControlOrMeta+n");
+  const name = dialog.getByRole("textbox", { name: "Name" });
+  await expect(name).toHaveValue("");
+  await name.fill("Juno");
+  await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Plan the week.");
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+  const creates = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
+    );
+  expect(await creates()).toHaveLength(1);
+  // On Studio again it goes by itself, and New bot there shows that Create, never Juno's draft.
+  await machine(page).press("ArrowDown");
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await expect(
+    dialog.getByText("Choose where Wren lives and which subscription it uses."),
+  ).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: STUDIO_PLAN })).toBeChecked();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+  await expect.poll(async () => (await creates()).length).toBe(2);
+  const [pressed, again, ...more] = await creates();
+  expect(more).toEqual([]);
+  expect(pressed!.commandId).toBeTruthy();
+  expect(pressed!.stamp.gatewayId).toBe("studio-engine");
+  expect(again).toEqual({ ...pressed!, stamp: again!.stamp });
+  expect(again!.stamp.gatewayId).toBe("studio-engine");
 });

@@ -126,7 +126,7 @@ async function thisMacPage() {
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="here"] .mh-open').click();
@@ -288,7 +288,6 @@ test.beforeAll(async ({ browser }) => {
     agents: lookingAgents(),
     env: {},
     lan: {
-      openssl: () => undefined,
       bonjour: {
         publish: () => Promise.reject(new Error("nothing is published here")),
         close: async () => {},

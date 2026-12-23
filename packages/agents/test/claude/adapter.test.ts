@@ -1,14 +1,16 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import type { AgentEvent, Recording } from "../../src/index.ts";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CantAskEveryTimeError, type AgentEvent, type Recording } from "../../src/index.ts";
+import type { OpenSessionInput } from "../../src/adapter.ts";
+import { ClaudeAdapter } from "../../src/claude/adapter.ts";
 import { limitWindow } from "../../src/claude/events.ts";
 import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { loadRecording } from "../recordings.ts";
-import { claude, open, play, prompts, Watched } from "./harness.ts";
+import { claude, fakeClaudeFolder, open, play, prompts, saysVersion, Watched } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -128,6 +130,33 @@ describe("the Claude Code adapter, against recordings", () => {
     ]);
   });
 
+  it("#3867: names the file its Read tool reads, and no file for a search or a command that prints one", async () => {
+    const at = "/tmp/claude-adapter-test/references/trip.txt";
+    const played = play(
+      withFileTools([
+        { name: "Read", input: { file_path: at }, output: {} },
+        { name: "Grep", input: { pattern: "platform", path: at }, output: {} },
+        { name: "Bash", input: { command: `cat ${at}` }, output: {} },
+      ]),
+    );
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+    const done = of(watched.events, "work_item").filter(
+      (item) => item.status === "completed" && item.kind !== "thinking",
+    );
+    expect(done.map((item) => [item.title, item.reads])).toEqual([
+      ["Read", [at]],
+      ["Grep", undefined],
+      [`cat ${at}`, undefined],
+    ]);
+  });
+
   it("plays a simple turn and learns the session id", async () => {
     const played = play("simple/claude_transcript.ndjson");
     const watched = await open(played);
@@ -144,7 +173,8 @@ describe("the Claude Code adapter, against recordings", () => {
       { type: "turn_started", turnId: "t1" },
       // With its fast mode's state as the tier, from its first frame.
       { type: "session", status: "ready", agentSessionId: id, tier: "off" },
-      // Its first frame lists no commands and no skills.
+      // Its first frame lists no tools, no commands and no skills.
+      { type: "tools", tools: [] },
       { type: "commands", commands: [] },
       // The model its first reply came from.
       {
@@ -158,8 +188,20 @@ describe("the Claude Code adapter, against recordings", () => {
         type: "message",
         turnId: "t1",
         id: "msg_01CM449j71BXKjsRZZpW2z64:0",
+        responseId: "msg_01CM449j71BXKjsRZZpW2z64",
         text: "fixture simple ok",
         streaming: false,
+      },
+      {
+        type: "usage",
+        turnId: "t1",
+        of: "conversation",
+        count: {
+          tokens: { read: 2341, reread: 9455, written: 6 },
+          cost: { amount: 0.011703, unit: "USD" },
+        },
+        atLeast: { read: 2341, reread: 9455, written: 6 },
+        covers: "whole",
       },
       { type: "turn_ended", turnId: "t1", outcome: "finished" },
       { type: "session", status: "closed" },
@@ -219,6 +261,233 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(watched.open()).toEqual([]);
   });
 
+  it("#3617: a session that asks every time runs its own hooks and none set up in Claude Code, with its scheduler off; any other keeps both", async () => {
+    const opened = async (more: Partial<OpenSessionInput>) => {
+      const played = play("tool_call_denied_write/claude_transcript.ndjson", {
+        startProgram: saysVersion(() => "2.1.337"),
+      });
+      await open(played, { permissionMode: "ask", ...more });
+      return played.replay.opened[0]!;
+    };
+    const every = await opened({ asksEveryTime: true });
+    expect(every.settings).toEqual({ fastMode: false, disableAllHooks: true });
+    expect(every.env).toMatchObject({ CLAUDE_CODE_DISABLE_CRON: "1" });
+    const input = {
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      transcript_path: "/nowhere",
+      cwd: "/nowhere",
+      tool_name: "Bash",
+      tool_input: { command: "git status" },
+      tool_use_id: "tool-1",
+    } as const;
+    const said = ({ hooks }: typeof every) =>
+      hooks!.PreToolUse![0]!.hooks[0]!(input, "tool-1", { signal: new AbortController().signal });
+    expect(await said(every)).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
+    const ordinary = await opened({});
+    expect(ordinary.settings).toEqual({ fastMode: false });
+    expect(ordinary.env).not.toHaveProperty("CLAUDE_CODE_DISABLE_CRON");
+    expect(await said(ordinary)).toEqual({});
+  });
+
+  /** An adapter on a `claude` of its own, whose version is `at.version`, and each time it was asked. */
+  function versioned(version: string) {
+    const program = fakeClaudeFolder();
+    onTestFinished(() => program.remove());
+    const at = { version, asked: 0 };
+    const { replay } = play("tool_call_denied_write/claude_transcript.ndjson");
+    const adapter = new ClaudeAdapter({
+      run: replay.run,
+      startProgram: saysVersion(() => ((at.asked += 1), at.version)),
+    });
+    const input = { env: { PATH: program.dir }, cwd: "/tmp" };
+    const look = () => adapter.look({ ...input, signal: new AbortController().signal });
+    const can = () => adapter.capabilities().asksEveryTime;
+    /** Another file in the program's place, as an update leaves. */
+    const replace = () => {
+      rmSync(program.path);
+      writeFileSync(program.path, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    };
+    return { adapter, at, can, input, look, program, replace, replay };
+  }
+
+  it.each([
+    { version: "2.1.337", says: true },
+    { version: "2.1.1000", says: true },
+    { version: "2.2.0", says: true },
+    { version: "3.0.0", says: true },
+    { version: "2.1.336", says: "needs-update" },
+    { version: "2.0.400", says: "needs-update" },
+    { version: "1.9.999", says: "needs-update" },
+    { version: "2.1.337-beta.1", says: false },
+    { version: "2.1", says: false },
+    { version: "unknown", says: false },
+  ])(
+    "#3617: Claude Code $version can be held to ask every time: $says",
+    async ({ version, says }) => {
+      const can = says === true;
+      const e = versioned(version);
+      expect(e.can()).toBe("unknown");
+      await e.look();
+      expect(e.can()).toBe(says);
+      expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(can);
+      expect(e.at.asked).toBe(can ? 1 : 2);
+    },
+  );
+
+  it("#4320: a Claude Code from before 2.1.337 doesn't start for a connected tool the bot asks about", async () => {
+    const e = versioned("2.1.336");
+    const open = (askFirst: string[]) =>
+      e.adapter.openSession({
+        ...e.input,
+        instructions: "",
+        model: "claude-sonnet-4-6",
+        permissionMode: "ask",
+        askFirst,
+      });
+    await expect(open(["mcp__mail"])).rejects.toThrow(
+      "This bot's rules are not enforced on this version of Claude Code: asking before using mail.",
+    );
+    expect(e.replay.opened).toEqual([]);
+    // The engine asks about its own, whatever the version.
+    await (await open(["mcp__clawtrate__send_file"])).close();
+    expect(e.at.asked).toBe(1);
+  });
+
+  it("#3617: a Claude Code changed since it was looked at can't be held to ask every time until its version is read again", async () => {
+    const e = versioned("2.1.337");
+    await e.look();
+    e.replace();
+    expect(e.can()).toBe("unknown");
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(true);
+    expect(e.can()).toBe(true);
+
+    // A no is asked again though the file is the same.
+    e.at.version = "2.1.331";
+    e.replace();
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(false);
+    e.at.version = "2.1.337";
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(true);
+    e.at.version = "2.1.331";
+    e.replace();
+    expect(await e.adapter.asksEveryTimeNow(e.input)).toBe(false);
+    expect(e.can()).toBe("needs-update");
+
+    // Another program, found first now.
+    const other = versioned("2.1.355");
+    const env = { PATH: `${other.program.dir}:${e.program.dir}` };
+    e.at.version = "2.1.355";
+    expect(await e.adapter.asksEveryTimeNow({ ...e.input, env })).toBe(true);
+    expect(e.at.asked).toBe(6);
+
+    e.program.remove();
+    other.program.remove();
+    expect(e.can()).toBe("unknown");
+    expect(await e.adapter.asksEveryTimeNow({ ...e.input, env })).toBe(false);
+  });
+
+  it.each([
+    ["/old", "/new"],
+    ["/new", "/old"],
+  ])(
+    "#3617: two folders asked at once are each answered by the version there, %s answering first",
+    async (...order) => {
+      const program = fakeClaudeFolder();
+      onTestFinished(() => program.remove());
+      const answers = new Map<string, () => void>();
+      const adapter = new ClaudeAdapter({
+        startProgram: (call) => {
+          const version = call.cwd === "/new" ? "2.1.337" : "2.1.331";
+          const { ended, stop } = saysVersion(() => version)(call);
+          return {
+            ended: new Promise((resolve) => {
+              answers.set(call.cwd!, () => resolve(ended));
+              // Both are asked by now, and answer in this order with nothing in between.
+              if (answers.size === 2) for (const cwd of order) answers.get(cwd)!();
+            }),
+            stop,
+          };
+        },
+      });
+      const ask = (cwd: string) => adapter.asksEveryTimeNow({ env: { PATH: program.dir }, cwd });
+      expect(await Promise.all(["/old", "/new"].map(ask))).toEqual([false, true]);
+    },
+  );
+
+  it("#3617: a session that asks every time isn't opened on an older Claude Code, whatever its last look said, and an ordinary one is", async () => {
+    const e = versioned("2.1.337");
+    await e.look();
+    // The same file, which starts another version now.
+    e.at.version = "2.1.331";
+    const more = { instructions: "", permissionMode: "ask", model: "claude-sonnet-4-6" } as const;
+    const input = { ...e.input, ...more };
+    await expect(e.adapter.openSession({ ...input, asksEveryTime: true })).rejects.toThrow(
+      CantAskEveryTimeError,
+    );
+    expect(e.replay.opened).toEqual([]);
+    expect(e.can()).toBe("needs-update");
+    await e.adapter.openSession(input);
+    expect(e.at.asked).toBe(2);
+  });
+
+  it("#4187: a session is kept to the bot's folder only with every change asked, and never beside an administrator's tool servers", async () => {
+    const at = fakeClaudeFolder();
+    onTestFinished(() => at.remove());
+    const { replay } = play("tool_call_denied_write/claude_transcript.ndjson");
+    const adapter = (managedToolServersPath: string) =>
+      new ClaudeAdapter({
+        run: replay.run,
+        startProgram: saysVersion(() => "2.1.337"),
+        managedToolServersPath,
+      });
+    const input: OpenSessionInput = {
+      env: { PATH: at.dir },
+      cwd: "/tmp",
+      instructions: "",
+      model: "claude-sonnet-4-6",
+      permissionMode: "ask",
+      asksEveryTime: true,
+      ownFolderOnly: true,
+    };
+    const none = join(at.dir, "none.json");
+    expect(adapter(none).capabilities().ownFolderOnly).toBe(true);
+    const { asksEveryTime: _every, ...withoutAsking } = input;
+    const { permissionMode: _mode, ...withoutMode } = input;
+    for (const less of [withoutAsking, withoutMode, { ...input, permissionMode: "full-access" }]) {
+      await expect(adapter(none).openSession(less as OpenSessionInput)).rejects.toThrow(
+        CantAskEveryTimeError,
+      );
+    }
+    await expect(adapter(at.path).openSession(input)).rejects.toThrow(CantAskEveryTimeError);
+    expect(replay.opened).toEqual([]);
+
+    const session = await adapter(none).openSession(input);
+    await session.startTurn({ turnId: "t1", text: "Look", files: [] });
+    const [{ hooks, settingSources }] = replay.opened as [(typeof replay.opened)[number]];
+    expect(settingSources).toEqual(["project", "local"]);
+    const says = (tool_name: string, tool_input: Record<string, unknown>) =>
+      hooks!.PreToolUse![0]!.hooks[0]!(
+        {
+          hook_event_name: "PreToolUse",
+          session_id: "s",
+          transcript_path: "/nowhere",
+          cwd: "/tmp",
+          tool_name,
+          tool_input,
+          tool_use_id: "tool-1",
+        },
+        "tool-1",
+        { signal: new AbortController().signal },
+      );
+    // Both hold in the one session: a command and the web ask, and a file elsewhere isn't read.
+    const decision = (permissionDecision: string) => ({
+      hookSpecificOutput: { permissionDecision },
+    });
+    expect(await says("Bash", { command: "git status" })).toMatchObject(decision("ask"));
+    expect(await says("WebSearch", { query: "lunch" })).toMatchObject(decision("ask"));
+    expect(await says("Read", { file_path: "/etc/hosts" })).toMatchObject(decision("deny"));
+  });
+
   it("asks for approval in the asking mode, and a decline reaches Claude Code", async () => {
     const played = play("tool_call_denied_write/claude_transcript.ndjson");
     const watched = await open(played, { permissionMode: "ask" });
@@ -255,6 +524,26 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(write.map((item) => item.status)).toEqual(["running", "failed"]);
     expect(of(watched.events, "message").at(-1)).toMatchObject({ text: "write permission denied" });
     expect(watched.open()).toEqual([]);
+  });
+
+  it("#4211: an approval names the tool call it waits on, by its item's id", async () => {
+    const played = play("tool_call_denied_write/claude_transcript.ndjson");
+    const watched = await open(played, { permissionMode: "ask" });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    const asked = await watched.next((event) => event.type === "request");
+    const [write] = of(watched.events, "work_item").filter((item) => item.kind === "file_change");
+    expect(write).toMatchObject({ status: "running" });
+    expect(asked).toMatchObject({ itemId: write!.id });
+    await watched.session.respond({
+      requestId: (asked as { id: string }).id,
+      answer: { optionId: "decline" },
+    });
+    await watched.ended("t1");
+    played.player.finish();
   });
 
   it("turns a question into a request and sends the answer back as the tool's result", async () => {
@@ -371,6 +660,29 @@ describe("the Claude Code adapter, against recordings", () => {
     },
   );
 
+  it("#2531: starts no fresh conversation for a gone one once the session may no longer act", async () => {
+    const played = play("resume_missing_result/claude_transcript.ndjson", { holdAt: ["result"] });
+    const gone = played.recording.metadata?.resumeSessionId as string;
+    let left = false;
+    const watched = await open(played, {
+      resumeSessionId: gone,
+      beforeActing: () => {
+        if (left) throw new Error("Not here now.");
+      },
+    });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    await played.player.reached("result");
+    left = true;
+    played.player.release("result");
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "failed" });
+    await watched.closed();
+    expect(played.replay.opened.map((options) => options.resume)).toEqual([gone]);
+  });
+
   it("gives the conversation so far only to a conversation that turned out gone", async () => {
     // The hand-made recording, its message sent again to the new conversation with the history
     // ahead of it. The first try, to the stored conversation, has none.
@@ -418,6 +730,34 @@ describe("the Claude Code adapter, against recordings", () => {
     });
   });
 
+  it("#3828: Claude Code reports busy on overloaded or status 529, never from the words", async () => {
+    for (const [error, status, kind] of [
+      ["overloaded", null, "busy"],
+      ["server_error", 529, "busy"],
+      ["server_error", 500, "other"],
+    ] as const) {
+      const played = play(
+        edited("usage_limit", (frame) => {
+          if (frame.type === "assistant") return { ...frame, error };
+          if (frame.type === "result")
+            return { ...frame, api_error_status: status, result: "Overloaded" };
+          return frame;
+        }),
+      );
+      const watched = await open(played);
+      await watched.session.startTurn({
+        turnId: "t1",
+        text: prompts(played.recording)[0]!,
+        files: [],
+      });
+      expect(await watched.ended("t1")).toMatchObject({
+        outcome: "failed",
+        failure: { kind, message: "Overloaded" },
+      });
+      played.player.finish();
+    }
+  });
+
   it("ends a turn that hit a usage limit with that kind", async () => {
     const played = play("usage_limit/claude_transcript.ndjson");
     const watched = await open(played);
@@ -458,6 +798,26 @@ describe("the Claude Code adapter, against recordings", () => {
       { type: "limits", limits: { windows: [weekly] } },
     ]);
   });
+
+  it.each(["overage", "seven_day_overage_included"])(
+    "#4655: a window that counts extra usage isn't the plan's: %s",
+    async (rateLimitType) => {
+      const played = play(
+        edited("rate_limits", (frame) => {
+          const info = frame.rate_limit_info as { rateLimitType?: string } | undefined;
+          return info?.rateLimitType === "five_hour"
+            ? { ...frame, rate_limit_info: { ...info, rateLimitType } }
+            : frame;
+        }),
+      );
+      const watched = await open(played, { home: "/tmp/claude-adapter-test-home" });
+      await watched.session.startTurn({ turnId: "t1", text: "Say hi.", files: [] });
+      await watched.closed();
+      played.player.finish();
+      const windows = of(watched.events, "limits").flatMap((event) => event.limits.windows);
+      expect(windows.map(({ id }) => id)).toEqual(["seven_day"]);
+    },
+  );
 
   it("leaves out a limit's value that is null, missing or not a number, and a window with no id", () => {
     const window = (info: Record<string, unknown>) =>

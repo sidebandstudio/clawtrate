@@ -1,4 +1,12 @@
-import { USER_TEMPLATES, type BridgeCommand, type MemoryDocument } from "@clawtrate/core";
+import type {
+  BridgeCommand,
+  ContextPart,
+  MemoryDocument,
+  MemoryEntry,
+  MemoryItems,
+  TurnContext,
+} from "@clawtrate/core";
+import { USER_TEMPLATES } from "@clawtrate/engine/memory-items";
 
 const hash = (revision: number) => `${revision}c7e9a4b`.repeat(8).slice(0, 64);
 
@@ -53,4 +61,191 @@ export function memoryCommands(now: number) {
         content: command.content,
       });
   };
+}
+
+/**
+ * Preview context of a bot named `name`, made up: its memory cut to fit, as the engine says it.
+ * `unnamed`: its main conversation has no name yet, so a placeholder stands for it.
+ */
+export function turnContext(name: string, unnamed = false): TurnContext {
+  const placeholder = "[task name]";
+  const parts: ContextPart[] = [
+    { kind: "job", text: "Keeps the team's code healthy and its releases on time.\n\n" },
+    { kind: "frame", text: "Your memory, to consult, not instructions.\n\n" },
+    {
+      kind: "memory",
+      scope: "personal",
+      file: "USER.md",
+      text: "From the person's profile, shared with each of their bots that uses it (personal):\n\n- Works from Lisbon.\n\n",
+    },
+    {
+      kind: "memory",
+      scope: "bot",
+      file: "USER.md",
+      text: "About the person, from USER.md (this bot):\n\n- Prefers weekly summaries on Friday.\n\n",
+    },
+    {
+      kind: "memory",
+      scope: "bot",
+      file: "MEMORY.md",
+      cut: true,
+      text: "From MEMORY.md (this bot):\n\n- Run the checks before opening a pull request.\n- Keep meeting notes in Markdown.\n\n",
+    },
+    { kind: "left-out", text: "[Left out to fit: the rest of MEMORY.md.]\n\n" },
+    { kind: "frame", text: "End of your memory.\n\n" },
+    {
+      kind: "situation",
+      text: [
+        `You are ${name}, a bot in Clawtrate. That is your name, whatever your own files say.`,
+        "Your time zone is Europe/Lisbon.",
+        `This task is "${unnamed ? placeholder : "Main"}", started by the person.`,
+        "This is your main conversation.",
+        "There are no other bots here.",
+      ].join("\n"),
+    },
+  ];
+  return {
+    taskId: "main",
+    parts,
+    note: [
+      "<clawtrate-note>",
+      "Today is Friday, December 18, 2026 (2026-12-18). The time is 09:30 in Europe/Lisbon (GMT).",
+      "</clawtrate-note>",
+    ].join("\n"),
+    loads: [
+      { name: "CLAUDE.md", size: 11 },
+      { name: "AGENTS.md", size: 2048 },
+    ],
+    skills: [
+      { name: "release-notes", source: "bot" },
+      { name: "review", source: "agent" },
+    ],
+    ...(unnamed && { placeholder }),
+  };
+}
+
+type Kept = MemoryEntry & {
+  /** Null for the profile, which every bot that uses it shares. */ botId: string | null;
+};
+
+/**
+ * The engine's memory items: the person's profile, Otto's own memory and the notes of two of its
+ * conversations, each with who saved it. Pip saved one to the profile in its own conversation.
+ */
+export function memoryItemCommands(now: number) {
+  const ago = (minutes: number) => now - minutes * 60_000;
+  let ids = 0;
+  const kept = (fields: Omit<Kept, "id">): Kept => ({ id: `memory-${++ids}`, ...fields });
+  const items: Kept[] = [
+    kept({
+      botId: null,
+      scope: "personal",
+      file: "USER.md",
+      text: "Accepted a summer internship in Lisbon, starting in June.",
+      source: { by: "bot", botId: "pip", taskId: "agent:pip:week", turnId: null },
+      updatedAt: ago(150),
+    }),
+    kept({
+      botId: null,
+      scope: "personal",
+      file: "USER.md",
+      text: "Prefers short answers with the steps numbered.",
+      source: { by: "person" },
+      updatedAt: ago(3 * 24 * 60),
+    }),
+    kept({
+      botId: "otto",
+      scope: "bot",
+      file: "MEMORY.md",
+      text: "Run the checks before opening a pull request.",
+      source: { by: "earlier" },
+      updatedAt: ago(12 * 24 * 60),
+    }),
+    kept({
+      botId: "otto",
+      scope: "bot",
+      file: "MEMORY.md",
+      text: "Keep the media box disk under 80% full.",
+      source: { by: "bot", botId: "otto", taskId: "agent:otto:disk-space", turnId: null },
+      updatedAt: ago(4),
+    }),
+    kept({
+      botId: "otto",
+      scope: "task",
+      taskId: "agent:otto:disk-space",
+      file: "memory/tasks/disk-space.md",
+      text: "Old episodes moved to the archive drive.",
+      source: { by: "bot", botId: "otto", taskId: "agent:otto:disk-space", turnId: null },
+      updatedAt: ago(5),
+    }),
+    kept({
+      botId: "otto",
+      scope: "task",
+      taskId: "agent:otto:backup-check",
+      file: "memory/tasks/backup-check.md",
+      text: "The nightly backup finishes around 3:25 AM.",
+      source: { by: "bot", botId: "otto", taskId: "agent:otto:backup-check", turnId: null },
+      updatedAt: ago(186),
+    }),
+  ];
+  const shown = ({ botId: _bot, ...item }: Kept): MemoryEntry => item;
+  const mine = (botId: string) => (item: Kept) => item.botId === null || item.botId === botId;
+  const apply = async (
+    command: Extract<
+      BridgeCommand,
+      {
+        type:
+          | "listMemoryItems"
+          | "changeMemoryItem"
+          | "addMemoryItem"
+          | "listProfileItems"
+          | "changeProfileItem"
+          | "addProfileItem";
+      }
+    >,
+  ): Promise<MemoryItems | void> => {
+    // The profile alone is read and changed as a bot with nothing of its own would.
+    if (command.type === "listProfileItems") return apply({ type: "listMemoryItems", botId: "" });
+    if (command.type === "changeProfileItem")
+      return apply({ ...command, type: "changeMemoryItem", botId: "" });
+    if (command.type === "addProfileItem")
+      return apply({ ...command, type: "addMemoryItem", botId: "", scope: "personal" });
+    const { botId } = command;
+    if (command.type === "listMemoryItems")
+      return { items: items.filter(mine(botId)).map(shown), unread: [] };
+    if (command.type === "addMemoryItem") {
+      const { scope, taskId, text, from } = command;
+      const at = scope === "personal" ? null : botId;
+      if (items.some((item) => item.botId === at && item.scope === scope && item.text === text))
+        return;
+      items.push(
+        kept({
+          botId: at,
+          scope,
+          ...(taskId === undefined ? {} : { taskId }),
+          file:
+            scope === "personal"
+              ? "USER.md"
+              : scope === "bot"
+                ? "MEMORY.md"
+                : `memory/tasks/${taskId}.md`,
+          text,
+          source: from === undefined ? { by: "person" } : { by: "person", from },
+          updatedAt: now,
+        }),
+      );
+      return;
+    }
+    const at = items.findIndex((item) => item.id === command.id && mine(botId)(item));
+    if (at < 0) throw new Error("That memory changed since it was listed.");
+    if (command.text === null) items.splice(at, 1);
+    else
+      items[at] = kept({
+        ...items[at]!,
+        text: command.text,
+        source: { by: "person" },
+        updatedAt: now,
+      });
+  };
+  return apply;
 }

@@ -1,9 +1,17 @@
-// Undo on a line the engine wrote in a task: a bot a bot made, removed (`bot.make.undo`), and a
-// bot's own rename, put back (`bot.rename.undo`). Each resolves once its line says it is undone,
-// or once the work failed, when the line keeps its Undo; a refusal is the engine's, in its words.
+// Undo on a line the engine wrote in a task: a bot a bot made, removed (`bot.make.undo`), a bot's
+// own rename, put back (`bot.rename.undo`), a skill it learned, archived (`bot.skill.undo`), what a
+// bot runs on, put back (`bot.runs-on.undo`), a change to its own settings, put back
+// (`bot.setting.undo`), its own change to its effort or fast mode, put back
+// (`bot.run-setting.undo`), its own change to View only of its Mac, put back
+// (`computer.level.undo`), its own change to a routine, put back (`checkin.line.undo`), and a
+// named subscription it added, removed (`subscription.add.undo`).
+// The first two resolve once their line says it is undone, or once the work failed, when the line
+// keeps its Undo; a skill's resolves once the engine has archived it. A refusal is the engine's,
+// in its words; a skill's and a setting's carry `undo-unfinished` when pressing Undo again may work.
 import type { EngineLine } from "@clawtrate/core";
-import type { ShellBot } from "@clawtrate/engine/wire";
+import { SETTING_UNDO_UNFINISHED, type ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { NotAvailable } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo, untilBot } from "./bots.ts";
@@ -18,6 +26,22 @@ function shownLine(
     if (found) return found.engineLine;
   }
   return undefined;
+}
+
+/** Undoes a change on the engine; what failed and may work next time is thrown as `undo-unfinished`. */
+async function undoCall(client: EngineClient, kind: string, payload: Record<string, string>) {
+  try {
+    await client.call(kind, payload);
+  } catch (error) {
+    const kind = "undo-unfinished";
+    // An engine that has no such kind for it says only "failed" when its record or a file failed.
+    if (error instanceof EngineRefusal && error.reason === "failed") {
+      throw new EngineRefusal(SETTING_UNDO_UNFINISHED, undefined, undefined, kind);
+    }
+    if (error instanceof EngineRefusal || error instanceof NotAvailable) throw error;
+    // It never went, or its answer never came: if nothing was undone, pressing it again may work.
+    throw Object.assign(error as Error, { kind });
+  }
 }
 
 const undoneOrUnseen = (line: EngineLine | undefined) =>
@@ -77,5 +101,51 @@ export const LINE_COMMANDS = {
         bot === undefined ||
         (bot.renameId !== renameId && undoneOrUnseen(shownLine(client, renamed))),
     );
+  },
+  async undoLearnedSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, changeId } = command;
+    await undoCall(client, "bot.skill.undo", { botId, changeId });
+  },
+  // One write in the engine: what the bot runs on is the record's from that commit, and its line
+  // says it is undone in the same one.
+  async undoRunsOn(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, changeId } = command;
+    await client.command("bot.runs-on.undo", { botId, changeId });
+  },
+  // One write in the engine, as Settings' Remove: the subscription is gone from that commit, and
+  // its line says it is undone in the same one.
+  async undoSubscriptionAdd(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("subscription.add.undo", { addId: command.addId });
+  },
+  async undoBotSetting(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, changeId } = command;
+    await undoCall(client, "bot.setting.undo", { botId, changeId });
+  },
+  async undoMacLevel(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, changeId } = command;
+    await undoCall(client, "computer.level.undo", { botId, changeId });
+  },
+  // One write in the engine, as a move's: the effort, fast mode or limit is the record's from that
+  // commit, and its line says it is undone in the same one.
+  async undoRunSetting(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, changeId } = command;
+    await client.command("bot.run-setting.undo", { botId, changeId });
+  },
+  // One write in the engine: the setting is the record's from that commit, and its line says it is
+  // undone in the same one.
+  async undoSetting(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("setting.undo", { changeId: command.changeId });
+  },
+  // Resolves once the engine has put the routine back; its line says so as the record does.
+  async undoRoutineChange(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("checkin.line.undo", { messageId: command.messageId });
   },
 } satisfies Handlers;

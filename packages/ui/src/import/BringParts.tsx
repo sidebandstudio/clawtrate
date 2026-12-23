@@ -192,8 +192,8 @@ function runNotice({
 export function BringOverRow({ name, onClose }: { name: string; onClose: () => void }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const { found } = useFound(bridge, connection.canAdmin, connectedEngine(connection));
-  if (!connection.canAdmin) return null;
+  const { found } = useFound(bridge, connection.canManage, connectedEngine(connection));
+  if (!connection.canManage) return null;
   const byProduct = foundByProduct(found);
   return (
     <div>

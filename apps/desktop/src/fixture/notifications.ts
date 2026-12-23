@@ -33,6 +33,8 @@ export type FixtureNotifications = DesktopNotifications & {
   choose(target: NoticeTarget): void;
   /** The bot the interface last said is on screen. */
   shownBot: string | null;
+  /** The task the interface last said it has a call on. */
+  callingTask: string | null;
 };
 
 export function fixtureNotifications(
@@ -70,6 +72,7 @@ export function fixtureNotifications(
   const openers = new Set<(target: NoticeTarget) => void>();
   const stand: FixtureNotifications = {
     shownBot: null,
+    callingTask: null,
     get: async () => snapshot,
     async setEnabled(on) {
       return take({ ...snapshot, enabled: on });
@@ -99,6 +102,9 @@ export function fixtureNotifications(
     },
     showing(botId) {
       stand.shownBot = botId;
+    },
+    calling(taskKey) {
+      stand.callingTask = taskKey;
     },
     onOpen(listener) {
       openers.add(listener);

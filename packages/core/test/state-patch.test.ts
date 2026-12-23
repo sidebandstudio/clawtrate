@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { applyStatePatch, diffState, emptyActivity, initialState, newRun } from "../src/index.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  applyStatePatch,
+  batchSnapshots,
+  createStore,
+  diffState,
+  emptyActivity,
+  initialState,
+  newRun,
+} from "../src/index.ts";
 import type { ClawtrateState, Transcript } from "../src/types.ts";
 
 function transcript(key: string, text: string): Transcript {
@@ -39,6 +47,40 @@ function transcript(key: string, text: string): Transcript {
 }
 
 describe("incremental state patches", () => {
+  it("#3461: the first ready chat replaces a waiting load, then streaming updates batch again", () => {
+    vi.useFakeTimers();
+    const store = createStore(initialState);
+    const sent: ClawtrateState[] = [];
+    const stop = batchSnapshots(
+      store.subscribe,
+      (state) => sent.push(state),
+      16,
+      (state) => state.transcripts.chat?.status === "ready" && !sent.length,
+    );
+    try {
+      const chat = transcript("chat", "one");
+      store.set({ ...initialState, transcripts: { chat: { ...chat, status: "loading" } } });
+      vi.advanceTimersByTime(4);
+      expect(sent).toHaveLength(0);
+      store.set({ ...initialState, transcripts: { chat } });
+      expect(sent.map((state) => state.transcripts.chat)).toEqual([chat]);
+      store.set({ ...initialState, transcripts: { chat: transcript("chat", "two") } });
+      const last = transcript("chat", "three");
+      store.set({ ...initialState, transcripts: { chat: last } });
+      vi.advanceTimersByTime(15);
+      expect(sent).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(sent.map((state) => state.transcripts.chat)).toEqual([chat, last]);
+      store.set(initialState);
+      stop();
+      vi.runAllTimers();
+      expect(sent).toHaveLength(2);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("returns null when state references are identical", () => {
     expect(diffState(initialState, initialState)).toBeNull();
   });

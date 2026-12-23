@@ -6,6 +6,7 @@
 // opens the attached picture in the conversation's viewer (#1369).
 import { crc32, deflateSync } from "node:zlib";
 import { test, type Locator, type Page } from "@playwright/test";
+import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -57,6 +58,12 @@ const HARBOUR: FileSpec = { name: "harbour.png", mimeType: "image/png", buffer: 
 const SKETCH: FileSpec = { name: "sketch.png", mimeType: "image/png", buffer: sketch };
 const BANDS: FileSpec = { name: "bands.png", mimeType: "image/png", buffer: bands };
 const NOTES: FileSpec = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") };
+/** 5.5 MiB, 2400 × 800: over what the host hands a viewer whole, under the 6 MB image limit. */
+const BANNER: FileSpec = {
+  name: "banner.png",
+  mimeType: "image/png",
+  buffer: Buffer.from(bigPicture("small")),
+};
 const PLAN: FileSpec = {
   name: "plan.pdf",
   mimeType: "application/pdf",
@@ -221,6 +228,31 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(preview).toBeVisible();
   });
 
+  test("#3358: a picture over 5 MB is a tile made from the copy the conversation draws, never decoded whole on the page, and opens that copy larger", async ({
+    page,
+  }) => {
+    await watchBitmaps(page);
+    await open(page);
+    await attach(page, [BANNER]);
+    const shown = chip(page, "banner.png");
+    await expect(shown).toHaveAttribute("data-preview", "");
+    const preview = shown.getByTestId("chip-preview");
+    await expect(preview).toBeVisible();
+    expect(
+      await preview.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]),
+    ).toEqual([112, 112]);
+    // The page decodes only the 2048 copy the worker made, and its middle: never the file whole.
+    await allClosed(page, 2);
+    expect((await bitmaps(page)).asked).toBe(2);
+    await opener(page, "banner.png").click();
+    const opened = viewer(page).getByRole("img");
+    await expect
+      .poll(() => opened.evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0)))
+      .toBe(2048);
+    await page.keyboard.press("Escape");
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
   test("F-074: a tile is the picture's middle, cropped, never squeezed", async ({ page }) => {
     await open(page);
     await attach(page, [BANDS]);
@@ -280,7 +312,7 @@ test.describe("an attached picture's thumbnail", () => {
     expect((await box(row)).height).toBe(28);
   });
 
-  test("F-074: a file that isn't a picture the conversation draws, or one over its 5 MB, keeps today's chip and is never decoded", async ({
+  test("F-074: a file that isn't a picture the conversation draws, or one over its 32 MB, keeps today's chip and is never decoded", async ({
     page,
   }) => {
     await watchBitmaps(page);
@@ -288,17 +320,16 @@ test.describe("an attached picture's thumbnail", () => {
     await attach(page, [
       NOTES,
       { name: "drawing.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") },
-      // Under the 6 MB image limit, so it can be sent, but over what the conversation draws.
-      { name: "large.png", mimeType: "image/png", buffer: Buffer.alloc(5_242_881) },
+      // Over the most the conversation draws, from a reduced copy or whole.
+      { name: "huge.png", mimeType: "image/png", buffer: Buffer.alloc(33_554_433) },
     ]);
     await expect(chips(page)).toHaveCount(3);
     await settle(page);
-    for (const name of ["notes.txt", "drawing.svg", "large.png"]) {
+    for (const name of ["notes.txt", "drawing.svg", "huge.png"]) {
       await expect(chip(page, name)).not.toHaveAttribute("data-preview");
       await expect(chip(page, name).locator(":scope > svg.icon")).toBeVisible();
       await expect(chip(page, name).locator("b")).toHaveText(name);
     }
-    await expect(chip(page, "large.png").locator("span")).toHaveText("5.0 MB");
     await expect(tiles(page)).toHaveCount(0);
     expect(await bitmaps(page)).toMatchObject({ asked: 0, made: 0, closed: 0 });
   });
@@ -565,6 +596,8 @@ test.describe("an attached picture's thumbnail", () => {
         mode: "auto",
         // The ids the host gave each file, in the order the files were chosen.
         attachmentIds: chosen.map((file) => byName.get(file.name)!.id),
+        // None is one the engine keeps with the draft already.
+        engineFiles: [],
       },
     ]);
     // The message carries the files as before: their names, in order.
@@ -579,7 +612,7 @@ test.describe("an attached picture's thumbnail", () => {
     page,
   }) => {
     await watchBitmaps(page);
-    await open(page);
+    await openFixture(page, `gateway=on&scene=composer&${OTTO_DISK}&panel=closed`, "light");
     await attach(page, [HARBOUR, NOTES]);
     await expect(chip(page, "harbour.png").getByTestId("chip-preview")).toBeVisible();
     await holdDecodes(page);
@@ -921,4 +954,25 @@ for (const size of [WIDE, PHONE]) {
       });
     });
   }
+}
+
+for (const [size, theme] of [
+  [WIDE, "dark"],
+  [WIDE, "light"],
+  [PHONE, "dark"],
+] as const) {
+  test.describe(`composer big picture ${size.name} ${theme}`, () => {
+    test.use(contextFor(size, theme));
+
+    test("#3358: a 5.5 MiB picture attached is a tile, beside a file's chip", async ({ page }) => {
+      await open(page, theme);
+      await attachTaken(page, [BANNER, NOTES]);
+      await expect(chip(page, "banner.png").getByTestId("chip-preview")).toBeVisible();
+      await expect(page.locator(".attachments .chip[aria-busy=true]")).toHaveCount(0);
+      await settle(page);
+      await expect(page.locator(".composer")).toHaveScreenshot(
+        `composer-picture-big-${theme}-${size.name}.png`,
+      );
+    });
+  });
 }

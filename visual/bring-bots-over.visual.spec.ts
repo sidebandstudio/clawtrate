@@ -290,8 +290,6 @@ async function firstRun(
   } = {},
 ) {
   await openFixture(page, FIRST, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await answers(page, {
     importHomes:
       options.homes ??
@@ -375,8 +373,6 @@ async function landed(page: Page, theme: Theme, result = DONE) {
 /** The app on a machine set up over SSH, its first run going on there. */
 async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
   await openFixture(page, `${FIRST}&other=connected`, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await answers(page, {
     importHomes: homes(false),
     importPreview: { [OC]: { product: "openclaw", bots } },
@@ -818,7 +814,7 @@ for (const theme of ["dark", "light"] as const) {
           const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
           clawtrateFixture.setState((state) => ({
             ...state,
-            connection: { ...state.connection, hello: state.connection.hello + 1, canAdmin: true },
+            connection: { ...state.connection, hello: state.connection.hello + 1, canManage: true },
           }));
         });
       }
@@ -1626,7 +1622,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings
-      .getByRole("button", { name: /^Machines/ })
+      .getByRole("button", { name: /^Computers/ })
       .first()
       .click();
     await settings.locator('[data-machine="ssh"] .mh-open').click();

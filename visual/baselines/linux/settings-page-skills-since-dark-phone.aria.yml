@@ -1,0 +1,33 @@
+- status
+- region "tide-table":
+  - button "Back to Skills": Skills
+  - heading "tide-table" [level=3]
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper
+    - switch "Juniper"
+    - text: Marlow
+    - switch "Marlow"
+    - text: Otto From its next run
+    - switch "Otto" [checked]
+    - text: Pip
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands From its next run
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
+    - paragraph: They follow one text. A change here reaches all of them.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - alert: "This skill changed since you began. It says this now:"
+    - paragraph: Reads the tide table of a harbor
+    - paragraph: Ask which harbor. Give the times in local time.
+    - text: When to use it
+    - textbox "When to use it":
+      - /placeholder: What it does and when to use it
+      - text: Reads the tide table of a harbor
+    - text: Instructions
+    - textbox "Instructions": Ask which harbor, then which day.
+    - paragraph: Saving puts your text in its place. Otto and Quartermaster of the Family Calendar and Errands follow this from their next run.
+    - button "Cancel"
+    - button "Save"
+  - status
+- status

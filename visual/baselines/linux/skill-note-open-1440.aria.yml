@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -74,14 +74,10 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group:
-      - text: "Worked 1 action Saved a skill: disk-check"
-      - group: Ran a command
+      - text: "Saved a skill: disk-check"
       - paragraph: "💾 Learned: created `disk-check` (check free space before a big download). Say \"undo\" to revert this skill change."
       - 'button "Undo: Saved a skill: disk-check"': Undo
       - status
-      - paragraph:
-        - text: run-1
-        - button "Copy run id"
     - status
   - button "Attach files"
   - textbox "Message Otto"

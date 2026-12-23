@@ -31,12 +31,13 @@ const NONE: readonly HeldQuote[] = [];
 /** At most `MAX_QUOTED_DRAFTS` places, each with its session's id, when known, and its passages. */
 const held = new Map<string, { session: string | undefined; quotes: readonly HeldQuote[] }>();
 /**
- * Places whose passages are on their way in a send, one send at a time each, with the send that
- * holds the place. Kept here, not in a composer, so leaving the task and coming back can't start a
- * second while the first is out: what a failed send brings back and what was added meanwhile then
- * never pass twice the bound. Only the send that took passages holds it, and only it ends it.
+ * Places whose passages are on their way in a send, one send at a time each, or one behind it
+ * (`takeQuotes`), with the sends that hold the place. Kept here, not in a composer, so leaving the
+ * task and coming back can't start a second while the first is out: what a failed send brings
+ * back and what was added meanwhile then never pass twice the bound, or once more for each send
+ * behind. Only a send that took passages holds it, and only it ends its own hold.
  */
-const sending = new Map<string, object>();
+const sending = new Map<string, Set<object>>();
 /** The composers and the shell, while they are shown. */
 const listeners = new Set<(added: QuotePlace | null) => void>();
 let made = 0;
@@ -99,6 +100,26 @@ export function dropQuotes(gatewayId: string | null, taskKey: string): void {
   for (const listener of [...listeners]) listener(null);
 }
 
+/** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
+export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {
+  const key = keyOf({ gatewayId, taskKey });
+  return key !== null && held.has(key);
+};
+
+/**
+ * A draft that follows its conversation to another key (`followDraft`): the passages waiting at
+ * `from` go to `to`, for whatever session `to` turns out to be, unless passages wait there already
+ * or a send of them is on its way. Nothing is told: a composer reads them at its own key as it draws.
+ */
+export function moveQuotes(gatewayId: string | null, from: string, to: string): void {
+  const fromKey = keyOf({ gatewayId, taskKey: from });
+  const toKey = keyOf({ gatewayId, taskKey: to });
+  const entry = fromKey ? held.get(fromKey) : undefined;
+  if (!toKey || !entry || held.has(toKey) || sending.has(fromKey!)) return;
+  held.delete(fromKey!);
+  held.set(toKey, { session: undefined, quotes: entry.quotes });
+}
+
 /**
  * Add a passage to `place`: "added", "full" when it already holds `MAX_QUOTES`, or "nowhere" while
  * the gateway hasn't named itself.
@@ -141,25 +162,27 @@ const NOTHING_TAKEN: QuoteSend = { quotes: NONE, settle: () => {} };
 
 /**
  * Take every passage in `place` to send it: none are left there. Null, and nothing taken, while a
- * send of this place's passages is still on its way. A send with no passages takes nothing and
+ * send of this place's passages is still on its way, unless this one goes `behind` it, only after
+ * it and only if it goes, and so comes back before it. A send with no passages takes nothing and
  * holds nothing, so settling it ends no other send's hold.
  */
-export function takeQuotes(place: QuotePlace): QuoteSend | null {
+export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null {
   const key = keyOf(place);
   // Bound to the session they go to before they go.
   bindQuotes(place);
   const now = quotesAt(place);
   if (!key || now.length === 0) return NOTHING_TAKEN;
-  if (sending.has(key)) return null;
+  const owners = sending.get(key) ?? new Set<object>();
+  if (owners.size > 0 && !behind) return null;
   const owner = {};
-  sending.set(key, owner);
+  sending.set(key, owners.add(owner));
   store(place, NONE, false);
   return {
     quotes: now,
     // Once: after it, the place is no longer this send's.
     settle: (went) => {
-      if (sending.get(key) !== owner) return;
-      sending.delete(key);
+      if (sending.get(key) !== owners || !owners.delete(owner)) return;
+      if (owners.size === 0) sending.delete(key);
       // Didn't go: its passages come back.
       if (!went) putQuotesBack(place, now);
     },
@@ -169,7 +192,8 @@ export function takeQuotes(place: QuotePlace): QuoteSend | null {
 /**
  * A send that didn't go: its passages come back in front of any added since, every one of them.
  * That alone can take a place past `MAX_QUOTES`, to twice it at most (one message's, and one more
- * message's added while it was on its way); the composer then says how many to remove to send.
+ * message's added while it was on its way), and once more for each send behind it; the composer
+ * then says how many to remove to send.
  */
 export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): void {
   const key = keyOf(place);
@@ -181,7 +205,7 @@ export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): 
   // Whatever is kept here is this session's, seen or not yet: these join it, never replace it.
   const kept = entry?.quotes ?? NONE;
   const back = [...quotes, ...kept.filter((each) => !quotes.includes(each))];
-  store(place, back.slice(0, 2 * MAX_QUOTES), false);
+  store(place, back, false);
 }
 
 /**

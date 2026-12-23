@@ -177,7 +177,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
   {
     name: "rail-pins-sections",
     rows: "F-014 F-016",
-    query: `scene=rail-synced&${OTTO}`,
+    query: `gateway=on&scene=rail-synced&${OTTO}`,
     gateway: true,
     prepare: showList,
   },

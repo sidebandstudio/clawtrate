@@ -218,7 +218,6 @@ export function BudgetPart({
   budget,
   count,
   usage,
-  canSet,
   announce,
   form,
   onForm,
@@ -228,8 +227,6 @@ export function BudgetPart({
   budget: Budget | null;
   count: BudgetCount | null;
   usage: UsageState | undefined;
-  /** False on a host pinned read-only: values only, nothing that would do nothing. */
-  canSet: boolean;
   announce: (text: string) => void;
   form: boolean;
   onForm: (open: boolean) => void;
@@ -240,7 +237,7 @@ export function BudgetPart({
         This gateway keeps no preferences for this connection, so a budget can't be kept.
       </p>
     );
-  if (form && canSet)
+  if (form)
     return (
       <BudgetForm
         target={target}
@@ -257,19 +254,17 @@ export function BudgetPart({
           No budget. A budget is a number of tokens {name} may use in a day or a week. It is a
           warning: nothing stops {name} at it.
         </p>
-        {canSet && (
-          <div className="b-actions" style={{ marginTop: 8 }}>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              data-testid="budget-new"
-              onClick={() => onForm(true)}
-            >
-              Set a budget
-            </button>
-          </div>
-        )}
+        <div className="b-actions" style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-testid="budget-new"
+            onClick={() => onForm(true)}
+          >
+            Set a budget
+          </button>
+        </div>
       </>
     );
   const used = count?.used ?? null;
@@ -306,19 +301,17 @@ export function BudgetPart({
           </p>
         </Note>
       ) : null}
-      {canSet && (
-        <div className="b-actions" style={{ marginTop: 8 }}>
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            data-testid="budget-edit"
-            onClick={() => onForm(true)}
-          >
-            Raise budget
-          </button>
-        </div>
-      )}
+      <div className="b-actions" style={{ marginTop: 8 }}>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-testid="budget-edit"
+          onClick={() => onForm(true)}
+        >
+          Raise budget
+        </button>
+      </div>
     </div>
   );
 }

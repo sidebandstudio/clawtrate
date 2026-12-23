@@ -1,0 +1,123 @@
+/* The whole exchange between two bots, in the Work pane's place (#4326). */
+.exchange-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.exchange-page .work-top h2 {
+  margin-left: 6px;
+}
+
+.work-sections[hidden] {
+  display: none;
+}
+
+.exchange-scroll {
+  padding-top: var(--space-4);
+  overflow-anchor: none;
+}
+
+.exchange-scroll > ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exchange-scroll > ol > li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.exchange-scroll > ol > li + li {
+  margin-top: var(--space-5);
+}
+
+.exchange-scroll > ol > li > .avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.exchange-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.exchange-from b {
+  font-weight: var(--weight-medium);
+}
+
+.exchange-from time,
+.exchange-cut,
+.exchange-gone,
+.exchange-older {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.exchange-words {
+  margin: 2px 0 0;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.exchange-cut {
+  margin: 4px 0 0;
+}
+
+.exchange-gone {
+  align-self: center;
+  margin: 0;
+}
+
+/* The pane is narrow: the room goes to a file's name, as in a narrow window. */
+.exchange-page .bot-file-save > svg {
+  display: none;
+}
+
+[data-input="touch"] .exchange-page .button {
+  min-height: 44px;
+}
+
+.exchange-earlier {
+  display: block;
+  margin: 0 auto var(--space-5);
+}
+
+.exchange-older {
+  margin: 0 0 var(--space-5);
+}
+
+.exchange-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.exchange-failed p {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.exchange-scroll > ol + .exchange-failed {
+  margin-top: var(--space-5);
+}
+
+.exchange-scroll > .exchange-failed + ol {
+  margin-top: var(--space-5);
+}
+
+.exchange-foot {
+  flex: none;
+  padding: 12px var(--space-5);
+  border-top: 1px solid var(--border);
+}

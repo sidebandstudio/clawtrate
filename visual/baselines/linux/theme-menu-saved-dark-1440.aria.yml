@@ -1,20 +1,29 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Appearance":
@@ -25,11 +34,11 @@
     - radio "Dark" [checked]
   - text: Drop a picture for a local wallpaper.
   - button "Attach image": Add reference
-  - switch "Extended theme" [checked]
-  - text: Wallpaper, chat and sidebars
-  - button "Adjust"
+  - switch "Extended theme"
+  - text: Colors only
   - heading "Themes" [level=4]
   - button "Saved themes": 1 saved
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as drawing from "../src/appearance/draw-art.ts";
 import { drawLandscape, landscape } from "../src/appearance/landscape.ts";
 import { SCENES } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
@@ -161,6 +162,70 @@ describe("a contrast check kept on the device", () => {
   });
 });
 
+describe("a Studio drawing behind two palettes", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function setup(name: string) {
+    const pixels = new Uint8ClampedArray([17, 189, 49, 255, 183, 21, 132, 255]);
+    const image = { data: pixels };
+    const read = vi.fn(() => image);
+    const copy = vi.fn();
+    const paint = vi.spyOn(drawing, "drawArt").mockImplementation(() => {});
+    const canvases: object[] = [];
+    const lost = vi.fn(() => false);
+    vi.stubGlobal("localStorage", undefined);
+    vi.stubGlobal("document", {
+      createElement() {
+        const canvas = {};
+        const ctx = { getImageData: read, putImageData: copy, isContextLost: lost };
+        canvases.push(canvas);
+        return Object.assign(canvas, { getContext: () => ctx });
+      },
+    });
+    const art = { top: "#112233", bottom: "#445566", layers: [] };
+    return { theme: { ...THEMES[0]!, name, art }, image, lost, paint, read, copy, canvases };
+  }
+
+  it("#4081: both palettes check their own worst pixels from one drawing on distinct canvases", () => {
+    const { theme, image, paint, read, copy, canvases } = setup("Both sides");
+    for (const mode of ["light", "dark"] as const) {
+      expect(checkScene(theme, mode)).toBeUndefined();
+      expect(renderWallpaper(theme, mode)).toMatchObject({
+        ...wallpaperContrast(image.data, mode, wallpaperColours(theme, mode)),
+        bound: mode === "dark" ? "#b7bd84" : "#111531",
+      });
+    }
+    expect(paint).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(canvases).toHaveLength(2);
+    expect(copy).toHaveBeenCalledWith(image, 0, 0);
+  });
+
+  it("#4081: a failed draw, changed artwork or a later check cannot reuse the pixels", async () => {
+    const { theme, read, copy, lost } = setup("Changes");
+    lost.mockReturnValueOnce(true);
+    expect(checkScene(theme, "dark")).toBe(DRAW_FAILURE);
+    expect(checkScene(theme, "light")).toBeUndefined();
+    theme.art.top = "#334455";
+    expect(checkScene(theme, "dark")).toBeUndefined();
+    await Promise.resolve();
+    expect(checkScene(theme, "light")).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(copy).not.toHaveBeenCalled();
+  });
+
+  it("#4081: drawing one visible palette does not keep its pixels for validation", () => {
+    const { theme, read, copy } = setup("On screen");
+    expect(renderWallpaper(theme, "dark")).toHaveProperty("canvas");
+    expect(checkScene(theme, "light")).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(copy).not.toHaveBeenCalled();
+  });
+});
+
 it("frames every scene for the card and wide header without stretching the sun or changing chat framing", () => {
   const noop = () => {};
   const gradient = () => ({ addColorStop: noop });
@@ -210,6 +275,44 @@ it("frames every scene for the card and wide header without stretching the sun o
         expect(scale.mock.calls[0]![1]).toBeCloseTo(height / 200);
       }
     }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a horizontal or vertical line after closing a path starts at that subpath's first point", () => {
+  const noop = () => {};
+  const lineTo = vi.fn();
+  const ctx = {
+    canvas: { width: 1200, height: 800 },
+    createLinearGradient: () => ({ addColorStop: noop }),
+    createPattern: () => ({}),
+    createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData: noop,
+    setTransform: noop,
+    resetTransform: noop,
+    save: noop,
+    restore: noop,
+    fillRect: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo,
+    stroke: noop,
+  } as unknown as CanvasRenderingContext2D;
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ctx }) });
+  try {
+    drawing.drawArt(ctx, {
+      top: "#112233",
+      bottom: "#445566",
+      layers: ["line #ffffff 100 1 M10 10 L20 20 Z H30 M40 50 L60 70 Z V80"],
+    });
+    expect(lineTo.mock.calls).toEqual([
+      [20, 20],
+      [30, 10],
+      [60, 70],
+      [40, 80],
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

@@ -185,6 +185,37 @@ describe("F-102: a failed turn's card on the engine words what its record says",
     );
   });
 
+  it.each([
+    "This conversation got too long for Codex. Your next message carries on from what was said so far.",
+    "This conversation is too long for Codex to go on. Start a new task; this one stays as it is.",
+  ])(
+    "#4332: shows the engine's sentence, the program's words under Details, with Try again not leading: %s",
+    (line) => {
+      const said = "Codex ran out of room in the model's context window.";
+      const card = (error: Partial<NonNullable<Run["error"]>>) => {
+        const run: Run = {
+          ...notRun(line),
+          reportedStartAt: NOW,
+          error: { message: line, kind: "other", ...error },
+        };
+        const ending = endingOf(run, transcript, MAC)!;
+        return turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", MAC);
+      };
+      expect(card({ detail: said })).toMatchObject({
+        reason: line,
+        details: said,
+        retryLeads: false,
+      });
+      // As an app from before this reads it, with no words beside the line: today's card, which says
+      // the same under Details.
+      expect(card({})).toMatchObject({
+        reason: "The reason is under Details.",
+        details: line,
+        retryLeads: true,
+      });
+    },
+  );
+
   it("keeps a gateway's words", () => {
     expect(reason("process-ended", "claude exited with code 1", null)).toBe(
       "The model's provider refused the request.",
@@ -192,14 +223,145 @@ describe("F-102: a failed turn's card on the engine words what its record says",
   });
 });
 
+describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
+  const RULES_LINE =
+    "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.";
+  const transcriptOf = (run: Run) =>
+    ({
+      ...emptyActivity,
+      sessionKey: "agent:otto:task",
+      status: "ready",
+      items: [],
+      runs: [run],
+      outbox: [],
+      error: null,
+      hasMore: false,
+    }) as unknown as Transcript;
+  /** What the card says, and the card as drawn, for a turn that failed so. */
+  const card = (error: NonNullable<Run["error"]>, change: Partial<Run> = {}, canManage = false) => {
+    const run: Run = { ...notRun(error.message), error, ...change };
+    const transcript = transcriptOf(run);
+    const connection = {
+      ...initialState.connection,
+      status: "connected" as const,
+      canManage,
+      ...MAC,
+    };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          info: { kind: "desktop", version: "test", engine: true },
+          getState: () => ({ ...initialState, connection }),
+          subscribe: () => () => {},
+          send: async () => {},
+          invoke: async () => undefined,
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run,
+          bot: { id: "otto", name: "Otto" },
+          transcript,
+          taskKey: "agent:otto:task",
+          connection,
+        } as never),
+      }),
+    );
+    const ending = endingOf(run, transcript, MAC)!;
+    const said = turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", MAC);
+    return { ending: ending.kind, said, html: html.replaceAll("&#x27;", "'") };
+  };
+  /** The failure as the engine records it: its line, the line again as its detail, and its mark. */
+  const ruled = (line: string) => ({
+    message: line,
+    kind: "other",
+    detail: line,
+    rules: true as const,
+  });
+  const shown = (line: string) => `<p class="turn-error-reason">${line}</p>`;
+
+  it("shows the engine's line on the card, whether it stopped before the run or during it", () => {
+    for (const [ending, change] of [
+      ["not-run", {}],
+      ["failed", { reportedStartAt: NOW }],
+    ] as const) {
+      const { said, html, ...drawn } = card(ruled(RULES_LINE), change);
+      expect(drawn.ending).toBe(ending);
+      expect(said).toMatchObject({
+        reason: RULES_LINE,
+        details: null,
+        retryLeads: false,
+      });
+      expect(html).toContain('role="alert"');
+      expect(html).toContain(shown(RULES_LINE));
+      expect(html).not.toContain("The reason is under Details.");
+    }
+  });
+
+  it("shows the line whole where a server is named for a model, and offers no other model", () => {
+    const line =
+      "This bot's rules are not enforced on Codex: using model. Change its rules or what it runs on.";
+    const { html } = card(ruled(line));
+    expect(html).toContain(shown(line));
+    expect(html).not.toContain("Change model");
+  });
+
+  it("shows the line that its rules couldn't be checked, and still offers Try again", () => {
+    const line =
+      "This bot's rules can't be checked on Codex: using docs. Try again, or change its rules or what it runs on.";
+    const { html } = card(ruled(line), { anchorItemId: "m1" });
+    expect(html).toContain(shown(line));
+    expect(html).toContain(">Try again</button>");
+  });
+
+  it("#4320: offers no Details that say the card's line again, and keeps any that say more", () => {
+    for (const change of [{}, { reportedStartAt: NOW }]) {
+      expect(card(ruled(RULES_LINE), change).html).not.toContain(">Details");
+      const said = "Codex can't hold a rule about docs.";
+      const more = card({ ...ruled(RULES_LINE), detail: said }, change);
+      expect(more.said).toMatchObject({ reason: RULES_LINE, details: said });
+      expect(more.html).toContain(">Details");
+    }
+  });
+
+  it("#4320: offers Open Rules to a person who may change the bot's rules, and to no one else", () => {
+    for (const change of [{}, { reportedStartAt: NOW }]) {
+      expect(card(ruled(RULES_LINE), change, true).html).toContain(">Open Rules</button>");
+      expect(card(ruled(RULES_LINE), change, false).html).not.toContain("Open Rules");
+    }
+    // A failure the engine doesn't mark as a rule's, though its words are its detail.
+    const { rules: _rules, ...unmarked } = ruled(RULES_LINE);
+    expect(card(unmarked, {}, true).html).not.toContain("Open Rules");
+  });
+
+  it("#4320: keeps Try again first where the rules couldn't be checked, then Open Rules", () => {
+    const line =
+      "This bot's rules can't be checked on Codex: using docs. Try again, or change its rules or what it runs on.";
+    for (const change of [{}, { reportedStartAt: NOW }]) {
+      const { html } = card(ruled(line), { ...change, anchorItemId: "m1" }, true);
+      const again = html.indexOf(">Try again</button>");
+      expect(again).toBeGreaterThan(-1);
+      expect(html.indexOf(">Open Rules</button>")).toBeGreaterThan(again);
+    }
+  });
+
+  it("keeps the reason of any other failure, or of a kind it doesn't know, under Details", () => {
+    for (const change of [{}, { reportedStartAt: NOW }])
+      for (const kind of ["other", "later-kind"]) {
+        const { said, html } = card({ message: RULES_LINE, kind }, change);
+        expect(said).toMatchObject({ reason: "The reason is under Details.", details: RULES_LINE });
+        expect(html).toContain(shown("The reason is under Details."));
+        expect(html).not.toContain(shown(RULES_LINE));
+      }
+  });
+});
+
 describe("the machine's name", () => {
-  it("is this Mac, its name, or your machine; at a sentence's head, capitalised only as words", () => {
+  it("is this Mac, its name, or your computer; at a sentence's head, capitalised only as words", () => {
     expect(machineName({ computer: "this Mac" })).toBe("this Mac");
     expect(machineName({ computer: "studio" })).toBe("studio");
-    expect(machineName({ computer: "this computer" })).toBe("your machine");
-    expect(machineName({})).toBe("your machine");
+    expect(machineName({ computer: "this computer" })).toBe("your computer");
+    expect(machineName({})).toBe("your computer");
     expect(atStart("this Mac")).toBe("This Mac");
-    expect(atStart("your machine")).toBe("Your machine");
+    expect(atStart("your computer")).toBe("Your computer");
     expect(atStart("studio")).toBe("studio");
   });
 });
@@ -318,7 +480,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(unconfirmedLine("Otto", true, "this Mac")).toBe(
       "Couldn't confirm creation. This Mac lists a bot called Otto. Open it to review it.",
     );
-    expect(elsewhereLine("gateway")).toMatch(/another machine/);
+    expect(elsewhereLine("gateway")).toMatch(/another computer/);
   });
 
   it("a message read whole", async () => {
@@ -429,7 +591,7 @@ describe("each changed line, on the engine and on a gateway", () => {
 
 /** The engine's screens as drawn: none says "gateway". */
 describe("no engine screen says gateway", () => {
-  const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, engine: true };
+  const info: HostInfo = { kind: "desktop", version: "test", engine: true };
   const bridgeOf = (connection: ConnectionState) =>
     ({
       info,
@@ -444,9 +606,7 @@ describe("no engine screen says gateway", () => {
       createElement(BridgeProvider, {
         bridge: bridgeOf(connection),
         children: createElement(ConnectScreen, {
-          info,
           connection,
-          discovery: initialState.discovery,
           mismatch,
         }),
       }),
@@ -553,7 +713,7 @@ describe("no engine screen says gateway", () => {
     expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
     expect(lede(failed)).toBe("Press Try again.");
     expect(title(otherVersion)).toBe("studio runs another version");
-    expect(lede(otherVersion)).toBe("Update Clawtrate there, then press Try again.");
+    expect(lede(otherVersion)).toBe("Update Clawtrate on both computers, then press Try again.");
     expect(title(version)).toBe("Clawtrate&#x27;s engine is from another version");
     expect(lede(version)).toBe("Quit Clawtrate and open it again.");
     expect(version).not.toContain("<button");
@@ -567,22 +727,5 @@ describe("no engine screen says gateway", () => {
       expect(html).toContain("<p>Your agents, orchestrated.</p>");
       expect(html).not.toContain("OpenClaw");
     }
-  });
-
-  it("keeps the tagline on the gateway's connection screen", () => {
-    const connection = { ...initialState.connection, status: "connecting" as const };
-    const gatewayInfo: HostInfo = { kind: "desktop", version: "test", devGateway: null };
-    const html = renderToStaticMarkup(
-      createElement(BridgeProvider, {
-        bridge: { ...bridgeOf(connection), info: gatewayInfo } as ClawtrateBridge,
-        children: createElement(ConnectScreen, {
-          info: gatewayInfo,
-          connection,
-          discovery: initialState.discovery,
-          mismatch: null,
-        }),
-      }),
-    );
-    expect(html).toContain("Your agents, orchestrated.");
   });
 });

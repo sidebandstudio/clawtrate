@@ -29,6 +29,7 @@ import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
 import { appEnv, debuggingPort } from "../e2e-packaged/desktop-driver.ts";
+import { starts, within } from "./starts.ts";
 
 type TestApp = {
   page: Page;
@@ -48,9 +49,9 @@ type TestApp = {
 const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
 
 /**
- * How long a downloaded file's check may take. On Windows each of its two read-backs is
- * a PowerShell run that compiles a C# helper. That check usually ends within 1.5 s on a
- * hosted runner, but sometimes stays at verifying past 5 s (#577).
+ * How long a downloaded file's check may take, and its one more read-back at Restart. On Windows
+ * each read-back is a PowerShell run that compiles a C# helper. The check, with two of them,
+ * usually ends within 1.5 s on a hosted runner, but sometimes stays at verifying past 5 s (#577).
  */
 const checkWait = 30_000;
 
@@ -80,6 +81,10 @@ const test = base.extend<{
   installer: ["manual", { option: true }],
   quietChecks: [false, { option: true }],
   desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
+    const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
+    if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
+    const start = starts(join(builtOut, ".."));
+    start.check();
     const desktop = join(import.meta.dirname, "../apps/desktop");
     const require = createRequire(join(desktop, "package.json"));
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-update-app-")));
@@ -111,8 +116,6 @@ const test = base.extend<{
         response.end(body.subarray(2000000));
       });
       const env = appEnv();
-      const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
-      if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
       cpSync(builtOut, join(dir, "out"), { recursive: true });
       cpSync(join(desktop, "resources"), join(dir, "resources"), { recursive: true });
       symlinkSync(
@@ -158,34 +161,53 @@ const test = base.extend<{
         app.stdout!.on("data", keep);
         app.stderr!.on("data", keep);
         cleanup.defer(() => stopElectron(app));
-        await once(app, "spawn");
-        const port = await debuggingPort(profile, app).catch((error: Error) => {
-          // What the app printed and what its data folder holds say where its start stopped.
+        let shown: Page | undefined;
+        try {
+          await within("process started", once(app, "spawn"));
+          const port = await debuggingPort(profile, app);
+          const browser = await within(
+            "debugger connected",
+            playwright.chromium.connectOverCDP("http://127.0.0.1:" + port),
+          );
+          cleanup.defer(() => browser.close());
+          const context = browser.contexts()[0]!;
+          const page =
+            context.pages()[0] ?? (await within("first window", context.waitForEvent("page")));
+          shown = page;
+          page.on("request", (r) => {
+            if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
+          });
+          // On Windows the title row draws inside .app while the engine starts. The
+          // shell that handles the Settings shortcut is ready once the rail appears.
+          await within("sidebar drawn", page.locator(".rail").waitFor({ timeout: 0 }));
+          return page;
+        } catch (cause) {
+          // What the app printed, its data folder and its window say where its start stopped.
           let files: string;
           try {
             files = readdirSync(profile).join(", ");
-          } catch (cause) {
-            files = String(cause);
+          } catch (error) {
+            files = String(error);
           }
-          throw new Error(`${error.message}\nData folder: ${files}\nApp output:\n${output}`, {
-            cause: error,
-          });
-        });
-        const browser = await playwright.chromium.connectOverCDP("http://127.0.0.1:" + port);
-        cleanup.defer(() => browser.close());
-        const context = browser.contexts()[0]!;
-        const page = context.pages()[0] ?? (await context.waitForEvent("page"));
-        await page.locator(".app").waitFor();
-        page.on("request", (r) => {
-          if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
-        });
-        return page;
+          const text = await shown
+            ?.locator("body")
+            .innerText({ timeout: 2_000 })
+            .catch((error: Error) => error.message.split("\n")[0]);
+          throw new Error(
+            `${(cause as Error).message}\nProcess: ${app.exitCode ?? "running"}\nData folder: ${files}\nWindow: ${shown?.url() ?? "none"} ${JSON.stringify(text ?? "")}\nApp output:\n${output}`,
+            { cause },
+          );
+        }
       }
       if (quietChecks) {
         mkdirSync(profile, { recursive: true });
         writeFileSync(join(profile, "quiet-checks"), "");
       }
-      const page = await launch("0.1.0");
+      const page = await launch("0.1.0").catch((error: unknown) => {
+        start.failed(error);
+        throw error;
+      });
+      start.ok();
       await use({
         page,
         relaunch: launch,
@@ -237,6 +259,8 @@ const test = base.extend<{
 // A failure may be visible only in the host's state, which fixture teardown closes away.
 test.afterEach(async ({ desktopApp }, testInfo) => {
   if (testInfo.status === "passed" || testInfo.status === "skipped") return;
+  // An app that never started has no state to read, and its own error says why.
+  if (!desktopApp) return;
   // A test that captured before its own cleanup gets that capture, still under way or done.
   await captureHostState(
     testInfo,
@@ -275,7 +299,7 @@ test("F-231 F-554: what the offered build adds reaches the pane through the prel
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   await expect(page.getByTestId("whats-new")).toHaveCount(0);
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   // Checking, with the feed's answer held: the lists are not asked for.
   await expect(page.getByRole("group", { name: "Update status" })).toContainText("Checking");
   await expect.poll(() => server.requests).toEqual(["/stable"]);
@@ -299,15 +323,15 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   const line = page.getByTestId("update-line");
   await expect(line).toHaveText("Not checked yet.");
-  // Where it checks is a standing fact in Build details, and what Check for Updates is described by.
-  await expect(page.getByRole("button", { name: "Check for Updates" })).toHaveAccessibleDescription(
+  // Where it checks is a standing fact in Build details, and what Check for updates is described by.
+  await expect(page.getByRole("button", { name: "Check for updates" })).toHaveAccessibleDescription(
     "Checks 127.0.0.1 for a newer build.",
   );
-  await expect(page.getByText("Clawtrate 0.1.0", { exact: false }).first()).toBeVisible();
+  await expect(page.getByTestId("update-version")).toHaveText("Version 0.1.0");
   await expect(page.getByRole("radio", { name: "Stable" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
   expect(server.requests).toEqual([]);
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   await expect(line).toHaveText("Clawtrate 1.1.0 is available.");
   expect(feedRequests(server)).toEqual(["/stable"]);
   // F-554: what the update adds is asked for once, after the feed answered; this
@@ -369,7 +393,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await expect(nightly).toBeChecked();
   await expect(line).toHaveText("Not checked yet.");
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   await expect(line).toHaveText(
     "No newer Beta build was offered. Clawtrate 0.1.0 is still running.",
   );
@@ -382,7 +406,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   const stable = page.getByRole("radio", { name: "Stable" });
   await stable.click();
   await expect(stable).toBeChecked();
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(line).toHaveText("The downloaded file doesn't match the update source.");
   await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
@@ -393,7 +417,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
     json({ ...manifest, files: { [key]: { ...files[key]!, size: body.length + 1 } } }),
   );
   server.route(filePath, (_req, res) => res.end(body));
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   await expect(line).toHaveText("Clawtrate 1.1.0 is available.");
   expect(feedRequests(server)).toEqual([
     "/stable",
@@ -464,7 +488,7 @@ for (const stage of ["check", "download"] as const) {
         });
       });
       const status = page.getByRole("group", { name: "Update status" });
-      const check = page.getByRole("button", { name: "Check for Updates" });
+      const check = page.getByRole("button", { name: "Check for updates" });
       const download = page.getByRole("button", { name: "Download", exact: true });
       const stable = page.getByRole("radio", { name: "Stable" }),
         nightly = page.getByRole("radio", { name: "Beta" });
@@ -590,7 +614,7 @@ test("F-231: a stale check or download reconciles the screen without contacting 
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   const line = page.getByTestId("update-line");
-  const check = page.getByRole("button", { name: "Check for Updates" });
+  const check = page.getByRole("button", { name: "Check for updates" });
   const download = page.getByRole("button", { name: "Download", exact: true });
   const hold = join(profile, "hold-events");
   writeFileSync(hold, "");
@@ -630,18 +654,16 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
     const page = await relaunch(version);
     await page.keyboard.press("ControlOrMeta+,");
     await page.getByRole("button", { name: "Updates", exact: true }).click();
-    const facts = page.locator(".updates-section .facts").first();
-    // F-561: a three-number Beta build says Beta beside its number; a dated one as before.
-    if (version.includes("-beta.")) {
-      await expect(facts).toContainText(`Clawtrate ${version}`);
-      await expect(facts).toContainText("This copy is a Beta build.");
-    } else
-      await expect(page.getByTestId("update-version")).toHaveText(`Clawtrate Beta · ${version}`);
+    const facts = page.locator(".updates-section .updates-card");
+    // F-561: a Beta build says Beta in Build details, under its version.
+    await expect(page.getByTestId("update-version")).toHaveText(`Version ${version}`);
+    await expect(facts.locator(".build-details-value")).toContainText("Beta");
+    await expect(facts).toContainText("This copy is a Beta build.");
     return page;
   };
   const check = async (page: Page, offered: string) => {
     server.route("/nightly", json({ ...manifest, track: "nightly", version: offered }));
-    await page.getByRole("button", { name: "Check for Updates" }).click();
+    await page.getByRole("button", { name: "Check for updates" }).click();
   };
   const line = (page: Page) => page.getByTestId("update-line");
   resume();
@@ -701,12 +723,12 @@ test("F-231: an older Check on the same track preserves the verified download", 
   expect(readFileSync(artifact).equals(body)).toBe(true);
   await expect(line).toHaveText("Not checked yet.");
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   // Ready to install where Restart is offered; otherwise not installable from this screen.
   await expect(line).toContainText(
     /downloaded and checked\. (Ready to install|It can't be installed from this screen)\./,
   );
-  await expect(page.getByRole("button", { name: /^(Check for Updates|Download)$/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(Check for updates|Download)$/ })).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get(),
@@ -730,7 +752,7 @@ if (process.platform !== "win32")
       await page.keyboard.press("ControlOrMeta+,");
       await page.getByRole("button", { name: "Updates", exact: true }).click();
       chmodSync(profile, 0o770);
-      await page.getByRole("button", { name: "Check for Updates" }).click();
+      await page.getByRole("button", { name: "Check for updates" }).click();
       const line = page.getByTestId("update-line");
       const notice = page
         .locator(".update-result")
@@ -852,6 +874,49 @@ test.describe("the app's own checks", () => {
     expect(feedRequests(server)).toEqual(["/stable", filePath]);
     expect(rendererRequests).toEqual([]);
   });
+
+  test("#4044: Restart says the bots go on only while none runs on this computer's engine, and names the runs it stops", async ({
+    desktopApp,
+  }) => {
+    const { page } = desktopApp;
+    desktopApp.resume();
+    await openShell(page);
+    const keep = "Your bots keep working while Clawtrate updates.";
+    // This computer as the engine names it to its owner.
+    const here =
+      process.platform === "darwin"
+        ? "this Mac"
+        : process.platform === "win32"
+          ? "this PC"
+          : "this computer";
+    const titlebar = page.getByTestId("titlebar");
+    const panel = titlebar.getByRole("dialog", { name: "Clawtrate 1.1.0" });
+    await titlebar.getByRole("button", { name: "Update available: Clawtrate 1.1.0" }).click();
+    await panel.getByRole("button", { name: "Download", exact: true }).click();
+    const restart = titlebar.getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" });
+    await expect(restart).toBeVisible(longWait(checkWait));
+    // No bot lives on this computer's engine yet: nothing the restart stops.
+    await restart.click();
+    await expect(panel).toContainText(keep);
+    await page.keyboard.press("Escape");
+    // A bot here, at work: its run ends with the engine, so the panel says so instead.
+    await openNewBot(page);
+    await page.getByTestId("composer-input").fill("Please wait");
+    await page.keyboard.press("Enter");
+    const stop = page.getByRole("button", { name: "Stop Juniper" });
+    await expect(stop).toBeVisible();
+    await restart.click();
+    await expect(panel).toContainText(`1 run on ${here} stops when Clawtrate restarts.`);
+    await expect(panel).not.toContainText(keep);
+    await page.keyboard.press("Escape");
+    // The run ends: the warning goes, and the line stays away while the bot lives here.
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await restart.click();
+    await expect(panel.getByRole("button", { name: "Restart", exact: true })).toBeVisible();
+    await expect(panel).not.toContainText("stops when Clawtrate restarts");
+    await expect(panel).not.toContainText(keep);
+  });
 });
 
 // These post real mouse input to the whole desktop: only ever on a throwaway GitHub-hosted Mac,
@@ -944,7 +1009,7 @@ async function openUpdates(page: Page) {
     await page.getByRole("button", { name: "Updates", exact: true }).click();
 }
 async function requestFile(page: Page) {
-  await page.getByRole("button", { name: "Check for Updates", exact: true }).click();
+  await page.getByRole("button", { name: "Check for updates", exact: true }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
 }
 for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
@@ -991,22 +1056,23 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
       writeFileSync(join(profile, "hold-launch"), "");
       await restart.click();
       await confirm.click();
-      async function locked(text: string) {
-        await expect(result).toContainText(text);
+      async function locked(text: string, wait?: { timeout: number }) {
+        await expect(result).toContainText(text, wait);
         await expect(result.getByRole("button")).toHaveCount(0);
         await expect(page.getByRole("radio", { name: "Beta" })).toBeDisabled();
         await expect(result).toBeFocused();
       }
       await locked("Preparing Clawtrate");
       rmSync(join(profile, "hold-inspect"));
-      await locked("Handing Clawtrate");
+      // The file is read back once more before it is handed over.
+      await locked("Handing Clawtrate", longWait(checkWait));
       rmSync(join(profile, "hold-launch"));
       if (mode === "mac") {
         await locked("Clawtrate handed the update to the macOS updater.");
         for (const [version, line] of [
           ["1.1.0", "Clawtrate 1.1.0 is running."],
           ["0.1.0", "Clawtrate 0.1.0 is running, not 1.1.0. Check for updates to try again."],
-          ["unreadable", "Clawtrate couldn't read the running version."],
+          ["unreadable", "Clawtrate couldn't confirm that it restarted into 1.1.0."],
           [
             "1.2.0",
             "Clawtrate 1.2.0 is running. Clawtrate couldn't confirm that it restarted into 1.1.0.",
@@ -1018,7 +1084,7 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
         }
       } else if (mode === "manual") {
         await expect(result).toContainText("Couldn't hand the update to the installer.");
-        await expect(result.getByRole("button", { name: "Check for Updates" })).toBeVisible();
+        await expect(result.getByRole("button", { name: "Check for updates" })).toBeVisible();
         await expect(restart).toHaveCount(0);
       } else {
         await locked(
@@ -1045,7 +1111,7 @@ test.describe("unsigned build", () => {
     const { page, server } = desktopApp;
     await openUpdates(page);
     expect(server.requests).toEqual([]);
-    await page.getByRole("button", { name: "Check for Updates" }).click();
+    await page.getByRole("button", { name: "Check for updates" }).click();
     await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 1.1.0 is available.");
     // Merely so: a plain line, never the tinted note with its triangle.
     await expect(page.locator(".updates-plain-note")).toHaveText(
@@ -1054,7 +1120,7 @@ test.describe("unsigned build", () => {
     await expect(page.locator('.updates-section [data-tone="warn"]')).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
     expect(feedRequests(server)).toEqual(["/stable"]);
-    const check = page.getByRole("button", { name: "Check for Updates" });
+    const check = page.getByRole("button", { name: "Check for updates" });
     await expect(check).toHaveAccessibleDescription("Checks 127.0.0.1 for a newer build.");
     await check.click();
     await expect.poll(() => feedRequests(server)).toEqual(["/stable", "/stable"]);

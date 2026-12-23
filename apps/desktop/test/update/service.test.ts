@@ -1178,6 +1178,26 @@ it("F-231: one explicit Restart records the attempt before one stand-in handoff 
   expect(feedRequests()).toEqual(["/stable", "/files/app.zip"]);
 });
 
+it("#4005: the quit after a Windows installer starts is recorded as the handoff's", async () => {
+  // The stand-in starts its installer and finishes nothing on quit, as the Windows installer does.
+  const installer = installStandIn();
+  const quitAfterLaunch = vi.fn();
+  const service = await start({ installer, quitAfterLaunch });
+  const id = await offer(service);
+  await service.download(id);
+  await service.restart(id);
+  expect(quitAfterLaunch).toHaveBeenCalledOnce();
+  // will-quit
+  service.quitting();
+  service.shutdown();
+  expect((await start()).get().lastAttempt).toMatchObject({
+    kind: "old-version-running",
+    target: "1.1.0",
+    quit: "finished",
+    quitMs: expect.any(Number),
+  });
+});
+
 it.each([
   "attempt-not-saved",
   "mac-designated-requirement",
@@ -2025,6 +2045,33 @@ it("says nothing about a quit for an attempt written by a build that didn't reco
     running: "1.0.0",
   });
 });
+
+const HANDOFFS: [string, boolean, "stop" | "keep", UpdateInstaller["launch"]][] = [
+  ["restarted into", true, "stop", async (_file, _signal, handed) => (handed(), null)],
+  ["put off to a later quit", true, "keep", async (_file, _signal, handed) => (handed(), null)],
+  [
+    "sent to macOS with no answer",
+    true,
+    "stop",
+    async (_file, _signal, _handed, submitted) => (submitted?.(), null),
+  ],
+  ["refused before it was sent", false, "stop", async () => "mac-updater-refused"],
+];
+it.each(HANDOFFS)(
+  "#3938: at a quit the app knows whether an update was handed to the system: one %s, %s",
+  async (_name, handedOff, choice, launch) => {
+    const service = await start({
+      installer: { ...installStandIn(), completesOnQuit: true, launch },
+    });
+    const id = await offer(service);
+    await service.download(id);
+    expect(service.handedOff).toBe(false);
+    await service.restart(id, () => choice);
+    service.quitting();
+    service.shutdown();
+    expect(service.handedOff).toBe(handedOff);
+  },
+);
 
 it("a quit with no handoff in this run records nothing", async () => {
   const markQuit = vi.fn();

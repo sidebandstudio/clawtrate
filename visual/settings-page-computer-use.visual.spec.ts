@@ -1,0 +1,667 @@
+// Settings › Computer use on the engine (#4657): the bots that may use this Mac, each with the switch
+// its own settings have, what macOS has given Clawtrate, and how a session is watched, taken over or
+// stopped. The bots' access and macOS's answers are made up: the fixture's stand-in answers for
+// macOS, and nothing here reads or asks for a real permission.
+
+import { test, type Page } from "@playwright/test";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+import { TASK, type Fixture } from "./link-chips-helpers.ts";
+
+/**
+ * The page with Otto allowed this Mac, or no bot (`on` null), and the others not, each on View and
+ * control. The fixture turns a switch and changes a level as the engine does, or refuses the level
+ * while `window.refuses`, and keeps what it was sent in `window.sent`.
+ */
+async function computerUse(
+  page: Page,
+  theme: Theme,
+  query = "",
+  on: string | null = "otto",
+  before = async () => {},
+) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on${query}`, theme);
+  await page.evaluate((on) => {
+    type Command = { type: string; botId?: string; on?: boolean; level?: "control" | "view" };
+    const shown = window as unknown as {
+      clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
+      sent: Command[];
+      refuses?: boolean;
+    };
+    const fixture = shown.clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+      bots: state.bots.map((bot) => ({
+        ...bot,
+        canUseMac: bot.id === on,
+        macLevel: "control" as const,
+      })),
+    }));
+    shown.sent = [];
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type !== "setBotComputer" && command.type !== "setBotMacLevel")
+        return invoke(command);
+      shown.sent.push(command);
+      const { level } = command;
+      if (level !== undefined) {
+        if (shown.refuses) throw new Error("refused");
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((bot) =>
+            bot.id !== command.botId
+              ? bot
+              : { ...bot, macLevel: level, ...(level === "control" && { canUseMac: false }) },
+          ),
+        }));
+        return;
+      }
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) =>
+          bot.id === command.botId ? { ...bot, canUseMac: command.on === true } : bot,
+        ),
+      }));
+    };
+  }, on);
+  await before();
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Computer use" }).click();
+  const section = page.getByTestId("computer-use");
+  await expect(section).toBeVisible();
+  return section;
+}
+
+const TRY_WORDS = "Take a screenshot and tell me what you see.";
+const field = (page: Page) => page.getByTestId("composer-input");
+/** Every message the fixture was asked to send. */
+const sends = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+      .map((each) => each.type)
+      .filter((type) => type.startsWith("send")),
+  );
+
+/**
+ * The setup card open with no permission given and every bot asking. Otto's chat, its main one here,
+ * is open under Settings; `before` is what is done in it first.
+ */
+async function setUp(page: Page, theme: Theme, query = "", before = async () => {}) {
+  const section = await computerUse(page, theme, `&mac-permissions=${query}`, null, async () => {
+    await page.evaluate((task) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map((each) => ({ ...each, isMain: each.key === task })),
+        },
+      }));
+    }, TASK);
+    await before();
+  });
+  await section.getByRole("button", { name: "Get started" }).click();
+  return page.getByRole("dialog", { name: "Set up this Mac" });
+}
+
+/** Both permissions given in the stand-in for macOS, and the window come back to. */
+const give = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { macPermissions: { read(): Promise<unknown> } };
+    };
+    clawtrateFixture.macPermissions.read = async () => ({ recording: true, accessibility: true });
+    window.dispatchEvent(new Event("focus"));
+  });
+
+/** This Mac's own engine, which offers its Mac, has given its bots: none, or none any more. */
+const noBots = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, macComputer: true },
+      bots: [],
+      tasksByBot: {},
+    }));
+  });
+
+/**
+ * One of Otto's chats that isn't the one open under Settings has this Mac, or none has it any more
+ * (`running` false). Stop frees it, as the engine does, and its screen is a plain picture.
+ */
+const session = (page: Page, running = true) =>
+  page.evaluate(
+    ({ task, running }) => {
+      const { clawtrateFixture: fixture } = window as unknown as {
+        clawtrateFixture: Fixture & { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const use = (on: boolean) =>
+        fixture.setState((state) => {
+          const other = state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
+          return {
+            ...state,
+            tasksByBot: {
+              ...state.tasksByBot,
+              otto: state.tasksByBot.otto!.map(({ usesMac: _, ...each }) =>
+                on && each.key === other ? { ...each, usesMac: true as const } : each,
+              ),
+            },
+          };
+        });
+      use(running);
+      if (!running) return;
+      const jpeg = document.createElement("canvas").toDataURL("image/jpeg").split(",")[1];
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type === "viewMac")
+          return { status: "frame", working: true, control: false, jpeg };
+        if (command.type !== "stopMac") return invoke(command);
+        use(false);
+        return true;
+      };
+    },
+    { task: TASK, running },
+  );
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
+    test.describe(`Settings › Computer use ${theme} ${size.name}`, () => {
+      test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+      const name = (state: string) =>
+        `settings-page-computer-use-${state}-${theme}-${size.name}.png`;
+
+      test("#4657: lists each bot of this Mac with its switch, and how a session is watched or stopped", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme);
+        await expect(section.getByRole("heading", { name: "Let bots use this Mac" })).toBeVisible();
+        await expect(
+          section
+            .getByRole("group", { name: "Bots on this Mac" })
+            .getByRole("switch", { name: "Otto" }),
+        ).toHaveAttribute("aria-checked", "true");
+        // Only Otto's is on: the others' are drawn off, each in the bots' own group.
+        await expect(
+          section
+            .getByRole("group", { name: "Bots on this Mac" })
+            .locator('[role="switch"][aria-checked="true"]'),
+        ).toHaveCount(1);
+        await expect(section.getByTestId("computer-use-session")).toContainText(
+          "Watch, take over or stop",
+        );
+        await expect(section.getByRole("link", { name: "How it works" })).toHaveAttribute(
+          "href",
+          "https://clawtrate.dev/docs/#watch-a-bot-s-computer",
+        );
+        await picture(page, name("bots"));
+      });
+
+      test("#4657: shows which Mac permissions are on, and a press opens only that one's page", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=recording");
+        const group = section.getByRole("group", { name: "Mac permissions" });
+        await expect(group.getByRole("button", { name: /^Screen Recording/u })).toContainText("On");
+        await expect(group.getByRole("button", { name: /^Accessibility/u })).toContainText("Off");
+        const opened = () =>
+          page.evaluate(
+            () => (window as unknown as { clawtratePanesOpened: string[] }).clawtratePanesOpened,
+          );
+        expect(await opened()).toEqual([]);
+        // The page's lower half, down to its last row.
+        await section.getByTestId("computer-use-session").scrollIntoViewIfNeeded();
+        await picture(page, name("permissions"));
+        await group.getByRole("button", { name: /^Accessibility/u }).click();
+        expect(await opened()).toEqual(["accessibility"]);
+      });
+
+      test("#4657: a bot's switch here turns its Mac access on, as its own settings do", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme);
+        const pip = section
+          .getByRole("group", { name: "Bots on this Mac" })
+          .getByRole("switch", { name: "Pip" });
+        await expect(pip).toHaveAttribute("aria-checked", "false");
+        await pip.click();
+        await expect(pip).toHaveAttribute("aria-checked", "true");
+        expect(
+          await page.evaluate(() =>
+            (
+              window as unknown as { sent: { type: string; botId: string; on: boolean }[] }
+            ).sent.map((each) => [each.type, each.botId, each.on]),
+          ),
+        ).toEqual([["setBotComputer", "pip", true]]);
+      });
+
+      test("#4657: one bot on View only and the others not, with the sentence on commands once below them", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme);
+        const bots = section.getByRole("group", { name: "Bots on this Mac" });
+        const pip = bots.getByRole("radiogroup", { name: "What Pip may do on this Mac" });
+        const note = bots.getByText("View only covers the screen.");
+        await expect(note).toHaveCount(0);
+        await pip.getByRole("radio", { name: "View only" }).click();
+        await expect(pip.getByRole("radio", { name: "View only" })).toBeChecked();
+        await expect(bots.getByRole("radio", { name: "View only", checked: true })).toHaveCount(1);
+        await expect(note).toHaveCount(1);
+        // The choice is the row's own: beside its switch, or on phone width under the bot's name.
+        const row = (await pip.boundingBox())!;
+        const toggle = (await bots.getByRole("switch", { name: "Pip" }).boundingBox())!;
+        if (size.phone) expect(row.y).toBeGreaterThanOrEqual(toggle.y + toggle.height / 2);
+        else expect(row.x + row.width).toBeLessThanOrEqual(toggle.x);
+        expect(row.x + row.width).toBeLessThanOrEqual(size.width);
+        await note.scrollIntoViewIfNeeded();
+        await picture(page, name("view-only"));
+      });
+
+      test("#4657: while a bot uses this Mac, During a session starts with which bot, its chat, Watch and Stop", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme);
+        const group = section.getByRole("group", { name: "During a session" });
+        const row = group.getByTestId("computer-use-running");
+        await expect(row).toHaveCount(0);
+        await session(page);
+        await expect(row).toContainText("Otto is using this Mac");
+        const buttons = [
+          row.getByRole("button", { name: "Watch" }),
+          row.getByRole("button", { name: "Stop" }),
+        ];
+        for (const button of buttons) {
+          const box = (await button.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+        }
+        await group.getByTestId("computer-use-session").scrollIntoViewIfNeeded();
+        await picture(page, name("running"));
+      });
+
+      test("#4657: while a permission is missing the first card offers to set this Mac up, and Get started opens the steps", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=", null);
+        await expect(section.getByRole("heading", { name: "Set up this Mac" })).toBeVisible();
+        await picture(page, name("not-ready"));
+        const start = section.getByRole("button", { name: "Get started" });
+        await start.focus();
+        await page.keyboard.press("Enter");
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
+        await expect(card.getByRole("switch", { name: "Otto" })).toHaveAttribute(
+          "aria-checked",
+          "false",
+        );
+        await picture(page, name("setup"));
+        // Escape closes the card alone, and the keyboard is back on the button.
+        await page.keyboard.press("Escape");
+        await expect(card).toHaveCount(0);
+        await expect(start).toBeFocused();
+      });
+
+      test("#4657: with no bot yet the page is in the menu and says so, with the first card and the permissions as with bots", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=recording", null, () =>
+          noBots(page),
+        );
+        const bots = section.getByRole("group", { name: "Bots on this Mac" });
+        await expect(bots.getByText("No bots yet.", { exact: true })).toBeVisible();
+        await expect(section.getByRole("switch")).toHaveCount(0);
+        await expect(section.getByRole("button", { name: "Continue setup" })).toBeVisible();
+        await expect(
+          section
+            .getByRole("group", { name: "Mac permissions" })
+            .getByRole("button", { name: /^Accessibility/u }),
+        ).toContainText("Off");
+        await picture(page, name("no-bot"));
+      });
+
+      test("#4657: with no bot yet the setup card gives the permissions, and says to make a bot before trying it", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=", null, () =>
+          noBots(page),
+        );
+        await section.getByRole("button", { name: "Get started" }).click();
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        await expect(
+          card.getByRole("button", { name: "Open System Settings for Accessibility" }),
+        ).toBeVisible();
+        await expect(card.getByText("Make a bot first, then try it here.")).toBeVisible();
+        await expect(card.getByText("Let a bot go ahead without asking")).toHaveCount(0);
+        await picture(page, name("setup-no-bot"));
+        await give(page);
+        await expect(card.getByText("Turn on Clawtrate in the list that opens.")).toHaveCount(0);
+        await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
+      });
+
+      test("#4657: with both permissions on and every bot asking, Try it opens the chat used last with the words in its message field, unsent", async ({
+        page,
+      }) => {
+        const card = await setUp(page, theme);
+        await give(page);
+        await expect(
+          card.getByText("Opens a chat with Otto. Otto asks before it uses this Mac."),
+        ).toBeVisible();
+        await expect(card.getByText("Turn on Clawtrate in the list that opens.")).toHaveCount(0);
+        await picture(page, name("setup-done"));
+        await card.getByRole("button", { name: "Try it" }).click();
+        await expect(settingsPage(page)).toHaveCount(0);
+        await expect(field(page)).toHaveValue(TRY_WORDS);
+        await expect(field(page)).toBeFocused();
+        expect(await sends(page)).toEqual([]);
+      });
+
+      test("#4657: the last step lets a bot go ahead without asking, and Try it is then for that bot", async ({
+        page,
+      }) => {
+        const card = await setUp(page, theme);
+        await give(page);
+        const pip = card.getByRole("switch", { name: "Pip" });
+        await pip.focus();
+        await page.keyboard.press("Space");
+        await expect(pip).toHaveAttribute("aria-checked", "true");
+        await expect(pip).toBeFocused();
+        await expect(
+          card.getByText("Opens a chat with Pip. Nothing is sent until you press Send."),
+        ).toBeVisible();
+        await picture(page, name("setup-allowed"));
+      });
+    });
+  }
+}
+
+test.describe("#4657: View only and the keyboard", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  test("#4657: the arrows choose, and to View and control the switch goes off and its row says why", async ({
+    page,
+  }) => {
+    const section = await computerUse(page, "dark");
+    const row = section.getByRole("group", { name: "Bots on this Mac" });
+    const otto = row.getByRole("radiogroup", { name: "What Otto may do on this Mac" });
+    const toggle = row.getByRole("switch", { name: "Otto" });
+    await otto.getByRole("radio", { name: "View and control" }).focus();
+    await page.keyboard.press("ArrowRight");
+    const only = otto.getByRole("radio", { name: "View only" });
+    await expect(only).toBeChecked();
+    await expect(only).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("ArrowLeft");
+    await expect(otto.getByRole("radio", { name: "View and control" })).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(row.getByText("Asks again before it controls this Mac.")).toHaveCount(1);
+  });
+
+  test("#4657: a refused choice says so in the row and keeps the keyboard on it", async ({
+    page,
+  }) => {
+    const section = await computerUse(page, "dark");
+    await page.evaluate(() => void Object.assign(window, { refuses: true }));
+    const row = section.getByRole("group", { name: "Bots on this Mac" });
+    const otto = row.getByRole("radiogroup", { name: "What Otto may do on this Mac" });
+    const only = otto.getByRole("radio", { name: "View only" });
+    await only.focus();
+    await page.keyboard.press("Space");
+    await expect(row.getByText("Couldn’t change Mac access.")).toHaveCount(1);
+    await expect(only).toBeFocused();
+    await expect(otto.getByRole("radio", { name: "View and control" })).toBeChecked();
+  });
+});
+
+for (const size of [SIZES[0]!, SIZES.find((each) => each.phone)!])
+  test.describe(`#4657: Watch, ${size.name}`, () => {
+    test.use({ ...contextFor(size), reducedMotion: "reduce" });
+
+    test("#4657: Watch closes Settings and opens that bot's chat with its Computer tab, on the keyboard", async ({
+      page,
+    }) => {
+      const section = await computerUse(page, "dark");
+      await session(page);
+      const title = await section
+        .getByTestId("computer-use-running")
+        .locator(".sp-line")
+        .textContent();
+      await section.getByRole("button", { name: "Watch" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(settingsPage(page)).toHaveCount(0);
+      const tab = page.getByRole("tab", { name: "Computer" });
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await expect(tab).toBeFocused();
+      await expect(tab).toBeInViewport();
+      // The list of chats is beside it on the desktop alone.
+      if (!size.phone)
+        await expect(page.locator('[data-testid="task"][aria-current="true"]')).toContainText(
+          title!,
+        );
+    });
+  });
+
+test.describe("#4657: the session that runs and the keyboard", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  for (const how of ["Stop", "the bot itself"])
+    test(`#4657: when ${how} ends the session, the keyboard stays in the group`, async ({
+      page,
+    }) => {
+      const section = await computerUse(page, "dark");
+      await session(page);
+      const row = section.getByTestId("computer-use-running");
+      await row.getByRole("button", { name: "Stop" }).focus();
+      if (how === "Stop") await page.keyboard.press("Enter");
+      else await session(page, false);
+      await expect(row).toHaveCount(0);
+      await expect(section.getByRole("heading", { name: "During a session" })).toBeFocused();
+    });
+
+  test("#4657: a session that ends leaves the keyboard where it is, off the row", async ({
+    page,
+  }) => {
+    const section = await computerUse(page, "dark");
+    await session(page);
+    const otto = section.getByRole("switch", { name: "Otto" });
+    await otto.focus();
+    await session(page, false);
+    await expect(section.getByTestId("computer-use-running")).toHaveCount(0);
+    await expect(otto).toBeFocused();
+  });
+});
+
+test.describe("#4657: the setup card and the keyboard", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  test("#4657: as a permission's button goes, the keyboard moves to its step's heading", async ({
+    page,
+  }) => {
+    const card = await setUp(page, "dark");
+    const open = card.getByRole("button", { name: "Open System Settings for Accessibility" });
+    await open.focus();
+    await give(page);
+    await expect(open).toHaveCount(0);
+    const step = card.getByRole("heading", { name: "Give two macOS permissions" });
+    await expect(step).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(card.getByRole("button", { name: "Try it" })).toBeFocused();
+  });
+
+  test("#4657: as the last bot is deleted, the page stays in the menu and says so, and in the setup card the keyboard moves to the step left", async ({
+    page,
+  }) => {
+    const card = await setUp(page, "dark");
+    await card.getByRole("switch", { name: "Pip" }).focus();
+    await noBots(page);
+    await expect(card.getByText("Make a bot first, then try it here.")).toBeVisible();
+    await expect(card.getByRole("switch")).toHaveCount(0);
+    await expect(card.getByRole("heading", { name: "Try it" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    const section = page.getByTestId("computer-use");
+    await expect(section.getByText("No bots yet.", { exact: true })).toBeVisible();
+    await expect(settingsPage(page).getByRole("button", { name: "Computer use" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  test("#4657: closed once both permissions are on, the setup card leaves the keyboard on How it works", async ({
+    page,
+  }) => {
+    const card = await setUp(page, "dark");
+    await give(page);
+    await expect(card.getByRole("button", { name: "Try it" })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    const section = page.getByTestId("computer-use");
+    await expect(section.getByRole("heading", { name: "Let bots use this Mac" })).toBeVisible();
+    await expect(section.getByRole("link", { name: "How it works" })).toBeFocused();
+  });
+});
+
+test.describe("#4657: Try it and a draft", () => {
+  test.use({ ...contextFor(SIZES[0]!), reducedMotion: "reduce" });
+
+  const composer = (page: Page) => page.getByTestId("composer");
+  /** What Otto's chat holds as Settings opens over it, and how it looks once Try it is pressed. */
+  const held: Record<
+    string,
+    {
+      query?: string;
+      hold(page: Page): Promise<void>;
+      still(page: Page): Promise<void>;
+      words?: string;
+    }
+  > = {
+    "its words": {
+      hold: (page) => field(page).fill("My own words"),
+      still: async () => {},
+      words: "My own words",
+    },
+    "a file": {
+      hold: async (page) => {
+        await page.locator('.composer input[type="file"]').setInputFiles({
+          name: "timing.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("Animation"),
+        });
+        await expect(page.locator(".attachments")).toContainText("timing.txt");
+      },
+      still: (page) => expect(page.locator(".attachments")).toContainText("timing.txt"),
+    },
+    "a skill's chip": {
+      hold: async (page) => {
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          };
+          const invoke = fixture.invoke.bind(fixture);
+          const row = {
+            kind: "skill",
+            name: "plan",
+            description: "Plan the work first",
+            insert: "/plan",
+            source: "agent",
+          };
+          fixture.invoke = async (command) =>
+            command.type === "readComposerMenu" ? [row] : invoke(command);
+        });
+        await field(page).click();
+        await page.keyboard.type("/");
+        await page.getByRole("option", { name: /plan/u }).click();
+        await expect(page.getByTestId("token-chip")).toHaveCount(1);
+      },
+      still: (page) => expect(page.getByTestId("token-chip")).toHaveCount(1),
+    },
+    "a quoted passage": {
+      hold: async (page) => {
+        await page.evaluate((task) => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, replyQuotes: true },
+            transcripts: {
+              ...state.transcripts,
+              [task]: {
+                ...state.transcripts[task]!,
+                runs: [],
+                items: [
+                  {
+                    id: "first",
+                    messageId: "first",
+                    role: "assistant",
+                    timestamp: Date.now(),
+                    model: null,
+                    blocks: [{ kind: "text", text: "The disk is full.", messageId: "first" }],
+                  },
+                ],
+              },
+            },
+          }));
+        }, TASK);
+        await page.locator('[data-message="first"] .md').evaluate((reply) => {
+          const range = document.createRange();
+          range.selectNodeContents(reply.querySelector("p")!);
+          getSelection()!.removeAllRanges();
+          getSelection()!.addRange(range);
+        });
+        await page.getByRole("button", { name: "Quote", exact: true }).click();
+        await page.getByPlaceholder("Add an optional comment…").press("Enter");
+        await expect(page.locator(".composer .quoted-passage")).toHaveCount(1);
+      },
+      still: (page) => expect(page.locator(".composer .quoted-passage")).toHaveCount(1),
+    },
+    "a linked task": {
+      // Kept with the draft before the page opens, as "@" leaves one.
+      hold: (page) => expect(composer(page).getByTestId("thread-chip")).toHaveCount(1),
+      still: (page) => expect(composer(page).getByTestId("thread-chip")).toHaveCount(1),
+    },
+    "Dictate listening": {
+      query: "&speech=words&speechstep=1",
+      hold: async (page) => {
+        await composer(page).getByRole("button", { name: "Dictate", exact: true }).click();
+        await expect(composer(page).getByRole("group", { name: "Dictation" })).toBeVisible();
+      },
+      still: async (page) => {
+        const bar = composer(page).getByRole("group", { name: "Dictation" });
+        await expect(bar).toBeVisible();
+        await bar.getByRole("button", { name: "Discard", exact: true }).click();
+        await expect(bar).toHaveCount(0);
+      },
+    },
+  };
+
+  for (const [what, { query = "", hold, still, words = "" }] of Object.entries(held))
+    test(`#4657: Try it adds nothing to a chat that holds ${what}, and sends nothing`, async ({
+      page,
+    }) => {
+      if (what === "a linked task") {
+        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on`);
+        await page.evaluate((task) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          const { connection, tasksByBot } = clawtrateFixture.getState();
+          const other = tasksByBot.otto!.find((each) => each.key !== task)!.key;
+          const draft = `engine:${connection.gatewayId}|${task}`;
+          localStorage.setItem(`clawtrate.draft-tasks.${draft}`, JSON.stringify([other]));
+        }, TASK);
+      }
+      const card = await setUp(page, "dark", query, () => hold(page));
+      await give(page);
+      await card.getByRole("button", { name: "Try it" }).click();
+      await expect(settingsPage(page)).toHaveCount(0);
+      await settle(page);
+      await still(page);
+      await expect(field(page)).toHaveValue(words);
+      expect(await sends(page)).toEqual([]);
+    });
+});

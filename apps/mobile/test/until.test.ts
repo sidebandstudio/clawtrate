@@ -1,11 +1,12 @@
 // What a wait in the Simulator checks says when it runs out (#1218), and how screen reads
 // parse, retry and keep failure artifacts (#2015).
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  keepFailedScreen,
   parseLayout,
   saveScreen,
   screenText,
@@ -72,6 +73,57 @@ describe("whereAre", () => {
   });
 });
 
+describe("keepFailedScreen", () => {
+  const check = `on the engine: F-043: on iPhone, a bot's effort changes ${"and changes ".repeat(30)}`;
+  const names = (dir: string) => readdirSync(dir, { recursive: true, encoding: "utf8" }).sort();
+
+  it("#1479: keeps one picture and the hierarchy of a failed check, with no credential in it", async () => {
+    const output = tempDir();
+    vi.stubEnv("CLAWTRATE_IOS_ENGINE_CREDENTIAL", "made-up-credential");
+    const pictures: string[] = [];
+    const saved = await keepFailedScreen(check, {
+      output,
+      takeScreenshot: (file) => {
+        pictures.push(file);
+        writeFileSync(file, "picture");
+      },
+      read: async () =>
+        `Waiting for driver\n${JSON.stringify({ attributes: { text: "made-up-credential" } })}`,
+    });
+    expect(pictures).toHaveLength(1);
+    expect(names(output).filter((name) => /\.(png|json)$/.test(name))).toEqual(
+      [saved.json, saved.png].sort(),
+    );
+    expect(saved.png).toMatch(
+      /^screen-reads\/screenshots\/failed-on-the-engine-f-043-[a-z0-9-]+\.png$/,
+    );
+    expect(readFileSync(join(output, saved.png!), "utf8")).toBe("picture");
+    expect(JSON.parse(readFileSync(join(output, saved.json!), "utf8"))).toEqual({
+      attributes: { text: "[redacted]" },
+    });
+  });
+
+  it("#1479: never fails itself: it keeps what there is when the picture or the read doesn't come", async () => {
+    const output = tempDir();
+    const fail = () => {
+      throw new Error("no answer");
+    };
+    const takeScreenshot = (file: string) => writeFileSync(file, "picture");
+    const read = async () => fail();
+    expect(await keepFailedScreen(check, { output, takeScreenshot, read })).toMatchObject({
+      png: expect.any(String),
+      json: null,
+    });
+    expect(
+      await keepFailedScreen(check, { output, takeScreenshot: fail, read: async () => "{}" }),
+    ).toMatchObject({ png: null, json: expect.any(String) });
+    expect(await keepFailedScreen(check, { output, takeScreenshot: fail, read })).toEqual({
+      png: null,
+      json: null,
+    });
+  });
+});
+
 describe("parseLayout", () => {
   it("extracts bounds and raw JSON after Maestro's leading status line", () => {
     const tree = JSON.stringify({
@@ -91,6 +143,26 @@ describe("parseLayout", () => {
     expect(parsed.boxes.get("order-editor")).toEqual([
       { x1: 0, y1: 0, x2: 393, y2: 852, text: "Edit order" },
     ]);
+  });
+
+  it("#3475: keys a system view with no id by a pattern its words match", () => {
+    const tree = JSON.stringify({
+      attributes: {},
+      children: [
+        {
+          attributes: {
+            bounds: "[20,66][56,102]",
+            accessibilityText: "Settings, Connected to this Mac",
+          },
+        },
+        { attributes: { bounds: "[285,66][325,102]", accessibilityText: "Search" } },
+      ],
+    });
+    const pattern = /^Settings, Connected to .+$/;
+    expect(parseLayout(tree, pattern).boxes.get(String(pattern))).toEqual([
+      { x1: 20, y1: 66, x2: 56, y2: 102, text: "Settings, Connected to this Mac" },
+    ]);
+    expect(parseLayout(tree, "Search").boxes.get("Search")).toHaveLength(1);
   });
 
   it("throws a clear error when hierarchy output contains no JSON", () => {
@@ -209,6 +281,7 @@ describe("screenText hierarchy retry on external SIGKILL", () => {
   it("retries once with --reinstall-driver when attempt 1 receives an external SIGKILL", async () => {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_HIERARCHY_PORT", "7123");
     const argsSeen: string[][] = [];
     const maestro: MaestroRun = (_file, args) => {
       argsSeen.push(args);
@@ -227,11 +300,21 @@ describe("screenText hierarchy retry on external SIGKILL", () => {
     const out = await screenText(undefined, undefined, maestro);
     expect(out).toBe('{"attributes":{}}');
     expect(argsSeen.map((a) => a.at(-1))).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+    // Its own port, or another device's driver on Maestro's default one answers.
+    expect(argsSeen[0]).toEqual([
+      "--device",
+      "booted",
+      "--driver-host-port",
+      "7123",
+      "hierarchy",
+      "--no-reinstall-driver",
+    ]);
   });
 
   it("does not retry when the caller's signal aborted the read", async () => {
     vi.stubEnv("CLAWTRATE_IOS_MAESTRO", "maestro");
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_HIERARCHY_PORT", "7123");
     const controller = new AbortController();
     let calls = 0;
     const maestro: MaestroRun = () => {

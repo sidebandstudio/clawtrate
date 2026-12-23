@@ -1,0 +1,43 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Connecting…
+  - paragraph: Waiting for your yes on another device.
+  - paragraph: "No other device? Run this in Terminal on box:"
+  - code: sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine --here
+  - button "Copy command"
+  - paragraph: It prints a link. Press Enter link and paste it here.
+  - status: Waiting for your yes on another device.
+  - button "Cancel"
+  - button "Enter link"
+  - button "Remove Clawtrate from box…"
+  - status: Connecting…
+- status

@@ -14,6 +14,17 @@ const PHONE = SIZES.find((size) => size.phone)!;
 const bot = (page: Page, name: string) =>
   page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
+test("#2761: the local fixture serves app scripts without compression", async ({ page }) => {
+  const scripts: string[] = [];
+  page.on("response", (response) => {
+    if (response.request().resourceType() === "script")
+      scripts.push(response.headers()["content-encoding"] ?? "identity");
+  });
+  await openFixture(page, "scene=main");
+  expect(scripts.length).toBeGreaterThan(0);
+  expect(new Set(scripts)).toEqual(new Set(["identity"]));
+});
+
 test.describe("the title pill", () => {
   test.use(contextFor(WIDE, "light"));
 
@@ -110,7 +121,11 @@ test.describe("the rail", () => {
         return { ...state, tasksByBot: { ...state.tasksByBot, pip: [newer, ...pip] } };
       }) as never);
     });
-    await expect(page.getByRole("list", { name: "Pip's tasks" })).toContainText("A newer task");
+    // Under the pointer the rows keep their places: the new one counts in "Show more" until it leaves.
+    const tasks = page.getByRole("list", { name: "Pip's tasks" });
+    await expect(tasks.locator(".show-all")).toHaveText("Show 2 more");
+    await page.mouse.move(900, 400);
+    await expect(tasks).toContainText("A newer task");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan the week");
   });
 
@@ -301,7 +316,11 @@ test.describe("the rail", () => {
     await expect(page.getByTestId("rail-tooltip")).toHaveText(
       "Rotate the logs on every machine in the rack before the disks fill up again",
     );
-    await page.locator(".show-all").click();
+    // By key, not by pointer: a pointer left on Show all rests on the row that takes its place,
+    // whose title is cut, so that row's hover tip opens whenever the browser updates hover.
+    await page.locator(".show-all").press("Enter");
+    // By key, Show all moves focus to the first row it shows, a frame later.
+    await expect(page.getByTestId("task").filter({ hasText: "Certificate renewal" })).toBeFocused();
     await page.getByTestId("task").filter({ hasText: "Router firmware" }).focus();
     await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
   });
@@ -309,7 +328,7 @@ test.describe("the rail", () => {
   test("the gateway menu opens from the keyboard and holds no theme: that is in Settings", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}`, "light");
     const trigger = page
       .getByRole("button", { name: /, connected\. Open the gateway menu\.$/ })
       .last();
@@ -404,7 +423,7 @@ test.describe("the rail", () => {
   });
 
   test("shows nothing that would do nothing on a read-only connection", async ({ page }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=read`, "light");
     await expect(page.getByRole("button", { name: /^New/ })).toHaveCount(0);
     // Search exists, so it is shown; nothing that creates is.
     await expect(page.getByRole("button", { name: /Search/ })).toHaveCount(1);
@@ -452,7 +471,7 @@ test.describe("the Work pane", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
     const work = page.getByTestId("work-panel");
-    await work.getByRole("tab", { name: "Instructions" }).click();
+    await work.getByRole("tab", { name: "Details" }).click();
     await work.getByRole("button", { name: "Bot settings" }).click();
     await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     await work.getByRole("button", { name: "Close work panel" }).click();
@@ -460,7 +479,7 @@ test.describe("the Work pane", () => {
     await page.getByRole("button", { name: "Show work panel" }).click();
     await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     await work.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(work.getByRole("tab", { name: "Instructions" })).toHaveAttribute(
+    await expect(work.getByRole("tab", { name: "Details" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -476,7 +495,7 @@ test.describe("the Work pane", () => {
       "light",
     );
     const work = page.getByTestId("work-panel");
-    await work.getByRole("tab", { name: "Instructions" }).click();
+    await work.getByRole("tab", { name: "Details" }).click();
     // "Raise budget" above the composer opens the bot's settings.
     await page.getByTestId("raise-from-composer").click();
     await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
@@ -500,15 +519,14 @@ test.describe("the Work pane", () => {
 
   test("tabs move with the arrow keys", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
-    await page.getByRole("tab", { name: "Instructions" }).click();
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=open`, "light");
+    await page.getByRole("tab", { name: "Details" }).click();
     await page.keyboard.press("ArrowLeft");
     await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     await expect(page.getByRole("tabpanel")).toContainText("No files yet");
-    await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
     await page.keyboard.press("End");
@@ -642,7 +660,7 @@ test.describe("the status strip", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1240, height: 800 });
-    await openFixture(page, `scene=reconnecting&${OTTO_DISK}&panel=open`, "light");
+    await openFixture(page, `gateway=on&scene=reconnecting&${OTTO_DISK}&panel=open`, "light");
     const strip = page.getByTestId("status-strip");
     await expect(strip).toContainText(/Reconnecting in [1-5]s/);
     const s = (await strip.boundingBox())!;
@@ -747,7 +765,7 @@ test.describe("the status strip", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openFixture(page, `scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
     await expect(page.getByTestId("status-strip")).toContainText(/Reconnecting/);
     await expect(page.locator(".main-pane").getByRole("heading", { level: 2 })).toHaveText(
       "Waiting for the gateway",
@@ -1342,36 +1360,6 @@ test.describe("focus when Work closes", () => {
   });
 });
 
-test.describe("the connection screens", () => {
-  test.use(contextFor(WIDE, "light"));
-
-  test("a pairing check that finds nothing keeps focus on Check now", async ({ page }) => {
-    await openFixture(page, "scene=pairing", "light");
-    const check = page.getByRole("button", { name: /Check now|Checking…/ });
-    await check.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("status").filter({ hasText: "Not approved yet" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Check now" })).toBeFocused();
-    // Enter checks again; the fixture's second check is approved.
-    await page.keyboard.press("Enter");
-    await expect(page.getByTestId("bot").first()).toBeVisible();
-  });
-});
-
-test.describe("the connection screen on a phone", () => {
-  test.use(contextFor(PHONE, "light"));
-
-  test("fields take the touch text size", async ({ page }) => {
-    await openFixture(page, "scene=connect", "light");
-    for (const field of await page.locator(".input").all()) {
-      expect(await field.evaluate((e) => getComputedStyle(e).fontSize)).toBe("17px");
-      expect(await field.evaluate((e) => getComputedStyle(e, "::placeholder").fontSize)).toBe(
-        "17px",
-      );
-    }
-  });
-});
-
 test.describe("a task row's time", () => {
   test.use(contextFor(WIDE, "light"));
 
@@ -1407,11 +1395,42 @@ test.describe("a task row's time", () => {
   });
 });
 
+for (const size of [WIDE, PHONE]) {
+  test.describe(`a task row's time and title at ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("each row's time sits on its title's baseline", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).tap();
+      const rows = page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task");
+      await page.locator(".show-all").click();
+      await expect(rows).toHaveCount(14);
+      const lower = await rows.evaluateAll((buttons) => {
+        // An empty inline block stands on the baseline of the line it is on.
+        const baseline = (text: Element) => {
+          const mark = document.createElement("span");
+          mark.style.display = "inline-block";
+          text.prepend(mark);
+          const { bottom } = mark.getBoundingClientRect();
+          mark.remove();
+          return bottom;
+        };
+        return buttons.flatMap((row) => {
+          const time = row.querySelector(".task-time");
+          return time ? [baseline(time) - baseline(row.querySelector(".task-title")!)] : [];
+        });
+      });
+      expect(lower.length).toBeGreaterThan(3);
+      for (const each of lower) expect(Math.abs(each)).toBeLessThan(1);
+    });
+  });
+}
+
 test.describe("the strip at twice the pixel density", () => {
   test.use({ ...contextFor(PHONE, "light"), deviceScaleFactor: 2 });
 
   test("the state is not shortened while the explanation can give way", async ({ page }) => {
-    await openFixture(page, `scene=offline&${OTTO_DISK}`, "light");
+    await openFixture(page, `gateway=on&scene=offline&${OTTO_DISK}`, "light");
     await page.evaluate(() =>
       (
         window as unknown as {

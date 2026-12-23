@@ -11,7 +11,7 @@
   - button "Remove…"
   - alertdialog "Remove Codex · Side project?":
     - heading "Remove Codex · Side project?" [level=2]
-    - paragraph: Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.
+    - paragraph: Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
     - button "Cancel"
     - button "Remove"
   - status

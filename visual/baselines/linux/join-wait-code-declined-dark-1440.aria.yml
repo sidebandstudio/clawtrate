@@ -1,0 +1,47 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on This Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - status
+- status
+- dialog "Connect to another computer":
+  - heading "Connect to another computer" [level=2]
+  - button "Close"
+  - paragraph: Paste the setup code or link from the computer your bots run on.
+  - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
+  - status
+  - alert:
+    - paragraph: The request to connect was turned down.
+    - paragraph: That code is used up. Make a new one on that computer.
+  - button "Where do I get one?"
+  - button "Connect"

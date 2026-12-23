@@ -1,5 +1,6 @@
 // What a turn's input becomes for Codex, and what Codex's work items become for us.
 
+import { isAbsolute, sep } from "node:path";
 import type {
   ChangedFile,
   SteerInput,
@@ -53,6 +54,7 @@ export interface WorkItemView {
   readonly detail?: string;
   readonly input?: unknown;
   readonly changes?: readonly ChangedFile[];
+  readonly reads?: readonly string[];
   readonly startedTaskId?: string;
   readonly engineReceipt?: string;
 }
@@ -69,6 +71,25 @@ function changedFiles(change: FileUpdateChange): ChangedFile[] {
     { path, kind: "removed" },
     { path: kind.move_path, kind: "made" },
   ];
+}
+
+/** A command's words that change its folder on the way: `cd` and its kin as words of their own. */
+const CHANGES_FOLDER = /(?<![\w./-])(?:cd|chdir|pushd|popd)(?![\w./-])/;
+
+/**
+ * The files a command that ended well read, as Codex reads them out of its words: only what it calls
+ * a read, never a search or a command it can't tell. A path from the command's folder is joined to
+ * it as it is, its `..` kept. A command that changes folder says nothing sure of where such a path
+ * starts, so only its whole paths count.
+ */
+function commandReads(item: Extract<ThreadItem, { type: "commandExecution" }>): string[] {
+  if (item.exitCode !== 0) return [];
+  const moves = CHANGES_FOLDER.test(item.command);
+  return (item.commandActions ?? []).flatMap((action) => {
+    if (action.type !== "read") return [];
+    if (isAbsolute(action.path)) return [action.path];
+    return moves ? [] : [`${item.cwd}${sep}${action.path}`];
+  });
 }
 
 /**
@@ -93,11 +114,14 @@ export function workItem(
     case "commandExecution": {
       const output = item.aggregatedOutput && hide(item.aggregatedOutput).trimEnd();
       const tail = output?.split("\n").slice(-OUTPUT_LINES).join("\n");
+      const ended = status(item.status);
+      const reads = ended === "completed" ? commandReads(item) : [];
       const shown = {
         kind: "command",
-        status: status(item.status),
+        status: ended,
         title: item.command,
         input: { command: item.command, cwd: item.cwd },
+        ...(reads.length > 0 && { reads }),
       } as const;
       return completed && tail ? { ...shown, detail: tail } : shown;
     }

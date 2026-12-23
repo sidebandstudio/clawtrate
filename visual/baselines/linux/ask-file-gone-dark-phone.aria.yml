@@ -1,0 +1,86 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the leg log as a table.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here it is.
+    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv CSV · 507 B
+    - button "Save trail-log.csv": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "trail-log.csv" [level=3]
+    - button "About trail-log.csv"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 5
+    - button "Next file" [disabled]
+    - alert: Couldn't open trail-log.csv. This file is gone.
+  - status
+- status

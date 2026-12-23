@@ -1,6 +1,12 @@
 // The connection's part of the state: what the engine said when it let this client in, or why it
 // did not.
-import type { ConnectionError, ConnectionState, SendLimits } from "@clawtrate/core";
+import {
+  GOOGLE_GROUPS,
+  type ConnectionError,
+  type ConnectionState,
+  type GoogleOffer,
+  type SendLimits,
+} from "@clawtrate/core";
 import {
   DEVICE_NAME_MAX_CHARS,
   ENGINE_PROTOCOL,
@@ -10,7 +16,12 @@ import {
   type ServerFrame,
 } from "@clawtrate/engine/wire";
 
-type Welcome = Extract<ServerFrame, { t: "welcome" }>;
+/**
+ * The engine's welcome. `briefRoutines`: a brief routine's `checkin.create` takes the `taskId` its
+ * runs go to, its `deliver.phone` is honoured, and a brief may have no routine behind it; an engine
+ * without all three says nothing.
+ */
+export type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 
 /**
  * What one message may carry on the engine: any file up to its ceiling, a picture included, and
@@ -26,16 +37,35 @@ export const ENGINE_SEND_LIMITS: SendLimits = {
 
 /**
  * The computer the engine's bots run on, as the app says it. The engine's owner is on that
- * computer: "this Mac" or "this PC". A paired app is on another, said by its name.
+ * computer: "this Mac" or "this PC". A paired app is on another, said by its name, which `shown` may
+ * shorten.
  */
-export function computerOf(frame: Pick<Welcome, "scopes" | "computer">): string {
+export function computerOf(
+  frame: Pick<Welcome, "scopes" | "computer">,
+  shown: (name: string) => string = (name) => name,
+): string {
   const { computer } = frame;
   if (computer === undefined) return "this computer";
   // A name of nothing would read "Not on ".
-  if (!frame.scopes.includes("owner")) return computer.host.trim() || "this computer";
+  if (!frame.scopes.includes("owner")) return shown(computer.host.trim()) || "this computer";
   if (computer.os.startsWith("macOS")) return "this Mac";
   if (computer.os.startsWith("Windows")) return "this PC";
   return "this computer";
+}
+
+/**
+ * What the engine offers its owner on this computer for Google, as the welcome says it: only to
+ * the owner, and only the groups this app knows. Undefined for anyone else and from an engine
+ * before it.
+ */
+function googleOf(frame: Welcome): GoogleOffer | undefined {
+  const offer = frame.google;
+  if (offer === undefined || !frame.scopes.includes("owner")) return undefined;
+  const groups: unknown = offer.groups;
+  return {
+    groups: GOOGLE_GROUPS.filter((group) => Array.isArray(groups) && groups.includes(group)),
+    disconnect: offer.disconnect === true,
+  };
 }
 
 export function welcomed(
@@ -43,21 +73,47 @@ export function welcomed(
   frame: Welcome,
   now: number,
   sendLimits: SendLimits | null = null,
+  shown?: (name: string) => string,
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
+  // Said again by each welcome: one that says nothing of it leaves none from before.
+  const { google: _before, ...held } = connection;
+  const google = googleOf(frame);
   return {
-    ...connection,
+    ...held,
     status: "connected",
     gatewayId: frame.engineId,
     serverVersion: frame.version,
     protocol: frame.protocol,
     scopes: [...frame.scopes],
-    canWrite: operate,
+    canOperate: operate,
     replyQuotes: frame.replyQuotes === true,
     pushKinds: frame.pushKinds === true,
+    botTeams: frame.botTeams !== undefined,
+    botTeamProposals: frame.botTeams?.proposals === true,
+    botTeamOpen: frame.botTeams?.open === true,
+    routineRestore: frame.routineRestore === true,
+    routineGuards: frame.routineGuards === true,
+    macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
+    macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
+    virtualScreen: frame.virtualScreen === true && frame.scopes.includes("manage"),
+    googleAccounts: frame.connections === true,
+    phoneCodes: frame.phoneCodes === true,
+    calls: frame.calls === true,
+    briefs: frame.briefs === true,
+    briefRoutines: frame.briefRoutines === true,
+    proposalReceipts: frame.proposalReceipts === true,
+    ...(google && { google }),
+    unknownAccounts: frame.unknownAccounts === true,
+    pageRevisions: frame.pageRevisions === true,
+    botEdits: frame.botEdits === true,
+    queueSends: frame.queueSends === true,
+    handTo: operate && frame.handTo !== undefined,
+    library: frame.library === true,
+    libraryOwn: frame.libraryOwn === true,
     canAnswer: operate,
     canApprove: operate,
-    canAdmin: frame.scopes.includes("manage"),
+    canManage: frame.scopes.includes("manage"),
     error: null,
     retryAt: null,
     connectedAt: now,
@@ -65,8 +121,8 @@ export function welcomed(
     paired: true,
     engine: true,
     sendLimits,
-    computer: computerOf(frame),
-    // The screens say the address when the engine gives no name.
+    computer: computerOf(frame, shown),
+    // In full: it is compared and kept. The screens say the address when the engine gives no name.
     gatewayName: frame.computer?.host.trim() || null,
   };
 }

@@ -1,0 +1,258 @@
+// Get help on the engine (#1649): `helpCheck` reads `help.check` from a real engine in this process
+// and puts each fact in one fixed sentence; with no engine to ask, it says so and asks nothing.
+import { describe, expect, it } from "vitest";
+import { engineHelpChecks, helpViewer, type HelpViewer } from "../src/commands/help.ts";
+import { bot, engine, peer, until } from "./engine.ts";
+
+const OWNER: HelpViewer = { computer: "this Mac", manage: true, owner: true };
+
+describe("Get help on the engine", () => {
+  it("#1649: a failed run's Get help says why, from the engine's record, and Check again checks the same run", async () => {
+    const { address } = await engine([
+      [{ type: "end", outcome: "failed", failure: { kind: "not_signed_in" } }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find((each) => each.state === "failed"),
+    );
+    const subject = { botId, run: { key, runId: run.id } };
+
+    await me.apply({ type: "helpCheck", subject });
+    const help = me.client.state.help!;
+    expect(help).toMatchObject({ status: "ready", subject, attempts: [], repair: null });
+    expect(help.checks.map(({ id, outcome }) => [id, outcome])).toEqual([
+      ["engine", "ok"],
+      ["program", expect.any(String)],
+      ["subscription", "ok"],
+      ["folder", "ok"],
+      ["space", expect.any(String)],
+      ["attempt", "problem"],
+    ]);
+    expect(help.checks.at(-1)!.line).toBe("Codex was signed out for this run.");
+    expect(help.checks.every((check) => check.words === null)).toBe(true);
+
+    // Check again names no subject: the panel's own is checked again.
+    await me.apply({ type: "helpCheck" });
+    expect(me.client.state.help).toMatchObject({ status: "ready", subject });
+
+    await me.apply({ type: "helpClose" });
+    expect(me.client.state.help).toBeNull();
+  });
+
+  it("#1649: with the engine out of reach, Get help says so and sends nothing", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    me.client.pause();
+    const sent = me.sockets.flatMap((each) => each.sent).length;
+    await me.apply({ type: "helpCheck", subject: { botId } });
+    expect(me.client.state.help!.checks).toEqual([
+      expect.objectContaining({
+        id: "engine",
+        outcome: "problem",
+        line: "Clawtrate isn't connected to your bots' engine.",
+        reason: "Nothing else can be checked until it connects again.",
+      }),
+    ]);
+    expect(me.sockets.flatMap((each) => each.sent)).toHaveLength(sent);
+  });
+
+  it("#1649: a client let go loses the panel's checks with everything held, and answers a new check", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const subject = { botId };
+    await me.apply({ type: "helpCheck", subject });
+    const { target } = me.client.state.connection;
+    // As after a start that failed: the panel checks again, told by the checks or by the target.
+    me.client.disconnect();
+    expect(me.client.state.help ?? null).toBeNull();
+    expect(me.client.state.connection.target).not.toBe(target);
+    await me.apply({ type: "helpCheck", subject });
+    expect(me.client.state.help).toMatchObject({
+      status: "ready",
+      subject,
+      checks: [{ id: "engine", outcome: "problem", fix: "reconnect" }],
+    });
+  });
+
+  it("#1649: Check again has the engine look at the program again; opening the panel doesn't", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const asked = () =>
+      me.sockets
+        .flatMap((each) => each.sent)
+        .filter((frame) => frame.kind === "help.check")
+        .map((frame) => frame.payload);
+
+    await me.apply({ type: "helpCheck", subject: { botId } });
+    await me.apply({ type: "helpCheck" });
+    expect(asked()).toEqual([{ botId }, { botId, fresh: true }]);
+    expect(me.client.state.help).toMatchObject({ status: "ready", subject: { botId } });
+  });
+
+  it("#1649: an engine from before these checks says so, and to update it", async () => {
+    const { address } = await engine([]);
+    // An older engine has no `help.check`: it answers it as a read it doesn't know.
+    const me = await peer(address, {
+      rewrite: (frame) => {
+        if (frame.kind === "help.check") frame.kind = "help.unknown";
+      },
+    });
+    const botId = await bot(me);
+    await me.apply({ type: "helpCheck", subject: { botId } });
+    const [only, ...rest] = me.client.state.help!.checks;
+    expect(rest).toEqual([]);
+    expect(only).toMatchObject({ id: "engine", outcome: "problem" });
+    const { computer } = me.client.state.connection;
+    expect(only!.line).toBe(
+      `${computer!.replace(/^this /, "This ")} runs an older Clawtrate that can't do these checks. Update it, then choose Check again.`,
+    );
+  });
+
+  it("#1649: a bot on another computer is said by that computer, with none of this one's program or subscription", () => {
+    const answer = (connected: boolean) => ({
+      agents: [{ agent: "codex" as const, state: "unknown" as const, signInCommand: null }],
+      bot: {
+        id: "bot-1",
+        folderMissing: false,
+        subscription: { id: "codex", name: "Codex", homeChanged: false, out: null },
+        computer: { name: "Spare laptop", connected },
+      },
+    });
+    const lines = (connected: boolean) =>
+      engineHelpChecks(answer(connected), OWNER).map(({ id, outcome, line }) => [
+        id,
+        outcome,
+        line,
+      ]);
+    expect(lines(false)).toEqual([
+      ["engine", "ok", "Clawtrate is connected to your bots' engine."],
+      ["computer", "problem", "This bot works on Spare laptop, which isn't connected."],
+      ["program", "unknown", "Clawtrate can't check Codex on Spare laptop from here."],
+      ["folder", "ok", "This bot's folder is in place."],
+    ]);
+    expect(lines(true)[1]).toEqual(["computer", "ok", "Spare laptop is connected."]);
+  });
+
+  it("#1649: each repair is offered to someone who may make it, and who can or where is said in its place", () => {
+    const subscription = { id: "codex", name: "Codex", homeChanged: false, out: null };
+    const bot = { id: "bot-1", folderMissing: false, subscription };
+    const signedOut = {
+      agents: [{ agent: "codex" as const, state: "not-signed-in" as const, signInCommand: null }],
+      bot,
+      lowOnSpace: true,
+    };
+    const shown = (answer: Parameters<typeof engineHelpChecks>[0], viewer: HelpViewer) =>
+      engineHelpChecks(answer, viewer).map(({ id, line, fix, account, instead }) => ({
+        id,
+        line,
+        ...(fix && { fix }),
+        ...(account && { account }),
+        ...(instead && { instead }),
+      }));
+    const NOT_YOURS = "Only someone who can change this bot's settings can fix this.";
+
+    expect(shown(signedOut, OWNER)).toEqual([
+      { id: "engine", line: "Clawtrate is connected to your bots' engine." },
+      {
+        id: "program",
+        line: "Codex is signed out on this Mac.",
+        fix: "sign-in",
+        account: "codex:codex",
+      },
+      { id: "subscription", line: "Codex isn't at a usage limit." },
+      { id: "folder", line: "This bot's folder is in place." },
+      { id: "space", line: "This Mac is almost out of space." },
+    ]);
+    // Someone who can't change the bot reads who can.
+    const reader = { computer: "studio", manage: false, owner: false };
+    expect(shown(signedOut, reader)[1]).toEqual({
+      id: "program",
+      line: "Codex is signed out on studio.",
+      instead: NOT_YOURS,
+    });
+
+    // A moved folder is confirmed on the owner's own app; someone who manages does it there.
+    const moved = {
+      ...signedOut,
+      bot: { ...bot, subscription: { ...subscription, homeChanged: true } },
+    };
+    expect(shown(moved, OWNER)[2]).toMatchObject({ fix: "confirm-folder", account: "codex:codex" });
+    expect(shown(moved, { computer: "studio", manage: true, owner: false })[2]).toMatchObject({
+      instead: "Fix this on studio.",
+    });
+    expect(shown(moved, reader)[2]).toMatchObject({ instead: NOT_YOURS });
+
+    // A subscription at its limit, or gone: another, from the bot's settings.
+    const out = {
+      ...signedOut,
+      bot: { ...bot, subscription: { ...subscription, out: { until: null } } },
+    };
+    expect(shown(out, OWNER)[2]).toMatchObject({ fix: "subscription" });
+    expect(shown({ ...signedOut, bot: { ...bot, subscription: null } }, reader)[2]).toMatchObject({
+      instead: NOT_YOURS,
+    });
+
+    // On the bot's own computer, as that computer last said it: only there can it sign in.
+    const there = {
+      agents: [{ agent: "codex" as const, state: "unknown" as const, signInCommand: null }],
+      bot: {
+        ...bot,
+        elsewhere: true as const,
+        computer: { name: "Spare laptop", connected: true, program: "not-signed-in" as const },
+      },
+    };
+    expect(shown(there, OWNER)).toEqual([
+      { id: "engine", line: "Clawtrate is connected to your bots' engine." },
+      { id: "computer", line: "Spare laptop is connected." },
+      {
+        id: "program",
+        line: "Codex is signed out on Spare laptop.",
+        instead: "Fix this on Spare laptop.",
+      },
+      { id: "folder", line: "This bot's folder is in place." },
+    ]);
+    expect(engineHelpChecks(there, OWNER)[2]!.source).toBe(
+      "What Spare laptop last said of its programs.",
+    );
+    // Told only that it works elsewhere: neither this computer's program nor its subscription.
+    const { computer: _, ...unnamed } = there.bot;
+    expect(shown({ ...there, bot: unnamed }, reader)).toEqual([
+      { id: "engine", line: "Clawtrate is connected to your bots' engine." },
+      {
+        id: "program",
+        line: "This bot works on another computer. You can't check Codex there from this device.",
+      },
+      { id: "folder", line: "This bot's folder is in place." },
+    ]);
+    // Room on the engine's computer says nothing of a bot that works elsewhere; too little does.
+    const space = (lowOnSpace: boolean) =>
+      shown({ ...there, lowOnSpace }, OWNER).find(({ id }) => id === "space")?.line;
+    expect(space(false)).toBeUndefined();
+    expect(space(true)).toBe("This Mac is almost out of space.");
+    expect(engineHelpChecks(signedOut, OWNER)[1]!.reason).toBe(
+      "Bots on it can't answer until it's signed in.",
+    );
+    expect(shown({ agents: [], lowOnSpace: false }, OWNER)).toEqual([
+      { id: "engine", line: "Clawtrate is connected to your bots' engine." },
+      { id: "space", line: "This Mac has room for the bots' work." },
+    ]);
+  });
+
+  it("#1649: an engine's computer with no name is your bots' computer to another device, never this one", () => {
+    const named = (computer: string | undefined, scopes: ("read" | "manage" | "owner")[]) =>
+      helpViewer({ ...(computer && { computer }), canManage: true, scopes }).computer;
+    expect(named(undefined, ["read"])).toBe("your bots' computer");
+    expect(named("this computer", ["read", "manage"])).toBe("your bots' computer");
+    expect(named("this computer", ["read", "manage", "owner"])).toBe("this computer");
+    expect(named("studio", ["read"])).toBe("studio");
+    const viewer = { computer: "your bots' computer", manage: true, owner: false };
+    expect(engineHelpChecks({ agents: [], lowOnSpace: true }, viewer)[1]!.line).toBe(
+      "Your bots' computer is almost out of space.",
+    );
+  });
+});

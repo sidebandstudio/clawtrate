@@ -1,0 +1,143 @@
+// A task's open requests as the engine lists them, folded into the row the notifier reads.
+import { enforceState, initialState, MAX_OPEN_REQUEST_IDS, type Task } from "@clawtrate/core";
+import type { ShellTask } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { taskOf } from "../src/fold/shell.ts";
+
+const row = (fields: Partial<ShellTask>): ShellTask =>
+  ({
+    id: "t1",
+    botId: "ada",
+    title: "Garden",
+    status: "waiting",
+    waitingFor: "question",
+    agentSessionId: null,
+    agentSubscription: null,
+    titleSource: "person",
+    pinned: false,
+    unread: false,
+    archivedAt: null,
+    startedBy: null,
+    isMain: false,
+    model: null,
+    effort: null,
+    fast: null,
+    fastUnavailable: false,
+    createdAt: 1,
+    updatedAt: 2,
+    lastSequence: 3,
+    lastMessageAt: null,
+    preview: "",
+    ...fields,
+  }) as ShellTask;
+
+const open = (count: number, turnId = "turn-1") =>
+  Array.from({ length: count }, (_, at) => ({ requestId: `q${at}`, turnId }));
+
+describe("open requests", () => {
+  it("#3923: names each open request as the task's asking names it, and an empty list as none open", () => {
+    const asking = {
+      requestId: "q0",
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Which?",
+      createdAt: 1,
+    };
+    const folded = taskOf(row({ asking, openRequests: open(2) }), undefined);
+    expect(folded.openRequests).toEqual(["turn-1:q0", "turn-1:q1"]);
+    expect(folded.openRequests).toContain(folded.asking?.requestId);
+    expect(taskOf(row({ status: "running", openRequests: [] }), undefined).openRequests).toEqual(
+      [],
+    );
+  });
+
+  it("#4299: an asking only the owner may allow keeps the engine's mark, and one without it has none", () => {
+    const asking = {
+      requestId: "a0",
+      turnId: "turn-1",
+      kind: "approval" as const,
+      prompt: "Open the page?",
+      createdAt: 1,
+    };
+    expect(taskOf(row({ asking: { ...asking, ownerOnly: true } }), undefined).asking).toMatchObject(
+      { ownerOnly: true },
+    );
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("ownerOnly");
+  });
+
+  it("#4317: an asking whose run still goes keeps the engine's mark, and one without it has none", () => {
+    const asking = {
+      requestId: "q0",
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Which?",
+      createdAt: 1,
+    };
+    expect(taskOf(row({ asking: { ...asking, live: true } }), undefined).asking).toMatchObject({
+      live: true,
+    });
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("live");
+  });
+
+  it("#4144: a bot asking to turn its Ask before changes off keeps the engine's mark", () => {
+    const asking = {
+      requestId: "a0",
+      turnId: "turn-1",
+      kind: "approval" as const,
+      prompt: "Let Ada work without asking you first?",
+      createdAt: 1,
+    };
+    const marked = row({ asking: { ...asking, stopAsking: true } });
+    expect(taskOf(marked, undefined).asking).toMatchObject({ stopAsking: true });
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("stopAsking");
+  });
+
+  it("#4731: a question sent as its words keeps the engine's mark, and one without it has none", () => {
+    const asking = {
+      requestId: "q0",
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Which?",
+      createdAt: 1,
+    };
+    const marked = row({ asking: { ...asking, inWords: true } });
+    expect(taskOf(marked, undefined).asking).toMatchObject({ inWords: true });
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("inWords");
+  });
+
+  it("#3923: leaves out a list it can't take whole: absent, too long or of another shape", () => {
+    expect(taskOf(row({}), undefined)).not.toHaveProperty("openRequests");
+    const full = taskOf(row({ openRequests: open(MAX_OPEN_REQUEST_IDS) }), undefined);
+    expect(full.openRequests).toHaveLength(MAX_OPEN_REQUEST_IDS);
+    const odd = [
+      open(MAX_OPEN_REQUEST_IDS + 1),
+      [{ requestId: "q1" }],
+      [{ requestId: "", turnId: "turn-1" }],
+      ["turn-1:q1"],
+      { requestId: "q1", turnId: "turn-1" },
+    ];
+    for (const openRequests of odd)
+      expect(taskOf(row({ openRequests } as unknown as ShellTask), undefined)).not.toHaveProperty(
+        "openRequests",
+      );
+  });
+
+  it("#3923: a long request id is kept as the same digest in the list as in the task's asking", () => {
+    const long = "r".repeat(2_000);
+    const asking = {
+      requestId: long,
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Which?",
+      createdAt: 1,
+    };
+    const task = taskOf(
+      row({ asking, openRequests: [{ requestId: long, turnId: "turn-1" }, ...open(1)] }),
+      undefined,
+    );
+    const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+    const kept = state.tasksByBot.ada![0] as Task;
+    expect(kept.asking!.requestId.length).toBeLessThan(long.length);
+    expect(kept.openRequests).toEqual([kept.asking!.requestId, "turn-1:q0"]);
+  });
+});

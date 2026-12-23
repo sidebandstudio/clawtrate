@@ -1,7 +1,7 @@
 - status
-- region "Claude Code · Max":
+- region "Claude Code":
   - button "Back to Providers"
-  - heading "Claude Code · Max" [level=3]
+  - heading "Claude Code" [level=3]
   - text: Used up until 7:20 PM
   - term: Plan
   - definition: Max
@@ -9,6 +9,6 @@
   - definition:
     - switch "New bots start here" [checked] [disabled]
   - term: Bots on it
-  - definition: Otto
+  - definition: Otto, main, Juniper and 1 more
   - status
 - status

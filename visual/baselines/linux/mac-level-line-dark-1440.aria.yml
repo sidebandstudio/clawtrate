@@ -1,0 +1,3 @@
+- region "Otto's settings":
+  - status: Otto changed itself to View only in Computer use.
+  - 'button "Undo: Otto changed itself to View only in Computer use."': Undo

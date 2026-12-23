@@ -1,0 +1,884 @@
+// A bot's change of one of Clawtrate's settings from its chat (#3873), mostly on `set_new_bots_start`: the
+// change and its line in one commit, one Undo for every setting, `replacedBy` once a newer write of
+// the same setting stands, and the card a run no person's own words began gets. Each command is
+// committed as the tool endpoint and the runner commit it, against the engine's record alone.
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type RequestAnswer,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  ENGINE_PROTOCOL,
+  startEngine,
+  type CheckIn,
+  type CheckInRun,
+  type EngineRecord,
+} from "../src/index.ts";
+import {
+  cardSetting,
+  SETTING_CHANGE_CHANGED_SINCE,
+  SETTING_CHANGE_NOTHING_TO_UNDO,
+  settingCommand,
+  settingNotTheOwner,
+} from "../src/setting-changes.ts";
+import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
+import {
+  renameSubscription,
+  setNewBotsStart,
+  setRunTimeLimit,
+} from "../src/tools/change-setting.ts";
+import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
+import { commandScope } from "../src/wire/scopes.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+// A second credential that may read and operate but not manage.
+const OPERATOR = "operator-secret-3873-5d1a-4e7c-b290";
+/** The right a tool is told every command needs; the real one when unset. */
+const needs = vi.hoisted((): { scope?: ReturnType<typeof Scopes.commandScope> } => ({}));
+vi.mock("../src/wire/scopes.ts", async (actual) => {
+  const real = await actual<typeof Scopes>();
+  return {
+    ...real,
+    commandScope: (kind: string) => needs.scope ?? real.commandScope(kind),
+    credentialScopes: (credential: string, ownerSecret: string) =>
+      credential === OPERATOR
+        ? ["read", "operate"]
+        : real.credentialScopes(credential, ownerSecret),
+  };
+});
+
+/** What the engine calls a Codex subscription: the agent's own by its program alone. */
+const NAME = (name: string) => (name === "Codex" ? name : `Codex\u00a0·\u00a0${name}`);
+const SAID = (plan: string) => `New Codex bots now use ${NAME(plan)}.`;
+const BACK = (plan: string) => `New Codex bots use ${NAME(plan)} again.`;
+const ASKS = (plan: string, now?: string) =>
+  `Use ${NAME(plan)} for new Codex bots?${now === undefined ? "" : ` They use ${NAME(now)} now.`}`;
+const TOLD = " The task shows a line saying so, and the person can undo it.";
+const ALLOW: RequestAnswer = { optionId: "allow_once" };
+const DECLINE: RequestAnswer = { optionId: "decline" };
+
+interface Card {
+  requestId: string;
+  prompt: string;
+  options: unknown;
+}
+
+/**
+ * A record with Ada on Codex, two more Codex subscriptions, Work and Home, and her main task; and a
+ * call of `set_new_bots_start` as Ada, in the run going in that task.
+ */
+function setting({ permissions = "full" }: { permissions?: "full" | "ask" } = {}) {
+  const path = recordPath();
+  const record = testRecord(path, {
+    newId: randomUUID,
+    deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+  });
+  const db = new DatabaseSync(path);
+  db.prepare(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+     VALUES ('ada', 'Ada', 'null', 'codex', ?, 0, 'ready', 'codex')`,
+  ).run(permissions);
+  db.close();
+  let at = 1000;
+  const commit = (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: randomUUID(), kind, payload, at: ++at });
+  const ok = (kind: string, payload: Record<string, unknown>) => {
+    const result = commit(kind, payload);
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const added = (name: string) =>
+    String(ok("subscription.add", { agent: "codex", name }).receipt.made[0]);
+  const work = added("Work");
+  const home = added("Home");
+  ok("task.main.check", {});
+  /** The task the tool is called in: Ada's main chat, or the one a routine's run went to. */
+  let taskId = record.view((state) => state.mainTask("ada")!.id);
+  /** The run a person's own message in Ada's main chat began; its id. */
+  const asked = () => {
+    ok("message.send", { taskId, text: "Start new Codex bots on Work." });
+    const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+    ok("turn.begin", { turnId });
+    return turnId;
+  };
+  /** The run a routine of Ada's began, as Run now starts it, in a task of its own; its id. */
+  const routine = () => {
+    const checkIn = ok("checkin.create", {
+      botId: "ada",
+      name: "Tidy",
+      text: "Start new Codex bots on Work.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: at },
+    }).events[0]?.payload.checkIn as CheckIn;
+    const { events } = ok("checkin.run", { checkInId: checkIn.id });
+    const run = events.find((event) => event.kind === "checkin.ran")?.payload.run as CheckInRun;
+    taskId = run.taskId!;
+    ok("turn.begin", { turnId: run.turnId! });
+    return run.turnId!;
+  };
+  const ended = (turnId: string) => ok("turn.end", { turnId, status: "finished" });
+  /** The cards the tool put up, each as the record kept it when it was asked. */
+  const cards: Card[] = [];
+  /** What the person answers each card, in order; none ends the call unanswered. */
+  const answers: (RequestAnswer | undefined)[] = [];
+  /** What happens while the next card is up, before its answer comes. */
+  const meanwhile: (() => void)[] = [];
+  const context = (): ToolContext =>
+    ({
+      botId: "ada",
+      taskId,
+      // As the endpoint gives it: the turn running when the call came.
+      turnId: record.view((state) => state.runningTurn(taskId)?.id),
+      record,
+      signal: new AbortController().signal,
+      commit: (kind: string, payload: Record<string, unknown>) =>
+        record.commit({ id: `effect:tool:${randomUUID()}`, kind, payload, at: ++at }),
+      refusal: (kind: string, payload: Record<string, unknown>) =>
+        record.refusal({ id: `report:tool:${randomUUID()}`, kind, payload, at }),
+      async awaitAnswer(turnId: string, requestId: string, open: () => boolean) {
+        if (!open()) return undefined;
+        const request = record.view((state) => state.request(turnId, requestId))!;
+        cards.push({ requestId, prompt: String(request.prompt), options: request.options });
+        meanwhile.shift()?.();
+        const answer = answers.shift();
+        // As the server takes a person's answer: the record first, then the call learns it.
+        if (answer !== undefined) ok("request.answer", { turnId, requestId, answer });
+        return answer;
+      },
+    }) as unknown as ToolContext;
+  /** The tool's answer as the agent reads it: its text, or its refusal as `refused`. */
+  const call = async (tool: Tool, input: Record<string, unknown>) => {
+    try {
+      const result = await tool.run(input as never, context());
+      return typeof result === "string" ? result : result.text;
+    } catch (error) {
+      if (error instanceof ToolRefusal) return { refused: error.message };
+      throw error;
+    }
+  };
+  const run = (subscription: string, agent = "codex") =>
+    call(setNewBotsStart, { agent, subscription });
+  const startsOn = () => record.view((state) => state.newBotSubscription("codex") ?? "codex");
+  /** The setting changes' lines in Ada's main chat, as the record keeps them. */
+  const lines = () =>
+    record.snapshot(taskId).messages.filter((message) => message.change !== undefined);
+  const changeOf = (index: number) => lines()[index]!.change!.changeId;
+  const undo = (changeId: string) => commit("setting.undo", { changeId });
+  const requests = () => record.snapshot(taskId).requests;
+  return {
+    ...{ record, ok, commit, work, home, asked, routine, ended },
+    taskId: () => taskId,
+    ...{ cards, answers, meanwhile, call, run, startsOn, lines, changeOf, undo, requests },
+  };
+}
+
+describe("#3873: a bot changes a setting from its chat", () => {
+  it("#3873: set_new_bots_start changes where new bots start at once, in one commit with its line, and reads it back", async () => {
+    const s = setting();
+    s.asked();
+    expect(await s.run(s.work)).toBe(`${SAID("Work")}${TOLD}`);
+    expect(s.startsOn()).toBe(s.work);
+    // No card: a person's own message, of someone who may change it, began the run.
+    expect(s.cards).toEqual([]);
+    const [line] = s.lines();
+    expect(line).toMatchObject({
+      role: "system",
+      text: SAID("Work"),
+      line: null,
+      change: {
+        setting: "new-bots-start:codex",
+        botId: "ada",
+        from: "codex",
+        to: s.work,
+        undone: false,
+      },
+    });
+    expect(line!.change!.replacedBy).toBeUndefined();
+    // The write and the line are one commit: the change's own command id is the line's.
+    const events = s.record
+      .eventsAfter(0)
+      .filter((event) => event.commandId === line!.change!.changeId);
+    expect(events.map((event) => event.kind)).toEqual(["subscription.default.set", "message.sent"]);
+  });
+
+  it("#3873: an app that doesn't know a setting's line shows its whole sentence, with no Undo", () => {
+    const s = setting();
+    s.ok("setting.change.bot", {
+      botId: "ada",
+      turnId: s.asked(),
+      taskId: s.taskId(),
+      setting: "new-bots-start",
+      of: "codex",
+      to: s.work,
+    });
+    const [line] = s.lines();
+    // The sentence is the message's own text, and nothing is in `line`, which an app from before
+    // hides when it doesn't know its kind.
+    expect(line).toMatchObject({ role: "system", text: SAID("Work"), line: null });
+  });
+
+  it("#3873: Undo puts back what was there, its line says so in place of the sentence, and a second press undoes nothing", async () => {
+    const s = setting();
+    s.asked();
+    await s.run(s.work);
+    const changeId = s.changeOf(0);
+    const undone = s.undo(changeId);
+    expect(undone.receipt.status).toBe("accepted");
+    expect(undone.events.map((event) => event.kind)).toEqual([
+      "subscription.default.set",
+      "setting.replaced",
+      "setting.undone",
+    ]);
+    expect(s.startsOn()).toBe("codex");
+    expect(s.lines()[0]).toMatchObject({
+      text: SAID("Work"),
+      change: { undone: true, undoneText: BACK("Codex") },
+    });
+    expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+    for (const id of [changeId, "no-such-change"]) {
+      expect(s.undo(id).receipt).toMatchObject({
+        status: "refused",
+        error: SETTING_CHANGE_NOTHING_TO_UNDO,
+      });
+    }
+    expect(s.startsOn()).toBe("codex");
+  });
+
+  it("#3873: a person's own change of the setting in Settings takes the line's Undo away, even back to what the bot chose", async () => {
+    const s = setting();
+    s.asked();
+    await s.run(s.work);
+    const person = s.ok("subscription.default.set", { agent: "codex", subscription: s.home });
+    expect(s.lines()[0]!.change).toMatchObject({ replacedBy: person.receipt.commandId });
+    // In the line's own task, so a chat open on it takes Undo away too.
+    expect(person.events.at(-1)).toMatchObject({
+      kind: "setting.replaced",
+      taskId: s.taskId(),
+      payload: { messageId: s.lines()[0]!.id, by: person.receipt.commandId },
+    });
+    s.ok("subscription.default.set", { agent: "codex", subscription: s.work });
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({
+      status: "refused",
+      error: SETTING_CHANGE_CHANGED_SINCE,
+    });
+    expect(s.startsOn()).toBe(s.work);
+    expect(s.lines()[0]!.change!.undone).toBe(false);
+    // Another agent's setting is another setting: Claude Code's leaves Codex's line alone.
+    const t = setting();
+    t.asked();
+    await t.run(t.work);
+    t.ok("subscription.default.set", { agent: "claude", subscription: "claude" });
+    expect(t.lines()[0]!.change!.replacedBy).toBeUndefined();
+  });
+
+  it("#3873: a bot's newer change takes the older line's Undo, and undoing the newer gives it back", async () => {
+    const s = setting();
+    s.asked();
+    await s.run(s.work);
+    await s.run(s.home);
+    const [older, newer] = [s.changeOf(0), s.changeOf(1)];
+    expect(s.lines()[0]!.change!.replacedBy).toBe(newer);
+    expect(s.lines()[1]).toMatchObject({
+      text: SAID("Home"),
+      change: { from: s.work, to: s.home },
+    });
+    expect(s.undo(older).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+    expect(s.undo(newer).receipt.status).toBe("accepted");
+    expect(s.startsOn()).toBe(s.work);
+    expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+    expect(s.lines()[1]!.change!.replacedBy).toBeUndefined();
+    expect(s.undo(older).receipt.status).toBe("accepted");
+    expect(s.startsOn()).toBe("codex");
+  });
+
+  it("#3873: removing the subscription new bots start on takes the line's Undo away, and removing another leaves it", async () => {
+    const s = setting();
+    s.asked();
+    await s.run(s.work);
+    s.ok("subscription.remove", { subscriptionId: s.home });
+    expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+    const removed = s.ok("subscription.remove", { subscriptionId: s.work });
+    expect(s.startsOn()).toBe("codex");
+    expect(s.lines()[0]!.change!.replacedBy).toBe(removed.receipt.commandId);
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({
+      status: "refused",
+      error: SETTING_CHANGE_CHANGED_SINCE,
+    });
+  });
+
+  it("#3873: a change the setting refuses writes no line, and one already made writes nothing", async () => {
+    const s = setting();
+    const turnId = s.asked();
+    // A subscription of another agent: the tool refuses before anything is committed.
+    expect(await s.run("claude")).toEqual({
+      refused:
+        "That isn't one of Codex's subscriptions. list_subscriptions lists them, with their ids.",
+    });
+    // The engine's command refuses what the person's own command refuses, with no line.
+    const refused = s.commit("setting.change.bot", {
+      botId: "ada",
+      taskId: s.taskId(),
+      turnId,
+      setting: "new-bots-start",
+      of: "codex",
+      to: "no-such-subscription",
+    });
+    expect(refused.receipt.status).toBe("refused");
+    expect(refused.events).toEqual([]);
+    expect(await s.run("codex")).toBe(
+      "New bots of that agent start there already. Nothing was changed.",
+    );
+    expect(s.lines()).toEqual([]);
+    expect(s.startsOn()).toBe("codex");
+  });
+
+  it("#3873: in a routine's run the change asks with one card, and Allow makes exactly that", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(ALLOW);
+    expect(await s.run(s.work)).toBe(`${SAID("Work")}${TOLD}`);
+    expect(s.cards).toEqual([
+      {
+        requestId: expect.stringMatching(/^tool-setting:new-bots-start:codex:/),
+        prompt: ASKS("Work"),
+        // Allow and Decline only: never Always allow.
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+      },
+    ]);
+    expect(s.startsOn()).toBe(s.work);
+    expect(s.lines()).toHaveLength(1);
+    // The card names its setting, whose own command's right Allow takes.
+    expect(cardSetting(s.cards[0]!.requestId)).toBe("new-bots-start:codex");
+    expect(commandScope(settingCommand("new-bots-start:codex")!)).toBe("manage");
+    expect(cardSetting("approval-1")).toBeUndefined();
+  });
+
+  it("#3873: the card says where new bots start now only while one is chosen: the agent's own default is no choice", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(DECLINE, DECLINE);
+    s.ok("subscription.default.set", { agent: "codex", subscription: s.home });
+    await s.run(s.work);
+    s.ok("subscription.default.set", { agent: "codex", subscription: "codex" });
+    await s.run(s.work);
+    expect(s.cards.map((card) => card.prompt)).toEqual([ASKS("Work", "Home"), ASKS("Work")]);
+  });
+
+  it("#3873: a call that comes after its run was stopped or ended changes nothing and asks nothing", async () => {
+    for (const over of ["stopped", "ended"] as const) {
+      const s = setting();
+      const turnId = s.asked();
+      if (over === "stopped") s.ok("turn.stop", { turnId });
+      else s.ended(turnId);
+      expect(await s.run(s.work), over).toEqual({ refused: STOPPED });
+      // The write itself is refused too, for a Stop that comes after the tool looked.
+      const late = s.commit("setting.change.bot", {
+        ...{ botId: "ada", taskId: s.taskId(), turnId },
+        ...{ setting: "new-bots-start", of: "codex", to: s.work },
+      });
+      expect(late.receipt.status, over).toBe("refused");
+      expect(late.events).toEqual([]);
+      expect(s.cards).toEqual([]);
+      expect(s.lines()).toEqual([]);
+      expect(s.startsOn()).toBe("codex");
+    }
+  });
+
+  it("#3873: a setting whose own command needs another right than changing settings always asks", async () => {
+    needs.scope = "owner";
+    onTestFinished(() => void delete needs.scope);
+    const s = setting();
+    s.asked();
+    s.answers.push(DECLINE);
+    expect(await s.run(s.work)).toEqual({ refused: DECLINED });
+    expect(s.cards).toHaveLength(1);
+  });
+
+  it("#3873: Undo's sentence names what is back as it is called at the Undo", async () => {
+    const s = setting();
+    s.ok("subscription.default.set", { agent: "codex", subscription: s.home });
+    s.asked();
+    await s.run(s.work);
+    expect(s.lines()[0]!.change).not.toHaveProperty("undoneText");
+    s.ok("subscription.rename", { subscriptionId: s.home, name: "Family" });
+    expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+    expect(s.lines()[0]!.change).toMatchObject({ undone: true, undoneText: BACK("Family") });
+  });
+
+  it("#3873: a declined or unanswered card changes nothing and leaves no line", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(DECLINE, undefined);
+    expect(await s.run(s.work)).toEqual({ refused: DECLINED });
+    expect(await s.run(s.work)).toEqual({ refused: NOT_ANSWERED });
+    expect(s.startsOn()).toBe("codex");
+    expect(s.lines()).toEqual([]);
+    // The unanswered card is taken down, never taken as a yes.
+    expect(s.requests().map((request) => request.status)).toEqual(["answered", "closed"]);
+  });
+
+  it("#3873: Allow is refused once the setting changed while the card was up", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(ALLOW);
+    s.meanwhile.push(() =>
+      s.ok("subscription.default.set", { agent: "codex", subscription: s.home }),
+    );
+    expect(await s.run(s.work)).toEqual({ refused: CHANGED });
+    expect(s.startsOn()).toBe(s.home);
+    expect(s.lines()).toEqual([]);
+  });
+
+  it("#3873: a bot that asks before changes asks for this too, even when a person's message began the run", async () => {
+    const s = setting({ permissions: "ask" });
+    s.asked();
+    s.answers.push(ALLOW);
+    expect(await s.run(s.work)).toBe(`${SAID("Work")}${TOLD}`);
+    expect(s.cards).toHaveLength(1);
+    expect(s.startsOn()).toBe(s.work);
+  });
+});
+
+describe("#3873: a bot renames a subscription", () => {
+  const named = (s: ReturnType<typeof setting>, id: string) =>
+    s.record.view((state) => state.subscription(id)?.name);
+  const rename = (s: ReturnType<typeof setting>, name: string, id = s.work) =>
+    s.call(renameSubscription, { subscription: id, name });
+  const RENAMED = `Ada renamed ${NAME("Work")} to ${NAME("Client")}.`;
+
+  it("#3873: rename_subscription renames it at once, with a line that names the bot and both names, and Undo gives the old name back", async () => {
+    const s = setting();
+    s.asked();
+    // Kept as the person's own rename keeps it: with no spaces around it.
+    expect(await rename(s, " Client ")).toBe(`${RENAMED}${TOLD}`);
+    expect(named(s, s.work)).toBe("Client");
+    expect(s.cards).toEqual([]);
+    expect(s.lines()).toMatchObject([
+      {
+        text: RENAMED,
+        change: { setting: `subscription-name:${s.work}`, from: "Work", to: "Client" },
+      },
+    ]);
+    expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+    expect(named(s, s.work)).toBe("Work");
+    expect(s.lines()[0]!.change).toMatchObject({
+      undone: true,
+      undoneText: `${NAME("Client")} is called ${NAME("Work")} again.`,
+    });
+  });
+
+  it("#3873: Undo of a rename is refused once it is renamed again or removed, and saving the name it has leaves it", async () => {
+    const s = setting();
+    s.asked();
+    await rename(s, "Client");
+    s.ok("subscription.rename", { subscriptionId: s.work, name: "Client" });
+    // Another subscription's name is another setting.
+    s.ok("subscription.rename", { subscriptionId: s.home, name: "Family" });
+    expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+    const again = s.ok("subscription.rename", { subscriptionId: s.work, name: "Studio" });
+    expect(s.lines()[0]!.change!.replacedBy).toBe(again.receipt.commandId);
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+    expect(named(s, s.work)).toBe("Studio");
+    await rename(s, "Private", s.home);
+    const removed = s.ok("subscription.remove", { subscriptionId: s.home });
+    expect(s.lines()[1]!.change!.replacedBy).toBe(removed.receipt.commandId);
+    expect(s.undo(s.changeOf(1)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+  });
+
+  it("#3873: a rename the person's own rename refuses changes nothing, and neither does Undo to a name taken since", async () => {
+    const s = setting();
+    s.asked();
+    expect(await rename(s, "home")).toEqual({ refused: NAME_IN_USE });
+    expect(await rename(s, "Client", "codex")).toEqual({
+      refused: "The default subscription cannot be changed.",
+    });
+    expect(await rename(s, "Client", "no-such-subscription")).toEqual({
+      refused: "That subscription isn't listed. Call list_subscriptions for the ids.",
+    });
+    expect(await rename(s, "Work")).toBe(
+      "That subscription has that name already. Nothing was changed.",
+    );
+    expect(s.lines()).toEqual([]);
+    await rename(s, "Client");
+    s.ok("subscription.rename", { subscriptionId: s.home, name: "Work" });
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ status: "refused", error: NAME_IN_USE });
+    expect(named(s, s.work)).toBe("Client");
+    expect(s.lines()[0]!.change!.undone).toBe(false);
+  });
+
+  it("#3873: in a routine's run a rename asks with one card that says both names", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(ALLOW);
+    expect(await rename(s, "Client")).toBe(`${RENAMED}${TOLD}`);
+    expect(s.cards.map((card) => card.prompt)).toEqual([
+      `Rename ${NAME("Work")} to ${NAME("Client")}?`,
+    ]);
+    expect(cardSetting(s.cards[0]!.requestId)).toBe(`subscription-name:${s.work}`);
+    expect(commandScope(settingCommand(`subscription-name:${s.work}`)!)).toBe("manage");
+  });
+});
+
+describe("#3873: a bot sets how long a reply may take", () => {
+  const limit = (s: ReturnType<typeof setting>) =>
+    s.record.view((state) => state.settings().turnLimitMinutes);
+  const set = (s: ReturnType<typeof setting>, minutes: number) =>
+    s.call(setRunTimeLimit, { minutes });
+
+  it("#3873: set_run_time_limit sets the time limit at once, says what it was, and Undo puts that back", async () => {
+    const s = setting();
+    s.ok("settings.set", { turnLimitMinutes: 20 });
+    s.asked();
+    const said = "Replies stop after 30 minutes now, for every bot. It was 20.";
+    expect(await set(s, 30)).toBe(`${said}${TOLD}`);
+    expect(limit(s)).toBe(30);
+    expect(s.cards).toEqual([]);
+    expect(s.lines()).toMatchObject([
+      { text: said, change: { setting: "turn-limit:every-bot", from: 20, to: 30 } },
+    ]);
+    // The bot's daily number of runs is another limit, and stays as it was.
+    expect(s.record.view((state) => state.bot("ada")!.runsADay)).toBeNull();
+    expect(await set(s, 30)).toBe("Replies stop after that long already. Nothing was changed.");
+    expect(await set(s, 1)).toBe(
+      `Replies stop after 1 minute now, for every bot. It was 30.${TOLD}`,
+    );
+    expect(s.undo(s.changeOf(1)).receipt.status).toBe("accepted");
+    expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+    expect(limit(s)).toBe(20);
+    expect(s.lines().map((line) => line.change!.undoneText)).toEqual([
+      "Replies stop after 20 minutes again, for every bot.",
+      "Replies stop after 30 minutes again, for every bot.",
+    ]);
+  });
+
+  it("#3873: a person's own change of the time limit takes the line's Undo away, and another setting's leaves it", async () => {
+    const s = setting();
+    s.asked();
+    await set(s, 30);
+    s.ok("settings.set", { turnLimitMinutes: 30 });
+    s.ok("settings.set", { t3Code: true });
+    expect(s.lines()[0]!.change!.replacedBy).toBeUndefined();
+    const person = s.ok("settings.set", { turnLimitMinutes: 45 });
+    expect(s.lines()[0]!.change!.replacedBy).toBe(person.receipt.commandId);
+    expect(s.undo(s.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGE_CHANGED_SINCE });
+    expect(limit(s)).toBe(45);
+  });
+
+  it("#3873: in a routine's run the time limit asks with one card that says what it is now", async () => {
+    const s = setting();
+    s.routine();
+    s.answers.push(DECLINE);
+    expect(await set(s, 30)).toEqual({ refused: DECLINED });
+    expect(s.cards.map((card) => card.prompt)).toEqual([
+      "Stop every bot's replies after 30 minutes? They stop after 50 now.",
+    ]);
+    expect(cardSetting(s.cards[0]!.requestId)).toBe("turn-limit:every-bot");
+    expect(commandScope(settingCommand("turn-limit:every-bot")!)).toBe("manage");
+    expect(limit(s)).toBe(50);
+    expect(s.lines()).toEqual([]);
+  });
+});
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let ids = 0;
+async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame = {}) {
+  const id = `s-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  return until(peer, (frame) => frame.id === id && (frame.t === "result" || frame.t === "answer"));
+}
+
+/**
+ * An engine whose bot Ada, on Claude Code and not asking before changes unless told, plays what `plays` holds
+ * for the text its message has when its run starts; a Codex subscription, Work; and Ada's main chat.
+ */
+async function engineWith(
+  plays: Map<string, ScriptStep[]>,
+  permissions = "full",
+  /** Puts into the record what it opens on, before the engine starts. */
+  before?: (record: EngineRecord, db: DatabaseSync) => void,
+) {
+  const home = join(tempDir("engine-setting-changes-"), "home");
+  if (before !== undefined) {
+    mkdirSync(home, { mode: 0o700 });
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    before(record, db);
+    db.close();
+    record.close();
+  }
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    async openSession(input) {
+      const turns: ScriptStep[][] = [];
+      const session = await new ScriptedAgent({ turns }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          // With a team, the text says who wrote it too.
+          const played = [...plays].find(([text]) => turn.text.includes(text))?.[1];
+          turns.push(played ?? [{ type: "say", pieces: ["Noted."] }]);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map([["claude", adapter]]),
+    env: {},
+  });
+  onTestFinished(() => engine.close());
+  const peer = await owner(engine.port);
+  const shell = async () => {
+    peer.send({ t: "follow", stream: "shell" });
+    const frame = await until(peer, (each) => each.t === "shell");
+    peer.send({ t: "unfollow", stream: "shell" });
+    return frame;
+  };
+  const create = { name: "Ada", job: "Plans.", agent: "claude", permissions };
+  await send(peer, "command", "bot.create", create);
+  let ada: Frame | undefined;
+  while (ada?.status !== "ready") {
+    ada = ((await shell()).bots as Frame[]).find((bot) => bot.name === "Ada");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const tasks = (await shell()).tasks as Frame[];
+  const taskId = String(tasks.find((each) => each.botId === ada.id && each.isMain)!.id);
+  const added = await send(peer, "command", "subscription.add", { agent: "codex", name: "Work" });
+  const work = String((added.made as string[])[0]);
+  /** A device the record holds, by its token. */
+  const device = async (credential: string) => {
+    const by = await connect(engine.port);
+    by.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    expect(await by.next()).toMatchObject({ t: "welcome" });
+    return by;
+  };
+  const operator = await connect(engine.port);
+  operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: OPERATOR });
+  expect(await operator.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+  const shown = async (done: (frame: Frame) => boolean): Promise<Frame> => {
+    for (;;) {
+      peer.send({ t: "follow", stream: "task", taskId });
+      const frame = await until(
+        peer,
+        (each) => each.t === "task.snapshot" && each.taskId === taskId,
+      );
+      peer.send({ t: "unfollow", stream: "task", taskId });
+      if (done(frame)) return frame;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  /** The chat once `count` of its runs ended. */
+  const ended = (count: number) =>
+    shown(
+      (frame) =>
+        (frame.turns as Frame[]).filter(({ status }) => status !== "running" && status !== "queued")
+          .length >= count,
+    );
+  const open = async () => {
+    const isOpen = (request: Frame) => request.status === "open";
+    const frame = await shown((each) => (each.requests as Frame[]).some(isOpen));
+    return (frame.requests as Frame[]).find(isOpen)!;
+  };
+  const answer = (from: Peer, request: Frame, given: Frame) =>
+    send(from, "command", "request.answer", {
+      turnId: request.turnId,
+      requestId: request.id,
+      answer: given,
+    });
+  const write = (from: Peer, text: string) =>
+    send(from, "command", "message.send", { taskId, text });
+  return { peer, operator, device, taskId, work, shown, ended, open, answer, write };
+}
+
+const changes = (frame: Frame) =>
+  (frame.messages as Frame[]).filter((message) => message.change !== undefined);
+
+describe("#3873: who may answer a setting's card and undo its line", () => {
+  it("#3873: only someone who may make the change allows its card or undoes it; anyone who may answer declines", async () => {
+    const plays = new Map<string, ScriptStep[]>();
+    const e = await engineWith(plays);
+    const call = (id: string): ScriptStep[] => [
+      {
+        type: "tool",
+        id,
+        tool: "set_new_bots_start",
+        input: { agent: "codex", subscription: e.work },
+        tell: true,
+      },
+    ];
+    plays.set("Start new Codex bots on Work.", call("first"));
+    plays.set("Start them on Work, please.", call("second"));
+
+    // Words that may not change settings began the run: it asks, whoever's chat it is.
+    expect(await e.write(e.operator, "Start new Codex bots on Work.")).toMatchObject({ ok: true });
+    const card = await e.open();
+    expect(card).toMatchObject({
+      kind: "approval",
+      prompt: ASKS("Work"),
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ],
+    });
+    for (const given of [ALLOW, { ...ALLOW, always: true }])
+      expect(await e.answer(e.operator, card, given)).toMatchObject({
+        ok: false,
+        reason: "not allowed",
+      });
+    // Not for good, even from the owner.
+    expect(await e.answer(e.peer, card, { ...ALLOW, always: true })).toMatchObject({
+      ok: false,
+      reason: "not allowed",
+    });
+    expect(await e.answer(e.operator, card, DECLINE)).toMatchObject({ ok: true });
+    let shown = await e.ended(1);
+    expect(changes(shown)).toEqual([]);
+
+    // The owner's own words go at once, with the line and no card.
+    await e.write(e.peer, "Start them on Work, please.");
+    shown = await e.ended(2);
+    expect((shown.requests as Frame[]).filter(({ status }) => status === "open")).toEqual([]);
+    const [line] = changes(shown);
+    expect(line).toMatchObject({ role: "system", text: SAID("Work"), change: { undone: false } });
+    const changeId = (line!.change as Frame).changeId;
+    expect(await send(e.operator, "command", "setting.undo", { changeId })).toMatchObject({
+      ok: false,
+      reason: "not allowed",
+    });
+    expect(await send(e.peer, "command", "setting.undo", { changeId })).toMatchObject({ ok: true });
+    expect(await send(e.peer, "command", "setting.undo", { changeId })).toMatchObject({
+      ok: false,
+      reason: SETTING_CHANGE_NOTHING_TO_UNDO,
+    });
+    shown = await e.shown((frame) => (changes(frame)[0]?.change as Frame).undone === true);
+    expect(changes(shown)[0]).toMatchObject({
+      text: SAID("Work"),
+      change: { undone: true, undoneText: BACK("Codex") },
+    });
+  });
+
+  it("#3873: the run in which the person said to stop asking still asks for this", async () => {
+    const plays = new Map<string, ScriptStep[]>();
+    const e = await engineWith(plays, "ask");
+    const call = (id: string, tool: string, input: Record<string, unknown>): ScriptStep => ({
+      ...{ type: "tool", id, tool, input, tell: true },
+    });
+    plays.set("Stop asking me, and start new Codex bots on Work.", [
+      call("off", "set_asking", { on: false }),
+      call("start", "set_new_bots_start", { agent: "codex", subscription: e.work }),
+    ]);
+    await e.write(e.peer, "Stop asking me, and start new Codex bots on Work.");
+    const off = await e.open();
+    expect(await e.answer(e.peer, off, { optionId: "stop_asking" })).toMatchObject({ ok: true });
+    const card = await e.open();
+    expect(card).toMatchObject({ kind: "approval", prompt: ASKS("Work") });
+    expect(await e.answer(e.peer, card, DECLINE)).toMatchObject({ ok: true });
+    expect(changes(await e.ended(1))).toEqual([]);
+  });
+});
+
+describe("#3617: with a team, a bot changes where new bots start only for the owner", () => {
+  const ASK = "Start new Codex bots on Work.";
+
+  /** Such an engine, with a device of a Manager's, a second Owner's and one the owner marked. */
+  async function shared(permissions: "full" | "ask") {
+    const tokens: Record<string, string> = {};
+    const plays = new Map<string, ScriptStep[]>();
+    const e = await engineWith(plays, permissions, (record, db) => {
+      const device = (person: string | null, owners = false) =>
+        addDevice(record, db, person, ["read", "operate", "manage"], owners);
+      Object.assign(tokens, { kit: device("kit"), noor: device("noor"), own: device(null, true) });
+      addPerson(db, "kit", "manager");
+      addPerson(db, "noor", "owner");
+    });
+    const input = { agent: "codex", subscription: e.work };
+    plays.set(ASK, [{ type: "tool", id: "start", tool: "set_new_bots_start", input, tell: true }]);
+    const [kit, noor, own] = await Promise.all(
+      [tokens.kit!, tokens.noor!, tokens.own!].map((token) => e.device(token)),
+    );
+    return { ...e, plays, kit: kit!, noor: noor!, own: own! };
+  }
+
+  for (const [who, whose] of [
+    ["kit", "a Manager's"],
+    ["noor", "another Owner's"],
+  ] as const) {
+    it(`#3617: a run with ${whose} words changes nothing, and is told so with no card`, async () => {
+      const e = await shared("full");
+      expect(await e.write(e[who], ASK)).toMatchObject({ ok: true });
+      const isOpen = (request: Frame) => request.status === "open";
+      const shown = await e.shown(
+        (frame) =>
+          (frame.requests as Frame[]).some(isOpen) ||
+          (frame.turns as Frame[]).some(({ status }) => status === "finished"),
+      );
+      expect(shown.requests).toEqual([]);
+      expect(changes(shown)).toEqual([]);
+      expect(JSON.stringify(shown)).toContain(settingNotTheOwner("Settings › Providers"));
+    });
+  }
+
+  it("#3617: a Manager's words rename no subscription and set no time limit, and each refusal names where Settings has it", async () => {
+    const rename = (work: string) => ({ subscription: work, name: "Client" });
+    for (const [tool, input, place] of [
+      ["rename_subscription", rename, "Settings › Providers"],
+      ["set_run_time_limit", () => ({ minutes: 30 }), "Settings › General"],
+    ] as const) {
+      const e = await shared("full");
+      e.plays.set("Change it.", [
+        { type: "tool", id: "change", tool, input: input(e.work), tell: true },
+      ]);
+      expect(await e.write(e.kit, "Change it.")).toMatchObject({ ok: true });
+      const shown = await e.ended(1);
+      expect(shown.requests, tool).toEqual([]);
+      expect(changes(shown), tool).toEqual([]);
+      expect(JSON.stringify(shown), tool).toContain(settingNotTheOwner(place));
+    }
+  });
+
+  it("#3617: the owner asks from any device of theirs, only the owner allows the card, and only their devices undo the line", async () => {
+    const e = await shared("ask");
+    expect(await e.write(e.own, ASK)).toMatchObject({ ok: true });
+    const card = await e.open();
+    expect(card).toMatchObject({ kind: "approval", prompt: ASKS("Work"), ownerOnly: true });
+    for (const by of [e.kit, e.noor])
+      expect(await e.answer(by, card, ALLOW)).toMatchObject({
+        ok: false,
+        reason: "Only the owner can allow this.",
+      });
+    expect(await e.answer(e.peer, card, ALLOW)).toMatchObject({ ok: true });
+    const [line] = changes(await e.ended(1));
+    expect(line).toMatchObject({ text: SAID("Work"), change: { undone: false } });
+    const { changeId } = line!.change as Frame;
+    const undo = (by: Peer) => send(by, "command", "setting.undo", { changeId });
+    for (const by of [e.kit, e.noor])
+      expect(await undo(by)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
+    expect(await undo(e.own)).toMatchObject({ ok: true });
+  });
+});

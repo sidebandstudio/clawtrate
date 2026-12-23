@@ -1,0 +1,93 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, North ridge trail. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "North ridge trail" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Which route should we take? Send the trail report, too.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: I’ll check the trail notes for closures.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: Both footbridges are closed for repairs. I’ll compare the detour with the ridge.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: I found the elevation profile. I’ll mark the climb.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - heading "Release checklist" [level=2]
+      - table:
+        - rowgroup:
+          - row "Package Channel Version Bundle Architecture Signed Notarized Checksum Released Downloads":
+            - columnheader "Package"
+            - columnheader "Channel"
+            - columnheader "Version"
+            - columnheader "Bundle"
+            - columnheader "Architecture"
+            - columnheader "Signed"
+            - columnheader "Notarized"
+            - columnheader "Checksum"
+            - columnheader "Released"
+            - columnheader "Downloads"
+        - rowgroup:
+          - row "desktop beta v0.2.0_beta.1 Clawtrate.dmg universal yes yes sha256:4f9c2e81 2026/12/18 12,480":
+            - cell "desktop"
+            - cell "beta"
+            - cell "v0.2.0_beta.1"
+            - cell "Clawtrate.dmg"
+            - cell "universal"
+            - cell "yes"
+            - cell "yes"
+            - cell "sha256:4f9c2e81"
+            - cell "2026/12/18"
+            - cell "12,480"
+          - row "engine stable v0.1.9 engine.tgz arm64,x86_64 yes n/a sha256:a01b77d3 2026/12/11 8,215":
+            - cell "engine"
+            - cell "stable"
+            - cell "v0.1.9"
+            - cell "engine.tgz"
+            - cell "arm64,x86_64"
+            - cell "yes"
+            - cell "n/a"
+            - cell "sha256:a01b77d3"
+            - cell "2026/12/11"
+            - cell "8,215"
+      - group "TypeScript":
+        - button "Copy the code"
+        - code: "const release = await publish({ channel: \"beta\", version: \"v0.2.0-beta.1\", bundle: \"Clawtrate.dmg\", notes: \"Waiting on the final build\" });"
+      - table:
+        - rowgroup:
+          - row "Step Done":
+            - columnheader "Step"
+            - columnheader "Done"
+        - rowgroup:
+          - row "Build yes":
+            - cell "Build"
+            - cell "yes"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: Release checklist · Package · Channel · Version · Bundle · Architecture · Signed · Notarized · Checksum · Released · Downloads · desktop · beta · v0.2.0beta.1 · Clawtrate.dmg · universal · yes · yes ·"
+- status

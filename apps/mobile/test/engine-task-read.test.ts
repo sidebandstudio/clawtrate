@@ -1,9 +1,7 @@
 // Opening a task reads it on the engine (F-022), as the chat does it (`useGatewayRead` in
 // `Chat.tsx`), against a real engine in this process: a task another device marked unread is read
 // once its chat is open with the app in the foreground, never while the app is away, and for a
-// task that isn't unread the engine's client sends the engine nothing. Out of tsconfig.node.json,
-// as engine.test.ts is: the chat's read brings React Native's globals, which the engine's Node
-// sources don't type-check under. Every name and text is invented.
+// task that isn't unread the engine's client sends the engine nothing.
 
 import type { Task } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
@@ -32,8 +30,6 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 async function appGoes(state: "active" | "background") {
   await act(async () => {
     app.state = state;
@@ -108,31 +104,72 @@ async function openChat(me: Peer, key: string, refuseFirst = false) {
 }
 
 describe("F-022 on the engine: opening a task reads it", () => {
-  it("reads a task another device marked unread once its chat is open in the foreground, and not again", async () => {
+  it("#3801: the open chat asks once even when the list shows the read before its answer", async () => {
     const { me, key, row } = await answered(true);
     await appGoes("background");
     const asked = await openChat(me, key);
-    await new Promise((resolve) => setTimeout(resolve, 100));
     // Away: nothing is read, and the task stays unread.
     expect(asked).toEqual([]);
     expect(reads(me)).toEqual([]);
     expect(row()?.unread).toBe(true);
+    // Deliver the task list change first, then let React draw it with the answer still held.
+    const answer = Promise.withResolvers<void>();
+    me.hold.when = (frame) => frame.t === "result";
+    me.hold.onHeld = answer.resolve;
     await appGoes("active");
-    await until(me.client, () => row()?.unread === false);
+    await act(async () => {
+      await Promise.all([answer.promise, until(me.client, () => row()?.unread === false)]);
+    });
+    expect(asked).toHaveLength(1);
+    me.hold.when = null;
+    await act(async () => {
+      for (const held of me.hold.frames.splice(0)) held.deliver();
+    });
     expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true }]);
     expect(reads(me)).toEqual([{ taskId: key, unread: false }]);
     // Away and back with nothing new: no second read.
     await appGoes("background");
     await appGoes("active");
-    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(asked).toHaveLength(1);
     expect(reads(me)).toHaveLength(1);
   });
 
+  it.each([
+    { change: "a newer reply", unreadMarker: null, calls: 2 },
+    { change: "Mark as unread", unreadMarker: 2, calls: 1 },
+  ])(
+    "#3801: the pending read finishes before the chat handles $change",
+    async ({ unreadMarker, calls }) => {
+      const { me, row } = await answered(true);
+      const first = Promise.withResolvers<void>();
+      const send = vi.fn(async () => {}).mockReturnValueOnce(first.promise);
+      function Chat({ task }: { task: Task }) {
+        useGatewayRead(me.client.state.connection, task, true, send);
+        return null;
+      }
+      const task = row()!;
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(createElement(Chat, { task }));
+      });
+      onTestFinished(async () => {
+        await act(async () => renderer.unmount());
+      });
+      // The list shows the first read, then a new unread row before the reply to that read.
+      await act(async () =>
+        renderer.update(createElement(Chat, { task: { ...task, unread: false } })),
+      );
+      const next = { ...task, updatedAt: (task.updatedAt ?? 0) + 1, unreadMarker };
+      await act(async () => renderer.update(createElement(Chat, { task: next })));
+      expect(send).toHaveBeenCalledOnce();
+      await act(async () => first.resolve());
+      expect(send).toHaveBeenCalledTimes(calls);
+    },
+  );
+
   it("reads again when the app comes back after a read that failed, and not before", async () => {
     const { me, key, row } = await answered(true);
     const asked = await openChat(me, key, true);
-    await new Promise((resolve) => setTimeout(resolve, 100));
     // The read failed: the engine heard nothing, the task is still unread, and nothing retries it
     // while the app stays in the foreground.
     expect(asked).toHaveLength(1);
@@ -141,7 +178,9 @@ describe("F-022 on the engine: opening a task reads it", () => {
     // Away and back: the chat reads it again, and this time it lands.
     await appGoes("background");
     await appGoes("active");
-    await until(me.client, () => row()?.unread === false);
+    await act(async () => {
+      await until(me.client, () => row()?.unread === false);
+    });
     expect(asked).toHaveLength(2);
     expect(reads(me)).toEqual([{ taskId: key, unread: false }]);
   });
@@ -150,7 +189,6 @@ describe("F-022 on the engine: opening a task reads it", () => {
     const { me, key, row } = await answered(false);
     expect(row()?.unread).toBe(false);
     const asked = await openChat(me, key);
-    await new Promise((resolve) => setTimeout(resolve, 100));
     // The chat's read goes on opening, as for any task; the engine's client keeps it for one that
     // is unread (packages/engine-client's `markTask`).
     expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true }]);

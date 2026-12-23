@@ -119,6 +119,7 @@ import {
   signInBilling,
   PICTURE_REFUSED,
 } from "@clawtrate/core";
+import { withEngineTier } from "./engine-connection.ts";
 
 export type AccountParams = {
   access: "read" | "write" | "admin" | null;
@@ -1405,6 +1406,18 @@ function withLock(state: AccountsState, params: AccountParams, now: number): Acc
 /** The connection with the access the address names. */
 export function withAccess(state: ClawtrateState, params: AccountParams): ClawtrateState {
   if (!params.access) return state;
+  // On the engine, the owner may do everything a gateway's admin may; a device paired to write
+  // may not manage, and one paired to read may do neither.
+  if (state.connection.engine)
+    return params.access === "admin"
+      ? state
+      : {
+          ...state,
+          connection: withEngineTier(
+            state.connection,
+            params.access === "write" ? "operate" : "read",
+          ),
+        };
   const scopes =
     params.access === "admin"
       ? [...ADMIN_SCOPES]
@@ -1416,11 +1429,11 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
     connection: {
       ...state.connection,
       scopes,
-      requestedScopes: scopes,
-      canWrite: params.access !== "read",
+      gatewayRequestedScopes: scopes,
+      canOperate: params.access !== "read",
       canAnswer: params.access !== "read",
       canApprove: params.access !== "read",
-      canAdmin: params.access === "admin",
+      canManage: params.access === "admin",
     },
   };
 }

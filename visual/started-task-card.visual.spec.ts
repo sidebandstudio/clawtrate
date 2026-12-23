@@ -216,7 +216,7 @@ const card = (page: Page, title: string) =>
     .getByRole("group", { name: new RegExp(`^(Started|Couldn't start) a task: ${title}$`) })
     .first();
 const open = (page: Page, theme: (typeof THEMES)[number] = "dark") =>
-  openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
+  openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=closed`, theme);
 
 for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
   for (const theme of THEMES) {
@@ -382,7 +382,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
 }
 
 /** Otto's model refused by its list (#799), as an admin connection sees it: the card's press. */
-const MODEL_LIST = `scene=main&${OTTO_DISK}&panel=closed&access=admin&lock=bound&modellist=refused`;
+const MODEL_LIST = `gateway=on&scene=main&${OTTO_DISK}&panel=closed&access=admin&lock=bound&modellist=refused`;
 
 for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
   for (const theme of THEMES) {

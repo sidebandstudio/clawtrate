@@ -1,9 +1,10 @@
 // Bots, tasks and chat through the session, against a real engine in this process.
 import type { ClawtrateState, Transcript } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { endingOf } from "../../ui/src/live.ts";
-import { ONE_ANSWER } from "../src/commands/tasks.ts";
-import { bot, engine, peer, until } from "./engine.ts";
+import { ONE_ANSWER, TASK_COMMANDS } from "../src/commands/tasks.ts";
+import type { Viewer } from "../src/session.ts";
+import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const reply = (transcript: Transcript | undefined, text: string) =>
   transcript?.items.filter(
@@ -12,6 +13,67 @@ const reply = (transcript: Transcript | undefined, text: string) =>
   ) ?? [];
 
 describe("chat on the engine", () => {
+  it("#3348: the Allow button and the live card must agree about installing Clawtrate", async () => {
+    const command = vi.fn();
+    const action = {
+      kind: "access",
+      computer: "consent",
+      installClawtrate: true as true | undefined,
+    };
+    const request = {
+      id: "access",
+      turnId: "run",
+      kind: "approval",
+      status: "open",
+      action,
+      options: [{ id: "allow_once", label: "Allow for this task" }],
+    };
+    const viewer = {
+      client: { command, record: () => ({ requests: [request] }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    const allow = {
+      type: "resolveApproval",
+      key: "task",
+      approvalId: "run:access",
+      decision: "allow-once",
+      expiresInDays: null,
+    } as const;
+    const install = { ...allow, installClawtrate: true as const };
+    await expect(TASK_COMMANDS.resolveApproval(allow, viewer)).rejects.toThrow();
+    expect(command).not.toHaveBeenCalled();
+    await TASK_COMMANDS.resolveApproval(install, viewer);
+    const answer = { turnId: "run", requestId: "access", answer: { optionId: "allow_once" } };
+    expect(command).toHaveBeenCalledWith("request.answer", { ...answer, installClawtrate: true });
+    action.installClawtrate = undefined;
+    await expect(TASK_COMMANDS.resolveApproval(install, viewer)).rejects.toThrow();
+    await TASK_COMMANDS.resolveApproval(allow, viewer);
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(command).toHaveBeenLastCalledWith("request.answer", answer);
+    Object.assign(action, { installClawtrate: true, reinstallFor: "Ada" });
+    request.options = [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Stop" },
+    ];
+    await expect(
+      TASK_COMMANDS.resolveApproval({ ...install, decision: "allow-always" }, viewer),
+    ).rejects.toThrow();
+    await expect(
+      TASK_COMMANDS.resolveApproval({ ...install, decision: "deny" }, viewer),
+    ).rejects.toThrow();
+    expect(command).toHaveBeenCalledTimes(2);
+    await TASK_COMMANDS.resolveApproval({ ...allow, decision: "deny" }, viewer);
+    expect(command).toHaveBeenLastCalledWith("request.skip", {
+      turnId: "run",
+      requestId: "access",
+    });
+    await TASK_COMMANDS.resolveApproval(install, viewer);
+    expect(command).toHaveBeenLastCalledWith("request.answer", {
+      ...answer,
+      installClawtrate: true,
+    });
+  });
+
   it("makes a bot and a task, and shows the reply as it is written and then once, stored", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Hello", " there"] }]]);
     const me = await peer(address);
@@ -103,7 +165,7 @@ describe("chat on the engine", () => {
 
     const approval = await until(me.client, (state) => state.transcripts[key]?.approvals[0]);
     expect(approval.plugin?.title).toBe("Water it?");
-    expect(approval.allowedDecisions).toEqual(["allow-once", "allow-always", "deny"]);
+    expect(approval.allowedDecisions).toEqual(["allow-once", "deny"]);
     await me.apply({
       type: "resolveApproval",
       key,
@@ -173,5 +235,83 @@ describe("chat on the engine", () => {
     expect(after.transcripts[second]).toBe(before.transcripts[second]);
     // An item that did not change keeps its object too.
     expect(after.transcripts[first]?.items[0]).toBe(before.transcripts[first]?.items[0]);
+  });
+});
+
+describe("a chat held open out of sight", () => {
+  /** Ada's main chat held as `opens` opens it, its first request sent there and answered. */
+  async function answered(opens: (me: Peer, key: string) => Promise<void>) {
+    const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+    );
+    await opens(me, key);
+    await me.apply({
+      type: "sendMessage",
+      key,
+      text: "Plan my week.",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    return until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.status === "done"),
+    );
+  }
+
+  it("#4268: a reply in a chat only held, as a new bot's is until its first request goes, is left unread", async () => {
+    const held = await answered((me, key) => me.apply({ type: "openSession", key, preview: true }));
+    expect(held.unread).toBe(true);
+  });
+
+  it("#4069: a reply in a chat left and kept only for the way back from a search result is left unread", async () => {
+    const kept = await answered(async (me, key) => {
+      await me.apply({ type: "openSession", key });
+      await me.apply({ type: "openSession", key, preview: true, spare: true });
+    });
+    expect(kept.unread).toBe(true);
+  });
+
+  it("#4760: a reply while the window is put away is unread on another device, and read once the window is back and reads it", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);
+    const me = await peer(address);
+    const phone = await peer(address);
+    const botId = await bot(me);
+    const { key } = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+    );
+    await me.apply({ type: "openSession", key });
+    me.session.away!(true);
+    await me.apply({
+      type: "sendMessage",
+      key,
+      text: "Plan my week.",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const away = await until(phone.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.status === "done"),
+    );
+    expect(away.unread).toBe(true);
+    // This window has heard so too: its page marks only a chat it holds as unread.
+    await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.unread === true),
+    );
+    // Back, the window reads its open chat again, as its page does once it shows.
+    me.session.away!(false);
+    await me.apply({ type: "markTask", key, unread: false, opened: true });
+    const back = await until(phone.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.unread !== true),
+    );
+    expect(back.unread).not.toBe(true);
+  });
+
+  it("#4268: a held chat the window opens as its own counts as read, as an open one does (the control)", async () => {
+    const shown = await answered(async (me, key) => {
+      await me.apply({ type: "openSession", key, preview: true });
+      await me.apply({ type: "openSession", key });
+    });
+    expect(shown.unread).toBe(false);
   });
 });

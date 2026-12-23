@@ -1,3 +1,4 @@
+import { fullDesign, interfaceDesign } from "./studio-design.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { ClawtrateBridge } from "@clawtrate/core";
 import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
@@ -27,7 +28,9 @@ function setup() {
   });
   const host = storeHost(store);
   const theme = { ...host.current(), name: "Winter Sky" };
-  const invoke = vi.fn(async () => ({ answer: theme }));
+  const invoke = vi.fn(async (): Promise<{ answer: unknown }> => ({
+    answer: { ...theme, ...fullDesign },
+  }));
   const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
   const answer = (words: string) => localThemeReply(words, store, session);
   const run = (words: string) => answer(words)?.reply;
@@ -50,7 +53,7 @@ describe("Local theme commands", () => {
     expect(store.get().mode).toBe("light");
     mode.undo!.run();
     expect(store.shownTheme()).toBe(copy);
-    expect(store.backTo()).toBe("new theme");
+    expect(store.undoes()).toBe("new theme");
     store.undoPick();
     expect(store.get().saved).toEqual([]);
     expect(back.reply).toBe("Undid the new theme. Clawtrate is active.");
@@ -274,7 +277,11 @@ describe("Local theme commands", () => {
     await session.ask(host, choice);
     const before = store.shownTheme();
     invoke.mockResolvedValueOnce({
-      answer: { ...host.current(), dark: { ...host.current().dark, accent: "#f2bc75" } },
+      answer: {
+        ...host.current(),
+        ...interfaceDesign,
+        dark: { ...host.current().dark, accent: "#f2bc75" },
+      },
     });
     session.type("make the accent amber");
     await session.ask(host, choice);
@@ -408,7 +415,11 @@ it("a manual color edit after a refinement survives typed Undo and stale buttons
   await session.ask(host, choice);
   const creation = savedUndo(store, session, session.get().turns[0]!.id);
   invoke.mockResolvedValueOnce({
-    answer: { ...host.current(), dark: { ...host.current().dark, accent: "#f2bc75" } },
+    answer: {
+      ...host.current(),
+      ...interfaceDesign,
+      dark: { ...host.current().dark, accent: "#f2bc75" },
+    },
   });
   session.type("make the accent amber");
   await session.ask(host, choice);

@@ -1,4 +1,5 @@
-import type { ClawtrateBridge } from "@clawtrate/core";
+import { interfaceDesign } from "./studio-design.ts";
+import { sha256Hex, utf8Bytes, type ClawtrateBridge } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   encodeWallpaper,
@@ -20,6 +21,7 @@ import {
   themeFileText,
 } from "../src/appearance/theme-file.ts";
 import { DEFAULT_LOOK, LOOK } from "../src/appearance/theme-settings.ts";
+import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import {
   BUNDLE_LIMIT,
@@ -33,10 +35,18 @@ import {
   unpackTheme,
 } from "../src/appearance/wallpaper.ts";
 import type * as Storage from "../src/appearance/wallpaper-storage.ts";
-import { getPicture, pictureId, putPicture } from "../src/appearance/wallpaper-storage.ts";
+import {
+  getClip,
+  getPicture,
+  putPicture,
+  wallpaperId,
+} from "../src/appearance/wallpaper-storage.ts";
+import { storedClip } from "../src/appearance/moving-read.ts";
+import { PICTURE_MAX_BYTES, VIDEO_MAX_BYTES } from "../src/appearance/moving.ts";
 
 vi.mock("../src/appearance/wallpaper-storage.ts", async (original) => ({
   ...(await original<typeof Storage>()),
+  getClip: vi.fn(),
   getPicture: vi.fn(),
   putPicture: vi.fn(),
 }));
@@ -44,7 +54,7 @@ vi.mock("../src/appearance/wallpaper-storage.ts", async (original) => ({
 const builtIn = THEMES.find((t) => t.id === "clawtrate")!;
 const photo =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const wallpaper = pictureId(photo);
+const wallpaper = sha256Hex(utf8Bytes(photo));
 const theme = { ...builtIn, id: "custom-1234567890abcdef", wallpaper };
 const file = JSON.parse(themeFileText(builtIn, "dark"));
 const pixel = (color: number, alpha = 255) => Uint8ClampedArray.of(color, color, color, alpha);
@@ -71,6 +81,97 @@ afterEach(() => {
 });
 
 describe("wallpaper drawings", () => {
+  it("#4028: asynchronous wallpaper checks preserve photo and clip IDs even without Web Crypto", async () => {
+    const bytes = Uint8Array.of(0, 255, 17, 2, 198);
+    const clip = new Blob([bytes]);
+    const id = sha256Hex(bytes);
+    const digest = vi.spyOn(crypto.subtle, "digest");
+    await expect(wallpaperId(photo)).resolves.toBe(wallpaper);
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+    expect(digest).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("crypto", undefined);
+    await expect(wallpaperId(photo)).resolves.toBe(wallpaper);
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+  });
+
+  it("#4028: large clips stay off the page thread and still open if a worker cannot start", async () => {
+    const clip = new Blob(["GIF89a123456"]);
+    vi.spyOn(clip, "size", "get").mockReturnValue(PICTURE_MAX_BYTES);
+    const id = sha256Hex(utf8Bytes("GIF89a123456"));
+    const read = vi.spyOn(clip, "arrayBuffer");
+    const stop = vi.fn();
+    const sent = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = stop;
+        onmessage?: (event: { data: { ok: boolean; doc: string } }) => void;
+        postMessage(blob: Blob) {
+          sent(blob);
+          this.onmessage?.({ data: { ok: true, doc: id } });
+        }
+      },
+    );
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+    expect(sent).toHaveBeenCalledWith(expect.any(Blob));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          throw new Error("Unavailable");
+        }
+      },
+    );
+    await expect(wallpaperId(clip)).resolves.toBe(id);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("#4028: only the original saved clip plays and oversized clips are never read whole", async () => {
+    const clip = new Blob(["GIF89a123456"]);
+    const id = sha256Hex(new Uint8Array(await clip.arrayBuffer()));
+    vi.mocked(getClip)
+      .mockResolvedValueOnce(clip)
+      .mockResolvedValueOnce(new Blob([clip, "x"]));
+    expect(await (await storedClip(id)).text()).toBe("GIF89a123456");
+    await expect(storedClip(id)).rejects.toThrow(RENDER_ERROR);
+    for (const [start, limit] of [
+      ["GIF89a123456", PICTURE_MAX_BYTES],
+      ["0000ftyp1234", VIDEO_MAX_BYTES],
+    ] as const) {
+      const large = new Blob([start]);
+      vi.spyOn(large, "size", "get").mockReturnValue(limit + 1);
+      const read = vi.spyOn(large, "arrayBuffer");
+      vi.mocked(getClip).mockResolvedValueOnce(large);
+      await expect(storedClip(id)).rejects.toThrow(RENDER_ERROR);
+      expect(read).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#4028: a wallpaper that left stops its worker without retrying the clip on the page", async () => {
+    const clip = new Blob(["GIF89a123456"]);
+    vi.spyOn(clip, "size", "get").mockReturnValue(PICTURE_MAX_BYTES);
+    const read = vi.spyOn(clip, "arrayBuffer");
+    const stop = vi.fn();
+    let current = true;
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = stop;
+        postMessage() {
+          current = false;
+          throw new Error("The worker failed as the theme changed");
+        }
+      },
+    );
+    vi.mocked(getClip).mockResolvedValueOnce(clip);
+    const id = sha256Hex(utf8Bytes("GIF89a123456"));
+    await expect(storedClip(id, () => current)).rejects.toThrow();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("draws a bounded local PNG or a flattened JPEG from the decoded pixels", () => {
     const { toDataURL, context } = drawing();
     const bitmap = { width: 4400, height: 2200 } as ImageBitmap;
@@ -153,7 +254,7 @@ describe("wallpaper drawings", () => {
       "original",
     );
   });
-  it("checks all nine wallpaper previews against the same pixels as the saved look in one scan", async () => {
+  it("checks every wallpaper preview, framed or not, against the same pixels as the saved look in one scan", async () => {
     const pixels = pixel(255);
     const { context } = drawing(pixels);
     const reads = vi.spyOn(context, "getImageData");
@@ -161,7 +262,31 @@ describe("wallpaper drawings", () => {
     for (const depth of LOOK.depth) {
       for (const finish of LOOK.finish) {
         const look = { ...DEFAULT_LOOK, depth, finish };
-        expect(preview.contrast(look)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+        expect(preview.contrast(look, null)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+        expect(preview.contrast(look, "sides")).toBe(
+          checkPixelsOverTheme({ ...theme, look, layout: DEFAULT_LAYOUT }, pixels),
+        );
+        for (const framing of ["sides", "full"] as const)
+          expect(preview.contrast(look, framing)).toBe(
+            checkPixelsOverTheme(
+              {
+                ...theme,
+                look,
+                layout: {
+                  ...DEFAULT_LAYOUT,
+                  frame: framing === "full" ? "full" : "wings",
+                  effect: "snow",
+                },
+              },
+              pixels,
+            ),
+          );
+        expect(preview.contrast(look, "full")).toBe(
+          checkPixelsOverTheme(
+            { ...theme, look, layout: { ...DEFAULT_LAYOUT, frame: "full" } },
+            pixels,
+          ),
+        );
       }
     }
     expect(reads).toHaveBeenCalledTimes(1);
@@ -209,6 +334,40 @@ describe("wallpaper drawings", () => {
       ).not.toHaveProperty("wallpaper");
     }
     expect(readThemeFile(JSON.stringify({ ...file, wallpaper }))).not.toHaveProperty("wallpaper");
+  });
+  it("#3528: a bundle with a photo and light or weather imports the picture without it", async () => {
+    drawing();
+    const ocean = THEMES.find((t) => t.id === "ocean")!;
+    const copy = {
+      ...ocean,
+      id: "custom-0123456789abcdef",
+      name: "Ocean copy",
+      saved: true as const,
+      scene: "alpine" as const,
+      alive: { dark: { effect: "snow", aura: "none" } } as const,
+    };
+    const text = JSON.stringify({ ...JSON.parse(themeFileText(copy, "dark")), photo });
+    const bundle = await unpackTheme(text);
+    expect(bundle.picture).toEqual({ wallpaper, wallpaperContrast: "original" });
+    const storage = new Map<string, string>([["extended", "on"]]);
+    const store = createAppearanceStore({
+      read: (key) => storage.get(key) ?? null,
+      write: (key, value) => void (value === null ? storage.delete(key) : storage.set(key, value)),
+      search: () => "",
+      systemLight: () => false,
+      onSystemChange: () => () => {},
+      root: () => null,
+    });
+    expect(store.importTheme(bundle.text, bundle.picture)).toMatchObject({
+      ok: true,
+      line: "Imported Ocean copy.",
+    });
+    expect(store.get().saved[0]).toMatchObject({ scene: "alpine", wallpaper });
+    expect(store.get().saved[0]).not.toHaveProperty("alive");
+    // A theme with a picture never has it, so its own bundle never carries it.
+    expect(JSON.parse(await exportTheme(store.get().saved[0]!, "dark"))).not.toHaveProperty(
+      "alive",
+    );
   });
   it("exports the picture without a local id, then decodes and redraws an import before storage", async () => {
     const { close } = drawing();
@@ -435,7 +594,7 @@ describe("local application", () => {
     const earlier = store.shownTheme();
     const check = vi.spyOn(host, "checkRefinement").mockResolvedValue("opaque");
     const session = createDesignerSession({
-      invoke: vi.fn().mockResolvedValue({ answer: host.current() }),
+      invoke: vi.fn().mockResolvedValue({ answer: { ...host.current(), ...interfaceDesign } }),
     });
     session.type("cooler accents");
     const result = await session.ask(host, {
@@ -459,10 +618,12 @@ describe("local application", () => {
     expect(store.shownTheme().id).toBe("ocean");
     expect(store.get().saved).toEqual([]);
   });
-  it("refines with colors alone and leaves the theme intact if checking the wallpaper fails or stops", async () => {
+  it("refines without sending the local picture and leaves the theme intact if checking the wallpaper fails or stops", async () => {
     drawing();
     const { store, host } = device();
-    const invoke = vi.fn().mockImplementation(async () => ({ answer: host.current() }));
+    const invoke = vi
+      .fn()
+      .mockImplementation(async () => ({ answer: { ...host.current(), ...interfaceDesign } }));
     const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
     const choice = { subscription: "claude", model: "sonnet", recipient: "Claude Code" };
     session.type("cooler accents");
@@ -476,7 +637,7 @@ describe("local application", () => {
     await expect(session.ask(host, choice)).resolves.toEqual({ failure: RENDER_ERROR });
     const [command] = invoke.mock.calls[0]!;
     expect(command).not.toHaveProperty("images");
-    expect(command.prompt).toContain(JSON.stringify(host.current()));
+    expect(JSON.parse(command.prompt.split("\n").at(-1))).toMatchObject(host.current());
     expect(command.prompt).not.toContain(wallpaper);
     expect(command.prompt).not.toContain(photo);
     expect(store.shownTheme()).toBe(before);
@@ -517,5 +678,5 @@ it("checks local photos before previewing them, with a small gallery copy and th
   await expect(previewPhoto(wallpaper, false)).rejects.toThrow(UNREADABLE);
   vi.mocked(getPicture).mockResolvedValue("bad");
   await expect(previewPhoto(wallpaper, true)).rejects.toThrow(RENDER_ERROR);
-  await expect(previewPhoto(pictureId("bad"), false)).rejects.toThrow(UNREADABLE);
+  await expect(previewPhoto(await wallpaperId("bad"), false)).rejects.toThrow(UNREADABLE);
 });

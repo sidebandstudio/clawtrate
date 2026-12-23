@@ -1,0 +1,37 @@
+- dialog "Runs on":
+  - banner:
+    - button "Back to the picture"
+    - heading "Runs on" [level=2]
+    - button "Close"
+  - paragraph: Choose where Wren lives and which subscription it uses.
+  - 'button "Machine: This Mac" [expanded]': Machine This Mac
+  - menu "Machine":
+    - menuitemradio "This Mac" [checked]
+    - menuitemradio "Studio"
+    - menuitemradio "Laptop · Offline"
+  - heading "Subscriptions" [level=4]
+  - radiogroup "Subscriptions":
+    - list:
+      - listitem:
+        - radio "Codex" [checked]
+    - heading "Other" [level=4]
+    - list:
+      - listitem:
+        - radio "Claude Code, Not on this Mac" [disabled]: Claude Code Not on this Mac
+      - listitem:
+        - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
+  - heading "Model" [level=4]
+  - 'button "Model: Codex picks"': Model Codex picks
+  - 'button "How hard it thinks: Medium"': How hard it thinks Medium
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first" [checked]
+    - radio "Let it work without asking"
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Wren to do now
+  - paragraph: Optional. Leave it empty and Create just opens Wren's chat.
+  - contentinfo:
+    - button "Create"
+  - status

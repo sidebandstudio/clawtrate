@@ -3,7 +3,7 @@
 // the notice for an engine on another version, and the ended session. The row of
 // creatures stands at the foot.
 
-import type { ConnectionState } from "@clawtrate/core";
+import type { ConnectionState, JoinWait } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
   breakableAddress,
@@ -13,8 +13,11 @@ import {
   ENGINE_CODE_WORDS as E,
   ENGINE_CONNECT_WORDS as EC,
   footWords,
+  JOIN_WORDS as J,
+  PRIVACY_POLICY,
   PRODUCT_NAME,
   SETUP_CODE_WORDS as C,
+  shownCommand,
   SLOGAN,
 } from "../presentation/connect-words.ts";
 import { MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
@@ -195,6 +198,21 @@ function Brand() {
         {SLOGAN}
       </Txt>
     </ClockRow>
+  );
+}
+
+function PrivacyLink() {
+  return (
+    <Txt
+      testID="privacy-policy"
+      size={S["text-sm"]}
+      color="accent"
+      accessibilityRole="link"
+      style={{ textAlign: "center", textDecorationLine: "underline" }}
+      onPress={() => void Linking.openURL(PRIVACY_POLICY.url).catch(() => {})}
+    >
+      {PRIVACY_POLICY.label}
+    </Txt>
   );
 }
 
@@ -468,7 +486,10 @@ export function Welcome({
           </Txt>
         </View>
       )}
-      <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
+      <View style={{ gap: S["space-1"] }}>
+        <PrivacyLink />
+        <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
+      </View>
     </Column>
   );
 }
@@ -521,6 +542,11 @@ function Field({
       }}
     />
   );
+}
+
+async function copyCommand(command: string): Promise<void> {
+  const { copyAndSay } = await import("./SelectText.tsx");
+  await copyAndSay(command, J.copied);
 }
 
 function EndCodeAttempt({
@@ -635,7 +661,8 @@ type CodePage =
       engineHost?: string;
     }
   | { name: "review"; url: string; expiresAtMs: number; engine: EngineLink }
-  | { name: "connecting" };
+  /** With `join` once the engine holds the code until a yes from a device already connected. */
+  | { name: "connecting"; join?: JoinWait };
 
 export function SetupCodeEntry({
   source,
@@ -721,7 +748,9 @@ export function SetupCodeEntry({
     showPage({ name: "connecting" });
     let problem: Awaited<ReturnType<typeof found.review.redeem>>;
     try {
-      problem = await found.review.redeem();
+      problem = await found.review.redeem((join) => {
+        if (mounted.current) showPage({ name: "connecting", join });
+      });
     } catch {
       problem = "failed";
     }
@@ -731,7 +760,26 @@ export function SetupCodeEntry({
   };
 
   if (page.name === "connecting") {
-    const connecting = (
+    const command = page.join?.command;
+    const connecting = page.join ? (
+      <Column testID="setup-code-waiting">
+        <Txt accessibilityRole="header">{J.waiting}</Txt>
+        {command !== undefined && (
+          <>
+            <Txt color="text-muted">{J.noOther}</Txt>
+            <Txt
+              testID="setup-code-command"
+              accessibilityLabel={command}
+              style={{ fontFamily: FONTS.mono }}
+            >
+              {shownCommand(command)}
+            </Txt>
+            <Button label={J.copy} large onPress={() => void copyCommand(command)} />
+          </>
+        )}
+        <EndCodeAttempt label={J.cancel} testID="setup-code-waiting-cancel" onEnded={onBack} />
+      </Column>
+    ) : (
       <Column testID="setup-code-connecting">
         <Txt accessibilityRole="header">{W.connecting}</Txt>
         <EndCodeAttempt label="Back" testID="setup-code-connecting-back" onEnded={onBack} />
@@ -768,12 +816,10 @@ export function SetupCodeEntry({
         accessibilityRole="header"
         weight="strong"
         size={S["text-title"]}
-        // As large as a header grows: larger, no part of an address fits on a line.
         maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={!scanPage && { textAlign: "center" }}
-        {...(address && { accessibilityLabel: C.connectTo(address) })}
       >
-        {address ? C.connectTo(breakableAddress(address)) : page.name === "scan" ? C.scan : C.paste}
+        {address ? C.connectTo : page.name === "scan" ? C.scan : C.paste}
       </Txt>
       {page.name === "scan" && (
         <>
@@ -835,10 +881,18 @@ export function SetupCodeEntry({
           <Txt
             testID="setup-code-address"
             accessibilityLabel={(here ? C.addressHere : C.address)(address)}
+            color="text-muted"
             style={{ textAlign: "center" }}
           >
             {(here ? C.addressHere : C.address)(breakableAddress(address))}
           </Txt>
+          <View style={{ gap: S["space-2"] }}>
+            <Txt style={{ textAlign: "center" }}>{C.destination}</Txt>
+            <Txt testID="setup-code-sharing" style={{ textAlign: "center" }}>
+              {C.sharing}
+            </Txt>
+            <PrivacyLink />
+          </View>
           <Button
             label={C.connect}
             variant="primary"

@@ -1,7 +1,9 @@
 // The engine's own update as the client follows it in `engineUpdate`: each step with a stand-in for
-// the engine's answers, then through the session against an engine whose update program is a
-// stand-in, its restart a close and a start on the same home.
+// the engine's answers; the client's waits to reconnect while the engine restarts, on sockets made
+// here; then through the session against an engine whose update program is a stand-in, its restart
+// a close and a start on the same home.
 import {
+  botMainConversation,
   createStore,
   initialState,
   type ClawtrateState,
@@ -9,12 +11,23 @@ import {
   type Task,
 } from "@clawtrate/core";
 import type { Payload } from "@clawtrate/engine/wire";
-import { describe, expect, it, vi } from "vitest";
-import { RETRY_MAX_MS } from "../src/clock.ts";
-import { createEngineUpdates, RESTART_WAIT_MS, WAIT_AGAIN_MS } from "../src/engine-update.ts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { askControl } from "../../engine/src/control.ts";
+import { RESTART_RETRY_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryWait } from "../src/clock.ts";
+import {
+  createEngineUpdates,
+  RESTART_WAIT_MS,
+  TURNS_WAIT_MS,
+  WAIT_AGAIN_MS,
+} from "../src/engine-update.ts";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
+import { createEngineClient, type EngineSocket } from "../src/index.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../src/requests.ts";
-import { connected, engine, manualClock, peer, until } from "./engine.ts";
+import { OPEN } from "../src/socket.ts";
+import { bot, connected, engine, manualClock, peer, until, type Peer } from "./engine.ts";
 import type * as UpdateCalls from "../../engine/src/update-calls.ts";
 
 // The engine's calls as they are with its switch on; `engine-update-off.test.ts` has it off.
@@ -272,6 +285,71 @@ describe("updating", () => {
     expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
   });
 
+  it("#4704: says the engine waits for its bots, then is restarting once that wait ends", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(false);
+    expect(s.shown()).toEqual({ phase: "updating" });
+    s.updates.waits(true);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    // Neither a check, a dismiss nor an update that waits reaches it.
+    s.updates.check();
+    s.updates.dismiss();
+    s.updates.update(false);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    expect(s.calls).toHaveLength(1);
+    s.updates.waits(false);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-2", "2.0.0");
+    expect(s.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+  });
+
+  it("#4704: ends the engine's wait for its bots with Update now, and is restarting", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(true);
+    s.updates.update(true);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    expect(s.calls.map((call) => call.payload)).toEqual([{}, { now: true }]);
+    s.calls[1]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(RESTART_WAIT_MS);
+    expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
+  });
+
+  it("#4704: does not take a drop while the engine waits for its bots for its restart", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    // Update now can't reach an engine this client lost.
+    s.updates.update(true);
+    s.clock.advance(RESTART_WAIT_MS);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    expect(s.calls).toHaveLength(1);
+    // The same start: it still waits, and the update still running is joined.
+    s.welcome("start-1", "1.0.0");
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls.map((call) => call.payload)).toEqual([{}, {}]);
+
+    const t = stand();
+    t.updates.update(false);
+    t.updates.waits(true);
+    t.calls[0]!.fail(new OutcomeUnknownError());
+    await t.settle();
+    t.clock.advance(TURNS_WAIT_MS + RESTART_WAIT_MS - 1);
+    expect(t.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    t.clock.advance(1);
+    expect(t.shown()).toEqual({ phase: "failed", reason: "not-connected", asked: true });
+    // A welcome after it starts nothing.
+    t.welcome("start-1", "1.0.0");
+    expect(t.calls).toHaveLength(1);
+  });
+
   it("is refused at once while not connected, and forgets an update of an engine it left", async () => {
     const s = stand();
     s.store.update((state) => ({
@@ -292,7 +370,202 @@ describe("updating", () => {
   });
 });
 
+/**
+ * A client on sockets made here and on a clock the test moves, connected to an engine on `1.0.0`
+ * whose start is `start-1`. The test welcomes the latest dial, or ends it as a dial to an engine
+ * that is down ends.
+ */
+async function dialled() {
+  const clock = manualClock();
+  const sockets: { onopen(): void; onmessage(event: { data: string }): void; onclose(): void }[] =
+    [];
+  const client = createEngineClient({
+    credential: "example",
+    clock,
+    open() {
+      const socket = { readyState: OPEN, send() {}, close() {} };
+      sockets.push(socket as unknown as (typeof sockets)[number]);
+      return socket as unknown as EngineSocket;
+    },
+  });
+  onTestFinished(() => client.stop());
+  /** The latest dial is let in by the engine's start `startId`, on `version`. */
+  const welcome = (startId = "start-1", version = "1.0.0") => {
+    const socket = sockets.at(-1)!;
+    socket.onopen();
+    socket.onmessage({
+      data: JSON.stringify({
+        t: "welcome",
+        engineId: "engine-1",
+        startId,
+        version,
+        protocol: 1,
+        scopes: ["owner", "operate", "manage"],
+      }),
+    });
+  };
+  /** The latest socket ends: the engine went, or was not there to answer the dial. */
+  const end = () => sockets.at(-1)!.onclose();
+  /** How long until the client dials again. */
+  const wait = () => client.state.connection.retryAt! - clock.now();
+  /** Moves the clock to that dial. */
+  const dial = () => {
+    const dials = sockets.length;
+    clock.advance(wait());
+    expect(sockets).toHaveLength(dials + 1);
+  };
+  /** The update sent, and the restart's drop that cuts its answer off, read as such. */
+  const restart = async () => {
+    client.engineUpdate.update(true);
+    end();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(client.state.engineUpdate).toEqual({ phase: "restarting" });
+  };
+  await client.connect({ url: "ws://engine.invalid/ws" });
+  welcome();
+  return { client, clock, welcome, end, wait, dial, restart };
+}
+
+describe("reconnecting while the engine restarts on its update", () => {
+  it("tries again every second, longer than the usual waits' cap, and is in at the dial after the engine is back", async () => {
+    const c = await dialled();
+    const from = c.clock.now();
+    await c.restart();
+    // The drop comes before the client knows it is the restart: the first try waits as ever.
+    expect(c.wait()).toBe(RETRY_FIRST_MS);
+    c.dial();
+    const waits: number[] = [];
+    while (c.clock.now() - from < 2 * RETRY_MAX_MS) {
+      c.end();
+      waits.push(c.wait());
+      c.dial();
+    }
+    expect(new Set(waits)).toEqual(new Set([RESTART_RETRY_MS]));
+    // The engine is back on its new version: this dial is let in, with nothing pressed.
+    c.welcome("start-2", "2.0.0");
+    expect(c.client.state.connection.status).toBe("connected");
+    expect(c.client.state.engineUpdate).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+    // A drop after that is an ordinary one again.
+    c.end();
+    expect(c.wait()).toBe(RETRY_FIRST_MS);
+  });
+
+  it("keeps the usual waits on an ordinary drop, with no update under way", async () => {
+    const c = await dialled();
+    c.end();
+    const waits: number[] = [];
+    for (let tries = 0; tries < 8; tries += 1) {
+      waits.push(c.wait());
+      c.dial();
+      c.end();
+    }
+    expect(waits).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map(retryWait));
+    expect(waits.at(-1)).toBe(RETRY_MAX_MS);
+    expect(c.client.state.engineUpdate).toBeUndefined();
+  });
+
+  it("goes back to the usual waits once the restart's wait ends, starting afresh: the tries made in it don't count", async () => {
+    const c = await dialled();
+    const from = c.clock.now();
+    await c.restart();
+    c.dial();
+    while (c.client.state.engineUpdate?.phase === "restarting") {
+      c.end();
+      expect(c.wait()).toBe(RESTART_RETRY_MS);
+      c.dial();
+    }
+    expect(c.clock.now() - from).toBeGreaterThanOrEqual(RESTART_WAIT_MS);
+    expect(c.clock.now() - from).toBeLessThan(RESTART_WAIT_MS + RESTART_RETRY_MS);
+    expect(c.client.state.engineUpdate).toEqual({
+      phase: "failed",
+      reason: "not-running",
+      asked: true,
+    });
+    c.end();
+    expect(c.wait()).toBe(RETRY_FIRST_MS);
+    c.dial();
+    c.end();
+    expect(c.wait()).toBe(retryWait(1));
+  });
+});
+
+const said = (me: Peer, key: string) =>
+  me.client.state.transcripts[key]?.items.map((item) => [item.role, item.blocks[0]]);
+
 describe("through the session", () => {
+  it("is back by itself a second after an engine that stayed away past the usual waits' cap, with the chat, the bots and the open task current", async () => {
+    let restart = (): void => {};
+    const first = await engine([], {
+      update: async () => {
+        restart();
+        return new Promise(() => {});
+      },
+    });
+    const me = await peer(first.address);
+    const ada = await bot(me);
+    const chat = botMainConversation(ada, me.client.state.tasksByBot[ada] ?? []).key;
+    await me.apply({ type: "openSession", key: chat });
+    const { key: task } = await me.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await me.apply({ type: "openSession", key: task });
+    let closed: Promise<void> = Promise.resolve();
+    restart = () => {
+      closed = first.close();
+    };
+    await me.apply({ type: "updateEngine", now: true });
+    await until(me.client, (state) => state.engineUpdate?.phase === "restarting");
+    await closed;
+
+    // Away longer than the usual waits' cap: each try fails, a second after the one before.
+    const wait = () => me.client.state.connection.retryAt! - me.clock.now();
+    const from = me.clock.now();
+    const waits: number[] = [];
+    while (me.clock.now() - from < RETRY_MAX_MS + 10_000) {
+      const before = me.client.state.connection.retryAt;
+      me.clock.advance(wait());
+      await until(
+        me.client,
+        (state) =>
+          state.connection.status === "reconnecting" &&
+          state.connection.retryAt !== null &&
+          state.connection.retryAt !== before,
+      );
+      waits.push(wait());
+    }
+    expect(new Set(waits)).toEqual(new Set([RESTART_RETRY_MS]));
+
+    // Back, and another app changes the bots, the chat and the task before this one is in.
+    const restarted = await engine([[{ type: "say", pieces: ["Back."] }]], { home: first.home });
+    me.routeTo(restarted);
+    const other = await peer(restarted.address);
+    await bot(other, "Grace", "Keeps the seed list.");
+    for (const key of [chat, task]) {
+      await other.apply({ type: "openSession", key });
+      await other.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+      await until(other.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    }
+
+    // In at the next try, within a second, with nothing pressed, and caught up.
+    expect(wait()).toBeLessThanOrEqual(RESTART_RETRY_MS);
+    me.clock.advance(wait());
+    await connected(me.client);
+    await until(
+      me.client,
+      (state) =>
+        state.discovery.status === "ready" &&
+        [chat, task].every(
+          (key) =>
+            state.transcripts[key]?.behind === undefined &&
+            state.transcripts[key]?.runs[0]?.state === "completed",
+        ),
+    );
+    expect(me.client.state.bots.map(({ name }) => name).sort()).toEqual(["Ada", "Grace"]);
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
+    expect(said(me, chat)).toEqual(said(other, chat));
+    expect(said(me, task)).toEqual(said(other, task));
+    expect(said(me, task)).toHaveLength(2);
+    expect(me.client.state.engineUpdate?.phase).toBe("rolled-back");
+  });
+
   it("checks, then reads the restart's drop as restarting and the engine back on its version as rolled back", async () => {
     let restart = (): void => {};
     const first = await engine([], {
@@ -315,9 +588,11 @@ describe("through the session", () => {
       current: "1.0.0",
       newest: "2.0.0",
     });
-    let back: Promise<unknown> = Promise.resolve();
+    let back = Promise.resolve();
     restart = () => {
-      back = first.close().then(() => engine([], { home: first.home, port: first.port }));
+      back = first.close().then(async () => {
+        me.routeTo(await engine([], { home: first.home }));
+      });
     };
     const version = me.client.state.connection.serverVersion;
     await me.apply({ type: "updateEngine" });
@@ -333,8 +608,55 @@ describe("through the session", () => {
       phase: "rolled-back",
       version,
     });
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
     await me.apply({ type: "dismissEngineUpdate" });
     expect(me.client.state.engineUpdate).toBeUndefined();
+  });
+
+  it("#4704: says the engine waits for a bot's turn, then is restarting once another device asks for now", async () => {
+    const answers: ((printed: string) => void)[] = [];
+    // The control socket's path has to be short: macOS's own temporary folder is long.
+    const parent = process.platform === "darwin" && tmpdir().length > 20 ? "/tmp" : undefined;
+    const home = join(tempDir("update-", parent), "home");
+    // The bot's turn runs until the engine stops.
+    const forever = { sleep: () => new Promise<void>(() => {}) };
+    const first = await engine([[{ type: "pause", ms: 1 }]], {
+      agent: { clock: forever },
+      home,
+      control: { platform: process.platform },
+      update: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    const me = await peer(first.address);
+    const ada = await bot(me);
+    const chat = botMainConversation(ada, me.client.state.tasksByBot[ada] ?? []).key;
+    await me.apply({ type: "updateEngine" });
+    await expect.poll(() => answers.length).toBe(1);
+    // A turn starts during the download, and the program, done with it, waits for the turn.
+    await me.apply({ type: "openSession", key: chat });
+    await me.apply({ type: "sendMessage", key: chat, text: "Hi", mode: "auto", attachmentIds: [] });
+    const asked = () => askControl(home, { request: "status", waiting: true }, process.platform);
+    await expect.poll(async () => (await asked()).turnsRunning).toBe(true);
+    expect(
+      await until(
+        me.client,
+        (state) => state.engineUpdate?.phase === "updating" && state.engineUpdate,
+      ),
+    ).toEqual({ phase: "updating", waitsForBots: true });
+    // Another device, which did not start the update, says the restart is next once it asks for now.
+    const other = await peer(first.address);
+    await until(other.client, (state) => state.bots.length > 0);
+    await other.apply({ type: "updateEngine", now: true });
+    expect(other.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    await until(me.client, (state) => state.engineUpdate?.phase === "restarting");
+    expect(await asked()).toMatchObject({ ok: true, turnsRunning: false });
+    answers[0]!('{"refused":"no-feed"}\n');
+    expect(
+      await until(
+        me.client,
+        (state) => state.engineUpdate?.phase === "failed" && state.engineUpdate,
+      ),
+    ).toEqual({ phase: "failed", reason: "no-feed", asked: true });
+    expect(answers).toHaveLength(1);
   });
 
   it("joins the update still running after a drop that was not the restart", async () => {

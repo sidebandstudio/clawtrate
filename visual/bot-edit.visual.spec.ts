@@ -12,7 +12,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=open`;
-const BELOW = `scene=main&${OTTO_DISK}&panel=open`;
+const BELOW = `scene=main&${OTTO_DISK}&panel=open&access=read`;
 type Fixture = {
   clawtrateFixture: {
     sent: Array<Record<string, unknown>>;
@@ -239,7 +239,7 @@ test.describe("bot edit behaviour", () => {
   });
 
   test("F-026: below admin a double-click doesn't open a field", async ({ page }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}`, "dark");
+    await openFixture(page, `scene=main&access=write&${OTTO_DISK}`, "dark");
     await renameInRow(page, "Pip");
     await expect(page.getByRole("textbox", { name: "Rename Pip" })).toHaveCount(0);
   });
@@ -631,7 +631,7 @@ test.describe("the Work drawer and Escape", () => {
         "tab",
         "About this task's model",
         "Model: dev-1",
-        "Effort: Medium",
+        "How hard it thinks: Medium",
       ],
     ],
     ["read", ["About changing Otto's name", "tab", "About this task's model"]],

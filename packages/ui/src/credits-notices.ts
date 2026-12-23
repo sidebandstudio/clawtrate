@@ -133,6 +133,18 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
     ],
   },
   {
+    title: "Pictures made for Clawtrate",
+    items: [
+      {
+        name: "Bot team banners",
+        url: "https://github.com/sidebandstudio/clawtrate/tree/main/packages/ui/src/assets",
+        license: "MIT",
+        credit:
+          "team-homes.webp, team-outreach.webp and team-release.webp were made for Clawtrate, painted by code from shapes and colors. They use no one else's pictures.",
+      },
+    ],
+  },
+  {
     title: "Contributors",
     items: [
       {
@@ -154,10 +166,9 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     sourceUrl: "https://github.com/openclaw/openclaw",
     packages: [
       "packages/core/src/desktop.ts (src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6))",
-      "packages/core/src/computer-node.ts (src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6))",
       "packages/engine/src/tools/computer.ts (extensions/cua-computer/src/actions.ts (v2026.12.2))",
-      "apps/desktop/src/main/computer/driver.ts (CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2))",
-      "apps/desktop/src/main/computer/mac.ts (extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2))",
+      "packages/engine/src/mac/driver.ts (CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2))",
+      "packages/engine/src/mac/host.ts (extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2))",
       "apps/desktop/packaging/mac/console.m (MacDesktopAvailabilityPlatform.swift (v2026.12.2))",
       "apps/desktop/packaging/computer.ts (scripts/stage-cua-driver-macos.sh (v2026.12.2))",
     ],
@@ -206,6 +217,16 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
       "packages/ui/src/setup/machine-icons.tsx (public/normal/code/server.svg, public/normal/gadgets/laptop.svg, public/normal/indicators/plus.svg (commit 0da26cdcd739))",
     ],
     text: "packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).",
+  },
+  {
+    name: "Lucide (ported code)",
+    category: "ported",
+    license: "ISC",
+    sourceUrl: "https://github.com/lucide-icons/lucide",
+    packages: [
+      "packages/ui/src/icons.tsx (icons/bell.svg, icons/audio-lines.svg, icons/blocks.svg, icons/refresh-ccw.svg, icons/shield-check.svg, icons/arrow-left.svg (0.503.0))",
+    ],
+    text: 'ISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.',
   },
   {
     name: "T3 Code logo (T3 Code)",
@@ -278,6 +299,13 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: "Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.",
   },
   {
+    name: "Codex logo in colour, from Lobe Icons (Codex)",
+    category: "logos",
+    license: "MIT",
+    sourceUrl: "https://github.com/lobehub/lobe-icons",
+    text: 'MIT License\n\nCopyright (c) 2023-present LobeHub\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
+  },
+  {
     name: "Kiro logo, from Lobe Icons (Kiro)",
     category: "logos",
     license: "MIT",
@@ -297,6 +325,27 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     license: "MIT",
     sourceUrl: "https://github.com/openclaw/openclaw",
     text: 'MIT License\n\nCopyright (c) 2026 OpenClaw Foundation\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
+  },
+  {
+    name: "Google, Gmail and Google Calendar logos (Google, Gmail, Google Calendar)",
+    category: "logos",
+    license: "Trademark",
+    sourceUrl: "https://developers.google.com/identity/branding-guidelines",
+    text: "The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.",
+  },
+  {
+    name: "Slack icon (Slack)",
+    category: "logos",
+    license: "Trademark",
+    sourceUrl: "https://slack.com/media-kit",
+    text: "The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.",
+  },
+  {
+    name: "Discord symbol (Discord)",
+    category: "logos",
+    license: "Trademark",
+    sourceUrl: "https://discord.com/branding",
+    text: "The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.",
   },
   {
     name: "Figtree (@fontsource-variable/figtree 5.3.0)",
@@ -418,10 +467,11 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: 'MIT License\n\nCopyright (c) 2024 Anthropic, PBC\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   },
   {
-    name: "@openclaw/gateway-client and 1 other MIT package",
+    name: "@openclaw/gateway-protocol 2026.10.6",
     category: "libraries",
     license: "MIT",
-    packages: ["@openclaw/gateway-client 2026.10.6", "@openclaw/gateway-protocol 2026.10.6"],
+    sourceUrl: "https://github.com/openclaw/openclaw",
+    packages: ["@openclaw/gateway-protocol 2026.10.6"],
     text: 'MIT License\n\nCopyright (c) 2026 OpenClaw Foundation\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   },
   {
@@ -1012,10 +1062,11 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: 'Copyright (C) 2011 by Beau Gunderson\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.',
   },
   {
-    name: "ipaddr.js and 1 other MIT package",
+    name: "ipaddr.js 1.9.1",
     category: "libraries",
     license: "MIT",
-    packages: ["ipaddr.js 1.9.1", "ipaddr.js 2.5.0"],
+    sourceUrl: "https://github.com/whitequark/ipaddr.js",
+    packages: ["ipaddr.js 1.9.1"],
     text: 'Copyright (C) 2011-2017 whitequark\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.',
   },
   {

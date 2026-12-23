@@ -26,7 +26,11 @@ const STATES = [
 
 /** The failed message's Get help, and its panel. */
 async function openHelp(page: Page, scene: string, theme: (typeof THEMES)[number]) {
-  await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed&access=admin`, theme);
+  await openFixture(
+    page,
+    `gateway=on&scene=${scene}&${OTTO_DISK}&panel=closed&access=admin`,
+    theme,
+  );
   await page.getByTestId("turn-error").getByRole("button", { name: "Get help" }).click();
   const panel = page.getByTestId("get-help-panel");
   await expect(panel.getByRole("heading", { name: "Get help" })).toBeVisible();
@@ -133,7 +137,7 @@ test.describe("from a failed routine run", () => {
     }) => {
       await openFixture(
         page,
-        `scene=main&${OTTO_DISK}&routines=on&access=admin&lock=none&catalog=latepicker&panel=closed`,
+        `gateway=on&scene=main&${OTTO_DISK}&routines=on&access=admin&lock=none&catalog=latepicker&panel=closed`,
         "dark",
       );
       await page.evaluate(

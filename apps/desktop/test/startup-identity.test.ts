@@ -5,37 +5,52 @@
 // No build registers itself for Clawtrate links, and a link the app is given
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
-import type { Bot, Task } from "@clawtrate/core";
+import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
+import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
+import type { windowFrame } from "../src/main/window-frame.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
+import type * as LowPower from "../src/main/low-power.ts";
 
 type Listener = (...args: unknown[]) => unknown;
+type WindowOptions = NonNullable<ReturnType<typeof windowFrame>>;
 /** A frame as the main process sees it: the page it shows, and whether it left the window. */
 type FakeFrame = { url: string; detached: boolean };
 type FakeContents = {
   mainFrame: FakeFrame;
+  isLoadingMainFrame(): boolean;
+  executeJavaScript(): Promise<unknown>;
+  getZoomFactor(): number;
   send(channel: string, ...data: unknown[]): void;
   emit(name: string, ...args: unknown[]): void;
 };
 type FakeWindow = {
   bounds: Partial<Rectangle>;
-  webContents: FakeContents;
+  webContents: FakeContents & { crashed: boolean };
   minimized: boolean;
+  visible: boolean;
+  fullScreen: boolean;
+  focused: boolean;
   closed: boolean;
+  close(): void;
+  show(): void;
   listeners: Map<string, Listener>;
 };
 
 const recorded = vi.hoisted(() => ({
   calls: [] as string[],
   packaged: true,
+  lock: vi.fn<(...args: unknown[]) => boolean>(),
+  computer: undefined as ComputerHost | undefined,
   /** The data folders a refused start under the test runner chose. */
   userData: [] as string[],
   /** What the app listens for, the IPC it answers, and the windows it made. */
@@ -43,7 +58,20 @@ const recorded = vi.hoisted(() => ({
   handlers: new Map<string, Listener>(),
   windows: [] as FakeWindow[],
   menu: [] as MenuItemConstructorOptions[],
+  tray: null as MenuItemConstructorOptions[] | null,
+  trayCount: "",
+  trayCreated: 0,
+  trayUpdates: 0,
+  failTray: false,
+  dockVisible: true,
+  popup: vi.fn(),
+  showMenuBar: vi.fn(),
+  caption: vi.fn(),
+  overlay: undefined as WindowOptions["titleBarOverlay"],
+  highContrast: false,
+  themeChange: null as (() => void) | null,
   ready: Promise.resolve(),
+  engineReady: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
   runtimeUse: [] as string[],
   /** The switches that mark a driven app which the launch gave setup, by the app's own check. */
@@ -58,6 +86,7 @@ const recorded = vi.hoisted(() => ({
   quits: 0,
   ask: vi.fn<() => number>(),
   tasks: {} as Record<string, Task[]>,
+  store: null as Store<ClawtrateState> | null,
 }));
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
@@ -72,17 +101,33 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
   };
 });
 
+// Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
+vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof LowPower>()),
+  watchLowPower: () => () => {},
+}));
+
 vi.mock("electron", () => {
   const { calls } = recorded;
   class BrowserWindow {
     static getAllWindows = () => recorded.windows.filter((each) => !each.closed);
     static fromWebContents = () => null;
     minimized = false;
+    visible = false;
+    fullScreen = false;
+    focused = false;
     bounds: Partial<Rectangle>;
     closed = false;
     listeners = new Map<string, Listener>();
     webContents = {
       mainFrame: { url: "about:blank", detached: false },
+      isLoadingMainFrame: () => false,
+      executeJavaScript: async (): Promise<unknown> => null,
+      getZoomFactor: () => 1,
+      crashed: false,
+      isCrashed() {
+        return this.crashed;
+      },
       heard: new Map<string, Listener[]>(),
       send: (channel: string, ...data: unknown[]) =>
         calls.push(`send ${channel}${data.length > 0 ? " with data" : ""}`),
@@ -96,7 +141,10 @@ vi.mock("electron", () => {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
       },
     };
-    constructor({ x, y, width, height }: Rectangle) {
+    setMenuBarVisibility = recorded.showMenuBar;
+    setTitleBarOverlay = recorded.caption;
+    constructor({ x, y, width, height, titleBarOverlay }: Rectangle & WindowOptions) {
+      recorded.overlay = titleBarOverlay;
       this.bounds = { x, y, width, height };
       calls.push("window");
       recorded.windows.push(this);
@@ -104,16 +152,56 @@ vi.mock("electron", () => {
       for (const listener of recorded.events.get("web-contents-created") ?? [])
         listener({}, this.webContents);
     }
+    // Every listener for an event, in the order given, as one.
     on(name: string, listener: Listener) {
-      this.listeners.set(name, listener);
+      const before = this.listeners.get(name);
+      this.listeners.set(
+        name,
+        before
+          ? (...args) => {
+              before(...args);
+              return listener(...args);
+            }
+          : listener,
+      );
       return this;
     }
-    once() {
-      return this;
+    once(name: string, listener: Listener) {
+      let done = false;
+      return this.on(name, (...args) => {
+        if (done) return;
+        done = true;
+        return listener(...args);
+      });
     }
+    // As the person closes it: the app may keep it, put away.
     close() {
-      close(this);
+      let kept = false;
+      this.listeners.get("close")?.({ preventDefault: () => (kept = true) });
+      if (kept) return;
+      this.closed = true;
+      this.listeners.get("closed")!();
       emit("window-all-closed");
+    }
+    destroy() {
+      this.closed = true;
+      this.listeners.get("closed")!();
+      emit("window-all-closed");
+    }
+    hide() {
+      calls.push("hide");
+      this.visible = false;
+      this.listeners.get("hide")?.();
+    }
+    isFullScreen() {
+      return this.fullScreen;
+    }
+    setFullScreen(on: boolean) {
+      calls.push(`full screen ${on}`);
+      this.fullScreen = on;
+    }
+    isFocused() {
+      return this.focused;
     }
     isDestroyed() {
       return this.closed;
@@ -124,14 +212,22 @@ vi.mock("electron", () => {
     getBounds() {
       return this.bounds;
     }
+    getContentBounds() {
+      return this.bounds;
+    }
     isMinimized() {
       return this.minimized;
+    }
+    isVisible() {
+      return this.visible;
     }
     restore() {
       calls.push("restore");
     }
     show() {
       calls.push("show");
+      this.visible = true;
+      this.listeners.get("show")?.();
     }
     focus() {
       calls.push("focus");
@@ -168,9 +264,23 @@ vi.mock("electron", () => {
       recorded.events.set(name, [...(recorded.events.get(name) ?? []), listener]);
       return app;
     },
-    requestSingleInstanceLock: () => true,
+    requestSingleInstanceLock: recorded.lock,
+    setActivationPolicy(policy: string) {
+      calls.push(`policy ${policy}`);
+      recorded.dockVisible = policy === "regular";
+    },
     // The app coming in front of the one the person was in: the window's own show and focus say it.
     focus() {},
+    dock: {
+      isVisible: () => recorded.dockVisible,
+      hide() {
+        recorded.dockVisible = false;
+      },
+      async show() {
+        recorded.dockVisible = true;
+      },
+      setIcon() {},
+    },
     quit() {
       recorded.quits += 1;
     },
@@ -192,27 +302,68 @@ vi.mock("electron", () => {
     },
     dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
     powerMonitor: app,
+    // Subscriptions to macOS notifications, as the Low Power Mode and screensaver watches make
+    // them: none is posted here.
+    systemPreferences: {
+      isTrustedAccessibilityClient: () => false,
+      getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
+      subscribeLocalNotification: () => 0,
+      unsubscribeLocalNotification() {},
+      subscribeNotification: () => 0,
+      unsubscribeNotification() {},
+    },
     autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
-      on() {},
+      on(channel: string, handler: Listener) {
+        if (channel === "clawtrate:computer-keys") recorded.handlers.set(channel, handler);
+      },
     },
     nativeImage: {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
     Menu: {
-      buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
-      setApplicationMenu(items: MenuItemConstructorOptions[]) {
-        recorded.menu = items;
+      getApplicationMenu: () => ({ popup: recorded.popup }),
+      buildFromTemplate: (items: MenuItemConstructorOptions[]) => {
+        const listeners = new Map<string, () => void>();
+        return Object.defineProperties(items, {
+          on: { value: (name: string, listener: () => void) => listeners.set(name, listener) },
+          emit: { value: (name: string) => listeners.get(name)?.() },
+        });
+      },
+      setApplicationMenu(items: MenuItemConstructorOptions[] | null) {
+        recorded.menu = items ?? [];
       },
     },
     Tray: class {
-      setTitle() {}
-      setContextMenu() {}
-      destroy() {}
+      constructor() {
+        recorded.trayCreated++;
+      }
+      setTitle(count: string) {
+        recorded.trayCount = count;
+      }
+      setContextMenu(items: MenuItemConstructorOptions[]) {
+        if (recorded.failTray) throw new Error("Tray unavailable");
+        recorded.tray = items;
+        recorded.trayUpdates++;
+      }
+      destroy() {
+        recorded.tray = null;
+      }
     },
-    nativeTheme: { shouldUseDarkColors: false },
+    nativeTheme: {
+      shouldUseDarkColors: false,
+      get inForcedColorsMode() {
+        return recorded.highContrast;
+      },
+      on(name: string, listener: () => void) {
+        if (name === "updated") recorded.themeChange = listener;
+      },
+      off(_name: string, listener: () => void) {
+        if (recorded.themeChange === listener) recorded.themeChange = null;
+      },
+    },
     session: {
       defaultSession: {
         setSpellCheckerLanguages() {},
@@ -229,7 +380,7 @@ vi.mock("electron", () => {
 // and records each use of itself, its client and its policy.
 vi.mock("../src/host/runtime.ts", async () => {
   // The engine's state as it is at start, as the real client's is.
-  const { initialState } = await import("@clawtrate/core");
+  const { createStore, initialState } = await import("@clawtrate/core");
   const watched = <T extends object>(name: string, target: T): T =>
     new Proxy(target, {
       get(object, key, receiver) {
@@ -243,28 +394,38 @@ vi.mock("../src/host/runtime.ts", async () => {
     });
   return {
     selectInstance: () => null,
-    readDevConnection: () => null,
-    startHostRuntime: () =>
-      Promise.resolve(
+    startHostRuntime: () => {
+      const store = createStore<ClawtrateState>({
+        ...initialState,
+        bots: Object.keys(recorded.tasks).map(
+          (id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot,
+        ),
+        tasksByBot: recorded.tasks,
+      });
+      recorded.store = store;
+      return Promise.resolve(
         watched("runtime", {
           client: watched("client", {
-            state: {
-              ...initialState,
-              bots: Object.keys(recorded.tasks).map(
-                (id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot,
-              ),
-              tasksByBot: recorded.tasks,
+            get state() {
+              return store.get();
             },
-            store: { subscribe: () => () => {} },
+            store,
+            handlingEvent: () => false,
+            readNow: () => null,
             stop() {},
             setSetup() {},
             // The engine's word that a code was redeemed, followed for Connect a phone.
             onDevicePaired: () => () => {},
+            // Another device marked as the person's own, said once (#4146).
+            onDeviceMarked: () => () => {},
+            // What a bot asks of the person's computers, carried out by the app (#3873).
+            carryComputers: () => () => {},
           }),
           info: {},
           policy: watched("policy", {}),
         }),
-      ),
+      );
+    },
   };
 });
 
@@ -274,13 +435,16 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
   const { startHostRuntime } = await import("../src/host/runtime.ts");
   return {
     ...(await importOriginal<object>()),
-    startDesktopEngine: () => ({
-      started: (startHostRuntime as unknown as () => Promise<unknown>)(),
-      stop: async () => {
-        recorded.runtimeUse.push("engine.stop");
-        await recorded.engineStop;
-      },
-    }),
+    startDesktopEngine: ({ computerHost }: { computerHost?: ComputerHost }) => {
+      recorded.computer = computerHost;
+      return {
+        started: recorded.engineReady.then(startHostRuntime as unknown as () => Promise<unknown>),
+        stop: async () => {
+          recorded.runtimeUse.push("engine.stop");
+          await recorded.engineStop;
+        },
+      };
+    },
   };
 });
 
@@ -289,11 +453,26 @@ let dataDir: string;
 
 beforeEach(() => {
   recorded.calls.length = 0;
+  recorded.lock.mockReset().mockReturnValue(true);
+  recorded.computer = undefined;
   recorded.events.clear();
   recorded.handlers.clear();
   recorded.windows.length = 0;
   recorded.menu = [];
+  recorded.tray = null;
+  recorded.trayCount = "";
+  recorded.trayCreated = 0;
+  recorded.trayUpdates = 0;
+  recorded.failTray = false;
+  recorded.dockVisible = true;
+  recorded.popup.mockClear();
+  recorded.showMenuBar.mockClear();
+  recorded.caption.mockClear();
+  recorded.overlay = undefined;
+  recorded.highContrast = false;
+  recorded.themeChange = null;
   recorded.ready = Promise.resolve();
+  recorded.engineReady = Promise.resolve();
   recorded.runtimeUse.length = 0;
   recorded.chromiumSwitches.length = 0;
   recorded.loads.length = 0;
@@ -301,6 +480,7 @@ beforeEach(() => {
   recorded.quits = 0;
   recorded.ask.mockReset().mockReturnValue(0);
   recorded.tasks = {};
+  recorded.store = null;
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
   vi.stubEnv("CLAWTRATE_SCREENSHOT", "");
@@ -314,14 +494,154 @@ afterEach(() => {
   for (const dir of recorded.userData.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Runs the main process's startup as `os`, packaged or not, until it has created its window. */
+/** The hidden page may be loaded before the host is ready to accept commands. */
 async function startUp(os: NodeJS.Platform, packaged: boolean): Promise<string[]> {
   Object.defineProperty(process, "platform", { ...platform, value: os });
   recorded.packaged = packaged;
+  recorded.handlers.clear();
   await import("../src/main/index.ts");
-  await vi.waitFor(() => expect(recorded.calls).toContain("window"));
+  await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
   return [...recorded.calls];
 }
+
+it("connects to other computers only through the check, which looks in the launch's own folder", async () => {
+  const same = vi.spyOn(await import("../src/host/same-computer.ts"), "dialSameComputer");
+  const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+  const asked = vi.spyOn((await import("electron")).app, "getPath");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(computers).toHaveBeenCalledOnce());
+  expect(same).toHaveBeenCalledOnce();
+  expect(computers.mock.calls[0]![0].open).toBe(same.mock.results[0]!.value);
+  expect(basename(same.mock.calls[0]![0].home)).toBe("background-engine");
+  expect(asked.mock.calls.map(([name]) => name)).not.toContain("home");
+});
+
+it("#4124: says where it runs to every engine by the launch's own folder, though it looks for none", async () => {
+  const beside = vi.spyOn(await import("../src/host/same-computer.ts"), "runsBeside");
+  const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+  const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(machines).toHaveBeenCalledOnce());
+  expect(beside).toHaveBeenCalledOnce();
+  expect(basename(beside.mock.calls[0]![0].home)).toBe("background-engine");
+  const runsHere = beside.mock.results[0]!.value;
+  expect(computers.mock.calls[0]![0].runsHere).toBe(runsHere);
+  expect(machines.mock.calls[0]![0].runsHere).toBe(runsHere);
+});
+
+describe("this Mac's background engine as the app starts", () => {
+  /** A start with the look switched on; `person`: as a person's own launch, which alone looks. */
+  async function switchedOn(packaged: boolean, person = false, joined = false) {
+    const { startHostRuntime } = await import("../src/host/runtime.ts");
+    const runtime = await (startHostRuntime as unknown as () => Promise<object>)();
+    const stop = vi.fn(async () => {});
+    const openThisMac = vi.fn(async ({ store }: { home: string; own: string; store: unknown }) => ({
+      status: () => ({ engine: { state: "open" }, joined, offer: null }),
+      shown: () => ({ state: "open", app: joined ? "on" : "beside" }),
+      engineId: "engine",
+      follow: () => {},
+      engine: joined
+        ? {
+            started: Promise.resolve(
+              Object.assign(runtime, { joined: { engineId: "engine", device: () => "device" } }),
+            ),
+            stop,
+          }
+        : null,
+      store: { ...(store as object) },
+      left: () => {},
+      attach: () => {},
+      quit: async () => {},
+    }));
+    vi.doMock("../src/host/this-mac.ts", () => ({ openThisMac }));
+    vi.doMock("../src/engine/mode.ts", async (importOriginal) => ({
+      ...(await importOriginal<object>()),
+      JOINS_THIS_MAC: true,
+      ...(person && { joinsThisMac: (on: boolean) => on }),
+    }));
+    onTestFinished(() => {
+      vi.doUnmock("../src/host/this-mac.ts");
+      vi.doUnmock("../src/engine/mode.ts");
+      vi.restoreAllMocks();
+    });
+    const { app } = await import("electron");
+    const asked = vi.spyOn(app, "getPath");
+    const engine = vi.spyOn(await import("../src/engine/process.ts"), "startDesktopEngine");
+    await startUp("darwin", packaged);
+    return { openThisMac, asked: () => asked.mock.calls.map(([name]) => name), engine, stop };
+  }
+
+  it.each([true, false])(
+    "#4124: a start under the test runner never looks for it, even switched on (packaged: %s)",
+    async (packaged) => {
+      const { openThisMac, asked, engine } = await switchedOn(packaged);
+      expect(openThisMac).not.toHaveBeenCalled();
+      expect(asked()).not.toContain("home");
+      expect(engine).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("#4124: the look comes before the app's own engine starts, which it then does with none to join", async () => {
+    const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+    const { openThisMac, engine } = await switchedOn(true, true);
+    expect(openThisMac).toHaveBeenCalledOnce();
+    const [{ home, own }] = openThisMac.mock.calls[0]!;
+    // Still this run's own folder: only a person's own launch is given the real one.
+    expect(basename(home)).toBe("background-engine");
+    expect(engine).toHaveBeenCalledOnce();
+    expect(engine.mock.calls[0]![0]).toMatchObject({ home: own });
+    expect(openThisMac).toHaveBeenCalledBefore(engine);
+    // The other computers keep to its list, and tell it of each one removed.
+    const { store, left } = await openThisMac.mock.results[0]!.value;
+    expect(computers.mock.calls[0]![0].store).toBe(store);
+    expect(computers.mock.calls[0]![0].left).toBe(left);
+  });
+
+  it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and a quit asks nothing", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
+    const { engine, stop } = await switchedOn(true, true, true);
+    expect(engine).not.toHaveBeenCalled();
+    // It isn't answering here, so it may have bots to tell of.
+    expect(recorded.tray?.at(-1)?.label).toBe("Quit and stop notifications on this Mac");
+    emit("before-quit", { preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+});
+
+it("#3837: the update handlers are there as the page loads, and an early ask waits for the updater", async () => {
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  recorded.packaged = true;
+  const held = Promise.withResolvers<void>();
+  const info = await import("../src/main/update/build-info.ts");
+  const start = info.startDesktopUpdates;
+  vi.spyOn(info, "startDesktopUpdates").mockImplementation(async (...args) => {
+    await held.promise;
+    return start(...args);
+  });
+  onTestFinished(() => {
+    held.resolve();
+    vi.restoreAllMocks();
+  });
+  await import("../src/main/index.ts");
+  await vi.waitFor(() => expect(recorded.loads.length).toBeGreaterThan(0));
+  // The page is loading and the updater hasn't started: the handler is there, and waits for it.
+  expect(recorded.handlers.has("clawtrate:update:get")).toBe(true);
+  let answered: unknown;
+  void Promise.resolve(recorded.handlers.get("clawtrate:update:get")!({})).then((snapshot) => {
+    answered = snapshot;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(answered).toBeUndefined();
+  held.resolve();
+  await vi.waitFor(() => expect(answered).toMatchObject({ state: expect.anything() }));
+});
 
 it("passes the build's engine package to Machines at startup", async () => {
   const pkg = enginePackageText("0.2.0");
@@ -432,6 +752,335 @@ async function startWith(
   }
   return recorded.windows[0]!;
 }
+
+it("#3461: reading the state while a batch is waiting keeps the change for the open window", async () => {
+  const window = await startWith("darwin", []);
+  const sender = window.webContents;
+  const send = vi.spyOn(sender, "send");
+  const hello = () => recorded.handlers.get("clawtrate:hello")!({ sender });
+  const change = (botId: string) =>
+    recorded.store!.update((state) => ({ ...state, tasksByBot: { [botId]: [] } }));
+  vi.useFakeTimers();
+  try {
+    await hello();
+    change("a");
+    await hello();
+    vi.advanceTimersByTime(20);
+    expect(send).toHaveBeenCalledWith(
+      "clawtrate:state-patch",
+      {
+        tasksByBot: { set: { a: [] } },
+      },
+      expect.any(String),
+    );
+    // A reload takes its own initial snapshot and receives only changes since then.
+    send.mockClear();
+    commit(window, PAGE);
+    change("b");
+    vi.advanceTimersByTime(20);
+    expect(send).not.toHaveBeenCalled();
+    await hello();
+    change("c");
+    vi.advanceTimersByTime(20);
+    expect(send).toHaveBeenCalledWith(
+      "clawtrate:state-patch",
+      {
+        tasksByBot: { set: { c: [] }, del: ["b"] },
+      },
+      expect.any(String),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#312: Windows starts with one title row in the saved light theme and keeps its menu commands", async () => {
+  writeFileSync(join(dataDir, "window-background"), "#F4F7FB");
+  const win = await startWith("win32", []);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+  expect(recorded.menu.length).toBeGreaterThan(0);
+  expect(recorded.overlay).toEqual({ color: "#f4f7fb", symbolColor: "#111213", height: 40 });
+  win.webContents.emit("did-change-theme-color", {}, "#0B0C0D");
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#0b0c0d", symbolColor: "#f3f3f2" });
+  commit(win, PAGE);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+});
+
+it("#312: Windows uses high contrast from the first frame and restores the latest row colour", async () => {
+  recorded.highContrast = true;
+  const win = await startWith("win32", []);
+  const contrast = { color: "#000000", symbolColor: "#ffff00" };
+  expect(recorded.overlay).toEqual({ ...contrast, height: 40 });
+  win.webContents.emit("did-change-theme-color", {}, "#F6F6F5");
+  expect(recorded.caption).toHaveBeenLastCalledWith(contrast);
+  win.webContents.emit("did-change-theme-color", {}, null);
+  recorded.highContrast = false;
+  recorded.themeChange?.();
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#f6f6f5", symbolColor: "#111213" });
+});
+
+it("F-523: F10 and Alt open the Windows menu before startup, on failure and after reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const loading = vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  const press = (key: string) => {
+    for (const type of ["keyDown", "keyUp"])
+      webContents.emit("before-input-event", event, { type, key });
+  };
+  const fallback = { window: win, x: 0, y: 40, sourceType: "keyboard" };
+  press("F10");
+  expect(recorded.popup).toHaveBeenCalledWith(fallback);
+  expect(measure).not.toHaveBeenCalled();
+  loading.mockReturnValue(false);
+  measure.mockRejectedValueOnce(new Error("page failed"));
+  press("Alt");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(2));
+  expect(recorded.popup).toHaveBeenLastCalledWith(fallback);
+  commit(win, PAGE);
+  measure.mockResolvedValueOnce({ x: 72, y: 20, keyboard: true });
+  vi.spyOn(webContents, "getZoomFactor").mockReturnValue(2);
+  press("F10");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(3));
+  expect(recorded.popup).toHaveBeenLastCalledWith({ ...fallback, x: 144 });
+  expect(event.preventDefault).toHaveBeenCalledTimes(3);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+});
+
+it("F-523: a late menu button measurement cannot reopen the menu or follow a reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  vi.useFakeTimers();
+  try {
+    for (const cancel of ["timeout", "navigation", "reload", "click", "blur", "close"]) {
+      const late = Promise.withResolvers<unknown>();
+      measure.mockReturnValueOnce(late.promise);
+      webContents.emit("before-input-event", event, { type: "keyDown", key: "F10" });
+      if (cancel === "navigation")
+        webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      if (cancel === "reload") commit(win, PAGE);
+      if (cancel === "click") webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
+      if (cancel === "blur") win.listeners.get("blur")!();
+      if (cancel === "close") win.closed = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(recorded.popup).toHaveBeenCalledTimes(1);
+      late.resolve({ x: 4, y: 36, keyboard: true });
+      await vi.runAllTimersAsync();
+      expect(recorded.popup).toHaveBeenCalledTimes(1);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#312: keys meant for the opening Windows menu never send a draft or close a dialog", async () => {
+  const { webContents } = await startWith("win32", []);
+  const late = Promise.withResolvers<unknown>();
+  const measure = vi.spyOn(webContents, "executeJavaScript").mockReturnValueOnce(late.promise);
+  const down = (key: string) => {
+    const event = { preventDefault: vi.fn() };
+    webContents.emit("before-input-event", event, { type: "keyDown", key });
+    return event.preventDefault.mock.calls.length;
+  };
+  vi.useFakeTimers();
+  try {
+    expect(down("F10")).toBe(1);
+    expect(down("Enter")).toBe(1);
+    expect(down("ArrowDown")).toBe(1);
+    expect(down("Escape")).toBe(1);
+    expect(down("Enter")).toBe(0);
+    late.resolve({ x: 4, y: 36, keyboard: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recorded.popup).not.toHaveBeenCalled();
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(down("F10")).toBe(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recorded.popup).toHaveBeenCalledTimes(1);
+    expect(down("Enter")).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#312: Windows never carries a held Alt across a document commit", async () => {
+  const win = await startWith("win32", []);
+  const event = { preventDefault: vi.fn() };
+  win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  win.webContents.emit("before-input-event", event, { type: "keyDown", key: "Alt" });
+  commit(win, PAGE);
+  win.webContents.emit("before-input-event", event, { type: "keyUp", key: "Alt" });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+});
+
+it("#312: only the active app page can keep F10 for the controlled computer until reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const focus = recorded.handlers.get("clawtrate:computer-keys")!;
+  const own = { sender: webContents, senderFrame: webContents.mainFrame };
+  const down = (key: string, type = "keyDown") => {
+    const event = { preventDefault: vi.fn() };
+    webContents.emit("before-input-event", event, { type, key });
+    return event.preventDefault.mock.calls.length;
+  };
+  vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  focus({ ...own, senderFrame: { ...own.senderFrame } }, true);
+  focus(own, "true");
+  expect(down("F10")).toBe(1);
+  focus(own, true);
+  expect(down("F10")).toBe(0);
+  expect(down("Alt")).toBe(0);
+  expect(down("Alt", "keyUp")).toBe(1);
+  focus(own, false);
+  expect(down("F10")).toBe(1);
+  focus(own, true);
+  commit(win, PAGE);
+  expect(down("F10")).toBe(1);
+  expect(recorded.popup).toHaveBeenCalledTimes(4);
+});
+
+it("F-523: a missing button or a different document leaves only the native menu", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const send = vi.spyOn(webContents, "send");
+  const press = () =>
+    webContents.emit(
+      "before-input-event",
+      { preventDefault() {} },
+      { type: "keyDown", key: "F10" },
+    );
+  press();
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(1));
+  commit(win, "about:blank");
+  press();
+  expect(measure).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(recorded.popup).toHaveBeenCalledTimes(2);
+  for (const [options] of recorded.popup.mock.calls)
+    expect(options).toEqual({ window: win, x: 0, y: 40, sourceType: "keyboard" });
+});
+
+it("F-523: Alt with a click in an isolated preview leaves the menu closed", async () => {
+  const { webContents } = await startWith("win32", []);
+  const send = vi.spyOn(webContents, "send");
+  const event = { preventDefault: vi.fn() };
+  const alt = (type: string) => webContents.emit("before-input-event", event, { type, key: "Alt" });
+  alt("keyDown");
+  // A frame in its own process sends before-mouse-event without input-event.
+  webContents.emit("before-mouse-event", event, { type: "mouseDown" });
+  webContents.emit("before-mouse-event", event, { type: "mouseUp" });
+  alt("keyUp");
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+
+  alt("keyDown");
+  alt("keyUp");
+  expect(send.mock.calls).toEqual([["clawtrate:window-menu-key"]]);
+});
+
+it("#3721: commands and file bytes from an old window snapshot cannot reach the new engine", async () => {
+  const window = await startWith("darwin", []);
+  const sender = window.webContents;
+  const { origin } = (await recorded.handlers.get("clawtrate:hello")!({ sender })) as {
+    origin: string;
+  };
+  const send = recorded.handlers.get("clawtrate:command")!;
+  const attach = recorded.handlers.get("clawtrate:attach")!;
+  recorded.store!.update((state) => ({
+    ...state,
+    connection: { ...state.connection, gatewayId: "different" },
+  }));
+  await expect(send({ sender }, { type: "openSession", key: "same" }, origin)).rejects.toThrow();
+  expect(() =>
+    attach({ sender }, { name: "a.txt", type: "text/plain", data: new ArrayBuffer(1) }, origin),
+  ).toThrow();
+});
+
+it("#4249: a Google sign-in is looked at again on a new page, a closed window, and each change of its own engine and of the computer shown", async () => {
+  const commands = await import("../src/main/google-commands.ts");
+  const machines = await import("../src/host/machines.ts");
+  const { googleCommands } = commands;
+  const { withMachines } = machines;
+  const check = vi.fn();
+  vi.spyOn(commands, "googleCommands").mockImplementation((side) => ({
+    ...googleCommands(side),
+    check,
+  }));
+  /** What listens to the computer shown: kept here, apart from what listens to the app's engine. */
+  const toShown: unknown[] = [];
+  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
+    const made = await withMachines(options);
+    const { store } = made.client;
+    const { subscribe } = store;
+    vi.spyOn(store, "subscribe").mockImplementation((listener) => {
+      if (listener !== check) return subscribe.call(store, listener);
+      toShown.push(listener);
+      return () => {};
+    });
+    return made;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const window = await startWith("darwin", []);
+  await vi.waitFor(() => expect(toShown).toEqual([check]));
+  const looks = (change: () => void) => {
+    check.mockClear();
+    change();
+    return check.mock.calls.length;
+  };
+  expect(
+    looks(() =>
+      recorded.store!.update((state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: "different" },
+      })),
+    ),
+  ).toBe(1);
+  expect(looks(() => commit(window, PAGE))).toBe(1);
+  expect(looks(() => close(window))).toBe(1);
+});
+
+it("#4124: a page that reloads, crashes or goes leaves the change to the computers it pressed for", async () => {
+  const machines = await import("../src/host/machines.ts");
+  const { withMachines } = machines;
+  let leave = vi.fn();
+  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
+    const made = await withMachines(options);
+    leave = vi.spyOn(made.setup, "leave");
+    return made;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const window = await startWith("darwin", []);
+  leave.mockClear();
+  commit(window, PAGE);
+  expect(leave).toHaveBeenCalledTimes(1);
+  moveWithin(window, `${PAGE}#here`);
+  expect(leave).toHaveBeenCalledTimes(1);
+  window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  expect(leave).toHaveBeenCalledTimes(2);
+  window.webContents.emit("destroyed");
+  expect(leave).toHaveBeenCalledTimes(3);
+});
+
+it("#4249: a Google command from an old window snapshot is answered with a kind", async () => {
+  const { webContents: sender } = await startWith("darwin", []);
+  const send = recorded.handlers.get("clawtrate:command")!;
+  const stamp = { gatewayId: "engine", target: 1, hello: 1 };
+  for (const command of [
+    { type: "googleSignIn", stamp, ask: { kind: "connect", groups: ["mail"] } },
+    { type: "googleSignInCancel", stamp },
+    { type: "googleRemovalAsk", stamp, connectionId: "desk", action: "forget", reviewed: 1 },
+    { type: "googleRemovalAnswer", id: "question", yes: true },
+  ])
+    expect(await send({ sender }, command, "an old page's")).toEqual({ kind: "failed" });
+});
 
 it("F-735: the installed menu sends one shortcut per click and leaves typed commands to the page", async () => {
   const { webContents } = await startWith("darwin", []);
@@ -682,6 +1331,8 @@ describe("Clawtrate links at startup", () => {
   it("F-248: on macOS a link can come before the window, and one with no window open opens one", async () => {
     let ready!: () => void;
     recorded.ready = new Promise<void>((resolve) => (ready = resolve));
+    let engineReady!: () => void;
+    recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
     Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
     recorded.packaged = true;
     await import("../src/main/index.ts");
@@ -692,6 +1343,20 @@ describe("Clawtrate links at startup", () => {
     ready();
     await vi.waitFor(() => expect(recorded.windows).toHaveLength(1));
     const first = recorded.windows[0]!;
+    expect(recorded.loads).toHaveLength(1);
+    const shown = first.listeners.get("ready-to-show")!();
+    const hello = vi.fn();
+    const reply = recorded.handlers.get("clawtrate:hello")!({ sender: first.webContents });
+    const answered = Promise.resolve(reply).then(hello);
+    emit("second-instance", {}, []);
+    await Promise.resolve();
+    expect(recorded.windows).toHaveLength(1);
+    expect(hello).not.toHaveBeenCalled();
+    expect(recorded.calls).not.toContain("show");
+    engineReady();
+    await Promise.all([shown, answered]);
+    expect(recorded.calls).toContain("show");
+    expect(hello).toHaveBeenCalledWith(expect.objectContaining({ state: expect.any(Object) }));
     expect(fromPage(first)).toEqual(valid(1, "Early"));
     // The window closes and the app stays open, as on macOS.
     first.closed = true;
@@ -718,6 +1383,367 @@ function quit(): boolean {
 /** The Mac app's own program, as a second launch names it. */
 const MAC_APP = "/Applications/Clawtrate.app/Contents/MacOS/Clawtrate";
 
+describe("Mac computer use at launch", () => {
+  /** The real launch sequence with an in-memory peer, fake hosts and the recorder's own data. */
+  async function launch(
+    options: {
+      hidden?: boolean;
+      enabled?: boolean;
+      missing?: boolean;
+      invite?: boolean;
+    } = {},
+  ) {
+    const { hidden = true, enabled = true, missing = false, invite = true } = options;
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    recorded.packaged = true;
+    const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+    Object.defineProperty(process, "resourcesPath", { configurable: true, value: dataDir });
+    const [peer, socket] = duplexPair();
+    const sent: string[] = [];
+    peer.on("data", (bytes: Buffer) => sent.push(bytes.toString()));
+    const ready = Promise.withResolvers<void>();
+    recorded.ready = ready.promise;
+    const close = vi.fn();
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "confirmed" }));
+    const unwatch = vi.fn();
+    const watching = Promise.withResolvers<() => void>();
+    const names = ["rOld000"];
+    if (hidden && invite) names.push("r123456");
+    const claim = vi.fn(async () => socket);
+    const mode = await import("../src/main/computer-mode.ts");
+    const mac = await import("@clawtrate/engine/mac");
+    const launch = await import("../src/main/computer-launch.ts");
+    // Keep the test sandbox and its scripted engine. Only the host and the offer are stand-ins.
+    if (enabled) vi.spyOn(mode, "computerMode").mockReturnValue("installed");
+    const local = vi.spyOn(mac, "appComputer").mockReturnValue({ perform, close: vi.fn() });
+    const remote = vi.spyOn(mac, "installedComputer").mockReturnValue({ perform, close });
+    const offers = vi.spyOn(launch, "installedOffers").mockReturnValue(
+      missing
+        ? null
+        : {
+            names: () => names,
+            watch: (changed) => {
+              watching.resolve(changed);
+              return unwatch;
+            },
+            claim,
+          },
+    );
+    const updates = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => {
+      ready.resolve();
+      socket.destroy();
+      peer.destroy();
+      vi.restoreAllMocks();
+      if (resources) Object.defineProperty(process, "resourcesPath", resources);
+      else Reflect.deleteProperty(process, "resourcesPath");
+    });
+    const args = process.argv;
+    try {
+      process.argv = hidden ? [MAC_APP, "--computer-link=r123456"] : [MAC_APP];
+      await import("../src/main/index.ts");
+    } finally {
+      process.argv = args;
+    }
+    const send = (request: unknown) => peer.write(JSON.stringify(request) + "\n");
+    return {
+      ready: ready.resolve,
+      socket,
+      claim,
+      unwatch,
+      close,
+      perform,
+      local,
+      remote,
+      offers,
+      updates,
+      async connect() {
+        ready.resolve();
+        const changed = await watching.promise;
+        if (!hidden) {
+          expect(claim).not.toHaveBeenCalled();
+          names.push("r123456");
+          changed();
+        }
+        await vi.waitFor(() => expect(sent.join("")).toBe('{"version":1}\n'));
+        expect(claim.mock.calls).toEqual([["r123456"]]);
+        send({ op: "show", actor: { kind: "bot", name: "Otto" } });
+        await vi.waitFor(() =>
+          expect(recorded.tray?.map((item) => item.label)).toContain("Stop computer use"),
+        );
+      },
+      send,
+    };
+  }
+
+  it("#3348: an ordinary build cannot start a Mac host from a launch argument", async () => {
+    const { computerMode } = await import("../src/main/computer-mode.ts");
+    expect(computerMode("darwin", true, "production")).toBe("local");
+    expect(computerMode("darwin", false, "production")).toBeNull();
+    expect(computerMode("linux", true, "production")).toBeNull();
+    for (const mode of ["sandbox", "refused", "windows"] as const)
+      expect(computerMode("darwin", true, mode)).toBeNull();
+    const host = await launch({ enabled: false });
+    host.ready();
+    expect(recorded.quits).toBe(1);
+    expect(recorded.lock).not.toHaveBeenCalled();
+    expect(host.offers).not.toHaveBeenCalled();
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#3348: an ordinary app opens without loading the private Mac module", async () => {
+    const host = await launch({ hidden: false, enabled: false });
+    host.ready();
+    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+    expect(recorded.windows).toHaveLength(1);
+    expect(recorded.calls).not.toContain("policy accessory");
+    expect(host.offers).not.toHaveBeenCalled();
+    expect(host.remote).not.toHaveBeenCalled();
+    quit();
+  });
+
+  it("#3348: quitting before Mac readiness prevents both a host and a later window", async () => {
+    const host = await launch();
+    quit();
+    host.ready();
+    askForWindow();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.offers).not.toHaveBeenCalled();
+    expect(host.local).not.toHaveBeenCalled();
+    expect(host.updates).not.toHaveBeenCalled();
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#3348: the second Mac process hands off only its intent and never opens a host", async () => {
+    recorded.lock.mockReturnValue(false);
+    const host = await launch();
+    host.ready();
+    expect(recorded.lock).toHaveBeenCalledWith({ computerLink: true });
+    expect(host.offers).not.toHaveBeenCalled();
+    expect(recorded.quits).toBe(1);
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#3348: a failed background handshake exits without starting an engine or a window", async () => {
+    const host = await launch({ missing: true });
+    host.ready();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(host.remote).not.toHaveBeenCalled();
+    expect(host.local).not.toHaveBeenCalled();
+    expect(host.updates).not.toHaveBeenCalled();
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#3348: the hidden Mac serves one peer with a local Stop and no ordinary startup", async () => {
+    const host = await launch();
+    expect(recorded.dockVisible).toBe(false);
+    expect(host.offers).not.toHaveBeenCalled();
+    await host.connect();
+    expect(host.offers).toHaveBeenCalledOnce();
+    expect(host.remote).toHaveBeenCalledOnce();
+    expect(host.perform).not.toHaveBeenCalled();
+    expect(host.local).not.toHaveBeenCalled();
+    expect(host.updates).not.toHaveBeenCalled();
+    expect(recorded.menu).toEqual([]);
+    expect(recorded.tray?.[0]?.label).toBe("Otto is using this Mac");
+    expect(recorded.windows).toHaveLength(0);
+    expect(recorded.handlers.size).toBe(0);
+    expect(recorded.runtimeUse).toEqual([]);
+    emit("second-instance", {}, [MAC_APP, "--other"], "/", { computerLink: true });
+    expect(recorded.dockVisible).toBe(false);
+    host.send({ op: "bot", id: 1, action: { action: "screenshot" } });
+    await vi.waitFor(() => expect(host.perform).toHaveBeenCalledOnce());
+    host.socket.pause();
+    host.send({ op: "bot", id: 2, action: { action: "type", text: "late" } });
+    const stop = recorded.tray!.find((item) => item.label === "Stop computer use")!;
+    (stop.click as () => void)();
+    expect(host.close).toHaveBeenCalledOnce();
+    expect(host.socket.destroyed).toBe(true);
+    expect(host.unwatch).toHaveBeenCalledOnce();
+    expect(recorded.quits).toBe(1);
+    expect(recorded.tray).toBeNull();
+    host.socket.resume();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(host.perform).toHaveBeenCalledOnce();
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#3348: the service bot reuses an open Mac app alongside its own engine with Stop in reach", async () => {
+    const host = await launch({ hidden: false });
+    host.ready();
+    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+    const win = recorded.windows[0]!;
+    await win.listeners.get("ready-to-show")!();
+    const embedded = recorded.computer!;
+    expect(host.local).toHaveBeenCalledOnce();
+    recorded.calls.length = 0;
+    await host.connect();
+    expect(recorded.windows).toEqual([win]);
+    expect(recorded.computer).toBe(embedded);
+    expect(recorded.calls).toEqual([]);
+    expect(host.local).toHaveBeenCalledOnce();
+    expect(host.remote).toHaveBeenCalledOnce();
+    expect(recorded.tray?.[0]?.label).toBe("Otto is using this Mac");
+    host.send({ op: "bot", id: 1, action: { action: "screenshot" } });
+    await vi.waitFor(() => expect(host.perform).toHaveBeenCalledOnce());
+    const stop = vi.fn();
+    embedded.activity!({ kind: "bot", name: "Pip", stop });
+    expect(stop).toHaveBeenCalledOnce();
+    (recorded.tray!.find((item) => item.label === "Stop computer use")!.click as () => void)();
+    await vi.waitFor(() => expect(host.socket.destroyed).toBe(true));
+    expect(host.close).toHaveBeenCalledOnce();
+    expect(recorded.quits).toBe(0);
+    expect(recorded.windows).toEqual([win]);
+    expect(recorded.computer).toBe(embedded);
+    const next = vi.fn();
+    embedded.activity!({ kind: "bot", name: "Pip", stop: next });
+    expect(next).not.toHaveBeenCalled();
+    embedded.activity!(null);
+    quit();
+  });
+
+  it("#3348: a background request leaves a running Mac window minimized with Stop available", async () => {
+    const host = await launch({ hidden: false });
+    await host.connect();
+    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+    const win = recorded.windows[0]!;
+    await win.listeners.get("ready-to-show")!();
+    expect(recorded.tray?.some((line) => line.label === "Stop computer use")).toBe(true);
+    win.minimized = true;
+    win.listeners.get("minimize")!();
+    recorded.calls.length = 0;
+    emit("second-instance", {}, [MAC_APP, "--other"], "/", { computerLink: true });
+    expect(recorded.tray?.[0]?.label).toBe("Otto is using this Mac");
+    expect(recorded.calls).toEqual([]);
+    emit("second-instance", {}, [MAC_APP], "/", {});
+    expect(recorded.calls).toContain("restore");
+    expect(recorded.windows).toHaveLength(1);
+    expect(host.offers).toHaveBeenCalledOnce();
+    expect(host.remote).toHaveBeenCalledOnce();
+    quit();
+  });
+
+  it.each(["activate", "open-file", "open-url", "second-instance"])(
+    "#3348: %s opens the same Mac app once while a background session continues",
+    async (event) => {
+      const host = await launch();
+      await host.connect();
+      if (event === "open-url") emit(event, { preventDefault() {} }, link("Day"));
+      else if (event === "second-instance") emit(event, {}, [MAC_APP], "/", {});
+      else emit(event, {}, false);
+      emit("activate", {}, false);
+      await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+      expect(recorded.dockVisible).toBe(true);
+      expect(recorded.windows).toHaveLength(1);
+      expect(recorded.calls.filter((call) => call === "policy regular")).toHaveLength(1);
+      expect(host.local).toHaveBeenCalledOnce();
+      expect(host.remote).toHaveBeenCalledOnce();
+      expect(host.updates).toHaveBeenCalledOnce();
+      expect(host.socket.destroyed).toBe(false);
+      if (event === "open-url") expect(fromPage(recorded.windows[0]!)).toEqual(valid(1, "Day"));
+      const stop = vi.fn();
+      recorded.computer!.activity!({ kind: "bot", name: "Pip", stop });
+      expect(stop).toHaveBeenCalledOnce();
+      host.socket.destroy();
+      await vi.waitFor(() => expect(host.close).toHaveBeenCalledOnce());
+      expect(recorded.quits).toBe(0);
+      quit();
+    },
+  );
+
+  it("#3348: a normal opening before Mac readiness keeps one interface and one inbox", async () => {
+    const host = await launch();
+    emit("second-instance", {}, [MAC_APP], "/", {});
+    expect(recorded.windows).toHaveLength(0);
+    await host.connect();
+    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+    expect(recorded.windows).toHaveLength(1);
+    expect(host.offers).toHaveBeenCalledOnce();
+    expect(host.updates).toHaveBeenCalledOnce();
+    expect(recorded.quits).toBe(0);
+    quit();
+  });
+
+  it.each(["before", "after"])(
+    "#3348: opening %s the inbox starts keeps a local bot past the idle launch deadline",
+    async (order) => {
+      const host = await launch({ invite: false });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        if (order === "after") {
+          host.ready();
+          await vi.waitFor(() => expect(host.offers).toHaveBeenCalledOnce());
+        } else expect(host.offers).not.toHaveBeenCalled();
+        expect(recorded.computer).toBeUndefined();
+        expect(recorded.windows).toHaveLength(0);
+        emit("second-instance", {}, [MAC_APP], "/", {});
+        if (order === "before") host.ready();
+        await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+        expect(host.local).toHaveBeenCalledOnce();
+        const stop = vi.fn();
+        recorded.computer!.activity!({ kind: "bot", name: "Pip", stop });
+        await vi.advanceTimersByTimeAsync(8_100);
+        expect(recorded.windows).toHaveLength(1);
+        expect(host.claim).not.toHaveBeenCalled();
+        expect(host.remote).not.toHaveBeenCalled();
+        expect(host.unwatch).not.toHaveBeenCalled();
+        expect(recorded.quits).toBe(0);
+        expect(stop).not.toHaveBeenCalled();
+        quit();
+        expect(stop).toHaveBeenCalledOnce();
+        expect(host.unwatch).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("#3348: an unused invitation exits after eight seconds with no engine or window", async () => {
+    const host = await launch({ invite: false });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      host.ready();
+      await Promise.resolve();
+      expect(host.offers).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect(recorded.quits).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(recorded.quits).toBe(1);
+      expect(host.unwatch).toHaveBeenCalledOnce();
+      expect(host.claim).not.toHaveBeenCalled();
+      expect(host.local).not.toHaveBeenCalled();
+      expect(recorded.windows).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["lock-screen", "suspend", "shutdown", "before-quit-for-update", "before-quit"])(
+    "#3348: %s closes the Mac host and discards late work before the app exits",
+    async (event) => {
+      const host = await launch();
+      await host.connect();
+      host.socket.pause();
+      host.send({ op: "bot", id: 1, action: { action: "type", text: "late" } });
+      if (event === "before-quit") quit();
+      else emit(event);
+      expect(host.socket.destroyed).toBe(true);
+      expect(host.close).toHaveBeenCalledOnce();
+      expect(host.unwatch).toHaveBeenCalledOnce();
+      expect(recorded.tray).toBeNull();
+      emit("unlock-screen");
+      emit("resume");
+      host.socket.resume();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(host.perform).not.toHaveBeenCalled();
+      expect(host.claim).toHaveBeenCalledOnce();
+    },
+  );
+});
+
 /** Each way the system asks for the window: a link, a second launch with and without one, the Dock. */
 function askForWindow(): void {
   emit("open-url", { preventDefault() {} }, link("Late"));
@@ -726,12 +1752,362 @@ function askForWindow(): void {
   emit("activate", {}, false);
 }
 
-/** The window closes and the app stays open, as on macOS. */
+/** The window closes for good, kept by nothing, and the app stays open, as on macOS. */
 function close(window: FakeWindow): void {
-  window.listeners.get("close")?.();
+  window.listeners.get("close")?.({ preventDefault() {} });
   window.closed = true;
   window.listeners.get("closed")!();
 }
+
+describe("a Mac session in the menu bar", () => {
+  // Attach the staged host to the very item the main process owns. No driver or desktop.
+  async function session() {
+    const { windowlessComputer } = await import("@clawtrate/engine/mac");
+    const make = vi.spyOn(await import("../src/main/menu-bar-item.ts"), "createMenuBarItem");
+    const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+    const window = await startWith("darwin", []);
+    const item = make.mock.results[0]!.value;
+    const viewer = (await machines.mock.results[0]!.value).client.store as Store<ClawtrateState>;
+    machines.mockRestore();
+    make.mockRestore();
+    const perform = vi.fn(async () => ({ status: "confirmed" as const }));
+    const end = vi.fn();
+    const host = windowlessComputer(() => ({ perform, close: end }), item.activity);
+    await window.listeners.get("ready-to-show")!();
+    return { window, host, perform, end, viewer };
+  }
+
+  const labels = () => recorded.tray?.map((line) => line.label ?? "—");
+  const click = (label: string) =>
+    recorded.tray!.find((line) => line.label === label)!.click as () => void;
+  async function switchAway(viewer: Store<ClawtrateState>) {
+    // Only the window changes machines. The local engine still has its own running bots.
+    viewer.update((state) => ({
+      ...state,
+      bots: [],
+      tasksByBot: {},
+      connection: {
+        ...state.connection,
+        otherComputer: { current: true, name: "Office", host: "office.test", here: "this Mac" },
+      },
+    }));
+    expect(recorded.tray).not.toBeNull();
+  }
+
+  it("#3348: before any window exists a session alone owns the item until the Mac stops it", async () => {
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    const { createMenuBarItem } = await import("../src/main/menu-bar-item.ts");
+    const { windowlessComputer } = await import("@clawtrate/engine/mac");
+    const ended = vi.fn();
+    const item = createMenuBarItem(() => false, ended);
+    let systemStop!: () => void;
+    const perform = vi.fn(async () => ({ status: "ready" as const }));
+    const host = windowlessComputer((stop) => {
+      systemStop = stop;
+      return { perform, close: vi.fn() };
+    }, item.activity);
+    expect(recorded.trayCreated).toBe(0);
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    expect(labels()).toEqual(["Otto is using this Mac", "Stop computer use"]);
+    expect(recorded.windows).toHaveLength(0);
+    expect(perform).not.toHaveBeenCalled();
+    systemStop();
+    expect(recorded.tray).toBeNull();
+    expect(stop).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it("#3348: a bot keeps Stop on one menu as the Mac window closes and reopens", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
+    const { window, host, perform, end } = await session();
+    const usual = labels()!;
+    expect(usual[0]).toBe("1 bot working on this Mac");
+    const stop = vi.fn();
+    const actor = { kind: "bot", name: "Otto", stop } as const;
+    const working = ["Otto is using this Mac", "Stop computer use", "—", ...usual];
+    host.activity!(actor);
+    expect(labels()).toEqual(working);
+    window.minimized = true;
+    window.listeners.get("minimize")!();
+    expect(labels()).toEqual(working);
+    expect(recorded.trayCount).toBe("1");
+    const updates = recorded.trayUpdates;
+    host.activity!(actor);
+    expect(recorded.trayUpdates).toBe(updates);
+    window.minimized = false;
+    window.listeners.get("restore")!();
+    expect(labels()).toEqual(working);
+    close(window);
+    emit("window-all-closed");
+    expect(labels()![0]).toBe("Otto is using this Mac");
+    click("Open Clawtrate")();
+    const next = recorded.windows[1]!;
+    expect(labels()![1]).toBe("Stop computer use");
+    await next.listeners.get("ready-to-show")!();
+    expect(labels()).toEqual(working);
+    next.visible = false;
+    next.listeners.get("hide")!();
+    host.activity!({ kind: "watching", name: undefined, stop });
+    expect(labels()![0]).toBe("A paired device is watching this Mac");
+    host.activity!({ kind: "controlling", name: "Desk", stop });
+    expect(labels()![0]).toBe("Desk is controlling this Mac");
+    click("Stop computer use")();
+    expect(end).toHaveBeenCalledBefore(stop);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(labels()).toEqual(usual);
+    expect(recorded.trayCreated).toBe(1);
+    expect(recorded.quits).toBe(0);
+    expect(perform).not.toHaveBeenCalled();
+  });
+
+  /** The person opens the item's menu, or it closes, as macOS tells it. */
+  const menu = (event: "menu-will-show" | "menu-will-close") => {
+    (recorded.tray as unknown as { emit(name: string): void }).emit(event);
+    return new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  it("#4626: the menu a person has open stays as it is while a bot's wait begins and ends, and is right once closed", async () => {
+    const { host } = await session();
+    const stop = vi.fn();
+    const actor = { kind: "bot", name: "Otto", stop } as const;
+    host.activity!(actor);
+    const open = recorded.tray;
+    const updates = recorded.trayUpdates;
+    await menu("menu-will-show");
+    host.activity!({ ...actor, waiting: true });
+    host.activity!(actor);
+    host.activity!({ ...actor, waiting: true });
+    recorded.store!.update((state) => ({
+      ...state,
+      tasksByBot: { a: [{ key: "now", botId: "a", status: "running" } as Task] },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(recorded.tray).toBe(open);
+    expect(recorded.trayUpdates).toBe(updates);
+    await menu("menu-will-close");
+    expect(recorded.trayUpdates).toBe(updates + 1);
+    expect(labels()!.slice(0, 4)).toEqual([
+      "Waiting while you use the Mac",
+      "Stop computer use",
+      "—",
+      "1 bot working on this Mac",
+    ]);
+    expect(recorded.trayCount).toBe("1");
+    // With the menu closed each change shows at once, as before.
+    host.activity!(actor);
+    expect(labels()![0]).toBe("Otto is using this Mac");
+    // Nothing changed while it was open, so nothing is built again.
+    const last = recorded.trayUpdates;
+    await menu("menu-will-show");
+    await menu("menu-will-close");
+    expect(recorded.trayUpdates).toBe(last);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("#4626: Stop in a menu that was open as the wait began stops the bot, though macOS closes the menu first", async () => {
+    const { host, end } = await session();
+    const stop = vi.fn();
+    const actor = { kind: "bot", name: "Otto", stop } as const;
+    host.activity!(actor);
+    await menu("menu-will-show");
+    const press = click("Stop computer use");
+    host.activity!({ ...actor, waiting: true });
+    void menu("menu-will-close");
+    press();
+    expect(end).toHaveBeenCalledBefore(stop);
+    expect(stop).toHaveBeenCalledOnce();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(labels()).not.toContain("Stop computer use");
+  });
+
+  it("#4626: a session that ends while the menu is open ends at once, and Stop there is never for nothing", async () => {
+    const { host, end, perform } = await session();
+    const usual = labels()!;
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    await menu("menu-will-show");
+    host.activity!(null);
+    expect(end).toHaveBeenCalledOnce();
+    expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
+      status: "failed",
+    });
+    expect(perform).not.toHaveBeenCalled();
+    // Another bot began while the person was on their way to Stop.
+    const next = vi.fn();
+    host.activity!({ kind: "bot", name: "Pip", stop: next });
+    click("Stop computer use")();
+    expect(next).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    await menu("menu-will-close");
+    expect(labels()).toEqual(usual);
+  });
+
+  it("#4626: with no menu but the session's, its end takes the item away though its menu is open", async () => {
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    const { createMenuBarItem } = await import("../src/main/menu-bar-item.ts");
+    const ended = vi.fn();
+    const item = createMenuBarItem(() => false, ended);
+    item.activity({ kind: "bot", name: "Otto", stop: vi.fn() });
+    await menu("menu-will-show");
+    item.activity(null);
+    expect(recorded.tray).toBeNull();
+    await Promise.resolve();
+    expect(ended).toHaveBeenCalledOnce();
+    // The next session's item is not taken for the open one.
+    item.activity({ kind: "bot", name: "Pip", stop: vi.fn() });
+    item.activity({ kind: "bot", name: "Pip", stop: vi.fn(), waiting: true });
+    expect(labels()![0]).toBe("Waiting while you use the Mac");
+  });
+
+  it("#3348: Stop ends a local bot while the window shows another machine", async () => {
+    const { window, host, end, viewer } = await session();
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    await switchAway(viewer);
+    expect(window.visible).toBe(true);
+    expect(labels()?.slice(0, 2)).toEqual(["Otto is using this Mac", "Stop computer use"]);
+    click("Stop computer use")();
+    expect(end).toHaveBeenCalledBefore(stop);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(labels()).not.toContain("Stop computer use");
+    expect(recorded.trayCreated).toBe(1);
+    expect(recorded.quits).toBe(0);
+  });
+
+  it("#3721: the Mac menu stays on a remote chat and drops a previous session's click", async () => {
+    const { window, host, viewer } = await session();
+    await switchAway(viewer);
+    const actor = { kind: "watching", name: "Desk", stop: vi.fn() } as const;
+    host.activity!(actor);
+    close(window);
+    emit("window-all-closed");
+    expect(labels()?.slice(0, 2)).toEqual(["Desk is watching this Mac", "Stop computer use"]);
+    expect(recorded.trayCount).toBe("");
+    const previous = click("Stop computer use");
+    const stop = vi.fn();
+    host.activity!({ ...actor, stop });
+    previous();
+    await Promise.resolve();
+    expect(recorded.quits).toBe(0);
+    expect(stop).not.toHaveBeenCalled();
+    expect(actor.stop).not.toHaveBeenCalled();
+    click("Stop computer use")();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(labels()?.[0]).toBe("No bots working right now");
+    await Promise.resolve();
+    expect(recorded.quits).toBe(0);
+  });
+
+  it.each([
+    ["Keep working", 0],
+    ["Cancel", 2],
+  ] as const)(
+    "#3721: %s keeps local work available after Stop while a remote chat is focused",
+    async (_choice, answer) => {
+      recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
+      const { window, host, viewer } = await session();
+      await switchAway(viewer);
+      const stop = vi.fn();
+      host.activity!({ kind: "watching", name: "Desk", stop });
+      close(window);
+      emit("window-all-closed");
+      expect(recorded.dockVisible).toBe(true);
+      click("Stop computer use")();
+      expect(stop).toHaveBeenCalledOnce();
+      await Promise.resolve();
+      expect(recorded.quits).toBe(0);
+      recorded.ask.mockReturnValue(answer);
+      expect(quit()).toBe(true);
+      expect(recorded.ask).toHaveBeenCalledOnce();
+      expect(recorded.runtimeUse).not.toContain("engine.stop");
+      expect(recorded.windows).toHaveLength(1);
+      expect(recorded.dockVisible).toBe(true);
+      expect(labels()?.[0]).toBe("1 bot working on this Mac");
+      expect(labels()).not.toContain("Stop computer use");
+      click("Open Clawtrate")();
+      expect(recorded.windows).toHaveLength(2);
+      expect(viewer.get().connection.otherComputer?.current).toBe(true);
+    },
+  );
+
+  it("#3348: a session ending normally restores the latest work count without stopping the bot", async () => {
+    const { window, host } = await session();
+    close(window);
+    const stop = vi.fn();
+    host.activity!({ kind: "watching", name: "Desk", stop });
+    recorded.store!.update((state) => ({
+      ...state,
+      tasksByBot: { a: [{ key: "now", botId: "a", status: "running" } as Task] },
+    }));
+    await vi.waitFor(() => expect(recorded.trayCount).toBe("1"));
+    expect(labels()!.slice(0, 2)).toEqual(["Desk is watching this Mac", "Stop computer use"]);
+    host.activity!(null);
+    expect(labels()![0]).toBe("1 bot working on this Mac");
+    expect(labels()).not.toContain("Stop computer use");
+    expect(stop).not.toHaveBeenCalled();
+    expect(recorded.trayCreated).toBe(1);
+  });
+
+  it("#3348: if the Mac cannot show Stop, the session ends before the first action", async () => {
+    const { window, host, perform } = await session();
+    close(window);
+    emit("window-all-closed");
+    recorded.failTray = true;
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
+      status: "failed",
+    });
+    expect(perform).not.toHaveBeenCalled();
+    recorded.failTray = false;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(labels()?.[0]).toBe("No bots working right now");
+    expect(labels()).toContain("Open Clawtrate");
+    expect(recorded.dockVisible).toBe(true);
+    expect(recorded.quits).toBe(0);
+  });
+
+  it("#3348: a persistent menu failure gets one recovery attempt, then restores the Dock", async () => {
+    const { window, host } = await session();
+    close(window);
+    emit("window-all-closed");
+    // As after a start at login, which has no Dock icon until a window opens.
+    recorded.dockVisible = false;
+    recorded.failTray = true;
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    expect(stop).toHaveBeenCalledOnce();
+    const attempts = recorded.trayCreated;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(recorded.trayCreated).toBe(attempts + 1);
+    expect(recorded.tray).toBeNull();
+    expect(recorded.dockVisible).toBe(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(recorded.trayCreated).toBe(attempts + 1);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it.each(["before-quit", "before-quit-for-update"])(
+    "#3348: %s stops the session and a late update cannot bring back the item",
+    async (event) => {
+      const { window, host } = await session();
+      close(window);
+      const stop = vi.fn();
+      const actor = { kind: "controlling", name: "Desk", stop } as const;
+      host.activity!(actor);
+      emit(event, { preventDefault() {} });
+      expect(stop).toHaveBeenCalledOnce();
+      const late = vi.fn();
+      host.activity!({ ...actor, stop: late });
+      expect(late).toHaveBeenCalledOnce();
+      emit("browser-window-created");
+      expect(recorded.tray).toBeNull();
+    },
+  );
+});
 
 describe("quitting with bots on this Mac", () => {
   const open = { botId: "a", key: "open", status: "running" } as Task;
@@ -749,10 +2125,13 @@ describe("quitting with bots on this Mac", () => {
         cancelId: 2,
       }),
     );
-    expect(window.closed).toBe(true);
+    // Put away (#4760): the Dock icon brings the same window back.
+    expect(window.closed).toBe(false);
+    expect(recorded.calls).toContain("hide");
     expect(recorded.quits).toBe(0);
     emit("activate");
-    expect(recorded.windows).toHaveLength(2);
+    expect(recorded.windows).toHaveLength(1);
+    expect(window.visible).toBe(true);
     expect(recorded.runtimeUse).not.toContain("engine.stop");
   });
 
@@ -805,6 +2184,105 @@ describe("quitting with bots on this Mac", () => {
   });
 });
 
+describe("the notifications a quit leaves on a Mac", () => {
+  it("#3938: the notification that opened the app and its own engine reach the notifications, which stop as a quit begins, before the computers go, and not when it is cancelled", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    onTestFinished(() => start.mockRestore());
+    let listening!: () => void;
+    recorded.engineReady = new Promise<void>((resolve) => (listening = resolve));
+    recorded.tasks = { a: [{ botId: "a", key: "open", status: "running" } as Task] };
+    const opening = startWith("darwin", []);
+    await vi.waitFor(() => expect(recorded.events.has("ready")).toBe(true));
+    emit("ready", {}, { identifier: "the one clicked" });
+    listening();
+    await opening;
+    const [options] = start.mock.calls[0]!;
+    expect(options).toMatchObject({ openedWith: "the one clicked" });
+    expect(options).toHaveProperty("ownEngine");
+    const stop = vi.spyOn(start.mock.results[0]!.value as { stop(): void }, "stop");
+
+    recorded.ask.mockReturnValue(2);
+    quit();
+    expect(stop).not.toHaveBeenCalled();
+    recorded.ask.mockReturnValue(1);
+    quit();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+  });
+
+  /** The app started on `os`, with one question's notification to leave, and what it holds at a quit. */
+  async function leavingOne(os: NodeJS.Platform, packaged = true) {
+    const held = vi.fn();
+    const load = vi
+      .spyOn(await import("../src/main/notices.ts"), "loadNotices")
+      .mockReturnValue(held);
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    const updating = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => {
+      for (const spy of [load, start, updating]) spy.mockRestore();
+    });
+    await startWith(os, [], packaged);
+    const notifications = start.mock.results[0]!.value as { stop(): string[] };
+    vi.spyOn(notifications, "stop").mockReturnValue(["the question's"]);
+    const updates = (await updating.mock.results[0]!.value) as { readonly handedOff: boolean };
+    return { held, load, updates };
+  }
+
+  it("#3938: what a quit leaves is held once, at the quit's end, and not as it begins or when it is cancelled", async () => {
+    recorded.tasks = { a: [{ botId: "a", key: "open", status: "running" } as Task] };
+    const { held } = await leavingOne("darwin");
+    recorded.ask.mockReturnValue(2);
+    quit();
+    expect(held).not.toHaveBeenCalled();
+    recorded.ask.mockReturnValue(1);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    quit();
+    expect(held).not.toHaveBeenCalled();
+    emit("quit");
+    expect(held).toHaveBeenCalledExactlyOnceWith(["the question's"]);
+  });
+
+  it("#3938: a quit that restarts the app for an update holds nothing", async () => {
+    const { held, updates } = await leavingOne("darwin");
+    Object.defineProperty(updates, "handedOff", { value: true });
+    emit("before-quit-for-update");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    emit("quit");
+    expect(held).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a development build", "darwin", false],
+    ["Windows", "win32", true],
+  ] as const)(
+    "#3938: %s never loads the module that holds notifications",
+    async (_name, os, packaged) => {
+      const { held, load } = await leavingOne(os, packaged);
+      emit("quit");
+      expect(load).not.toHaveBeenCalled();
+      expect(held).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#3938: on Windows the notifications stop at the quit's end, as before", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    onTestFinished(() => start.mockRestore());
+    await startWith("win32", []);
+    const stop = vi.spyOn(start.mock.results[0]!.value as { stop(): void }, "stop");
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(stop).not.toHaveBeenCalled();
+    emit("quit");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+});
+
 describe("the desktop window's size and position", () => {
   it("F-736: starts at the default size and reopens at the last normal bounds", async () => {
     const window = await startWith("darwin", []);
@@ -851,6 +2329,218 @@ describe("the desktop window's size and position", () => {
     const window = await startWith("darwin", []);
     expect(window.bounds).toEqual({ x: 0, y: 24, width: 1440, height: 840 });
   });
+});
+
+describe("#4755: the Dock icon once the last window has closed", () => {
+  /** This Mac has nothing to keep going: its app works with another computer. */
+  const elsewhere = () =>
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        otherComputer: { current: true, name: "Office", host: "office.test", here: "this Mac" },
+      },
+    }));
+
+  it("#4760: on a Mac closing the window never quits, also with nothing to keep going there", async () => {
+    const window = await startWith("darwin", []);
+    elsewhere();
+    await vi.waitFor(() => expect(recorded.tray).toBeNull());
+    window.close();
+    expect(recorded.quits).toBe(0);
+    expect(recorded.dockVisible).toBe(true);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(1);
+    expect(window.visible).toBe(true);
+  });
+
+  it.each(["win32", "linux"] as const)("#4760: on %s closing the last window quits", async (os) => {
+    const window = await startWith(os, []);
+    close(window);
+    emit("window-all-closed");
+    expect(recorded.quits).toBe(1);
+  });
+
+  it("#4760: with the window closed, Quit stops the engine and leaves nothing in the menu bar", async () => {
+    const window = await startWith("darwin", []);
+    expect(recorded.tray).not.toBeNull();
+    window.close();
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.tray).toBeNull();
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(1);
+  });
+
+  it.each([
+    ["stays with its Dock icon", true, 0],
+    ["quits when opened at login and never since", false, 1],
+  ] as const)(
+    "#4760: once a session using this Mac ends with no window and nothing else to do, the app %s",
+    async (_what, dock, quits) => {
+      const make = vi.spyOn(await import("../src/main/menu-bar-item.ts"), "createMenuBarItem");
+      const window = await startWith("darwin", []);
+      const item = make.mock.results[0]!.value;
+      make.mockRestore();
+      elsewhere();
+      item.activity({ kind: "watching", name: "Desk", stop() {} });
+      close(window);
+      emit("window-all-closed");
+      recorded.dockVisible = dock;
+      item.activity(null);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(recorded.quits).toBe(quits);
+    },
+  );
+
+  it("#4755: closing the window leaves Clawtrate in the Dock, and a press on its icon opens the window again", async () => {
+    const window = await startWith("darwin", []);
+    close(window);
+    emit("window-all-closed");
+    expect(recorded.quits).toBe(0);
+    expect(recorded.dockVisible).toBe(true);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(2);
+    expect(recorded.dockVisible).toBe(true);
+  });
+
+  it("#4755: after a start at login the Dock icon comes with the first window and stays once it closes", async () => {
+    const first = await startWith("darwin", []);
+    close(first);
+    emit("window-all-closed");
+    recorded.dockVisible = false;
+    emit("activate", {}, false);
+    expect(recorded.dockVisible).toBe(true);
+    close(recorded.windows.at(-1)!);
+    emit("window-all-closed");
+    expect(recorded.dockVisible).toBe(true);
+    expect(recorded.quits).toBe(0);
+  });
+});
+
+describe("#4760: the window the person closes on a Mac is put away", () => {
+  /** A Mac app started, its window shown. */
+  async function shown() {
+    const window = await startWith("darwin", []);
+    await window.listeners.get("ready-to-show")!();
+    return window;
+  }
+
+  it("#4760: closing keeps the same window, and the Dock icon, a second launch and a link bring it back; a minimized one stays in the Dock", async () => {
+    const window = await shown();
+    for (const back of [
+      () => emit("activate", {}, false),
+      () => emit("second-instance", {}, [MAC_APP], "/"),
+      () => emit("open-url", { preventDefault() {} }, link("Back")),
+    ]) {
+      window.close();
+      expect(window.closed).toBe(false);
+      expect(window.visible).toBe(false);
+      back();
+      expect(window.visible).toBe(true);
+    }
+    expect(recorded.windows).toHaveLength(1);
+    expect(recorded.quits).toBe(0);
+    window.minimized = true;
+    recorded.calls.length = 0;
+    emit("activate", {}, true);
+    expect(recorded.calls).toEqual([]);
+  });
+
+  it("#4760: a window in full screen leaves it first, and is hidden once it has", async () => {
+    const window = await shown();
+    window.fullScreen = true;
+    recorded.calls.length = 0;
+    window.close();
+    expect(recorded.calls).toEqual(["full screen false"]);
+    window.listeners.get("leave-full-screen")!();
+    expect(recorded.calls).toEqual(["full screen false", "hide"]);
+  });
+
+  it("#4760: nobody reads a window put away, so a reply notifies, also while it leaves full screen", async () => {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    const window = await shown();
+    const { focused } = start.mock.calls[0]![0];
+    start.mockRestore();
+    window.focused = true;
+    expect(focused()).toBe(true);
+    window.fullScreen = true;
+    window.close();
+    expect(focused()).toBe(false);
+    emit("activate", {}, false);
+    expect(focused()).toBe(true);
+  });
+
+  it("#4760: the menu's commands reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
+    const window = await shown();
+    const newTask = recorded.menu
+      .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+      .find((item) => item.label === "New Task")!.click as () => void;
+    recorded.calls.length = 0;
+    newTask();
+    expect(recorded.calls).toEqual(["send clawtrate:shortcut with data"]);
+    window.close();
+    recorded.calls.length = 0;
+    newTask();
+    expect(recorded.calls).toEqual([]);
+    // The Window menu or the Dock icon's menu shows it, with no word to the app first.
+    window.show();
+    recorded.calls.length = 0;
+    newTask();
+    expect(recorded.calls).toEqual(["send clawtrate:shortcut with data"]);
+  });
+
+  it("#4760: an update that installs with the window put away opens none after it, and closes it", async () => {
+    const window = await shown();
+    window.close();
+    emit("before-quit-for-update");
+    expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^\d+ dock$/);
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#4760: Quit with the window put away quits, and closes it", async () => {
+    const window = await shown();
+    window.close();
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#4760: as the Mac shuts down, closing the window closes it", async () => {
+    const window = await shown();
+    emit("shutdown");
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#4760: a page that has gone closes its window: put away, or as the person closes it, and the Dock opens a new one", async () => {
+    const away = await shown();
+    away.close();
+    away.webContents.crashed = true;
+    away.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    expect(away.closed).toBe(true);
+    emit("activate", {}, false);
+    expect(recorded.windows).toHaveLength(2);
+    const next = recorded.windows[1]!;
+    next.webContents.crashed = true;
+    next.close();
+    expect(next.closed).toBe(true);
+    expect(recorded.quits).toBe(0);
+  });
+
+  it.each(["win32", "linux"] as const)(
+    "#4760: on %s closing the window closes it, and the app quits",
+    async (os) => {
+      const window = await startWith(os, []);
+      window.close();
+      expect(window.closed).toBe(true);
+      expect(recorded.quits).toBe(1);
+    },
+  );
 });
 
 describe("Clawtrate links and the window once the app quits", () => {

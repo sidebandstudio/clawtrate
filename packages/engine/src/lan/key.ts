@@ -1,34 +1,35 @@
-// The engine's own key and certificate for the local network, kept in its home. The key is made
-// once with Node's own crypto (ECDSA P-256); the certificate is self-signed from it by the system's
-// `openssl`, which runs only when `lan.on` needs a certificate and never at a start. A device pins
-// the key, never the certificate: a certificate made again from the same key keeps the pin.
-import { spawn } from "node:child_process";
+// The engine's own key and certificate, kept in its home, by which a device knows the engine it was
+// paired with. Both are made with Node's own crypto: the key (ECDSA P-256) once, at the first start,
+// the certificate from it whenever there is none that fits. A device pins the key, never the
+// certificate: one made again from the same key keeps the pin.
 import {
   createHash,
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  randomBytes,
+  sign,
   X509Certificate,
   type KeyObject,
 } from "node:crypto";
 import {
-  accessSync,
   chmodSync,
   closeSync,
   constants,
-  existsSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { createSecureContext } from "node:tls";
+import { KEY_GONE, KEY_UNREADABLE } from "../key-words.ts";
+import { shellWord } from "../shell-word.ts";
 
 /** The folder in the engine's home that holds the key and the certificate, this user's alone. */
 export const LAN_FOLDER = "lan";
@@ -36,14 +37,6 @@ export const LAN_FOLDER = "lan";
 export const LAN_KEY_FILE = "key.pem";
 /** The self-signed certificate made from the key. */
 export const LAN_CERT_FILE = "cert.pem";
-/** How long a certificate is made for. */
-export const LAN_CERT_DAYS = 3650;
-/** A certificate this close to its end is made again, from the same key, at the next `lan.on`. */
-export const LAN_CERT_RENEW_MS = 30 * 24 * 60 * 60_000;
-/** The certificate's subject: fixed, naming no person or computer. */
-export const LAN_CERT_SUBJECT = "/CN=clawtrate-engine";
-/** How long `openssl` has to make the certificate. */
-export const OPENSSL_MS = 10_000;
 /**
  * The pin a device keeps: the SHA-256 of the key's SubjectPublicKeyInfo DER, base64url without
  * padding. Always this many characters.
@@ -52,13 +45,8 @@ export const PIN_CHARS = 43;
 /** A pin as it is written: 42 characters, then one that ends 32 bytes' encoding. */
 export const PIN_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 
-export const LAN_NO_OPENSSL =
-  "The engine makes its certificate for the local network with the openssl program, and this computer has none.";
 export const LAN_NOT_ON_WINDOWS = "The local network is not available on Windows yet.";
-export const LAN_CERT_FAILED =
-  "openssl did not make the engine's certificate for the local network.";
-export const LAN_KEY_UNREADABLE =
-  "The engine's key for the local network can't be read; it is left as it is.";
+export const LAN_NOT_SAVED = "The engine couldn't save its key, so no device can be added.";
 
 /** The key, the certificate and the pin a listener is made with. */
 export interface LanMaterial {
@@ -75,43 +63,53 @@ const spkiOf = (key: KeyObject): Buffer =>
 export const pinOf = (key: KeyObject): string =>
   createHash("sha256").update(spkiOf(key)).digest("base64url");
 
-/** The arguments `openssl` is given: the certificate made from the key, for `LAN_CERT_DAYS`. */
-export const opensslArgs = (keyPath: string, certPath: string): string[] => [
-  "req",
-  "-x509",
-  "-new",
-  "-key",
-  keyPath,
-  "-out",
-  certPath,
-  "-days",
-  String(LAN_CERT_DAYS),
-  "-sha256",
-  "-subj",
-  LAN_CERT_SUBJECT,
-  "-batch",
-];
+/** One DER element: its tag, its length and its content. */
+function der(tag: number, ...parts: Buffer[]): Buffer {
+  const content = Buffer.concat(parts);
+  const n = content.length;
+  const length = n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff];
+  return Buffer.concat([Buffer.from([tag, ...length]), content]);
+}
+const SEQUENCE = 0x30;
+/** `ecdsa-with-SHA256`, as an algorithm. */
+const ECDSA_SHA256 = der(SEQUENCE, Buffer.from("06082a8648ce3d040302", "hex"));
+/** `CN=clawtrate-engine`, the certificate's subject and issuer. It names no person or computer. */
+const CERT_NAME = der(
+  SEQUENCE,
+  der(
+    0x31,
+    der(SEQUENCE, Buffer.from("0603550403", "hex"), der(0x0c, Buffer.from("clawtrate-engine"))),
+  ),
+);
 
 /**
- * Where `openssl` is: `/usr/bin/openssl` on macOS, else the first on `path`; none on Windows. It is
- * only looked for, never run.
+ * A self-signed X.509 certificate of `key`, in PEM. Beside the key and a random serial number every
+ * field is fixed, so nothing a person or another computer wrote goes into it. So are its dates, 2025
+ * to 2049: no clock is read. They are in the short form every date before 2050 must have.
  */
-export function findOpenssl(path: string, platform: NodeJS.Platform): string | undefined {
-  if (platform === "win32") return undefined;
-  const dirs =
-    platform === "darwin" ? ["/usr/bin", ...path.split(delimiter)] : path.split(delimiter);
-  for (const dir of dirs) {
-    if (!dir.startsWith("/")) continue;
-    const candidate = join(dir, "openssl");
-    try {
-      if (!statSync(candidate).isFile()) continue;
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Not there, or not a program this user can run.
-    }
-  }
-  return undefined;
+export function certificateOf(
+  key: KeyObject,
+  from = "250101000000Z",
+  to = "491231235959Z",
+): string {
+  const serial = randomBytes(16);
+  // Positive, and never shortened: DER allows a number no zeros in front.
+  serial[0] = (serial[0]! & 0x7f) | 0x40;
+  const signed = der(
+    SEQUENCE,
+    der(0xa0, der(0x02, Buffer.from([2]))), // Version 3.
+    der(0x02, serial),
+    ECDSA_SHA256,
+    CERT_NAME,
+    der(SEQUENCE, der(0x17, Buffer.from(from)), der(0x17, Buffer.from(to))),
+    CERT_NAME,
+    spkiOf(key),
+  );
+  const signature = der(0x03, Buffer.from([0]), sign("sha256", signed, key));
+  const lines = der(SEQUENCE, signed, ECDSA_SHA256, signature)
+    .toString("base64")
+    .match(/.{1,64}/g)!;
+  return ["-----BEGIN CERTIFICATE-----", ...lines, "-----END CERTIFICATE-----", ""].join("\n");
 }
 
 /** A plain file's text, never through a link; undefined when there is none. */
@@ -129,59 +127,47 @@ function readPlain(path: string): string | undefined {
   }
 }
 
-/** Writes `text` to a new file at `path`, made only where nothing is, readable by this user alone. */
-function writeNew(path: string, text: string): void {
-  rmSync(path, { force: true });
-  const fd = openSync(
-    path,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
-  );
+/** Puts `text` at `path`, readable by this user alone: whole, or what was there stays. */
+function writeWhole(path: string, text: string): void {
+  const staged = `${path}.new`;
+  rmSync(staged, { force: true });
   try {
-    writeSync(fd, text);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** The folder, made when missing, only this user can enter; a link or a file is refused. */
-function ownFolder(path: string): void {
-  let found;
-  try {
-    found = lstatSync(path);
+    const fd = openSync(
+      staged,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o600,
+    );
+    try {
+      writeFileSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(staged, path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    rmSync(staged, { force: true });
+    throw error;
   }
-  if (found?.isSymbolicLink()) throw new Error(`${path} is a link; the engine needs a folder.`);
-  if (found !== undefined && !found.isDirectory()) throw new Error(`${path} is not a folder.`);
-  if (found === undefined) mkdirSync(path, { mode: 0o700 });
-  chmodSync(path, 0o700);
 }
 
 /** The key kept, or undefined when there is none; throws for one that can't be read. */
-function keptKey(folder: string): KeyObject | undefined {
-  const text = readPlain(join(folder, LAN_KEY_FILE));
+function keptKey(path: string): { key: KeyObject; text: string } | undefined {
+  const text = readPlain(path);
   if (text === undefined) return undefined;
   const key = createPrivateKey(text);
   if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
     throw new Error("The key is not an ECDSA P-256 key.");
   }
-  return key;
+  return { key, text };
 }
 
 /**
- * Whether `cert` is a certificate of `key` that is good now (the computer's own time) and not
- * within `LAN_CERT_RENEW_MS` of its end, and makes a context with it.
+ * Whether `cert` is a certificate of `key` a listener can use. Its dates are left aside, so neither
+ * its end nor a wrong clock stops the listener: a device decides by the key alone.
  */
-function certFits(key: KeyObject, keyText: string, cert: string | undefined): boolean {
-  if (cert === undefined) return false;
+function certFits(key: KeyObject, keyText: string, cert: string): boolean {
   try {
-    const x509 = new X509Certificate(cert);
-    if (!spkiOf(x509.publicKey).equals(spkiOf(key))) return false;
-    const from = Date.parse(x509.validFrom);
-    const to = Date.parse(x509.validTo);
-    const now = Date.now();
-    if (!(from <= now && now < to - LAN_CERT_RENEW_MS)) return false;
+    if (!spkiOf(new X509Certificate(cert).publicKey).equals(spkiOf(key))) return false;
     createSecureContext({ key: keyText, cert });
     return true;
   } catch {
@@ -189,149 +175,139 @@ function certFits(key: KeyObject, keyText: string, cert: string | undefined): bo
   }
 }
 
-/** Said at a start whose key, certificate or their folder can't be made this user's alone. */
-export const LAN_NOT_PRIVATE_LINE =
-  "The engine's key for the local network is not this user's alone; it does not listen there.";
-
 /**
- * Puts the folder at 0700 and the key and certificate (when there is one) at 0600. False when one is
- * a link or not a plain file or folder, belongs to another user, or can't be changed.
+ * Whether what is at `path`, if anything, is this user's alone, its mode put right: the folder at
+ * 0700, a file at 0600. Never a link, another user's, or one that can't be changed.
  */
-function keepPrivate(folder: string): boolean {
+function ownAlone(path: string, kind: "folder" | "file"): boolean {
+  const mode = kind === "folder" ? 0o700 : 0o600;
   const uid = process.getuid?.();
-  const entries: [string, number, boolean][] = [
-    [folder, 0o700, true],
-    [join(folder, LAN_KEY_FILE), 0o600, false],
-    [join(folder, LAN_CERT_FILE), 0o600, false],
-  ];
   try {
-    for (const [path, mode, isFolder] of entries) {
-      let found;
-      try {
-        found = lstatSync(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT" && path.endsWith(LAN_CERT_FILE)) {
-          continue;
-        }
-        throw error;
-      }
-      if (found.isSymbolicLink() || (isFolder ? !found.isDirectory() : !found.isFile())) {
-        return false;
-      }
-      if (uid !== undefined && found.uid !== uid) return false;
-      if ((found.mode & 0o777) !== mode) chmodSync(path, mode);
-    }
+    const found = lstatSync(path);
+    if (!(kind === "folder" ? found.isDirectory() : found.isFile())) return false;
+    if (uid !== undefined && found.uid !== uid) return false;
+    if ((found.mode & 0o777) !== mode) chmodSync(path, mode);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 
 /**
- * The key and the certificate kept in `home`, when both are there and fit: what a start listens
- * with, their modes put right first (`not-private` when they can't be). Nothing is made and nothing
- * is run.
+ * What a listener is made with: the key and the certificate kept in `home`, a certificate that is
+ * missing or not the key's made again from it. A missing key is made only with `makeKey`: a new key
+ * is one no paired device knows. A key that is there and can't be read, or that can't be this user's
+ * alone, itself or by its folder, is left as it is and refused.
  */
-export function readLanMaterial(home: string): LanMaterial | "missing" | "not-private" {
+export function lanMaterial(home: string, makeKey: boolean): LanMaterial | { refused: string } {
   const folder = join(home, LAN_FOLDER);
-  try {
-    if (readPlain(join(folder, LAN_KEY_FILE)) === undefined) return "missing";
-  } catch {
-    return "not-private";
-  }
-  if (!keepPrivate(folder)) return "not-private";
-  try {
-    const keyText = readPlain(join(folder, LAN_KEY_FILE))!;
-    const key = keptKey(folder)!;
-    const cert = readPlain(join(folder, LAN_CERT_FILE));
-    if (!certFits(key, keyText, cert)) return "missing";
-    return { key: keyText, cert: cert!, pin: pinOf(key) };
-  } catch {
-    return "missing";
-  }
-}
-
-/** Runs `openssl` with `args`, with nothing of the engine's environment, and says how it ended. */
-function runOpenssl(program: string, args: readonly string[], cwd: string, signal: AbortSignal) {
-  return new Promise<"done" | "not-found" | "failed">((resolve) => {
-    const child = spawn(program, [...args], {
-      cwd,
-      env: {},
-      stdio: "ignore",
-      shell: false,
-      signal,
-      timeout: OPENSSL_MS,
-    });
-    child.once("error", (error: NodeJS.ErrnoException) =>
-      resolve(error.code === "ENOENT" ? "not-found" : "failed"),
-    );
-    child.once("close", (code) => resolve(code === 0 ? "done" : "failed"));
-  });
-}
-
-export interface MakeLanMaterial {
-  home: string;
-  /** Where `openssl` is, looked for only when a certificate must be made; undefined for none. */
-  openssl: () => string | undefined;
-  signal: AbortSignal;
-}
-
-/**
- * The key and certificate for `lan.on`: the key kept, or one made once; the certificate kept while
- * it fits the key, else made from the key by `openssl`. Without `openssl` a missing certificate is
- * refused with `LAN_NO_OPENSSL`, before anything is made.
- */
-export async function makeLanMaterial(
-  options: MakeLanMaterial,
-): Promise<LanMaterial | { refused: string }> {
-  const { home, signal } = options;
-  const folder = join(home, LAN_FOLDER);
-  ownFolder(folder);
-  if (!keepPrivate(folder) && existsSync(join(folder, LAN_KEY_FILE))) {
-    return { refused: LAN_NOT_PRIVATE_LINE };
-  }
   const keyPath = join(folder, LAN_KEY_FILE);
-  let key: KeyObject | undefined;
-  try {
-    key = keptKey(folder);
-  } catch {
-    return { refused: LAN_KEY_UNREADABLE };
-  }
-  const keyText = key === undefined ? undefined : readPlain(keyPath)!;
   const certPath = join(folder, LAN_CERT_FILE);
-  const cert = readPlain(certPath);
-  if (key !== undefined && certFits(key, keyText!, cert)) {
-    return { key: keyText!, cert: cert!, pin: pinOf(key) };
-  }
-  const program = options.openssl();
-  if (program === undefined) return { refused: LAN_NO_OPENSSL };
+  if (!ownAlone(folder, "folder") || !ownAlone(keyPath, "file")) return { refused: KEY_UNREADABLE };
+  let kept;
   try {
-    if (!statSync(program).isFile()) return { refused: LAN_NO_OPENSSL };
+    kept = keptKey(keyPath);
   } catch {
-    return { refused: LAN_NO_OPENSSL };
+    return { refused: KEY_UNREADABLE };
   }
-  let made = keyText;
-  if (key === undefined) {
-    const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    made = pair.privateKey.export({ type: "pkcs8", format: "pem" });
-    writeNew(keyPath, made);
-    key = pair.privateKey;
+  if (kept === undefined) {
+    if (!makeKey) return { refused: KEY_GONE };
+    // None was there a moment ago, and only one engine at a time holds a home: this replaces none.
+    const { privateKey: key } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    kept = { key, text: key.export({ type: "pkcs8", format: "pem" }) as string };
+    try {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      writeWhole(keyPath, kept.text);
+    } catch {
+      return { refused: LAN_NOT_SAVED };
+    }
   }
-  chmodSync(keyPath, 0o600);
-  // The certificate is made beside the one kept and put in its place once it fits the key.
-  const staged = `${certPath}.new`;
-  rmSync(staged, { force: true });
-  const ran = await runOpenssl(program, opensslArgs(keyPath, staged), folder, signal);
-  if (ran !== "done") {
-    rmSync(staged, { force: true });
-    return { refused: ran === "not-found" ? LAN_NO_OPENSSL : LAN_CERT_FAILED };
+  const { key, text } = kept;
+  let cert: string | undefined;
+  try {
+    cert = ownAlone(certPath, "file") ? readPlain(certPath) : undefined;
+    if (cert === undefined || !certFits(key, text, cert)) {
+      cert = certificateOf(key);
+      writeWhole(certPath, cert);
+    }
+  } catch {
+    // It can't be read or saved: the listener has one all the same, and the next start makes another.
+    cert ??= certificateOf(key);
   }
-  const fresh = readPlain(staged);
-  if (!certFits(key, made!, fresh)) {
-    rmSync(staged, { force: true });
-    return { refused: LAN_CERT_FAILED };
-  }
-  chmodSync(staged, 0o600);
-  renameSync(staged, certPath);
-  return { key: made!, cert: fresh!, pin: pinOf(key) };
+  return { key: text, cert, pin: pinOf(key) };
+}
+
+/** What the record keeps of the engine's key: whether it ever had one, and that one's pin. */
+export interface KeyKept {
+  keyKept(): { had: boolean; pin: string | undefined };
+  keepKey(pin: string): void;
+}
+
+/** The engine's one key while it runs, for every way in that shows it and every device told it. */
+export interface EngineKey {
+  /** The key and its certificate, or the sentence that says why there is none. */
+  now(): LanMaterial | { refused: string };
+  /**
+   * `now`, with a new key where the one devices know is gone or can't be read: a person here asked
+   * for it. A file in its place, unreadable or with another key, is kept under another name, and so
+   * is a folder that isn't this user's alone, whole; `byHand` is the command that moves it where the
+   * engine can't.
+   */
+  renew(): LanMaterial | { refused: string } | { byHand: string };
+}
+
+/** Why `key` has none to show, as it is refused; undefined while it has one. */
+export function noKeyOf(key: EngineKey | undefined): { refused: string } | undefined {
+  const found = key?.now();
+  return found !== undefined && "refused" in found ? found : undefined;
+}
+
+/**
+ * The key kept in `home`, made at the first start. One that is gone, or is another than the record
+ * names, is the same to a paired device: it is said, and only `renew` makes another, as for one that
+ * can't be read. Once read, the key stays for as long as the engine runs.
+ */
+export function engineKey(home: string, record: KeyKept, move = renameSync): EngineKey {
+  let held: LanMaterial | undefined;
+  const hold = (found: LanMaterial): LanMaterial => {
+    record.keepKey(found.pin);
+    return (held = found);
+  };
+  const now = (): LanMaterial | { refused: string } => {
+    if (held !== undefined) return held;
+    const { had, pin } = record.keyKept();
+    const found = lanMaterial(home, !had);
+    if ("refused" in found) return found;
+    return pin === undefined || pin === found.pin ? hold(found) : { refused: KEY_GONE };
+  };
+  const folder = join(home, LAN_FOLDER);
+  const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  return {
+    now,
+    renew() {
+      const found = now();
+      if (!("refused" in found)) return found;
+      const { refused } = found;
+      if (refused !== KEY_GONE && refused !== KEY_UNREADABLE) return found;
+      const whole = !ownAlone(folder, "folder");
+      const from = whole ? folder : join(folder, LAN_KEY_FILE);
+      if (there(from)) {
+        const why = refused === KEY_UNREADABLE ? "unreadable" : "other";
+        const aside = (n: number) =>
+          whole ? `${folder}-${why}-${n}` : join(folder, `key-${why}-${n}.pem`);
+        let n = 1;
+        while (there(aside(n))) n += 1;
+        const to = aside(n);
+        try {
+          move(from, to);
+        } catch {
+          // Windows has no such command to give.
+          if (process.platform === "win32") return found;
+          return { byHand: `sudo mv ${shellWord(from)} ${shellWord(to)}` };
+        }
+      }
+      const made = lanMaterial(home, true);
+      return "refused" in made ? made : hold(made);
+    },
+  };
 }

@@ -17,20 +17,16 @@ import {
 import { join } from "node:path";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
+import { FILE_GONE } from "../wire/frames.ts";
+import { FILE_NOT_REMOVED_LINE } from "./file-not-removed.ts";
 import { servedType } from "./send-file.ts";
+
+export { FILE_NOT_REMOVED_LINE };
 
 /** A `task.file` read answers at most this many bytes of the file. */
 export const TASK_FILE_CHUNK_BYTES = 512 * 1024;
 
 const STORED = /^[0-9a-f]{64}$/;
-
-/**
- * What a sweep tells the engine's log when a file no task holds can't be removed for a reason other
- * than another program holding it open on Windows: never the file's name or path, nor the
- * system's words. The file stays, and each later sweep tries it again.
- */
-export const FILE_NOT_REMOVED_LINE =
-  "A file no task needs any more could not be removed; the engine tries again later.";
 
 export interface FileStore {
   /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
@@ -61,13 +57,15 @@ export interface FileStoreOptions {
    * such file.
    */
   log?: (line: string) => void;
+  /** The folder in the home the store keeps its files in: `files` unless said. */
+  under?: string;
 }
 
 export function createFileStore(
   home: string,
-  { platform = process.platform, log }: FileStoreOptions = {},
+  { platform = process.platform, log, under = "files" }: FileStoreOptions = {},
 ): FileStore {
-  const folder = join(home, "files");
+  const folder = join(home, under);
   /**
    * Removes the file at `path`, never through a link: a link goes itself, and a read-only file goes
    * too. On Windows it is unlinked, which says `EBUSY` for a file another program holds open and
@@ -187,6 +185,9 @@ export function sweepUnused(record: EngineRecord, store: FileStore): void {
   });
 }
 
+/** What `task.file` says of a file the task doesn't have, or that isn't shown to the one who asks. */
+export const NOT_IN_TASK = "That file is not in the task.";
+
 /**
  * `task.file`: a handed-over file's bytes, `TASK_FILE_CHUNK_BYTES` at most from `offset`, in
  * base64, with its name, type and size.
@@ -198,10 +199,17 @@ export function taskFileReader(record: EngineRecord, store: FileStore): DirectRe
     if (!Number.isSafeInteger(offset) || (offset as number) < 0) return { refused: "Bad read." };
     const found = record.readers()["file.stored"]?.({ taskId, fileId });
     const row = found && "value" in found ? (found.value as Record<string, unknown> | null) : null;
-    if (row === null) return { refused: "That file is not in the task." };
+    if (row === null) return { refused: NOT_IN_TASK };
     const size = Number(row.size);
     const from = Math.min(offset as number, size);
-    const bytes = store.read(String(row.hash), from, Math.min(TASK_FILE_CHUNK_BYTES, size - from));
+    let bytes: Uint8Array;
+    try {
+      bytes = store.read(String(row.hash), from, Math.min(TASK_FILE_CHUNK_BYTES, size - from));
+    } catch (error) {
+      // Its bytes are no longer in the store: the file is gone, and says so (#3864).
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { refused: FILE_GONE };
+      throw error;
+    }
     return {
       value: {
         name: row.name,

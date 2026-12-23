@@ -1,0 +1,383 @@
+// This Mac's background engine (#4124): which words show for each state and offer the host tells the
+// window, with the app on its bots and beside an engine of its own, and what each button does.
+import {
+  connectionEnded,
+  type BackgroundEngine,
+  type BotHome,
+  type ConnectionState,
+} from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import {
+  backgroundFoot,
+  backgroundRow,
+  botsOnScreen,
+  isBareOffer,
+  notYetOf,
+} from "../src/background-engine.ts";
+import { stripFor } from "../src/StatusStrip.tsx";
+import { initialState } from "@clawtrate/core";
+
+const APP = "1.5.0";
+const at = (engine: BackgroundEngine | undefined, read = false, listed = false) =>
+  backgroundRow(engine, { read, listed, app: APP });
+const words = (engine: BackgroundEngine, read = false, listed = false) => {
+  const row = at(engine, read, listed);
+  return row && { title: row.title, line: row.line, command: row.command };
+};
+
+describe("what shows of this Mac's background engine", () => {
+  it("#4124: nothing at all where the host told nothing", () => {
+    expect(at(undefined)).toBeNull();
+    expect(at(undefined, true, true)).toBeNull();
+  });
+
+  it("#4124: each stopped row says what this Mac has to start the bots", () => {
+    const stopped = (service: boolean, launcher: boolean) =>
+      words({ state: "stopped", service, launcher, app: "on" });
+    const title = "Your bots on this Mac aren't running";
+    const command = "~/.local/bin/clawtrate-engine service install";
+    expect(stopped(true, true)).toEqual({
+      title,
+      line: "To start them, restart this Mac. Or run this in Terminal:",
+      command,
+    });
+    expect(stopped(false, true)).toEqual({
+      title,
+      line: "To start them, run this in Terminal:",
+      command,
+    });
+    expect(stopped(true, false)).toEqual({
+      title,
+      line: "To start them, restart this Mac.",
+      command: null,
+    });
+    expect(stopped(false, false)).toEqual({ title, line: null, command: null });
+    expect(at({ state: "stopped", app: "on" })?.main).toEqual({ send: "look", label: "Try again" });
+  });
+
+  it("#4124: every other state says its own words, and the commands use the full path", () => {
+    expect(words({ state: "starting", app: "on" })).toEqual({
+      title: "Loading your bots",
+      line: "They're starting on this Mac.",
+      command: null,
+    });
+    expect(words({ state: "no-answer", app: "on" })).toEqual({
+      title: "Your bots on this Mac aren't responding",
+      line: "Clawtrate keeps trying. If this goes on, restart this Mac.",
+      command: null,
+    });
+    expect(words({ state: "held", why: "no-copy", app: "on" })).toEqual({
+      title: "Your bots on this Mac couldn't finish updating",
+      line: "To see why and how to go back, run this in Terminal:",
+      command: "~/.local/bin/clawtrate-engine status",
+    });
+    expect(words({ state: "too-old", version: "1.4.0", app: "on" })).toEqual({
+      title: "Your bots on this Mac need an update",
+      line: "They run version 1.4.0. To update, run this in Terminal:",
+      command: "~/.local/bin/clawtrate-engine update",
+    });
+    expect(words({ state: "too-old", app: "on" })?.line).toBe("To update, run this in Terminal:");
+    expect(words({ state: "too-new", version: "1.6.0", app: "on" })).toEqual({
+      title: "Clawtrate needs an update",
+      line: "Your bots on this Mac run version 1.6.0. This app is 1.5.0.",
+      command: null,
+    });
+    expect(words({ state: "gone", app: "on" })).toEqual({
+      title: "Your bots on this Mac can't be found",
+      line: "The folder they were in was removed or replaced.",
+      command: null,
+    });
+  });
+
+  it("#4124: on its bots, Open without them is under every state but starting; gone has only it, filled", () => {
+    const buttons = (engine: BackgroundEngine) => {
+      const row = at(engine)!;
+      return { main: row.main, without: row.without };
+    };
+    expect(buttons({ state: "starting", app: "on" })).toEqual({ main: null, without: false });
+    expect(buttons({ state: "no-answer", app: "on" })).toEqual({
+      main: { send: "look", label: "Try now" },
+      without: true,
+    });
+    expect(buttons({ state: "too-new", version: "1.6.0", app: "on" })).toEqual({
+      main: { send: "updates", label: "Check for updates" },
+      without: true,
+    });
+    expect(buttons({ state: "gone", app: "on" })).toEqual({
+      main: { send: "without", label: "Open without them" },
+      without: false,
+    });
+    // Beside the app's own engine it is already so.
+    expect(buttons({ state: "no-answer", app: "beside" })).toEqual({
+      main: { send: "look", label: "Try now" },
+      without: false,
+    });
+    expect(buttons({ state: "gone", app: "beside" })).toEqual({ main: null, without: false });
+  });
+
+  it("#4124: each offer says why, and sharing that is off wins over each reason", () => {
+    const offer = (o: BackgroundEngine["offer"], sharing = true) => {
+      const row = at({ state: "open", sharing, app: "beside", ...(o && { offer: o }) })!;
+      return { title: row.title, line: row.line, main: row.main };
+    };
+    const title = "Clawtrate also runs in the background on this Mac";
+    const again = { send: "connect", sharing: false, label: "Connect again" };
+    expect(offer("device-removed")).toEqual({
+      title,
+      line: "This app was removed from it, so you can't see its bots here.",
+      main: again,
+    });
+    expect(offer("computer-removed").line).toBe("You removed it from this app.");
+    expect(offer("opened-without").line).toBe("You opened Clawtrate without it.");
+    expect(offer("unfinished").line).toBe("The last connection didn't work.");
+    expect(offer("session-unreadable").line).toBe("The last connection didn't work.");
+    const sharing = {
+      title,
+      line: "Sharing is off there. Connecting turns it on, so phones and other apps can connect with a setup code.",
+      main: { send: "connect", sharing: true, label: "Turn on sharing and connect" },
+    };
+    expect(offer("sharing-off", false)).toEqual(sharing);
+    for (const reason of [
+      "device-removed",
+      "computer-removed",
+      "opened-without",
+      "unfinished",
+      "session-unreadable",
+    ] as const)
+      expect(offer(reason, false)).toEqual(sharing);
+    // The keychain's is Try again, which looks again.
+    expect(offer("no-secure-storage", false)).toEqual({
+      title,
+      line: "This Mac's keychain isn't available, so the connection can't be saved.",
+      main: { send: "look", label: "Try again" },
+    });
+  });
+
+  it("#4124: an empty app always says why: open with no offer beside it is offered, by a look", () => {
+    const bare = at({ state: "open", sharing: true, app: "beside" })!;
+    expect(bare).toMatchObject({
+      title: "Clawtrate also runs in the background on this Mac",
+      line: "Connect to see its bots here.",
+      main: { send: "look", label: "Connect" },
+    });
+    expect(isBareOffer(bare)).toBe(true);
+    // Every state not open says its own words beside it while nothing is listed.
+    for (const state of ["starting", "no-answer", "held", "stopped", "gone", "too-old"] as const)
+      expect(at({ state, app: "beside" })).not.toBeNull();
+  });
+
+  it("#4124: a plain Connect says to connect to see its bots here, and a reason stays the line", () => {
+    expect(at({ state: "open", sharing: true, app: "beside" })?.line).toBe(
+      "Connect to see its bots here.",
+    );
+    expect(
+      at({ state: "open", sharing: true, offer: "computer-removed", app: "beside" })?.line,
+    ).toBe("You removed it from this app.");
+  });
+
+  it("#4124: beside, a listed engine is shown already: only an offer shows", () => {
+    expect(at({ state: "open", sharing: true, app: "beside" }, true, true)).toBeNull();
+    expect(at({ state: "stopped", app: "beside" }, true, true)).toBeNull();
+    expect(
+      at({ state: "stopped", offer: "opened-without", app: "beside" }, true, true)?.title,
+    ).toBe("Your bots on this Mac aren't running");
+    expect(
+      at({ state: "open", sharing: true, offer: "opened-without", app: "beside" }, true, true)
+        ?.line,
+    ).toBe("You opened Clawtrate without it.");
+  });
+
+  it("#4124: on its bots, an open engine shows them once they answer, and loads until then", () => {
+    const open: BackgroundEngine = { state: "open", sharing: true, app: "on" };
+    expect(at(open, false)?.title).toBe("Loading your bots");
+    expect(at(open, true)).toBeNull();
+    // An offer is the cover's, whatever was read.
+    expect(at({ ...open, offer: "device-removed" }, true)?.line).toBe(
+      "This app was removed from it, so you can't see its bots here.",
+    );
+    // On its cover the offer has Open without them too; beside the app's own engine it is already so.
+    expect(at({ ...open, offer: "device-removed" }, true)?.without).toBe(true);
+    expect(at({ ...open, offer: "device-removed", app: "beside" }, true)?.without).toBe(false);
+    // A state not open is the cover's, whatever was read or listed.
+    expect(at({ state: "stopped", app: "on" }, true, true)?.title).toBe(
+      "Your bots on this Mac aren't running",
+    );
+  });
+});
+
+describe("whether this Mac's background bots are on screen", () => {
+  const now = { ended: false, held: true, live: false, covered: true };
+
+  it("#4124: they are once read live here, or drawn with no cover, and not from a cover alone", () => {
+    expect(botsOnScreen(false, now)).toBe(false);
+    expect(botsOnScreen(false, { ...now, live: true })).toBe(true);
+    expect(botsOnScreen(false, { ...now, covered: false })).toBe(true);
+    // Nothing held is nothing on screen.
+    expect(botsOnScreen(false, { ...now, held: false, covered: false })).toBe(false);
+  });
+
+  it("#4124: once on screen they stay until the connection ends or the host holds none", () => {
+    expect(botsOnScreen(true, now)).toBe(true);
+    expect(botsOnScreen(true, { ...now, ended: true })).toBe(false);
+    expect(botsOnScreen(true, { ...now, held: false })).toBe(false);
+  });
+});
+
+describe("what the foot says of this Mac's background engine", () => {
+  const connection = (engine: BackgroundEngine, change: Partial<ConnectionState> = {}) =>
+    ({
+      status: "reconnecting",
+      error: null,
+      backgroundEngine: engine,
+      ...change,
+    }) as ConnectionState;
+  const SESSION = { code: "DEVICE_SESSION_ENDED", message: "Removed.", hint: null };
+  const other = { name: "studio", host: "studio.example.com", current: true, here: "this Mac" };
+
+  it("#4124: not running once stopped, not connected where nothing connects, else its own words", () => {
+    const foot = (engine: BackgroundEngine, change?: Partial<ConnectionState>) =>
+      backgroundFoot(connection(engine, change));
+    expect(foot({ state: "stopped", app: "on" })).toBe("Not running");
+    for (const state of ["held", "too-old", "too-new", "gone"] as const)
+      expect(foot({ state, app: "on" })).toBe("Not connected");
+    expect(foot({ state: "open", offer: "device-removed", app: "on" })).toBe("Not connected");
+    for (const state of ["starting", "no-answer", "open"] as const)
+      expect(foot({ state, app: "on" })).toBeNull();
+    // Connected, beside the app's own engine, or on another computer's bots.
+    expect(foot({ state: "stopped", app: "on" }, { status: "connected" })).toBeNull();
+    expect(foot({ state: "stopped", app: "beside" })).toBeNull();
+    expect(foot({ state: "stopped", app: "on" }, { otherComputer: other })).toBeNull();
+  });
+
+  it("#4124: only a removal ends the connection, and another computer's end isn't this one's", () => {
+    const ended = (engine: BackgroundEngine, change?: Partial<ConnectionState>) =>
+      connectionEnded(connection(engine, change));
+    for (const offer of ["device-removed", "computer-removed"] as const)
+      expect(ended({ state: "open", offer, app: "on" })).toBe(true);
+    for (const offer of ["unfinished", "sharing-off", "opened-without"] as const)
+      expect(ended({ state: "open", offer, app: "on" })).toBe(false);
+    expect(ended({ state: "open", app: "on" }, { error: SESSION })).toBe(true);
+    expect(ended({ state: "open", app: "on" }, { error: SESSION, otherComputer: other })).toBe(
+      false,
+    );
+    expect(ended({ state: "open", offer: "device-removed", app: "beside" })).toBe(false);
+  });
+});
+
+describe("the strip over a chat of this Mac's background bots", () => {
+  const over = (backgroundEngine: BackgroundEngine | undefined) => ({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "reconnecting" as const,
+      engine: true as const,
+      computer: "this Mac",
+      ...(backgroundEngine && { backgroundEngine }),
+    },
+  });
+
+  it("#4124: when they stop on screen it says they aren't running, with Try again, and never Restart engine", () => {
+    const stopped = over({ state: "stopped", service: true, launcher: true, app: "on" });
+    for (const stage of ["opening", "slow", "unreached"] as const)
+      expect(stripFor(stopped, "dropped", null, stage)).toEqual({
+        tone: "danger",
+        text: "Your bots on this Mac aren't running",
+        more: null,
+        action: "tryAgain",
+        countdown: false,
+      });
+    for (const state of ["no-answer", "starting", "open"] as const)
+      expect(stripFor(over({ state, app: "on" }), "dropped", null, "unreached")?.action).not.toBe(
+        "restart",
+      );
+    // The app's own engine keeps its restart.
+    expect(stripFor(over(undefined), "dropped", null, "unreached")?.action).toBe("restart");
+    expect(
+      stripFor(over({ state: "stopped", app: "beside" }), "dropped", null, "unreached")?.action,
+    ).toBe("restart");
+  });
+});
+
+describe("what the app can't do yet on this Mac's background bots", () => {
+  /** The app on them as one of their devices, the engine there open to nothing outside this Mac. */
+  const on: ConnectionState = {
+    ...initialState.connection,
+    status: "connected",
+    engine: true,
+    scopes: ["read", "operate", "manage"],
+    googleAccounts: false,
+    phoneCodes: true,
+    tunnel: { on: false, available: true },
+    lan: { on: false, listening: false },
+    backgroundEngine: { state: "open", launcher: true, app: "on" },
+  };
+  const NONE = { google: false, folder: false, sharingOff: null, letIn: null };
+  const listed = (home: Partial<BotHome>) => [{ current: true, ...home } as BotHome];
+  const beside: ConnectionState = {
+    ...on,
+    backgroundEngine: { state: "open", launcher: true, app: "beside" },
+    otherComputer: { name: "this Mac", host: "127.0.0.1", current: true, here: "this Mac" },
+  };
+
+  it("#4124: alone or listed beside the app's own, each part says what its engine can't do", () => {
+    const all = {
+      google: true,
+      folder: true,
+      sharingOff: "~/.local/bin/clawtrate-engine sharing off",
+      letIn: "~/.local/bin/clawtrate-engine tunnel on",
+    };
+    expect(notYetOf(on)).toEqual(all);
+    expect(notYetOf(beside, listed({ thisMac: true }))).toEqual(all);
+  });
+
+  it("#4124: nothing on another computer's engine, on the app's own, or with no engine found here", () => {
+    // Another computer, whatever runs in the background here; with it listed too, not on screen.
+    const elsewhere = { name: "studio", host: "studio.example", current: true, here: "this Mac" };
+    expect(notYetOf({ ...on, otherComputer: elsewhere })).toEqual(NONE);
+    expect(notYetOf(beside, listed({}))).toEqual(NONE);
+    expect(notYetOf(beside, listed({ thisMac: true, current: false }))).toEqual(NONE);
+    // The app's own engine, as its owner.
+    const { otherComputer: _, ...own } = beside;
+    expect(notYetOf({ ...own, scopes: ["read", "operate", "manage", "owner"] })).toEqual(NONE);
+    const { backgroundEngine: __, ...none } = on;
+    expect(notYetOf(none)).toEqual(NONE);
+  });
+
+  it("#4124: nothing until the engine has said what this device may do, and nothing once it is its owner", () => {
+    expect(notYetOf({ ...on, scopes: [] })).toEqual(NONE);
+    expect(notYetOf({ ...on, scopes: [...on.scopes, "owner"] })).toEqual(NONE);
+    const { googleAccounts: _, ...unsaid } = on;
+    expect(notYetOf(unsaid).google).toBe(false);
+    expect(notYetOf({ ...on, googleAccounts: true }).google).toBe(false);
+  });
+
+  it("#4124: a command only while the engine runs and this Mac has its program", () => {
+    for (const backgroundEngine of [
+      { state: "open", app: "on" },
+      { state: "stopped", launcher: true, app: "on" },
+      { state: "no-answer", app: "on" },
+    ] as BackgroundEngine[])
+      expect(notYetOf({ ...on, backgroundEngine })).toEqual({
+        google: true,
+        folder: true,
+        sharingOff: null,
+        letIn: null,
+      });
+  });
+
+  it("#4124: the way in is Tailscale where it can be, else the Wi-Fi, and none once a phone can get in or it isn't known", () => {
+    const way = (change: Partial<ConnectionState>) => notYetOf({ ...on, ...change }).letIn;
+    const wifi = "~/.local/bin/clawtrate-engine lan on";
+    const missing = { on: false, available: false };
+    expect(way({ tunnel: missing })).toBe(wifi);
+    // On and not listening: the command would change nothing.
+    expect(way({ tunnel: missing, lan: { on: true, listening: false } })).toBeNull();
+    expect(way({ lan: { on: true, listening: true } })).toBeNull();
+    expect(way({ tunnel: { on: true, available: true } })).toBeNull();
+    const { tunnel: _, ...unlooked } = on;
+    expect(notYetOf(unlooked).letIn).toBeNull();
+    // An engine from before it makes a phone's code for a device here.
+    expect(way({ phoneCodes: false })).toBeNull();
+    expect(notYetOf({ ...on, phoneCodes: false }).sharingOff).not.toBeNull();
+  });
+});

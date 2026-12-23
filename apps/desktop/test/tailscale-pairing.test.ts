@@ -247,9 +247,9 @@ describe("#2112: With Tailscale, from the desktop host to a second app", () => {
     await connected(phone);
     expect(handed).toHaveLength(1);
     expect(phone.state.connection.scopes).toEqual(["read", "operate", "manage"]);
-    // It sees the same bot and the reply, and nothing of the tunnel.
+    // It sees the same bot and the reply, and of the tunnel only that it serves the engine.
     await replied(phone, botId, taskId);
-    expect(phone.state.connection.tunnel).toBeUndefined();
+    expect(phone.state.connection.tunnel).toEqual({ on: true, available: true });
     expect(serve.served.length).toBeGreaterThan(0);
 
     // The engine starts again on its home, on the port the entry serves: both come back to it.

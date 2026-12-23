@@ -1,0 +1,77 @@
+- main:
+  - article:
+    - heading "Privacy" [level=1]
+    - paragraph: Clawtrate keeps your task history on the computer that runs your bots. When you give a bot work, the agent program you choose can send parts of that work to its provider under your account.
+    - navigation "On this page":
+      - link "Your work":
+        - /url: "#work"
+      - link "Screen access":
+        - /url: "#screen"
+      - link "Paired devices":
+        - /url: "#devices"
+      - link "Shared messages":
+        - /url: "#channels"
+      - link "iPhone":
+        - /url: "#iphone"
+      - link "Removing data":
+        - /url: "#removal"
+      - link "Website and updates":
+        - /url: "#website"
+      - link "Waitlist":
+        - /url: "#waitlist"
+    - heading "Where your work goes" [level=2]
+    - paragraph: Each bot has a folder on the computer you choose. It holds the bot’s instructions, memory, skills and files. The engine keeps messages, attachments, actions and routine history on that computer. If you choose a remote machine, that’s where the bot works.
+    - paragraph: The agent program handles your sign-in. It can send messages, file contents and tool results to its provider. Your account settings and the provider’s policies apply. A tool you connect can also send information to its own service.
+    - paragraph: If you choose a speech service for Dictate and add your own key, your recording goes from your device straight to that service under your account. That service’s own privacy terms apply. Otherwise, speech stays on your device.
+    - paragraph: Routines can run while you’re away. Check their instructions and the tools available to the bot before scheduling work.
+    - heading "When a bot uses your Mac" [level=2]
+    - paragraph: Clawtrate asks before a bot uses its computer tool to look at your screen or control the keyboard and pointer. Allow for this task includes later runs in that task. Always allow gives the bot access across tasks.
+    - paragraph: A screenshot can include other windows and notifications. The agent receives it and can send it to its provider. The engine keeps the screenshot out of the task history. What the bot writes about it can stay in the conversation.
+    - paragraph: Close sensitive windows first. To end a run, choose Stop. To clear the bot’s access, turn off Can use this Mac in its settings. Other tools, including shell commands, have their own permissions.
+    - heading "Who else can see a task" [level=2]
+    - paragraph: Paired devices can read or change work according to their permissions. A pairing code works once and expires after five minutes. Share it only with a device you trust.
+    - paragraph: When one bot asks another for help, the message goes to the other bot’s task. That bot may use a different provider.
+    - heading "Shared messages" [level=2]
+    - paragraph: When you mention a bot in Slack or Discord, the question and the bot’s reply are part of that conversation. Consider who can read the thread before asking about files on your computer.
+    - paragraph: Keep private work in a task on a paired device. For Gmail and Calendar, the owner chooses what each bot can read and whether it can save drafts. The person who connected the email account reviews each send on their own paired device.
+    - heading "Clawtrate on iPhone" [level=2]
+    - paragraph: You can try sample bots offline. The examples and your replies stay on your phone. When you leave the samples, the app discards your changes.
+    - paragraph: Before pairing, check the computer’s address. If you allow the connection, your messages and the files you choose go to that computer. Its agent program can send them and task results to its AI provider, such as OpenAI for Codex or Anthropic for Claude Code. Check the provider and its data settings on that computer before sharing sensitive work.
+    - paragraph: The camera can scan a setup code or take a photo for a task. You can paste the code instead. The iPhone keeps its pairing credentials and unsent drafts in the Keychain. To stop access, choose Forget this computer on the phone or remove the phone on the computer. This leaves earlier work on the computer.
+    - heading "Optional notifications" [level=3]
+    - paragraph: With your permission, Clawtrate’s notification service saves an Apple device token, its delivery environment and a random address so it can reach this app. It uses your network address to limit registration requests. It passes the alert type and identifiers for the computer, bot and task to the Apple Push Notification service. If you can answer an approval from the alert, it also passes identifiers for the run and the approval request. If you choose to show the bot’s words, the computer encrypts that preview for your iPhone. The service does not keep a copy of the alert or preview.
+    - paragraph: Turn off alerts in iPhone Settings under Notifications → Clawtrate. This stops alerts but does not erase the registration. The service replaces a previous registration when the device registers the same token again and removes invalid tokens when Apple rejects a delivery. It does not use this information for advertising or tracking.
+    - paragraph:
+      - text: For help with privacy or a removal request,
+      - link "contact Sideband":
+        - /url: https://sideband.studio/contact
+      - text: . Keep setup codes, tokens and private tasks out of your message.
+    - heading "Removing data" [level=2]
+    - paragraph: When you delete a bot, read the list of what goes and what stays. Leaving its folder in place also leaves its tasks and routines on disk. If the folder moves to the Trash, you can empty it separately.
+    - paragraph: Messages in other bots’ tasks, copies you exported and backups can remain. Deleting a bot doesn’t delete data held by its agent program, provider or connected services. Use their controls to manage those copies.
+    - heading "Website and updates" [level=2]
+    - paragraph: The site uses no analytics. Your browser remembers your choice of light or dark mode in local storage. Clear site data in your browser to remove it.
+    - paragraph:
+      - link "GitHub Pages":
+        - /url: https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages
+      - text: hosts the site and logs visitors’ IP addresses for security. Update checks and downloads contact the update feed and GitHub. Those requests include network information such as your IP address.
+    - paragraph: To show the current star count, the site asks GitHub for public information about this repository. The request leaves out cookies and the page address.
+    - heading "Joining the waitlist" [level=2]
+    - paragraph:
+      - text: We use your email address, plan and optional message to follow up about early access.
+      - link "Vercel":
+        - /url: https://vercel.com/legal/privacy-policy
+      - text: hosts the form handler. It uses your IP address to limit repeated submissions.
+      - link "Resend":
+        - /url: https://resend.com/legal/privacy-policy
+      - text: delivers the request to the Clawtrate team by email.
+    - paragraph:
+      - text: To request removal, reply to our follow-up or use the
+      - link "waitlist form":
+        - /url: ../pricing/#waitlist
+      - text: with the same email address and write “Remove me” in the message. Keep passwords, keys and private conversations out of the form.
+    - paragraph:
+      - text: Found a security problem?
+      - link "Report it privately on GitHub":
+        - /url: https://github.com/sidebandstudio/clawtrate/security/advisories/new
+      - text: .

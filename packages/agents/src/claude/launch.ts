@@ -19,19 +19,42 @@
 // - permissionMode: the bot never asks (bypassPermissions) unless asking is turned on, which is
 //   Claude Code's own asking mode (default). Only modes Claude Code enforces itself are offered.
 // - canUseTool: installed in every mode, for questions to the person and, when asking, approvals.
-// - hooks: when asking, one in-process hook before each tool is used and before a skill's shell
-//   command runs (`PreToolUse`, `PreSkillShellCommand`), which refuses a change to the bot's own
-//   settings files before any permission rule or mode decides (`Asks.beforeTool`).
+// - hooks: when asking or for a bot with rules, one in-process hook before each tool is used and
+//   before a skill's shell command runs (`PreToolUse`, `PreSkillShellCommand`), which refuses what
+//   the bot's rules deny and a change to the bot's own settings files before any permission rule
+//   or mode decides (`Asks.beforeTool`). Claude Code calls it in every mode, bypassing included,
+//   and for a sub-agent's tools too.
 // - stderr: read only to recognise known failures; never passed on.
 // - includePartialMessages: the reply's text arrives as it is written.
+// - perTaskStopAffordance: a Stop asks for each task to end by Claude Code's id (`stopTask`), so an
+//   interrupt ends only the turn and leaves alone a command an earlier turn started. A Claude Code
+//   that doesn't know it ends every task with the turn, as before.
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
 // - model, effort: only when the turn names them; Claude Code judges them.
 // - settings: the flag-tier `fastMode`, false unless the turn asks for fast, so the person's own
 //   setting of it does not run a bot faster and costlier unasked. A later turn's other model,
-//   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`.
+//   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`. In a
+//   session that asks every time, `disableAllHooks` too: the hooks and mods set up in Claude Code
+//   don't run there, so none answers for the person. The hooks above still do, as an
+//   administrator's do. Its environment has CLAUDE_CODE_DISABLE_CRON, so nothing Claude Code's own
+//   scheduler was given earlier in the conversation comes due there.
+// - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
+//   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
+//   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
+//   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
+//   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
+//   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
+//   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
+//   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`).
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
-//   or environment, and the first prompt waits until Claude Code has taken the server.
+//   or environment, and the first prompt waits until Claude Code has taken the server. Its
+//   `timeout` is this server's alone: a call that waits for a person outlasts Claude Code's own.
+//
+// A session that answers from what it is given alone (`answersOnly`) is started by options of its
+// own (`limitedQueryOptions`), which leave out all of the above that gives a bot something to act
+// with or tells it of the person. What they leave out is asked for twice where Claude Code has two
+// ways, and its first frame has to say it has none of it (`startedLimited`).
 //
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
 // directly rather than through the SDK: the session's environment as given, the small model at
@@ -41,7 +64,7 @@
 // refuses it), JSON output, the prompt on stdin.
 
 import { access } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { isAbsolute, sep } from "node:path";
 import type {
   CanUseTool,
   EffortLevel,
@@ -56,6 +79,7 @@ import type {
   SDKControlInitializeResponse,
   SDKControlInterruptResponse,
   SDKMessage,
+  SDKSystemMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -69,7 +93,9 @@ import type {
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { ENGINE_TICKET_ARGUMENT, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { heldByEngine } from "../rules.ts";
+import { foldersAbove, ownSkills } from "./asks.ts";
 
 /**
  * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
@@ -140,11 +166,17 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   }): Promise<SDKControlInterruptResponse | undefined>;
   /** In the SDK's implementation (`cancel_async_message`), not in its declared types. */
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
+  /** Ends one task Claude Code runs, a helper agent or a background command, by its own id. */
+  stopTask?(taskId: string): Promise<void>;
   /** The model for the turns that follow; none is Claude Code's own default. */
   setModel(model?: string): Promise<void>;
   /** Merges into the flag-tier settings of the live session: the effort and the fast mode here. */
   applyFlagSettings(settings: Parameters<Query["applyFlagSettings"]>[0]): Promise<void>;
   supportedModels(): Promise<ModelInfo[]>;
+  /** The data behind `/usage`. Experimental, so its answer is read as unknown. */
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(options: {
+    readonly skipBehaviors: true;
+  }): Promise<unknown>;
   /**
    * The answer to the start request the SDK sent when the query opened, kept by the SDK: asking
    * for it sends nothing more. Its `commands` are what Claude Code offers by name.
@@ -259,7 +291,7 @@ export { TOOL_SERVER_NAME };
 
 export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
-  /** The hook before each tool is used; given only when asking. */
+  /** Installed when asking, for a bot with rules or to protect a working computer's settings. */
   readonly beforeTool?: HookCallback;
   /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
   readonly ticketTool?: HookCallback;
@@ -284,6 +316,33 @@ function hooksOf(asking: HookCallback | undefined, ticket: HookCallback | undefi
   };
 }
 
+/** Claude Code reads an `AGENTS.md` too, up the folders, where no `CLAUDE.md` counts. */
+const ABOVE = [
+  "CLAUDE.md",
+  "CLAUDE.local.md",
+  ".claude/CLAUDE.md",
+  "AGENTS.md",
+  ".claude/AGENTS.md",
+  ".claude/rules/**",
+];
+
+/**
+ * The instructions Claude Code would load from the folders above `folder`, as `claudeMdExcludes`
+ * takes them: by the folder's path as given and by where it leads.
+ */
+export function instructionsAbove(folder: string): string[] {
+  return foldersAbove(folder).flatMap((path) => {
+    const at = (sep === "\\" ? path.replaceAll(sep, "/") : path)
+      .replace(/\/$/u, "")
+      .replaceAll(/[\\*?[\]{}()!+@|^$]/gu, "\\$&");
+    return ABOVE.map((name) => `${at}/${name}`);
+  });
+}
+
+/** The connected tools each call of which is put to the person; the engine asks about its own. */
+export const connectedAsks = (input: OpenSessionInput): string[] =>
+  (input.askFirst ?? []).filter((pattern) => !heldByEngine(pattern));
+
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
 export function queryOptions(
   input: OpenSessionInput,
@@ -292,29 +351,71 @@ export function queryOptions(
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   const server = input.toolServer;
+  const askFirst = connectedAsks(input);
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
-    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" },
+    env: {
+      ...claudeEnv(input.env, input.home),
+      CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
+      ...(input.ownFolderOnly === true && {
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+        CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      }),
+    },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
       ...(input.instructions === "" ? {} : { append: input.instructions }),
     },
-    settingSources: ["user", "project", "local"],
+    settingSources:
+      input.ownFolderOnly === true ? ["project", "local"] : ["user", "project", "local"],
+    ...(input.ownFolderOnly === true && {
+      verbatimPrompts: true,
+      strictMcpConfig: true,
+      skills: ownSkills(input.cwd),
+    }),
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
     ...hooksOf(
-      permissionMode === "default" ? callbacks.beforeTool : undefined,
+      permissionMode === "default" ||
+        input.rules !== undefined ||
+        input.workSettings !== undefined ||
+        askFirst.length > 0
+        ? callbacks.beforeTool
+        : undefined,
       callbacks.ticketTool,
     ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
+    perTaskStopAffordance: true,
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
-    settings: { fastMode: input.fast === true },
+    settings: {
+      fastMode: input.fast === true,
+      ...(input.asksEveryTime === true && { disableAllHooks: true }),
+      ...(input.ownFolderOnly === true && {
+        autoMemoryEnabled: false,
+        disableClaudeAiConnectors: true,
+        claudeMdExcludes: instructionsAbove(input.cwd),
+      }),
+      ...((input.ownFolderOnly === true || askFirst.length > 0) && {
+        permissions: {
+          // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
+          ...(askFirst.length > 0 && { ask: askFirst }),
+          ...(input.ownFolderOnly === true && {
+            blockReadsOutsideWorkingDirectories: true,
+            ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
+          }),
+        },
+      }),
+    },
     ...(server === undefined
       ? {}
       : {
@@ -323,11 +424,108 @@ export function queryOptions(
               type: "http",
               url: server.url,
               headers: { Authorization: `Bearer ${server.bearerToken}` },
+              timeout: TOOL_CALL_LIMIT_MS,
             },
           },
           mcpServersDelivery: "initialize",
         }),
   };
+}
+
+/** Said to the program for any tool it still tries in a limited session. */
+const NO_TOOLS_HERE = "There are no tools here. Answer from what you were given.";
+
+/**
+ * The options of a session that answers from what it is given alone (`answersOnly`): no tools of
+ * its own or anyone's, no skills, and only the instructions given. None of the settings files here
+ * apply, so none of the hooks, plugins and rules in them; what an administrator set still does.
+ * Prompts go as written, so an `@path` in one is never read, nor a `/command` run. Nothing is saved.
+ * Its answer comes whole, with no part of it before, for the session to look at first.
+ */
+export function limitedQueryOptions(
+  input: OpenSessionInput,
+  executable: string,
+  stderr: (data: string) => void,
+): Options {
+  return {
+    pathToClaudeCodeExecutable: executable,
+    cwd: input.cwd,
+    env: {
+      ...claudeEnv(input.env, input.home),
+      CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+      CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1",
+      CLAUDE_CODE_DISABLE_POLICY_SKILLS: "1",
+      CLAUDE_CODE_DISABLE_CRON: "1",
+      CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+      CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    },
+    systemPrompt: input.instructions,
+    settingSources: [],
+    settings: {
+      fastMode: input.fast === true,
+      disableAllHooks: true,
+      disableBundledSkills: true,
+      autoMemoryEnabled: false,
+    },
+    tools: [],
+    skills: [],
+    mcpServers: {},
+    strictMcpConfig: true,
+    permissionMode: "dontAsk",
+    canUseTool: async () => ({ behavior: "deny", message: NO_TOOLS_HERE }),
+    hooks: {
+      PreToolUse: [
+        {
+          hooks: [
+            async () => ({
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: "deny",
+                permissionDecisionReason: NO_TOOLS_HERE,
+              },
+            }),
+          ],
+        },
+      ],
+    },
+    maxTurns: 1,
+    verbatimPrompts: true,
+    // Nothing shows it: given, so the model isn't asked for one.
+    title: "Clawtrate",
+    persistSession: false,
+    stderr,
+    ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
+  };
+}
+
+/**
+ * Whether the program's first frame says it started with nothing `limitedQueryOptions` leaves out.
+ * Claude Code has parts of its own it lists as plugins and skills whatever it is asked, more in
+ * some versions: those alone may be there, each skill marked as its own in `commands`, the start
+ * request's answer. With no tools, nothing can open one.
+ */
+export function startedLimited(
+  init: SDKSystemMessage,
+  commands: readonly { readonly name: string; readonly builtin?: boolean }[],
+): boolean {
+  const own = new Set(commands.filter(({ builtin }) => builtin === true).map(({ name }) => name));
+  const none = (list: unknown) => Array.isArray(list) && list.length === 0;
+  const all = <T>(list: readonly T[], is: (entry: T) => boolean) =>
+    Array.isArray(list) && list.every(is);
+  // The SDK's types leave out where a plugin is from.
+  const plugins: readonly { path: string; source?: string }[] = init.plugins;
+  return (
+    none(init.tools) &&
+    none(init.mcp_servers) &&
+    all(init.skills, (name) => own.has(name)) &&
+    all(plugins, ({ path, source }) => path === "builtin" && !!source?.endsWith("@builtin")) &&
+    init.permissionMode === "dontAsk"
+  );
 }
 
 /**

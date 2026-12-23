@@ -27,7 +27,7 @@ const KEY = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
 const refuse = () => Promise.reject(new Error("not in this test"));
 const bridge: ClawtrateBridge = {
   desktopUpdates: noDesktopUpdates,
-  info: { kind: "desktop", version: "test", devGateway: null },
+  info: { kind: "desktop", version: "test" },
   getState: () => {
     throw new Error("not in this test");
   },
@@ -37,15 +37,15 @@ const bridge: ClawtrateBridge = {
   attach: refuse,
 };
 
-/** Drawn as the conversation draws it, for a viewer that can write unless `canWrite` is false. */
-const inConversation = (node: ReactNode, canWrite = true) =>
+/** Drawn as the conversation draws it, for a viewer that can write unless `canOperate` is false. */
+const inConversation = (node: ReactNode, canOperate = true) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(
         SentLinkActionsContext.Provider,
         {
-          value: { canWrite, stamp: { gatewayId: ENGINE, target: 1 }, notice: () => {} },
+          value: { canOperate, stamp: { gatewayId: ENGINE, target: 1 }, notice: () => {} },
         },
         node,
       ),
@@ -56,7 +56,7 @@ function drawn(
   shell: Partial<ThreadLinks>,
   sent: readonly SentThreadLink[] | null,
   title = "Beds",
-  canWrite = true,
+  canOperate = true,
 ): string {
   const links: ThreadLinks = {
     gatewayId: ENGINE,
@@ -73,7 +73,7 @@ function drawn(
       { value: links },
       createElement(SentLinksContext.Provider, { value: message }, chip),
     ),
-    canWrite,
+    canOperate,
   );
 }
 
@@ -164,6 +164,7 @@ describe("Unlink on a sent message's link chip, on the engine", () => {
         taskKey: "plan",
         stopping: false,
         asking: false,
+        steers: true,
         act: () => {},
         onTakenBack: () => {},
         onNotice: () => {},

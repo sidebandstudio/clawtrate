@@ -353,10 +353,13 @@
   margin: 0 0 4px;
 }
 
+/* The name's box reaches 6px past its words each side, and a margin as wide pulls it back, so the
+   words stay where they are and its focus ring has room around them. */
 .files-head h3 {
   flex: 1;
   min-width: 0;
-  margin: 0;
+  margin: 0 -6px;
+  padding: 0 6px;
   overflow: hidden;
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
@@ -365,12 +368,37 @@
   text-overflow: ellipsis;
 }
 
+/* Files holds focus while an opened file loads (FilesTab.tsx), with no ring of its own. */
+.files[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .files-head h3:focus {
   outline: none;
 }
 
+/* Reached by the keyboard (a folder opened with a key): the text fields' rounded ring (.input),
+   never a square outline. An opened file never focuses its name: its preview takes focus. */
 .files-head h3:focus-visible {
-  outline: 2px solid var(--accent-line);
+  outline: none;
+  border-radius: var(--radius-pill);
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--ring, var(--accent-line));
+}
+
+/* Forced colours draw no shadow: there the keyboard's focus is an outline in the system's colour. */
+@media (forced-colors: active) {
+  .files-head h3:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
+/* Back stays over the name's widened box, so all of it takes the press. */
+.files-head > .icon-button:first-child {
+  position: relative;
+  z-index: 1;
 }
 
 .files-head .icon-button[data-variant="quiet"] {
@@ -1241,7 +1269,7 @@
 }
 
 .artifact-reader .files-head h3 {
-  margin-right: 2px;
+  margin-right: -4px;
 }
 
 /* The head's "More": the actions the room doesn't hold (#1370, head-fold.ts). */
@@ -1265,7 +1293,8 @@
 
 /* The name keeps a readable width however little room the head has (head-fold.ts NAME_MIN). */
 .artifact-reader .files-head h3 {
-  min-width: 120px;
+  /* 120px of words (NAME_MIN), past the 6px each side its ring has. */
+  min-width: calc(120px + 12px);
 }
 
 /* A PDF's viewer (#1370): one scroll of the pages, filling the pane's height, with the page you
@@ -1504,10 +1533,18 @@
 .pdf-page {
   position: relative;
   flex: none;
+  /* The page box already has its final dimensions while its canvas and text arrive. */
+  contain: layout paint;
   overflow: hidden;
   border-radius: 4px;
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+/* Reuse the drawn pixels and text together while the divider moves. Release
+   the layer when the drag ends, and never promote the empty page boxes. */
+.shell[data-resizing] .pdf-page[data-drawn] {
+  will-change: transform;
 }
 
 .pdf-canvas {
@@ -1563,7 +1600,8 @@
   display: contents;
 }
 
-.pdf-text ::selection {
+.pdf-text::selection,
+:where([data-host="web"]) .pdf-text ::selection {
   background: color-mix(in srgb, var(--accent) 34%, transparent);
   color: transparent;
 }
@@ -1589,7 +1627,7 @@
 /* Code colours, by the highlighter's classes; the text is the same either way. */
 .code-view .hljs-comment,
 .code-view .hljs-quote {
-  color: var(--text-faint);
+  color: var(--code-comment, var(--text-faint));
   font-style: italic;
 }
 
@@ -1598,7 +1636,7 @@
 .code-view .hljs-built_in,
 .code-view .hljs-meta,
 .code-view .hljs-section {
-  color: var(--accent);
+  color: var(--code-keyword, var(--accent));
 }
 
 .code-view .hljs-string,
@@ -1606,14 +1644,14 @@
 .code-view .hljs-symbol,
 .code-view .hljs-template-variable,
 .code-view .hljs-addition {
-  color: var(--warn);
+  color: var(--code-string, var(--warn));
 }
 
 .code-view .hljs-number,
 .code-view .hljs-literal,
 .code-view .hljs-deletion,
 .code-view .hljs-variable {
-  color: var(--danger);
+  color: var(--code-literal, var(--danger));
 }
 
 .code-view .hljs-title,
@@ -1622,7 +1660,7 @@
 .code-view .hljs-attribute,
 .code-view .hljs-type,
 .code-view .hljs-property {
-  color: var(--text);
+  color: var(--code-name, var(--text));
   font-weight: var(--weight-medium);
 }
 
@@ -2138,6 +2176,24 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* A Word file's first page in its box: the preview's own sheet at the box's width, from its top,
+   cut off at the box's foot. Nothing of it takes a press or focus: the row's button does. */
+.file-word-face {
+  overflow: hidden;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.file-word-face .docx-pages {
+  gap: 0;
+  padding: 0;
+}
+
+.file-word-face .docx-sheet {
+  border-radius: 0;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

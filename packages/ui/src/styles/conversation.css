@@ -510,6 +510,49 @@ button.status-line[data-tool]:hover > .status-meter {
   opacity: 0.9;
 }
 
+/* A line that folds its run's actions opens in place to them: a chevron at its end points right
+   and turns down as it opens, as on the line the run ends with (actions.css), and the panel
+   rises in. */
+.status-chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-left: -2px;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.status-meter > .status-chevron {
+  color: inherit;
+}
+
+.status-line[aria-expanded="true"] .status-chevron {
+  transform: rotate(90deg);
+}
+
+.status-panel {
+  max-width: 640px;
+  margin: 2px 0 0 36px;
+  animation: panel-in var(--dur-base) var(--ease-out) both;
+}
+
+/* The run's block lies where the finished run's line has it. */
+.status-panel:has(> .run-actions) {
+  max-width: none;
+  margin: 0;
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* A narrow column: the pill goes under the words once it carries the count. */
 @container cards (max-width: 392px) {
   .status-line[data-tool]:has(.status-actions) {
@@ -639,6 +682,8 @@ button.status-line[data-tool]:hover > .status-meter {
   height: 7px;
   border-radius: 50%;
   background: var(--text-muted);
+  /* A slow pulse, so a long reply doesn't look stuck; reduced motion keeps the still shades. */
+  animation: breathe var(--loop-think) var(--ease-in-out) infinite;
 }
 
 .reply-writing > i:nth-child(1) {
@@ -647,6 +692,11 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .reply-writing > i:nth-child(2) {
   opacity: 0.75;
+  animation-delay: 200ms;
+}
+
+.reply-writing > i:nth-child(3) {
+  animation-delay: 400ms;
 }
 
 [data-arrived] .bubble {
@@ -724,6 +774,11 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .turn[data-role="user"] > .msg-caption {
   justify-content: flex-end;
+}
+
+/* Where a message came from, over it. */
+.msg-caption[data-over] {
+  margin: 0 0 4px;
 }
 
 .msg-caption[data-tone="danger"] > span:first-child {
@@ -807,9 +862,8 @@ button.status-line[data-tool]:hover > .status-meter {
   margin-top: 10px;
 }
 
-/* Details/Raw wraps with a partner so it never drops alone onto a line: Copy request ID when the run
-   has one, since a button with no fill never stands alone on a card, and Get help otherwise. The
-   pair needs 198 px of the 200 px column at 320, so it never wraps inside itself either. */
+/* Details/Raw wraps with Get help so it never drops alone onto a line. The pair fits the 200 px
+   column at 320, so it never wraps inside itself either. */
 .turn-error-actions-group {
   display: flex;
   flex-wrap: nowrap;
@@ -968,6 +1022,148 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--text-muted);
 }
 
+.composer-row[hidden] {
+  display: none;
+}
+
+/* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
+   that is on. Only the level moves, by transform; under reduced motion it is still. */
+.composer-box[data-dictating],
+.composer-box[data-dictating]:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--danger-line),
+    0 0 0 3px var(--danger-soft);
+}
+
+/* Dictate and Discard: a bare glyph beside the filled Send and Done, as the row's other controls. */
+.composer-box .icon-button[data-variant="quiet"] {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.composer-box .icon-button[data-variant="quiet"]:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.dictation {
+  align-items: center;
+  min-height: 34px;
+}
+
+.dictation-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 6px;
+  font-size: var(--text-base);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.dictation-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  opacity: 0.7;
+}
+
+/* The words heard so far, on one line from the start; once they are longer, the latest stay in
+   view (the bar scrolls them to their end) and the start fades under the edge. */
+.dictation-words {
+  flex: 1;
+  min-width: 0;
+  padding-left: 4px;
+  overflow: hidden;
+  font-size: var(--text-base);
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.dictation-words[data-overflow] {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+
+.dictation-level {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  width: 158px;
+  height: 22px;
+  overflow: hidden;
+}
+
+.dictation-level > span {
+  flex: none;
+  width: 2px;
+  height: 22px;
+  border-radius: 1px;
+  background: var(--text-muted);
+  transform-origin: center;
+}
+
+.dictation-time {
+  flex: none;
+  min-width: 34px;
+  padding: 0 2px;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+/* A narrow composer keeps the state, the level, the time and Done; the words wait for the box. */
+@container main (max-width: 560px) {
+  .dictation-words {
+    visibility: hidden;
+  }
+
+  .dictation-level {
+    width: 86px;
+  }
+}
+
+/* Above the bar while it is up: where the words go, and that nothing is sent. It fades in, by
+   opacity alone; under reduced motion it is simply there. */
+.dictation-local {
+  margin: 0;
+  padding: 2px 8px 6px;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--text-muted);
+  animation: dictation-local-in 160ms var(--ease-out);
+}
+
+@keyframes dictation-local-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictation-local {
+    animation: none;
+  }
+}
+
+/* The line under the pill after a dictation that couldn't go on. */
+.dictation-line {
+  margin: 8px 0 0;
+  padding: 0 12px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* Its buttons stand apart from each other, and one on a new line starts at the edge. */
+.dictation-line .link-button {
+  margin-inline-end: 12px;
+  font-size: inherit;
+}
+
 /* The shelf above the pill. */
 .conversation .notice-shelf:not([data-folded]) :is(.c-composer-notes, .saved-wait) {
   width: auto;
@@ -1074,10 +1270,15 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* A notice that must be read in full wraps too, and a long name breaks inside its column. */
-.shelf-row[data-wrap] .shelf-text {
+.shelf-row[data-wrap] .shelf-text,
+.shelf-text b[data-wrap] {
   white-space: normal;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.shelf-text b[data-wrap] {
+  display: block;
 }
 
 .shelf-text span {
@@ -1484,7 +1685,8 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* Jump to latest, with the states a run needs. */
-.jump-latest {
+.jump-latest,
+.way-back {
   max-width: min(380px, calc(100% - 32px));
   color: var(--text);
   --presence-surface: var(--bg-raised);
@@ -1502,11 +1704,31 @@ button.status-line[data-tool]:hover > .status-meter {
   inset: -3px;
 }
 
-.jump-latest > span:not(.presence, .glyph) {
+.jump-latest > span:not(.presence, .glyph),
+.way-back > span {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* In the band the transcript keeps clear at its top, just under the header; under the status
+   strip or a call's, while one is there. */
+.way-back {
+  top: calc(var(--header-height) - 2px);
+  bottom: auto;
+}
+
+.way-back .icon {
+  flex: none;
+}
+
+.conversation[data-strip="true"] .way-back {
+  top: calc(var(--header-height) + var(--strip-band));
+}
+
+.transcript-wrap:has(> .call-top) > .way-back {
+  top: calc(var(--call-top) + var(--call-height) + 8px);
 }
 
 .jump-latest[data-state="needs-you"] {
@@ -1528,7 +1750,8 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-base);
 }
 
-[data-input="touch"] .jump-latest {
+[data-input="touch"] .jump-latest,
+[data-input="touch"] .way-back {
   height: 44px;
 }
 
@@ -1906,14 +2129,30 @@ button.status-line[data-tool]:hover > .status-meter {
   margin-top: var(--space-4);
 }
 
+/* A message's actions: their sizes, which a byline also keeps room for at its row's end (brief.css),
+   at its widest, with react, reply and more. */
+:root {
+  --msg-action-size: 28px;
+  --msg-actions-gap: 2px;
+  --msg-actions-pad: 2px;
+  --msg-actions-width: calc(
+    3 * var(--msg-action-size) + 2 * var(--msg-actions-gap) + 2 * var(--msg-actions-pad)
+  );
+}
+
+/* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
+:root[data-input="touch"] {
+  --msg-actions-gap: 18px;
+}
+
 .msg-actions {
   position: absolute;
   top: 0;
   left: 0;
   z-index: 3;
   display: flex;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--msg-actions-gap);
+  padding: var(--msg-actions-pad);
   border-radius: var(--radius-pill);
   background: var(--bg-raised);
   box-shadow: var(--shadow-raised);
@@ -1924,6 +2163,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* data-hover: a mouse, or a pen above the screen, is over the message (Messages.tsx). */
 .msg-unit[data-hover] > .msg-actions,
+.files-message[data-hover] > .msg-actions,
 .msg-actions:focus-within,
 .msg-actions[data-open="true"] {
   opacity: 1;
@@ -1931,15 +2171,22 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* A finger held on a message opens its actions, not a text selection or the system's callout. */
-.msg-unit[data-touching] {
+.msg-unit[data-touching],
+.files-message[data-touching] {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
 
+/* Nor the browser's own highlight on the file, which is drawn over the open menu, and also once the
+   finger has lifted. */
+.files-message {
+  -webkit-tap-highlight-color: transparent;
+}
+
 .msg-actions .icon-button {
-  width: 28px;
-  height: 28px;
+  width: var(--msg-action-size);
+  height: var(--msg-action-size);
   color: var(--text-muted);
 }
 
@@ -1955,7 +2202,7 @@ button.status-line[data-tool]:hover > .status-meter {
   z-index: 4;
 }
 
-.msg-actions[data-side="user"] .msg-actions-menu {
+.msg-actions:is([data-side="user"], [data-side="files"]) .msg-actions-menu {
   right: 0;
   left: auto;
 }
@@ -2086,6 +2333,10 @@ button.reaction {
   min-height: 0;
   padding: 4px 16px 16px;
   overflow-y: auto;
+  /* The thread scrolls on its own: past its edges, the chat under it stays put. */
+  overscroll-behavior: contain;
+  /* As in the transcript, the place is held in code (useHoldPlace), not corrected twice. */
+  overflow-anchor: none;
 }
 
 .thread-msg {
@@ -2175,11 +2426,6 @@ button.reaction {
 [data-input="touch"] .msg-actions .icon-button,
 [data-input="touch"] .reaction {
   position: relative;
-}
-
-/* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
-[data-input="touch"] .msg-actions {
-  gap: 18px;
 }
 
 /* A pill's 44 px area reaches 10 px past its top and bottom: a wrapped row starts 2 px past it,
@@ -2316,9 +2562,10 @@ button.reaction {
   font-size: 0.92em;
 }
 
-/* On the engine, a bot's own line in its task (a bot it made, its own rename): a note in place. */
-.engine-note {
-  margin-block: 4px;
+/* On the engine, a bot's own line in its task (a bot it made, its own rename): a note in place. Two
+   in a row keep a gap. `.c-composer-note` in usage.css comes later and has no margin of its own. */
+.c-composer-note.engine-note {
+  margin-block: 6px;
 }
 
 .made-line .name-line-words {
@@ -2334,6 +2581,52 @@ button.reaction {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* On the engine, what a bot's update of a memory changed (#3736): what it reads now, plain, over
+   what it no longer reads, struck through and quiet; one grey line; Undo at the right. */
+.memory-receipt .name-line-words {
+  display: grid;
+  gap: 4px;
+}
+
+.memory-receipt-title,
+.memory-receipt-values,
+.memory-receipt-values dd {
+  margin: 0;
+}
+
+.memory-receipt-values {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.memory-receipt-values > div:not([data-old]) {
+  font-weight: 600;
+}
+
+.memory-receipt-values > div[data-old] {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Who saved what it was, and when, under that text: quiet, and no control. */
+.memory-receipt-values .memory-receipt-saved {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.memory-receipt-line {
+  color: var(--text-muted);
+}
+
+/* Under the same words in another form: what changed instead, as quiet as who saved it. */
+.memory-receipt-differs {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 .composer-menu-note {
@@ -2356,6 +2649,22 @@ button.reaction {
 .composer-tokens {
   margin: 0 0 4px;
   padding: 2px 4px 0;
+}
+
+/* The bot a message goes to instead of the task's own, its face in front of its name. */
+.chip[data-kind="hand-to"] {
+  padding-left: 4px;
+}
+
+.chip[data-kind="hand-to"] .avatar,
+.composer-menu-name .avatar {
+  width: var(--avatar-pill);
+  height: var(--avatar-pill);
+}
+
+.composer-menu-name .avatar {
+  margin-right: 8px;
+  vertical-align: middle;
 }
 
 [data-input="touch"] .composer-menu-row {
@@ -2551,7 +2860,7 @@ button.reaction {
   z-index: 60;
 }
 
-/* The files you sent, under your message and on its side (#451). */
+/* The files you sent, above your words and on their side (#451). */
 .sent-files {
   display: flex;
   flex-direction: column;
@@ -2707,6 +3016,54 @@ button.reaction {
 .bot-file > svg {
   flex: none;
   color: var(--text-muted);
+}
+
+/* The sites a bot's reply links (#4314), under it: small cards on the file card's own surface,
+   each one link named by its site. */
+.link-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+.link-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 420px);
+  min-height: 34px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  color: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.link-site:hover {
+  background: var(--bg-hover);
+}
+
+.link-site > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.link-site > bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-input="touch"] .link-site {
+  min-height: var(--tap-min);
+}
+
+/* A reaction's 44 px area reaches 10 px up, so the cards above it keep clear of that. */
+[data-input="touch"] .link-sites {
+  margin-bottom: 8px;
 }
 
 .bot-file-text {
@@ -3003,8 +3360,10 @@ button.reaction {
   margin-top: 10px;
 }
 
-::highlight(quoting),
-::highlight(quoted) {
+.transcript::highlight(quoting),
+.transcript::highlight(quoted),
+:where([data-host="web"]) .transcript ::highlight(quoting),
+:where([data-host="web"]) .transcript ::highlight(quoted) {
   background: color-mix(in srgb, var(--accent-line) 34%, transparent);
 }
 

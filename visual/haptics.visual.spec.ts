@@ -3,6 +3,7 @@
 // pointer however far it moves; a bot's row dragged lifts once, steps once at each place it passes and
 // returns once when let go there, and Escape puts it back with no return; ⌘B's fold is a step.
 // Reduced motion keeps every one of them: feedback moves nothing on screen. No picture is taken.
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -64,17 +65,16 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       const press = (name: string) => sheet.getByRole("button", { name, exact: true }).click();
 
       await adjust.click();
+      await press("Scene");
       await forget(page);
-      for (const value of [
-        "Quiet",
-        "Quiet",
-        "Mono",
-        "Soft",
-        "Compact",
-        "Glass",
-        "Framed",
-        "Tint",
-      ]) {
+      for (const value of ["Quiet", "Quiet"]) {
+        await press(value);
+        expect.soft(await felt(page), value).toEqual(["align"]);
+        await forget(page);
+      }
+      await press("Interface");
+      await forget(page);
+      for (const value of ["Mono", "Soft", "Compact", "Glass", "Framed", "Tint"]) {
         await press(value);
         expect.soft(await felt(page), value).toEqual(["align"]);
         await forget(page);
@@ -95,6 +95,54 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         await expect(sheet).toHaveCount(0);
         expect.soft(await felt(page), save).toEqual(["confirm"]);
       }
+    });
+
+    test("Scene steps on each layout choice, never on a tab, the crop or Reset crop", async ({
+      page,
+    }) => {
+      await enableExtended(page);
+      await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: "Adjust theme" });
+      const choose = (row: string, value: string) =>
+        sheet
+          .getByRole("group", { name: row, exact: true })
+          .getByRole("button", { name: value, exact: true })
+          .click();
+      const step = async (what: string, felt_: string[], act: () => Promise<unknown>) => {
+        await forget(page);
+        await act();
+        expect.soft(await felt(page), what).toEqual(felt_);
+      };
+
+      await page.getByRole("button", { name: "Adjust", exact: true }).click();
+      const tab = (name: string) => sheet.getByRole("button", { name, exact: true }).click();
+      await step("Scene tab", [], () => tab("Scene"));
+      await step("Framing", ["align"], () => choose("Framing", "Left"));
+      await step("Composition", ["align"], () => choose("Composition", "Wide"));
+      await step("Atmosphere", ["align"], () =>
+        sheet.getByRole("combobox", { name: "Atmosphere" }).selectOption({ label: "Petals" }),
+      );
+      await step("Motion", ["align"], () => choose("Motion", "Lively"));
+      await step("Light", ["align"], () => choose("Light", "Glints"));
+      await step("Wallpaper", ["align"], () => choose("Wallpaper", "Vivid"));
+      await step("crop opened", [], () => sheet.getByText("Fine-tune the crop").click());
+      await step("crop slider", [], () =>
+        sheet.getByRole("slider", { name: "Vertical focus" }).fill("60"),
+      );
+      await step("Reset crop", [], () => tab("Reset crop"));
+      await step("Interface tab", [], () => tab("Interface"));
+      await step("Headings", ["align"], () => choose("Headings", "Serif"));
+      await step("Motif", ["align"], () =>
+        sheet.getByRole("combobox", { name: "Motif" }).selectOption({ label: "Leaf" }),
+      );
+      await step("Edges", ["align"], () => choose("Edges", "Etched"));
+      await step("Message box", ["align"], () => choose("Message box", "Glow"));
+      await step("Save copy", ["confirm"], async () => {
+        await tab("Save copy");
+        await expect(sheet).toHaveCount(0);
+      });
     });
 
     test("Extended gives one step in each direction after stopping a design", async ({ page }) => {
@@ -283,9 +331,8 @@ test.describe("trackpad feedback at each other moment", () => {
     await dialog.getByRole("textbox", { name: "Theme name" }).fill("Harbour");
     await dialog.getByRole("button", { name: "Save theme" }).click();
     await expect(dialog).toHaveCount(0);
-    await settings.getByRole("button", { name: "Add theme" }).click();
-    dialog = page.getByRole("dialog", { name: "Add theme" });
-    await dialog.getByRole("button", { name: "Import JSON" }).click();
+    await settings.getByRole("button", { name: "Import theme" }).click();
+    dialog = page.getByRole("dialog", { name: "Import theme" });
     const file = dialog.getByRole("textbox", { name: "Theme JSON" });
     await file.fill(JSON.stringify({ version: 1, name: "Reef", colors: { accent: "url(x)" } }));
     await dialog.getByRole("button", { name: "Import and apply" }).click();
@@ -330,7 +377,11 @@ test.describe("trackpad feedback at each other moment", () => {
           ).clawtrateDesigner.answer(given),
         value,
       );
-    const theme = (name: string) => ({
+    const theme = (
+      name: string,
+      fields: typeof fullDesign | typeof interfaceDesign = fullDesign,
+    ) => ({
+      ...fields,
       name,
       light: {
         background: "#f7f3ea",
@@ -370,7 +421,7 @@ test.describe("trackpad feedback at each other moment", () => {
     await card.getByRole("button", { name: "Refine", exact: true }).click();
     await box.fill("a warmer sidebar");
     await box.press("Enter");
-    await answer(theme("Midnight Gold"));
+    await answer(theme("Midnight Gold", interfaceDesign));
     await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
     expect(await felt(page)).toEqual(["align", "align"]);
 
@@ -399,9 +450,9 @@ test.describe("trackpad feedback at each other moment", () => {
     await forget(page);
     const toggle = row("Morning digest").getByRole("switch");
     await toggle.click();
-    await expect(page.getByTestId("b-announcer")).toHaveText("Paused Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest”");
     await toggle.click();
-    await expect(page.getByTestId("b-announcer")).toHaveText("Resumed Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Resumed “Morning digest”");
     expect(await felt(page)).toEqual(["align", "align"]);
 
     // The calendar: Next and Previous step; Today and a span do not; a date in the strip steps.
@@ -444,6 +495,44 @@ test.describe("trackpad feedback at each other moment", () => {
       .getByRole("button", { name: "Delete", exact: true })
       .click();
     await expect(page.getByTestId("b-announcer")).toHaveText("Deleted Plan the week");
+    expect(await felt(page)).toEqual(["confirm"]);
+  });
+
+  test("Routines: Undo of a pause, a resume and a delete is a return once it is put back; one that couldn't is nothing", async ({
+    page,
+  }) => {
+    const open = async (query: string) => {
+      await openFixture(page, `scene=main&routines=on&access=admin&delete=keep${query}`);
+      await onEngine(page);
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+    };
+    await open("");
+    const view = page.getByTestId("routines-view");
+    const notice = view.getByTestId("rail-notice");
+    const row = (name: string) => view.getByTestId("routine-row").filter({ hasText: name });
+    const announcer = page.getByTestId("b-announcer");
+    await forget(page);
+    await row("Morning digest").getByRole("switch").click();
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(announcer).toHaveText("Put back “Morning digest”");
+    expect(await felt(page)).toEqual(["align", "return"]);
+
+    // Deleted at once, then put back by Undo: one return, after the delete's confirm.
+    await forget(page);
+    await row("Plan the week").locator(".r-row-main").click({ button: "right" });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+    await expect(notice).toContainText("Deleted “Plan the week”");
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(announcer).toHaveText("Put back “Plan the week”");
+    expect(await felt(page)).toEqual(["confirm", "return"]);
+
+    // An Undo that couldn't put it back is nothing on the trackpad.
+    await open("&restore=gone");
+    await forget(page);
+    await row("Plan the week").locator(".r-row-main").click({ button: "right" });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(notice).toHaveText(/Couldn't put back “Plan the week”: it's gone for good\./);
     expect(await felt(page)).toEqual(["confirm"]);
   });
 

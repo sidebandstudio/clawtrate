@@ -1,15 +1,20 @@
-import { chooseArtContrast, type ArtContrast } from "./art-contrast.ts";
+import { chooseArtContrast, sceneCover, type ArtContrast } from "./art-contrast.ts";
 import type { Look } from "./theme-settings.ts";
 import { contrastOf, hexOf, mix, rgbOf, type Mode } from "./colour.ts";
+import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
+import { framingOf, type Framing } from "./layout.ts";
 import { cachedBound, fills, rememberBound, sceneKey } from "./scene-cache.ts";
-import { themeTokens } from "./paint.ts";
+import { themeColors } from "./theme-overrides.ts";
 import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 
 // A colour file or hand-edited palette without a scene stays plain. Studio
 // designs can select a subject from the name until they supply one explicitly.
 export const hasScene = (theme: Theme) =>
-  !theme.saved || !!(theme.scene || theme.designed || theme.look || theme.layout);
+  !theme.saved || !!(theme.art || theme.scene || theme.designed || theme.look || theme.layout);
+
+/** A picture, drawing or scene of the theme's own; a colors-only theme has none to show or guess. */
+export const ownPicture = (theme: Theme) => !!theme.wallpaper || hasScene(theme);
 
 export const DRAW_FAILURE =
   "Studio couldn’t render this wallpaper. Your theme is unchanged. Try a simpler scene or turn Extended theme off.";
@@ -42,7 +47,7 @@ const defaults = {
 
 export function wallpaperColours(theme: Theme, mode: Mode) {
   if (theme.id === DEFAULT_THEME_ID) return defaults[mode];
-  const tokens = themeTokens(theme[mode], mode, "accent");
+  const tokens = themeColors(theme[mode], mode, "accent");
   return [
     "--bg-pane",
     "--bg-bubble",
@@ -84,28 +89,43 @@ export function wallpaperContrast(
   mode: Mode,
   colours: Colours,
   look?: Look,
+  framing: Framing | null = null,
 ) {
-  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look);
+  return checkBound(worstPixel(pixels, mode, colours[0]), mode, colours, look, framing);
 }
 
+// A framed scene has no wash over it: check it at the most of it its framing can show.
 function checkBound(
   bound: string,
   mode: Mode,
   [pane, bubble, composer, ...inks]: Colours,
-  look?: Look,
+  look: Look | undefined,
+  framing: Framing | null,
 ) {
   let ratio = 0;
   let tint = 0;
   try {
     const step = chooseArtContrast((trial) => {
-      tint = fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
+      tint = framing
+        ? 1 - sceneCover(look, trial, framing, true)
+        : fills.pane[trial === "original" ? (look?.depth ?? "balanced") : "quiet"];
       const art = mix(bound, pane, tint);
+      // Replies sit only in a conversation, never over an empty chat's picture. Light and
+      // weather are never behind text: they are drawn only beside the column and the header.
+      const behind = (emptyChat: boolean) =>
+        mix(bound, pane, 1 - sceneCover(look, trial, framing!, emptyChat));
       const surfaces =
         trial === "opaque" || look?.finish === "solid"
           ? [pane, bubble, composer]
           : look?.finish === "paper"
             ? [pane, mix(bubble, inks[3] ?? bubble, fills.paper), composer]
-            : [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
+            : framing
+              ? [
+                  pane,
+                  mix(behind(false), bubble, fills.bubble),
+                  mix(behind(true), composer, fills.composer),
+                ]
+              : [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
       ratio = Math.min(
         ...surfaces.flatMap((surface) => inks.map((ink) => contrastOf(ink, surface))),
       );
@@ -117,7 +137,7 @@ function checkBound(
   }
 }
 
-type Picture = {
+export type Picture = {
   canvas: HTMLCanvasElement;
   bound: string;
   step: ArtContrast;
@@ -126,11 +146,22 @@ type Picture = {
   ratio: number;
 };
 /** Adjust checks trial fills against the same drawing without reading pixels again. */
-export function previewScene(picture: Picture, theme: Theme, mode: Mode, look: Look) {
-  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look);
+export function previewScene(
+  picture: Picture,
+  theme: Theme,
+  mode: Mode,
+  look: Look,
+  framing: Framing | null,
+) {
+  return checkBound(picture.bound, mode, wallpaperColours(theme, mode), look, framing);
 }
 
 const last: Partial<Record<Mode, { key: string; picture: Picture }>> = {};
+
+// Studio checks both palettes synchronously. A drawing has fixed colours, so the second
+// check can use the same pixels. Never hold a full image between tasks or share a
+// canvas between the two sides of a fade.
+let drawing: { art: string; image: ImageData } | undefined;
 
 // Validation of a known image needs no canvas. The visible side is still drawn
 // once after the conversation paints, and reused through resizes.
@@ -140,8 +171,8 @@ export function checkScene(theme: Theme, mode: Mode) {
   const key = sceneKey(theme, mode, colours);
   if (last[mode]?.key === key) return;
   const bound = cachedBound(key);
-  if (bound) return checkBound(bound, mode, colours, theme.look).line;
-  const result = renderWallpaper(theme, mode);
+  if (bound) return checkBound(bound, mode, colours, theme.look, framingOf(theme.layout)).line;
+  const result = paint(theme, mode, colours, key, true);
   return "line" in result ? result.line : undefined;
 }
 
@@ -150,20 +181,43 @@ export function renderWallpaper(theme: Theme, mode: Mode): Picture | { line: str
   const key = sceneKey(theme, mode, colours);
   const cached = last[mode];
   if (cached?.key === key) return cached.picture;
+  return paint(theme, mode, colours, key, false);
+}
+
+function paint(
+  theme: Theme,
+  mode: Mode,
+  colours: Colours,
+  key: string,
+  checking: boolean,
+): Picture | { line: string } {
   try {
     const canvas = document.createElement("canvas");
     canvas.width = 1800;
     canvas.height = 1200;
     const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
     if (!ctx) return { line: DRAW_FAILURE };
-    drawLandscape(ctx, landscape(theme, mode));
-    const known = cachedBound(key);
-    const bound =
-      known ??
-      worstPixel(ctx.getImageData(0, 0, canvas.width, canvas.height).data, mode, colours[0]);
+    const art = checking && theme.art ? JSON.stringify(theme.art) : undefined;
+    const shared = drawing && art === drawing.art ? drawing.image : undefined;
+    if (shared) ctx.putImageData(shared, 0, 0);
+    else if (theme.art) drawArt(ctx, theme.art);
+    else drawLandscape(ctx, landscape(theme, mode));
+    const known = checking ? undefined : cachedBound(key);
+    let bound = known;
+    let image = shared;
+    if (!bound) {
+      image ??= ctx.getImageData(0, 0, canvas.width, canvas.height);
+      bound = worstPixel(image.data, mode, colours[0]);
+    }
     if (ctx.isContextLost?.()) return { line: DRAW_FAILURE };
-    const check = checkBound(bound, mode, colours, theme.look);
+    const check = checkBound(bound, mode, colours, theme.look, framingOf(theme.layout));
     if (check.line !== undefined) return { line: check.line };
+    if (art && image && !shared) {
+      drawing = { art, image };
+      queueMicrotask(() => {
+        drawing = undefined;
+      });
+    }
     if (!known) rememberBound(key, bound);
     const picture = { canvas, bound, ...check };
     last[mode] = { key, picture };

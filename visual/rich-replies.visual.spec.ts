@@ -1,5 +1,5 @@
 // A trail report in a bot's reply. The file is the Word scene's actual report.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { newRun } from "../packages/core/src/runs.ts";
 import type { TranscriptItem } from "../packages/core/src/index.ts";
 import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -130,6 +130,21 @@ const workspaceLinks = [
   "## Router and deploy paths",
   "Check [the router config](src/router/config.ts#L42), the [retry window](src/router/config.ts#L42-L50), [deploy notes](./docs/deploy.md), and [the old draft](file:///other/trail-report.docx).",
   "Already named: [`src/router/config.ts:42`](src/router/config.ts#L42) and [See ./docs/deploy.md](./docs/deploy.md).",
+].join("\n\n");
+
+const wide = [
+  "## Release checklist",
+  [
+    "|Package|Channel|Version|Bundle|Architecture|Signed|Notarized|Checksum|Released|Downloads|",
+    "|---|---|---|---|---|---|---|---|---|---|",
+    "|desktop|beta|v0.2.0_beta.1|Clawtrate.dmg|universal|yes|yes|sha256:4f9c2e81|2026/12/18|12,480|",
+    "|engine|stable|v0.1.9|engine.tgz|arm64,x86_64|yes|n/a|sha256:a01b77d3|2026/12/11|8,215|",
+  ].join("\n"),
+  fence(
+    "ts",
+    'const release = await publish({ channel: "beta", version: "v0.2.0-beta.1", bundle: "Clawtrate.dmg", notes: "Waiting on the final build" });',
+  ),
+  "|Step|Done|\n|---|---|\n|Build|yes|",
 ].join("\n\n");
 
 for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
@@ -266,6 +281,61 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       ]);
       await expect(page).toHaveScreenshot(`rich-workspace-links-dark-${size.name}.png`);
     });
+    test("#3091: a wide table and a long code line fade at each edge they continue past", async ({
+      page,
+    }) => {
+      await reply(page, wide);
+      const answer = page.locator('[data-item="answer"]');
+      const [table, narrow] = [
+        answer.locator(".table-wrap").first(),
+        answer.locator(".table-wrap").last(),
+      ];
+      const code = answer.getByTestId("reply-code").locator("pre");
+      const fades = (box: Locator) =>
+        box.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [style.getPropertyValue("--fade-start"), style.getPropertyValue("--fade-end")];
+        });
+      const scroll = (box: Locator, to: "middle" | "end") =>
+        box.evaluate((el, to) => {
+          const most = el.scrollWidth - el.clientWidth;
+          el.scrollLeft = to === "end" ? most : most / 2;
+        }, to);
+      await table.scrollIntoViewIfNeeded();
+      expect(await narrow.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
+      expect(await fades(narrow)).toEqual(["0px", "0px"]);
+      for (const box of [table, code]) {
+        expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        expect(await fades(box)).toEqual(["0px", "32px"]);
+        expect(await box.evaluate((el) => getComputedStyle(el).maskImage)).toContain("gradient");
+      }
+      await expect(page).toHaveScreenshot(`rich-wide-dark-${size.name}.png`);
+      for (const box of [table, code]) {
+        await scroll(box, "middle");
+        await expect.poll(() => fades(box)).toEqual(["32px", "32px"]);
+        await scroll(box, "end");
+        await expect.poll(() => fades(box)).toEqual(["32px", "0px"]);
+      }
+      // It follows the scroll, not time, so it stays under reduced motion.
+      await page.evaluate(() => document.documentElement.setAttribute("data-motion", "reduce"));
+      await scroll(table, "middle");
+      await expect.poll(() => fades(table)).toEqual(["32px", "32px"]);
+      // Both scrollers are reached by keyboard, and the fade gives way to the focus ring, which a
+      // mask would cut off.
+      const copy = answer.getByRole("button", { name: "Copy the code" });
+      await copy.focus();
+      for (const [key, box] of [
+        ["Shift+Tab", table],
+        ["Tab", copy],
+        ["Tab", code],
+      ] as const) {
+        await page.keyboard.press(key);
+        await expect(box).toBeFocused();
+        if (box === copy) continue;
+        expect(await box.evaluate((el) => getComputedStyle(el).maskImage)).toBe("none");
+        await expect(box).toHaveCSS("outline-style", "solid");
+      }
+    });
   });
 }
 
@@ -312,6 +382,25 @@ test.describe("A narrow touch screen", () => {
 
 test.describe("Using rich replies", () => {
   test.use({ ...contextFor(SIZES[0]!), permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("#3965: Copy includes hidden code and Show all colours the rest of the reply", async ({
+    page,
+  }) => {
+    const lines = Array.from({ length: 120 }, (_, i) => `const sample${i} = ${i};`);
+    const source = lines.join("\n");
+    await reply(page, fence("typescript", source));
+    const block = page.getByTestId("reply-code");
+    const keywords = block.locator(".hljs-keyword");
+    await expect(keywords).toHaveCount(15);
+    expect(await block.locator("code").textContent()).toBe(lines.slice(0, 15).join("\n"));
+    await block.getByRole("button", { name: "Copy the code" }).click();
+    await expect(page.getByTestId("announcer")).toHaveText("Copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+    await block.getByRole("button", { name: "Show all 120 lines" }).click();
+    await expect(block.locator("pre")).toBeFocused();
+    await expect(keywords).toHaveCount(120);
+    expect(await block.locator("code").textContent()).toBe(source);
+  });
 
   test("F-065: a visual keeps its controls when expanded, and Source and Copy give the original HTML", async ({
     page,
@@ -463,76 +552,20 @@ test.describe("Using rich replies", () => {
     );
   });
 
-  test("F-088: only earlier updates fold, and Find reveals a match in place", async ({ page }) => {
-    await reply(page, missing);
-    const updates = page.getByTestId("reply-updates");
-    await expect(updates.locator("summary")).toHaveText("3 updates");
-    await expect(updates.getByText(/Both footbridges/)).not.toBeVisible();
-    await expect(page.getByRole("heading", { name: "Take the ridge trail" })).toBeVisible();
-    await updates.locator("summary").press("Enter");
-    await expect(updates.getByText(/Both footbridges/)).toBeVisible();
-    await updates.locator("summary").press("Enter");
-    await page.keyboard.press("ControlOrMeta+f");
-    await page.getByRole("textbox", { name: "Find in conversation" }).fill("footbridges");
-    await expect(updates.getByText(/Both footbridges/)).toBeVisible();
-  });
-
-  test("F-088: a reaction, a question or an incomplete turn keeps the updates in view", async ({
+  test("#4730: what a bot said before its answer never folds into updates when the run ends, and Find reaches it", async ({
     page,
   }) => {
     await reply(page, missing);
-    const updates = page.getByTestId("reply-updates");
-    await expect(updates).toHaveCount(1);
-    for (const reason of ["reaction", "question", "incomplete"] as const) {
-      await page.evaluate(
-        ({ task, reason }) => {
-          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-          clawtrateFixture.setState((state) => {
-            const transcript = state.transcripts[task]!;
-            return {
-              ...state,
-              transcripts: {
-                ...state.transcripts,
-                [task]: {
-                  ...transcript,
-                  reactions:
-                    reason === "reaction"
-                      ? { weather: [{ emoji: "👍", count: 1, mine: true }] }
-                      : {},
-                  items: transcript.items.map((item) =>
-                    item.id !== "weather"
-                      ? item
-                      : {
-                          ...item,
-                          blocks: [
-                            {
-                              kind: "text" as const,
-                              messageId: item.id,
-                              text:
-                                reason === "question"
-                                  ? "Should we leave before sunrise?"
-                                  : "Rain is likely.",
-                            },
-                          ],
-                        },
-                  ),
-                  runs: transcript.runs.map((run) => ({
-                    ...run,
-                    textComplete: reason !== "incomplete",
-                  })),
-                },
-              },
-            };
-          });
-        },
-        { task: TASK, reason },
-      );
-      await expect(updates).toHaveCount(0);
-      await expect(page.locator('[data-item="weather"]')).toContainText(
-        reason === "question" ? "Should we leave" : "Rain is likely",
-      );
-      await expect(page.locator('[data-item="weather"]')).toBeVisible();
-    }
+    await expect(page.getByText(/^\d+ updates$/)).toHaveCount(0);
+    const earlier = page.getByTestId("transcript").getByText(/Both footbridges/);
+    await expect(earlier).toBeVisible();
+    await expect(page.locator('[data-item="weather"]')).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Take the ridge trail" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+f");
+    const find = page.getByTestId("find-bar");
+    await page.getByRole("textbox", { name: "Find in conversation" }).fill("footbridges");
+    await expect(find.getByRole("status")).toHaveText(/^1 of /);
+    await expect(earlier).toBeInViewport({ ratio: 1 });
   });
 
   test("F-115: a file link opens only the handoff recorded for this task and machine", async ({

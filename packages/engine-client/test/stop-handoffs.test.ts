@@ -28,7 +28,7 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
       { agent: { clock: { sleep: () => new Promise<void>(() => {}) } } },
     );
     const me = await peer(server.address);
-    const ada = await bot(me, "Ada");
+    const ada = await bot(me, "Ada", undefined, "full");
     const bo = await bot(me, "Bo");
     const { key } = await me.apply({ type: "createTask", botId: ada, text: "Go", label: null });
     await me.apply({ type: "openSession", key });
@@ -45,9 +45,7 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
       return run?.state === "stopped" && run.handoffs?.[0]?.stop === "stopped" && run;
     });
     expect(stopped.handoffs).toEqual([{ taskId: expect.any(String), botId: bo, stop: "stopped" }]);
-    expect(stoppedWithLines(stopped, names)).toEqual([
-      "Stopped with it: Bo's run for this message.",
-    ]);
+    expect(stoppedWithLines(stopped, names)).toEqual(["Also stopped: Bo."]);
 
     // Another client opens the task anew: the same, from the engine's record.
     const later = await peer(server.address);
@@ -68,7 +66,7 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
       { agent: { clock: { sleep: () => new Promise<void>(() => {}) } } },
     );
     const me = await peer(server.address);
-    const ada = await bot(me, "Ada");
+    const ada = await bot(me, "Ada", undefined, "full");
     const bo = await bot(me, "Bo");
     const { key } = await me.apply({ type: "createTask", botId: ada, text: "Go", label: null });
     await me.apply({ type: "openSession", key });
@@ -93,9 +91,7 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
     const tasks = stopped.handoffs!.map((each) => each.taskId);
     expect(new Set(tasks).size).toBe(2);
     expect(stopped.handoffs!.map((each) => each.botId)).toEqual([bo, bo]);
-    expect(stoppedWithLines(stopped, names)).toEqual([
-      "Stopped with it: Bo's run for this message and Bo's run for this message.",
-    ]);
+    expect(stoppedWithLines(stopped, names)).toEqual(["Also stopped: Bo (2 runs)."]);
 
     const later = await peer(server.address);
     await later.apply({ type: "openSession", key });
@@ -173,7 +169,7 @@ describe("a stopped run already drawn", () => {
   const names = (id: string) => botOfSession(bots, id);
 
   it.each([
-    ["stopped", ["Stopped with it: Pip's run for this message."]],
+    ["stopped", ["Also stopped: Pip."]],
     ["uncertain", ["Couldn't confirm whether Pip's run for this message stopped."]],
   ])("is drawn again when the engine's later word on its handoff is %s", (stop, lines) => {
     const cached = runOf(stopped);
@@ -223,10 +219,7 @@ describe("a stopped run already drawn", () => {
       expect(run.handoffs).toEqual(step.map(([taskId, stop]) => ({ taskId, botId: "pip", stop })));
     }
     record = applyEvents(record, [event("turn.ended", { turnId: "u1", status: "stopped" })]);
-    const lines = [
-      "Stopped with it: Pip's run for this message and Pip's run for this message.",
-      "Asked Pip to stop.",
-    ];
+    const lines = ["Also stopped: Pip (2 runs).", "Asked Pip to stop."];
     expect(stoppedWithLines(runOf(record), names)).toEqual(lines);
     // The task opened anew, from a snapshot of the same record: each run once.
     const read = fromSnapshot({
@@ -272,9 +265,7 @@ describe("a stopped run already drawn", () => {
     const stopped = steered("stopped");
     expect(stopped.run.state).toBe("stopped");
     expect(unansweredMessage(stopped.run, stopped.transcript)).toBeNull();
-    expect(stoppedWithLines(stopped.run, names)).toEqual([
-      "Stopped with it: Pip's run for this message.",
-    ]);
+    expect(stoppedWithLines(stopped.run, names)).toEqual(["Also stopped: Pip."]);
     // The same turn ended by itself instead: the steer has its no-reply line, and no stop note.
     const ended = steered("finished");
     expect(unansweredMessage(ended.run, ended.transcript)).toBe("s2");

@@ -154,6 +154,51 @@ function textHeld(text: string, items: readonly TranscriptItem[]): boolean {
   );
 }
 
+type Rounds = { of: ReadonlyMap<string, string>; from: Transcript["interSession"] };
+/** The rounds of each version of a chat's runs: every run of it is asked about, one after another. */
+const roundsHeld = new WeakMap<Transcript["runs"], Rounds>();
+
+/** Each run's round, by the run that began it: runs stand in the order they were asked for. */
+function roundsOf({ runs, interSession }: Pick<Transcript, "runs" | "interSession">) {
+  const held = roundsHeld.get(runs);
+  if (held?.from === interSession) return held.of;
+  const askedBy = new Map(
+    runs.flatMap(({ id, steps }) =>
+      steps.flatMap(({ messaged }) => (messaged?.taskId ? [[messaged.taskId, id] as const] : [])),
+    ),
+  );
+  const cameFrom = new Map(interSession.map((each) => [each.itemId, each.sourceSessionKey]));
+  const rounds = new Map<string, string>();
+  for (const { id, anchorItemId, state } of runs) {
+    if (state === "cancelled") continue;
+    const asker = askedBy.get(cameFrom.get(anchorItemId ?? "") ?? "");
+    rounds.set(id, (asker !== undefined && rounds.get(asker)) || id);
+  }
+  roundsHeld.set(runs, { of: rounds, from: interSession });
+  return rounds;
+}
+
+/**
+ * Whether `run`, which another bot's answer started, is not the end of its round: the run that
+ * asked that bot, and every run an answer to one of the round's requests started. It isn't while a
+ * later run of the round is here, or something the round asked for is still out (`messaged.going`).
+ * False where that can't be known, and the line then stays: the run that asked is no longer in the
+ * transcript, or the task list doesn't hold the task that was asked, which may be over.
+ */
+function roundGoesOn(run: Run, transcript: Pick<Transcript, "runs" | "interSession">): boolean {
+  const { runs, interSession } = transcript;
+  // Most runs were started by nobody's answer, and a long chat has hundreds.
+  if (!interSession.some((each) => each.itemId === run.anchorItemId)) return false;
+  const rounds = roundsOf(transcript);
+  const began = rounds.get(run.id);
+  if (began === undefined || began === run.id) return false;
+  const round = runs.filter(({ id }) => rounds.get(id) === began);
+  return (
+    round.at(-1)!.id !== run.id ||
+    round.some(({ steps }) => steps.some(({ messaged }) => messaged?.going === true))
+  );
+}
+
 /**
  * The history item of the person's message under which `noReplyWords` stands: the last message
  * sent into `run` (its own, or the last steer that joined it), when the run is known to have
@@ -162,8 +207,9 @@ function textHeld(text: string, items: readonly TranscriptItem[]): boolean {
  * - the run is going, failed, was stopped, or its end is only inferred (`outcomeKnown`);
  * - no read asked after its end held every row of it (`endReadWhole`), or a live end's rows are
  *   not read yet;
- * - no message of the person's is known to have started it (a routine, a check-in, a hand-off,
- *   or a run drawn under a message only by position), or history does not hold that message;
+ * - no message is known to have started it (a brief, the gateway's message from another session,
+ *   or a run drawn under a message only by position), or history does not hold that message; on
+ *   the engine, a routine's message or another bot's started it as the person's does;
  * - a message sent into it is still in the outbox, or the last steer it recorded is not where
  *   history can place it;
  * - it is a steer's own id, which the gateway took into another run;
@@ -172,7 +218,8 @@ function textHeld(text: string, items: readonly TranscriptItem[]): boolean {
  *   recorded the run giving back a started task or a question after it (`gaveBack`);
  * - with no steer, the run holds text, or history holds a final reply of it; with steers, the run
  *   holds text no row of it holds;
- * - its rows end where a turn the gateway started itself begins.
+ * - its rows end where a turn the gateway started itself begins;
+ * - another bot's answer started it, with no steer, and its round goes on (`roundGoesOn`, #4854).
  */
 export function unansweredMessage(
   run: Run,
@@ -196,8 +243,9 @@ export function unansweredMessage(
     !anchor ||
     anchor.role !== "user" ||
     anchor.brief ||
-    anchor.sender !== undefined ||
-    transcript.interSession.some((message) => message.itemId === anchor.id)
+    // On the engine, a routine's message or another bot's starts a run as the person's does.
+    (anchor.sender === undefined &&
+      transcript.interSession.some((message) => message.itemId === anchor.id))
   )
     return null;
   if (
@@ -233,5 +281,6 @@ export function unansweredMessage(
     if (item.role === "system") continue;
     if (givesBack(item)) return null;
   }
+  if (steers.length === 0 && roundGoesOn(run, transcript)) return null;
   return last.id;
 }

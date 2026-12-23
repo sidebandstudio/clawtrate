@@ -321,6 +321,11 @@ describe("what came over", () => {
       expect.objectContaining({ title: "The oldest messages of very long chats", count: 7 }),
       expect.objectContaining({ title: "Files not found", count: 2 }),
     ]);
+    // An older line a correction here replaced is kept out on purpose, not left behind (#3736).
+    expect(leftGroups({ memoryCorrected: 2, filesKept: 1 }, "hermes")).toEqual({
+      groups: [],
+      total: 0,
+    });
   });
 });
 
@@ -558,13 +563,13 @@ describe("the desk's round 2", () => {
   });
 
   it("the door on a machine's page: its name, for a person who can manage it", () => {
-    const row = (canAdmin: boolean) =>
+    const row = (canManage: boolean) =>
       text(
         renderToStaticMarkup(
           createElement(BridgeProvider, {
             bridge: {
               ...bridge,
-              getState: () => ({ connection: { canAdmin } }),
+              getState: () => ({ connection: { canManage } }),
             } as unknown as ClawtrateBridge,
             children: createElement(BringOverRow, { name: "this Mac", onClose: () => {} }),
           }),

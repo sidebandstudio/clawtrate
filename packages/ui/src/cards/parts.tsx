@@ -15,6 +15,8 @@ import {
   type ReactNode,
   type SVGProps,
 } from "react";
+import { shownExactly } from "@clawtrate/core";
+import { spokenAfter } from "../announcer.ts";
 import { selectContents } from "../clipboard.ts";
 import { COPIED_MS, CopyFace, useCopied } from "../copied.tsx";
 import { useShowCommands } from "../preferences.ts";
@@ -23,6 +25,7 @@ import type { RawContent } from "./raw.ts";
 import {
   CLIP_LINES,
   copiedWords,
+  copyWhat,
   countLines,
   formatJson,
   moreWords,
@@ -60,11 +63,6 @@ function Icon({ children, className, ...props }: IconProps) {
 export const WarningIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 2.75 14 13H2L8 2.75ZM8 6.75v3M8 11.5v.05" />
-  </Icon>
-);
-export const ExternalIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6.75 3.25h-3.5v9.5h9.5v-3.5M9.5 3.25h3.25V6.5M12.5 3.5 7.75 8.25" />
   </Icon>
 );
 export const ChevronIcon = (props: IconProps) => (
@@ -140,10 +138,13 @@ const AnnounceContext = createContext<(text: string) => void>(() => undefined);
 /** One polite live region for what a card's action did: "Copied arguments". */
 export function Announcer({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState("");
+  const last = useRef("");
   const announce = useCallback((text: string) => {
-    // A repeated message is spoken again.
     setMessage("");
-    requestAnimationFrame(() => setMessage(text));
+    requestAnimationFrame(() => {
+      last.current = spokenAfter(last.current, text);
+      setMessage(last.current);
+    });
   }, []);
   return (
     <AnnounceContext.Provider value={announce}>
@@ -168,12 +169,14 @@ export const useAnnounce = () => useContext(AnnounceContext);
  * A copy button, named for exactly what it copies. It copies the text in
  * full, never a shortened view of it. On success the icon becomes a check for
  * 1.4 s; on failure a warning, and the text is selected for a manual copy.
+ * `words`: a quiet button whose face is its name, "Copy run id", for a value that isn't drawn.
  */
 export function CopyButton({
   what,
   text,
   selectTarget,
   note,
+  words = false,
 }: {
   what: string;
   text: string;
@@ -181,6 +184,8 @@ export function CopyButton({
   selectTarget?: () => Element | null;
   /** "what was received", when the text is what a cut result kept. */
   note?: string;
+  /** The face is the button's name in words, not the icon. */
+  words?: boolean;
 }) {
   const announce = useAnnounce();
   // A refused copy shows its warning as long as a copy shows its check.
@@ -204,13 +209,38 @@ export function CopyButton({
       announce(target ? RAW_WORDS.notCopiedSelected : RAW_WORDS.notCopied);
     }
   };
+  const state = copied ? "true" : refused ? "failed" : undefined;
+  if (words) {
+    const label = refused ? "Couldn't copy" : `Copy ${what}`;
+    return (
+      <button
+        type="button"
+        className="button copy-words"
+        data-variant="quiet"
+        data-size="sm"
+        aria-label={label}
+        title={label}
+        data-copied={state}
+        onClick={() => void onClick()}
+      >
+        {refused ? (
+          <span className="copy-face">
+            <span className="copy-face-was">{`Copy ${what}`}</span>
+            <WarningIcon className="copy-words-warning" />
+          </span>
+        ) : (
+          <CopyFace copied={copied}>{`Copy ${what}`}</CopyFace>
+        )}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
       className="copy"
       aria-label={`Copy ${what}`}
       title={`Copy ${what}`}
-      data-copied={copied ? "true" : refused ? "failed" : undefined}
+      data-copied={state}
       onClick={() => void onClick()}
     >
       {refused ? (
@@ -239,7 +269,7 @@ export function CodeBlock({
 }: {
   label: string;
   text: string;
-  /** What the copy button names; the label in lower case by default. */
+  /** What the copy button names; by default the label, its first letter lowered. */
   copy?: string;
   tone?: "danger";
   /** The gateway cut it: "text" gives the size received, "structured" does not. */
@@ -254,7 +284,7 @@ export function CodeBlock({
       <div className="code-head">
         <p className="code-label">{label}</p>
         <CopyButton
-          what={copy ?? label.toLowerCase()}
+          what={copy ?? copyWhat(label)}
           text={text}
           selectTarget={() => block.current}
           {...(truncated ? { note: "what was received" } : {})}
@@ -311,7 +341,15 @@ export function Fields({ rows }: { rows: Row[] }) {
 
 // Raw -------------------------------------------------------------------------------
 
-/** What the gateway sent, as it sent it. Nothing is invented to fill a part. */
+/** A block of Raw: a character that would not show is written, and copied, as its code. */
+function RawBlock(props: Parameters<typeof CodeBlock>[0]) {
+  return <CodeBlock {...props} text={shownExactly(props.text)} />;
+}
+
+/**
+ * What the gateway sent, as it sent it, with each character that would not show written as its code.
+ * Nothing is invented to fill a part.
+ */
 export function RawView({ raw }: { raw: RawContent }) {
   const place = rawPlace(useEngineMachine());
   if (raw.state === "loading") {
@@ -354,22 +392,22 @@ export function RawView({ raw }: { raw: RawContent }) {
           <div className="fields-row">
             <dt>{RAW_WORDS.tool}</dt>
             <dd>
-              <span className="tool-name">{raw.tool}</span>
-              <CopyButton what="tool name" text={raw.tool} />
+              <span className="tool-name">{shownExactly(raw.tool)}</span>
+              <CopyButton what="tool name" text={shownExactly(raw.tool)} />
             </dd>
           </div>
         </dl>
       )}
       {missing("Arguments")}
       {raw.args !== undefined && (
-        <CodeBlock
+        <RawBlock
           label={raw.argsLabel ?? RAW_WORDS.arguments}
           text={formatJson(raw.args)}
           copy="arguments"
         />
       )}
       {raw.error ? (
-        <CodeBlock
+        <RawBlock
           label={raw.resultLabel ?? RAW_WORDS.error}
           text={raw.error}
           copy="error"
@@ -377,7 +415,7 @@ export function RawView({ raw }: { raw: RawContent }) {
           {...(raw.truncated ? { truncated: "structured" as const } : {})}
         />
       ) : raw.result !== undefined && raw.result !== null ? (
-        <CodeBlock
+        <RawBlock
           label={raw.resultLabel ?? RAW_WORDS.result}
           text={formatJson(raw.result)}
           copy="result"
@@ -388,7 +426,7 @@ export function RawView({ raw }: { raw: RawContent }) {
       ) : null}
       {missing("Result")}
       {(raw.events ?? []).map(([label, value]) => (
-        <CodeBlock key={label} label={label} text={formatJson(value)} copy={label.toLowerCase()} />
+        <RawBlock key={label} label={label} text={formatJson(value)} />
       ))}
       {raw.timing && raw.timing.length > 0 && (
         <>
@@ -409,17 +447,20 @@ export function RawView({ raw }: { raw: RawContent }) {
 function CopyRows({ rows, suffix }: { rows: Row[]; suffix: string }) {
   return (
     <dl className="fields">
-      {rows.map((row) => (
-        <div className="fields-row" key={row.label}>
-          <dt>{row.label}</dt>
-          <dd>
-            <span className="mono">{row.value}</span>
-            {row.value !== RAW_WORDS.notReported && (
-              <CopyButton what={`${row.label.toLowerCase()} ${suffix}`} text={row.value} />
-            )}
-          </dd>
-        </div>
-      ))}
+      {rows.map((row) => {
+        const value = shownExactly(row.value);
+        return (
+          <div className="fields-row" key={row.label}>
+            <dt>{row.label}</dt>
+            <dd>
+              <span className="mono">{value}</span>
+              {value !== RAW_WORDS.notReported && (
+                <CopyButton what={`${copyWhat(row.label)} ${suffix}`} text={value} />
+              )}
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }

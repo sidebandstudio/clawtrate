@@ -1,14 +1,21 @@
+- banner: Clawtrate
 - status
-- main:
-  - heading "Clawtrate" [level=1]
-  - paragraph: Your agents, orchestrated.
-  - region "Setting up 127.0.0.1:18789":
-    - heading "Setting up 127.0.0.1:18789" [level=2]
-    - list "Setting up":
-      - listitem: Connected to 127.0.0.1:18789
-      - listitem: This device is paired
-      - listitem:
-        - status: Loading bots
-    - button "Use another gateway"
-  - paragraph: Web preview 0.1.0
-  - group: Details
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: Loading bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Loading" [level=1]
+  - status
+- status

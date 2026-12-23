@@ -2615,11 +2615,15 @@ type ClawlingBodySpec = {
   reach: number;
 };
 
+/** Shared with the mechanic in the engine update. */
+export const CLAWLING_DOME =
+  "M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z";
+
 const CLAWLING_BODY: Record<ClawlingBody, ClawlingBodySpec> = {
   dome: {
     shape: {
       kind: "path",
-      d: "M8.5 30.5C8.5 22 13.5 17.5 20 17.5S31.5 22 31.5 30.5C31.5 32.7 30.2 34 28 34H12C9.8 34 8.5 32.7 8.5 30.5Z",
+      d: CLAWLING_DOME,
     },
     shoulders: [10.1, 29.9, 27.5],
     stalks: [16.6, 23.4, 21.5],

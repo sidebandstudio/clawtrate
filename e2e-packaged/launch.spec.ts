@@ -2,10 +2,12 @@
 // of its own, and makes a bot and a task there.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { CHAT_LINK_SCHEME } from "../packages/core/src/chat-link.ts";
+import { chromium, expect, test, type Browser, type Page, type Request } from "@playwright/test";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -17,16 +19,20 @@ import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
+import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
+import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
-import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { CALLS } from "../packages/engine/src/calls/on.ts";
+import { checkCall, checkNoCall } from "./call.ts";
+import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
+import { computerLinkIdle } from "./first-run/computer.ts";
 import { quitWithin } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
@@ -176,11 +182,14 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   expect(updates).toMatchObject({
     install: {
       kind: "unavailable-in-this-build",
-      reason: !signed
-        ? "build-not-signed"
-        : WINDOWS
+      // An unsigned Windows build installs what its signed feed names; a signed one waits on #308.
+      reason: WINDOWS
+        ? signed
           ? "windows-install-pending-trial"
-          : "no-verified-download",
+          : "no-verified-download"
+        : signed
+          ? "no-verified-download"
+          : "build-not-signed",
     },
     lastAttempt: null,
   });
@@ -215,31 +224,46 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
-  // what changed in the state since the last one sent,
+  // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
+  // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
-  // `notifications` keeps each bot's switch and hears the
-  // notification the person chose, and on a Mac `haptic` sends a kind word for the trackpad;
-  // anything else here is a regression.
+  // `notifications` keeps each bot's switch and hears the notification the person chose.
+  // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
+  // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
+  // alone and `onFullScreen` hears the window enter and leave full screen.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad and `setUnsent` says whether the window
+  // holds anything unsent. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chooseFolder",
+    "computerKeys",
     "desktopUpdates",
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
     "notifications",
     "onChatLink",
+    "onDifferentiateColor",
+    "onFullScreen",
+    "onLowPower",
     "onMenuShortcut",
+    "onMenuUndo",
     "onState",
     "onStatePatch",
+    "onThermalState",
+    "onWindowMenuKey",
     "openPicture",
     "pasteSetupLink",
     "platform",
     "save",
     "saveHanded",
+    "saveHandedFiles",
     "send",
     "setBackground",
     "setBadge",
+    ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    "undoInPage",
+    "windowMenu",
     "zoomFactor",
   ]);
   expect(page_.csp).toContain("default-src 'self'");
@@ -257,21 +281,43 @@ test("opens dark, with no theme chosen yet", async () => {
   expect(theme).toEqual({ stored: null, attribute: "dark", scheme: "dark", ground: "#101112" });
 });
 
-test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
-  // A launch check isn't a person's own launch: its engine has the scripted agent, never a real
-  // one. The bot is made as New bot sends it, over the window's own bridge.
-  const send = (command: object) =>
-    page.evaluate(
-      (sent) =>
-        (
-          window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
-        ).clawtrateHost.send(sent),
-      command,
-    );
+test("#4067: the packaged window reads its preloaded interface font once", async () => {
+  const preload = page.locator('link[rel="preload"][as="font"]:not([crossorigin])');
+  await expect(preload).toHaveCount(1);
+  const href = await preload.evaluate((link: HTMLLinkElement) => link.href);
+  expect(href).toMatch(/\/figtree-latin-wght-normal-[^/]+\.woff2$/);
+
+  // The launch check attaches after navigation. Reload to count from the first request.
+  const fonts: string[] = [];
+  const read = (request: Request) => {
+    if (request.url() === href) fonts.push(request.url());
+  };
+  page.on("request", read);
+  try {
+    await page.reload();
+    await expect(page.getByTestId("bot-list")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(fonts).toEqual([href]);
+  } finally {
+    page.off("request", read);
+  }
+});
+
+const send = (command: object) =>
+  page.evaluate(
+    (sent) =>
+      (
+        window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
+      ).clawtrateHost.send(sent),
+    command,
+  );
+
+// The launch check runs the scripted agent. Make each bot over the window's own bridge.
+async function createBot(name: string) {
   const { gatewayId, target } = (await hello()).state.connection;
   const { botId } = (await send({
     type: "createBot",
-    name: "Juniper",
+    name,
     avatar: null,
     account: null,
     provider: "codex",
@@ -280,6 +326,11 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
     job: "Keeps the launch check company.",
     stamp: { gatewayId, target },
   })) as { botId: string };
+  return botId;
+}
+
+test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
+  const botId = await createBot("Juniper");
   const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper(,|$)/ });
   await expect(bot).toBeVisible({ timeout: 20_000 });
   // A whole turn: a message typed into its main task, and the scripted agent's reply.
@@ -305,6 +356,72 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
   await expect
     .poll(async () => (await hello()).state.tasksByBot[botId]?.map((task) => task.key) ?? [])
     .toContain(key);
+});
+
+test("#3461: resting on a task prepares it without marking it read, leaving releases just that preview", async () => {
+  const row = page.getByTestId("task").filter({ hasText: "Launch check" });
+  const key = await row.getAttribute("data-key");
+  expect(key).toBeTruthy();
+  const { gatewayId, target } = (await hello()).state.connection;
+  await send({ type: "markTask", key, unread: true, opened: false, stamp: { gatewayId, target } });
+  const unread = async () =>
+    Object.values((await hello()).state.tasksByBot)
+      .flat()
+      .find((task) => task.key === key)?.unread;
+  await expect.poll(unread).toBe(true);
+  const status = async () => (await hello()).state.transcripts[key!]?.status;
+  await expect.poll(status).toBeUndefined();
+  await row.hover();
+  await expect.poll(status).toBe("ready");
+  await expect(row).not.toHaveAttribute("aria-current", "true");
+  const answer = page
+    .getByTestId("transcript")
+    .getByText("Hello from the scripted bot.", { exact: true });
+  await expect(answer).toBeVisible();
+  await page.getByTestId("composer-input").hover();
+  await expect.poll(status).toBeUndefined();
+  expect(await unread()).toBe(true);
+  await expect(answer).toBeVisible();
+});
+
+test("#3461: reloading after a hover releases the preview and restores the selected task", async () => {
+  const row = page.getByTestId("task").filter({ hasText: "Launch check" });
+  const key = (await row.getAttribute("data-key"))!;
+  const status = async () => (await hello()).state.transcripts[key]?.status;
+  await row.hover();
+  await expect.poll(status).toBe("ready");
+  await page.getByTestId("composer-input").hover();
+  await page.reload();
+  await expect(
+    page.getByTestId("transcript").getByText("Hello from the scripted bot."),
+  ).toBeVisible();
+  await expect.poll(status).toBeUndefined();
+});
+
+test("#3461: resting on a bot prepares the chat it will resume without switching bots", async () => {
+  const botId = await createBot("Willow");
+  const { key } = (await send({ type: "newTask", botId, label: "Reading list" })) as {
+    key: string;
+  };
+  const willow = page.getByTestId("bot").filter({ hasText: "Willow" });
+  const juniper = page.getByTestId("bot").filter({ hasText: "Juniper" });
+  const chat = page.getByTestId("task").filter({ hasText: "Reading list" });
+  const status = async () => (await hello()).state.transcripts[key]?.status;
+  await willow.click();
+  await chat.click();
+  await expect(chat).toHaveAttribute("aria-current", "true");
+  await expect.poll(status).toBe("ready");
+  await juniper.click();
+  await expect.poll(status).toBeUndefined();
+  await willow.hover();
+  await expect.poll(status).toBe("ready");
+  await expect(juniper).toHaveAttribute("aria-current", "true");
+  await willow.click();
+  await expect(chat).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("composer-input").hover();
+  await expect.poll(status).toBe("ready");
+  await juniper.click();
+  await expect.poll(status).toBeUndefined();
 });
 
 test("F-307: a PDF the bot hands over is drawn in the Work pane of the built window", async () => {
@@ -434,6 +551,62 @@ test("names its window Clawtrate, as Windows sees it", async () => {
   await expect.poll(() => mainWindowTitle(APP_PID), { timeout: 20_000 }).toBe("Clawtrate");
 });
 
+test("F-523: the Windows menu stays clear of the caption buttons at launch and after reload", async () => {
+  test.skip(!WINDOWS, "only the Windows window draws its caption buttons over the page");
+  // Windows' own buttons, where Chromium's Window Controls Overlay says they are, in CSS px.
+  const frame = () =>
+    page.evaluate(() => {
+      const overlay = (
+        navigator as Navigator & {
+          windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect };
+        }
+      ).windowControlsOverlay;
+      const area = overlay?.getTitlebarAreaRect();
+      const row = document.querySelector<HTMLElement>(".titlebar");
+      // The brand opens the window's menu.
+      const menu = row?.querySelector(".window-menu")?.getBoundingClientRect();
+      return {
+        visible: overlay?.visible ?? null,
+        // A second title or menu strip adds height beyond the window's resize borders.
+        borderWidth: outerWidth - innerWidth,
+        borderHeight: outerHeight - innerHeight,
+        // The free area starts after the buttons in a right-to-left window.
+        area: area ? { x: area.x, y: area.y, right: area.right, height: area.height } : null,
+        caption: area ? innerWidth - area.width : null,
+        row: row
+          ? {
+              height: row.getBoundingClientRect().height,
+              padding: parseFloat(getComputedStyle(row).paddingRight),
+              fill: getComputedStyle(row).backgroundColor,
+              menu: menu ? { left: menu.left, right: menu.right, bottom: menu.bottom } : null,
+            }
+          : null,
+        named: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
+      };
+    });
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+    const menu = page.getByTestId("titlebar").getByRole("button", { name: /^Clawtrate\b/ });
+    await expect(menu).toHaveAttribute("aria-haspopup", "menu");
+    await expect.poll(async () => (await frame()).visible).toBe(true);
+    const { area, caption, row, named, borderWidth, borderHeight } = await frame();
+    // Allow rounding to device pixels at fractional display scales.
+    expect(borderHeight).toBeLessThanOrEqual(borderWidth + 2);
+    expect(area).toMatchObject({ y: 0, height: 40 });
+    // Three buttons, 137 DIP in all on Windows 11, at the page's zoom of 100%.
+    expect(caption).toBeGreaterThanOrEqual(130);
+    expect([0, caption]).toContain(area!.x);
+    expect(row!.height).toBe(40);
+    expect(row!.padding).toBeCloseTo(caption! - area!.x + 12, 1);
+    // 12 px in, less the 6 px the brand keeps around itself for its focus ring.
+    expect(row!.menu!.left).toBeCloseTo(area!.x + 6, 1);
+    expect(row!.menu!.right).toBeLessThanOrEqual(area!.right);
+    expect(row!.menu!.bottom).toBeCloseTo(36, 1);
+    expect(named).toBe(row!.fill);
+  }
+});
+
 test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {
   test.skip(!WINDOWS, "the macOS dock badge is not read from outside yet");
   // The page reports the count through the bridge, as the renderer does for
@@ -500,6 +673,97 @@ test("hands a second launch to the running app instead of starting another", asy
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
+test("#103: the system opens Clawtrate's links with this app, by the command the app reads", () => {
+  if (!WINDOWS) {
+    // macOS reads the scheme from the bundle and hands each link over as `open-url`.
+    const types = execFileSync(
+      "plutil",
+      ["-extract", "CFBundleURLTypes", "json", "-o", "-", join(APP, "Contents", "Info.plist")],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(types)).toEqual([
+      {
+        CFBundleURLName: "Clawtrate link",
+        CFBundleTypeRole: "Editor",
+        CFBundleURLSchemes: [CHAT_LINK_SCHEME],
+      },
+    ]);
+    return;
+  }
+  // Only the installer registers it (installer.nsh); a folder that was never installed has none.
+  test.skip(
+    !existsSync(join(APP, "Uninstall Clawtrate.exe")),
+    "the app in win-unpacked was never installed",
+  );
+  const key = `HKCU\\Software\\Classes\\${CHAT_LINK_SCHEME}`;
+  /** A string value under the key, or null when it isn't there. */
+  const value = (path: string, name: string | null): string | null => {
+    const read = spawnSync("reg", ["query", path, ...(name === null ? ["/ve"] : ["/v", name])], {
+      encoding: "utf8",
+    });
+    if (read.status !== 0) return null;
+    return /\sREG_SZ(?: {4}(.*?))?\r?$/m.exec(read.stdout)?.[1] ?? "";
+  };
+  expect(value(key, null)).toBe("URL:Clawtrate link");
+  expect(value(key, "URL Protocol")).toBe("");
+  const command = value(`${key}\\shell\\open\\command`, null);
+  // The app, quoted, then `--` and the link: what `linkArgument` reads (src/main/links.ts).
+  const parts = /^"([^"]+)" -- "%1"$/.exec(command ?? "");
+  expect(parts, `the registered command: ${command}`).not.toBeNull();
+  expect(realpathSync.native(parts![1]!).toLowerCase()).toBe(
+    realpathSync.native(packagedExecutable(APP)).toLowerCase(),
+  );
+});
+
+test("#4760: closing and reopening the window keeps the chat and the unsent words", async () => {
+  test.skip(process.platform !== "darwin", "Mac only: elsewhere closing the window quits");
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Words not sent yet");
+  const loadedAt = () => page.evaluate(() => performance.timeOrigin);
+  const before = await loadedAt();
+  // File › Close Window, as the person chooses it: the native menu, through System Events. A
+  // question from macOS about permission ends the check at the time limit instead of holding it.
+  execFileSync(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      `tell application "System Events" to tell (first application process whose unix id is ${APP_PID})
+      set frontmost to true
+      click menu item "Close Window" of menu "File" of menu bar 1
+    end tell`,
+    ],
+    { timeout: 12_000 },
+  );
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+  expect(() => process.kill(APP_PID, 0), "the app still runs").not.toThrow();
+  // Opening Clawtrate again, as a second launch does.
+  const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+  const again = spawn(
+    packagedExecutable(APP),
+    [`--user-data-dir=${USER_DATA}`, `--clawtrate-setup-sandbox=${SANDBOX}`],
+    { cwd: place.cwd, env: place.env, stdio: "ignore" },
+  );
+  const code = await Promise.race([
+    new Promise<number | null>((resolve) => again.once("exit", resolve)),
+    sleep(15_000).then(() => "running" as const),
+  ]);
+  if (code === "running") again.kill();
+  expect(code, "the second launch's exit code").toBe(0);
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
+  expect(await loadedAt(), "the same page, never loaded again").toBe(before);
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue("Words not sent yet");
+  // The box empty again for the tests after this one.
+  await composer.fill("");
+});
+
 test("runs its renderer in the operating system's sandbox", () => {
   expect(Number.isInteger(APP_PID) && APP_PID > 1).toBe(true);
   if (WINDOWS) {
@@ -543,13 +807,43 @@ test("runs its renderer in the operating system's sandbox", () => {
   expect(kernelSaysSandboxed(APP_PID), "sandbox_check for the main process").toBe(0);
 });
 
-test("F-143: the Mac app includes both executables for computer use", () => {
+test("F-143: the Mac app includes both computer executables and leaves the staged connection idle", () => {
   test.skip(process.platform !== "darwin", "Mac only");
+  const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateLink.node"));
+  checkUniversal(module);
+  expect(computerLinkIdle(APP, APP_PID)).toBe(true);
   for (const name of ["ClawtrateConsole", "cua-driver"]) {
     const file = lstatSync(join(APP, "Contents", "Helpers", name));
     expect(file.isFile(), name).toBe(true);
     expect(file.mode & 0o100, name).toBeTruthy();
   }
+});
+
+test("#3636: the Mac app includes its speech helper, and a setup sandbox has no Dictate and never starts it", async () => {
+  expect(
+    await page.evaluate(
+      () => "speech" in (window as unknown as { clawtrateHost: object }).clawtrateHost,
+    ),
+  ).toBe(false);
+  test.skip(process.platform !== "darwin", "Mac only");
+  const file = lstatSync(join(APP, "Contents", "Helpers", "ClawtrateSpeech"));
+  expect(file.isFile()).toBe(true);
+  expect(file.mode & 0o100).toBeTruthy();
+  expect(helpers().filter(({ command }) => command.includes("ClawtrateSpeech"))).toEqual([]);
+});
+
+/** The files the app's main process has mapped, its loaded modules among them. */
+const mapped = () =>
+  execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.startsWith("n"))
+    .map((line) => line.slice(1));
+
+test("#3938: the Mac app carries the signed module that keeps a waiting question's notification at a quit, and has loaded it", () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateNotices.node"));
+  execFileSync("codesign", ["--verify", "--strict", module]);
+  expect(mapped()).toContain(module);
 });
 
 test("feels the trackpad on a Mac through its own signed module, and offers no feedback elsewhere", async () => {
@@ -564,11 +858,7 @@ test("feels the trackpad on a Mac through its own signed module, and offers no f
   expect(offered).toBe("function");
   // The main process loaded the module from the app's Helpers when it started: it is mapped there.
   const loaded = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateHaptics.node"));
-  const mapped = execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" })
-    .split("\n")
-    .filter((line) => line.startsWith("n"))
-    .map((line) => line.slice(1));
-  expect(mapped).toContain(loaded);
+  expect(mapped()).toContain(loaded);
   // A moment from the page reaches it, and the window goes on answering.
   await page.evaluate(() => (window as unknown as Host).clawtrateHost.haptic!("align"));
   expect(await page.evaluate(() => document.title)).toBeTruthy();
@@ -612,8 +902,8 @@ test("stays on its own content", async () => {
       botsStill: bots() === shown,
     };
   });
-  // The bot made above is still shown.
-  expect(result).toEqual({ windowRefused: true, stayed: true, shown: 1, botsStill: true });
+  // Both bots made above are still shown.
+  expect(result).toEqual({ windowRefused: true, stayed: true, shown: 2, botsStill: true });
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
@@ -633,26 +923,116 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "spelling-")),
   );
   const netLog = join(spelling, "net-log.json");
+  const copyFlags = [`--log-net-log=${netLog}`, "--no-proxy-server"];
+  // Pictures for the copy's page to ask for, from a port on this machine that refuses them.
+  const pictures = createServer((socket) => socket.destroy());
+  const soFar = () => {
+    try {
+      return requestsSoFar(readFileSync(netLog, "utf8"));
+    } catch (error) {
+      // Chromium may not have created the file yet, or may hold it on Windows.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "EBUSY") throw error;
+      return [];
+    }
+  };
+  try {
+    await once(pictures.listen(0, "127.0.0.1"), "listening");
+    const picturesAt = `https://127.0.0.1:${(pictures.address() as AddressInfo).port}/`;
+    await withCopy(
+      spelling,
+      copyFlags,
+      (data) => {
+        writeFileSync(
+          join(data, "Preferences"),
+          JSON.stringify({ spellcheck: { dictionaries: ["fo"] } }),
+        );
+      },
+      async (shown) => {
+        // Chromium writes events only once 15 are waiting, and an idle app logs
+        // none, so a request can sit unwritten until the app quits. Each picture
+        // the page asks for adds events, and events are written in the order they
+        // happen, so asking for one more picture until one shows brings every
+        // earlier event to disk, a dictionary request at startup included, and
+        // shows the log is being written.
+        let picture = 0;
+        await expect
+          .poll(
+            async () => {
+              await shown.evaluate((url) => {
+                new Image().src = url;
+              }, `${picturesAt}${picture++}.png`);
+              return soFar().some((url) => url.startsWith(picturesAt));
+            },
+            { timeout: 30_000, message: "the log on disk shows a picture's request" },
+          )
+          .toBe(true);
+      },
+    );
+  } finally {
+    pictures.close();
+  }
+  expect(
+    dictionaryRequests(readFileSync(netLog, "utf8")),
+    "the dictionaries the network log shows requests for",
+  ).toEqual([]);
+});
+
+test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "dictate-")),
+  );
+  await withCopy(dir, ["--clawtrate-test-dictate"], () => {}, checkDictate);
+});
+
+test("#3636: Dictate left On is offered again after a relaunch, with no visit to Settings", async () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "dictate-kept-")),
+  );
+  await withCopy(
+    dir,
+    ["--clawtrate-test-dictate"],
+    (data) => writeFileSync(join(data, "dictate"), "on"),
+    checkKeptDictate,
+  );
+});
+
+test("#3665: a packaged Mac window shows no Call while calls are off; with them on and the speech helper, it does once its check passes, and only a press starts one", async () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  for (const [flags, check] of [
+    [[], checkNoCall],
+    [["--clawtrate-test-call"], CALLS ? checkCall : checkNoCall],
+  ] as const) {
+    const dir = realpathSync.native(
+      mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "call-")),
+    );
+    await withCopy(dir, [...flags], () => {}, check);
+  }
+});
+
+/** Another launch, in its own sandbox, recorded and reaped even if the check fails. */
+async function withCopy(
+  dir: string,
+  copyFlags: string[],
+  prepare: (data: string) => void,
+  check: (page: Page) => Promise<void>,
+) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
   // sandbox and keeps its data in the folder the launch names, so the copy names
   // a new one and passes the run's sandbox, as the second launch does.
-  let data = join(spelling, "data");
+  let data = join(dir, "data");
   let sandbox = SANDBOX;
   if (WINDOWS) mkdirSync(data);
   else {
-    const own = writeSandbox({ instance: INSTANCE, parent: spelling });
+    const own = writeSandbox({ instance: INSTANCE, parent: dir });
     data = realpathSync.native(own.appData);
     sandbox = own.file;
   }
-  writeFileSync(
-    join(data, "Preferences"),
-    JSON.stringify({ spellcheck: { dictionaries: ["fo"] } }),
-  );
-  // A home, temporary folder and working folder of its own, as every packaged launch has.
-  const place = launchPlace(spelling);
-  // Straight to the pictures' port: a proxy the system names could be asked for them.
-  const copyFlags = [`--log-net-log=${netLog}`, "--no-proxy-server"];
+  prepare(data);
+  const place = launchPlace(dir);
   let copy: ChildProcess;
   if (WINDOWS) {
     // Windows keeps no run record. Node puts the copy in a job object that
@@ -687,23 +1067,9 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     copy.once("exit", resolve);
     copy.once("error", resolve);
   });
-  // Pictures for the copy's page to ask for, from a port on this machine that refuses them.
-  const pictures = createServer((socket) => socket.destroy());
-  const soFar = () => {
-    try {
-      return requestsSoFar(readFileSync(netLog, "utf8"));
-    } catch (error) {
-      // Chromium may not have created the file yet, or may hold it on Windows.
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "EBUSY") throw error;
-      return [];
-    }
-  };
   let view: Browser | undefined;
   let left: number[];
   try {
-    await once(pictures.listen(0, "127.0.0.1"), "listening");
-    const picturesAt = `https://127.0.0.1:${(pictures.address() as AddressInfo).port}/`;
     view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
     await expect
       .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
@@ -711,24 +1077,7 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     const shown = view.contexts().flatMap((context) => context.pages())[0]!;
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-    // Chromium writes events only once 15 are waiting, and an idle app logs
-    // none, so a request can sit unwritten until the app quits. Each picture
-    // the page asks for adds events, and events are written in the order they
-    // happen, so asking for one more picture until one shows brings every
-    // earlier event to disk, a dictionary request at startup included, and
-    // shows the log is being written.
-    let picture = 0;
-    await expect
-      .poll(
-        async () => {
-          await shown.evaluate((url) => {
-            new Image().src = url;
-          }, `${picturesAt}${picture++}.png`);
-          return soFar().some((url) => url.startsWith(picturesAt));
-        },
-        { timeout: 30_000, message: "the log on disk shows a picture's request" },
-      )
-      .toBe(true);
+    await check(shown);
     // Windows refuses the close message until the window is shown.
     if (WINDOWS)
       await expect.poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 }).toBe("Clawtrate");
@@ -744,7 +1093,6 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     expect(quit, "the copy quits within 15 seconds").toBe(true);
     expect(copy.exitCode, "the copy's exit code").toBe(0);
   } finally {
-    pictures.close();
     // Whatever is left is ended by PID: nothing outlives the test.
     if (copy.exitCode === null && copy.signalCode === null) {
       // Only the copy: on Windows this ends its process alone, not its tree.
@@ -758,8 +1106,4 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     left = processesUsing(data);
   }
   expect(left, "the copy's processes end within 10 seconds of it").toEqual([]);
-  expect(
-    dictionaryRequests(readFileSync(netLog, "utf8")),
-    "the dictionaries the network log shows requests for",
-  ).toEqual([]);
-});
+}

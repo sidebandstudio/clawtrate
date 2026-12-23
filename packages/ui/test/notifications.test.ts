@@ -19,9 +19,9 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import {
   NotificationsRow,
   NotificationsSwitch,
-  QuietHoursRow,
   TaskNotificationsRow,
 } from "../src/bots/NotificationsRow.tsx";
+import { NotificationsPage } from "../src/settings/NotificationsPage.tsx";
 import {
   arriveAtCard,
   botOnScreen,
@@ -127,7 +127,7 @@ describe("a bot's Notifications row", () => {
     expect(notificationsOffLine("other")).toBe("Notifications are off on this device.");
     expect(notificationsDeviceAnnouncement("darwin", false)).toBe("Notifications off on this Mac");
     expect(notificationsDeviceAnnouncement("darwin", true)).toBe("Notifications on for this Mac");
-    expect(DEVICE_NOTIFY_LINE).toBe("System alerts for every bot and task.");
+    expect(DEVICE_NOTIFY_LINE).toBe("Get an alert when a bot needs you or finishes.");
     expect(DEVICE_NOTIFY_NOTE).toBe(
       "Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.",
     );
@@ -220,9 +220,14 @@ describe("what a chosen notification opens", () => {
 
   it("F-207 its card is brought into view once, and only in its own task", () => {
     arriveAtCard("agent:otto:disk");
-    expect(takeCardArrival("agent:pip:other")).toBe(false);
-    expect(takeCardArrival("agent:otto:disk")).toBe(true);
-    expect(takeCardArrival("agent:otto:disk")).toBe(false);
+    expect(takeCardArrival("agent:pip:other")).toBeNull();
+    expect(takeCardArrival("agent:otto:disk")).toEqual({ taskKey: "agent:otto:disk" });
+    expect(takeCardArrival("agent:otto:disk")).toBeNull();
+    arriveAtCard("agent:otto:disk", "turn-1:call-2");
+    expect(takeCardArrival("agent:otto:disk")).toEqual({
+      taskKey: "agent:otto:disk",
+      requestId: "turn-1:call-2",
+    });
   });
 });
 
@@ -390,7 +395,11 @@ describe("quiet hours and a task's own setting, by their exact words", () => {
     const target = taskNotifyTarget(task, read, connection);
     expect(target).not.toBeNull();
     for (const child of [
-      createElement(QuietHoursRow, { announce: () => {} }),
+      createElement(NotificationsPage, {
+        bots: [bot],
+        connection: initialState.connection,
+        announce: () => {},
+      }),
       createElement(TaskNotificationsRow, { bot, target, announce: () => {} }),
     ])
       expect(renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: child }))).toBe(

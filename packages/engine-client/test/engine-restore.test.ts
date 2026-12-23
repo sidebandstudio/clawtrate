@@ -3,7 +3,6 @@
 // the client tries to send meanwhile is refused by the client itself, as not connected, so nothing
 // reaches an engine; and once the record is put back and the engine opens again, the client holds
 // what a fresh one does.
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -14,16 +13,10 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl } from "../../engine/src/control.ts";
 import { CLOSED_MS } from "../../engine/src/record-switch.ts";
 import { SCHEMA_VERSION } from "../../engine/src/schema.ts";
-import { BEFORE_QUOTES } from "../../engine/test/helpers.ts";
+import { BEFORE_LAST_MIGRATION } from "../../engine/test/helpers.ts";
 import { bot, connected, manualClock, peer, SECRET, until } from "./engine.ts";
 
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
+const addressOf = (engine: { port: number }) => `ws://127.0.0.1:${engine.port}/ws`;
 
 /** The messages a task's conversation holds, by id and who wrote them. */
 const held = (state: ClawtrateState, key: string) =>
@@ -32,15 +25,13 @@ const held = (state: ClawtrateState, key: string) =>
 describe("a client through an update whose new version never opened", () => {
   it("never holds what that start had, sends nothing to it, and after the record is put back holds what a fresh client does", async () => {
     const home = join(tempDir("restore-"), "home");
-    const port = await freePort();
-    const address = `ws://127.0.0.1:${port}/ws`;
     const platform = process.platform;
     const base = {
       home,
       ownerSecret: SECRET,
       agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
       env: {},
-      port,
+      port: 0,
       control: { platform },
     };
     const status = async () =>
@@ -51,7 +42,7 @@ describe("a client through an update whose new version never opened", () => {
 
     // Open, with a bot, a task and a message.
     const first = await startEngine({ ...base, clock: manualClock(), version: "1.0.0" });
-    const me = await peer(address);
+    const me = await peer(addressOf(first));
     const botId = await bot(me);
     const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
     await me.apply({ type: "openSession", key });
@@ -62,7 +53,7 @@ describe("a client through an update whose new version never opened", () => {
     const lower = new DatabaseSync(join(home, "record.sqlite"));
     // Its mark too: that release opened it to apps at its own schema.
     lower.exec(
-      `${BEFORE_QUOTES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key IN ('schema_version', 'opened_for_schema');`,
+      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key IN ('schema_version', 'opened_for_schema');`,
     );
     lower.close();
 
@@ -70,6 +61,8 @@ describe("a client through an update whose new version never opened", () => {
     const stop = new AbortController();
     const second = startEngine({
       ...base,
+      // Only this start needs to turn connections away at the original address.
+      port: first.port,
       clock: manualClock(),
       version: "2.0.0",
       stop: stop.signal,
@@ -91,12 +84,14 @@ describe("a client through an update whose new version never opened", () => {
     clock.advance(CLOSED_MS);
     const engine = await third;
     onTestFinished(() => engine.close());
+    me.routeTo({ address: addressOf(engine) });
     while (me.client.state.connection.status !== "connected") {
       me.clock.advance(30_000);
       await new Promise((done) => setImmediate(done));
     }
     await connected(me.client);
-    const fresh = await peer(address);
+    expect(me.sockets.at(-1)!.requested).toBe(addressOf(first));
+    const fresh = await peer(addressOf(engine));
     await connected(fresh.client);
     await fresh.apply({ type: "openSession", key });
     await until(fresh.client, (state) => held(state, key).length === 1);

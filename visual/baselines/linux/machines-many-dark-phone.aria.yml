@@ -1,0 +1,21 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - button "Add computer"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "This MacYour bots This device · Otto, Pip"
+    - text: Running
+    - button "Studio Setup code · Otto, Pip Connected"
+    - button "Office Setup code · Otto Offline"
+    - button "Retry Office": Retry
+  - group "Paired with This Mac":
+    - heading "Paired with This Mac" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

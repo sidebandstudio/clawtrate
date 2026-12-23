@@ -10,41 +10,51 @@
     - group "You":
       - paragraph: Copy last week's log next to this one and check the disk.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
-    - group:
-      - text: Read 2 files couldn't read backup-2026-11-08.log 1 failed
-      - list "Read 2 files":
-        - listitem:
-          - group: Read backup-2026-11-15.log
-        - listitem:
-          - group:
-            - text: Couldn't read backup-2026-11-08.log Failed
-            - tablist "Detail view":
-              - tab "Readable" [selected]
-              - tab "Raw"
-            - tabpanel "Readable":
-              - paragraph:
-                - code: logs/backup-2026-11-08.log
-                - button "Open backup-2026-11-08.log in the Work pane": Open file
-              - paragraph: Error
-              - button "Copy error"
-              - text: "ENOENT: no such file or directory, open 'logs/backup-2026-11-08.log'"
-        - listitem:
-          - group: Read prune-2026-11.log
     - group "Otto":
       - paragraph: Last week's log is missing. Checking the disk now.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: "Ran 1 command timed out: rsync 1 failed"
-    - group: Couldn't search posts on X for "heat pump rebate 2026 experiences" x_search needs xAI credentials Unavailable
     - group "Otto":
       - paragraph: The copy timed out after its two minute limit, and last week's log isn't there.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 6 actions 2 failed 1 unavailable
+    - group:
+      - text: Worked 6 actions 1 unavailable
+      - group:
+        - text: Read 2 files couldn't read backup-2026-11-08.log 1 failed
+        - list "Read 2 files":
+          - listitem:
+            - group: Read backup-2026-11-15.log
+          - listitem:
+            - group:
+              - text: Couldn't read backup-2026-11-08.log Failed
+              - tablist "Detail view":
+                - tab "Readable" [selected]
+                - tab "Raw"
+              - tabpanel "Readable":
+                - paragraph:
+                  - code: logs/backup-2026-11-08.log
+                  - button "Open backup-2026-11-08.log in the Work pane": Open file
+                - paragraph: Error
+                - button "Copy error"
+                - text: "ENOENT: no such file or directory, open 'logs/backup-2026-11-08.log'"
+          - listitem:
+            - group: Read prune-2026-11.log
+      - group: "Ran 1 command timed out: rsync 1 failed"
+      - group: Couldn't search posts on X for "heat pump rebate 2026 experiences" x_search needs xAI credentials Unavailable
+      - paragraph:
+        - text: scripted/dev-1
+        - button "Copy run id"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

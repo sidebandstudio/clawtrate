@@ -113,6 +113,17 @@ const newTask = (record: EngineRecord) => {
 };
 
 describe("a task named by its bot's agent", () => {
+  it("#4320: gives the agent the bot's rules, which decide the settings it runs with", async () => {
+    const name = heldName();
+    const bot = { ...BOT, agent: "codex", botRules: { deny: ["shell"] } };
+    const { record, worker } = engine(name.nameTask, { bot });
+    send(record, newTask(record), "why does the login page fail after a deploy?");
+    await name.called();
+    expect(name.asked[0]).toMatchObject({ rules: { deny: ["shell"] } });
+    name.answer("Login failure");
+    await worker.drain();
+  });
+
   it("gives the agent the bot's model and the list a look kept, never a task's own model", async () => {
     const name = heldName();
     const bot = { ...BOT, agent: "codex", model: "gpt-6.2-sol", effort: "high" };
@@ -675,5 +686,32 @@ describe("task.name.again", () => {
     expect(name.asked[1]?.text).not.toMatch(/taxes|April/);
     name.answer("Garden beds");
     await pressed;
+  });
+});
+
+describe("#3340: a name that is the namer's own word", () => {
+  it('#3340: names a task "noModel" or "stopped", as any other name', async () => {
+    for (const word of ["noModel", "stopped"]) {
+      const { record, worker } = engine(async () => word);
+      const taskId = newTask(record);
+      send(record, taskId, "what should this be called?");
+      await worker.drain();
+      expect(titleOf(record, taskId)).toEqual({ title: word, source: "agent" });
+    }
+  });
+
+  it('#3340: names a call "noModel" or "stopped", as any other subject', async () => {
+    for (const word of ["noModel", "stopped"]) {
+      const { record, worker } = engine(async () => word);
+      const taskId = newTask(record);
+      const callId = String(
+        command(record, "call.start", { taskId, speech: "local" }).receipt.made[0],
+      );
+      command(record, "message.send", { taskId, text: "Name this call", call: { id: callId } });
+      await worker.drain();
+      command(record, "call.end", { callId });
+      await worker.drain();
+      expect(record.snapshot(taskId).calls[0]?.subject).toBe(word);
+    }
   });
 });

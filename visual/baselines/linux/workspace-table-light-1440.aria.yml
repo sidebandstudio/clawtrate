@@ -8,39 +8,50 @@
       - heading "Bots" [level=2]
       - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
           - list "Otto's tasks":
             - listitem:
               - button "Main"
             - listitem:
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
             - listitem:
               - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
             - listitem:
               - button "Show 11 more"
+            - listitem:
+              - button "Settled"
         - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
           - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -54,7 +65,6 @@
       - paragraph: The media box has been slow all evening. Can you check whether something is wrong?
     - group "Otto":
       - paragraph: Nothing alarming that I can see from here. The system log is outside my workspace, so I could not read it. The inventory says the media box has a 500 GB disk, and the last note about it is from March.
-    - group: 2 actions · 1 failed
     - group "You":
       - paragraph: Keep an eye on it and tell me if the disk fills up.
     - group "Otto":
@@ -112,25 +122,22 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
-    - group: Worked 1 action
-    - group: Worked 5 actions 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - complementary "Work":
   - separator "Work pane width"
   - button "Bot settings"
   - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to data"
     - heading "disk-by-folder.csv" [level=3]
@@ -140,49 +147,50 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - textbox "Filter rows"
-    - tablist "See as":
-      - tab "Table" [selected]
-      - tab "Chart"
-    - status: 5 rows
-    - button "Copy table"
-    - grid "disk-by-folder.csv":
-      - rowgroup:
-        - row "folder before_gb after_gb note":
-          - columnheader "folder":
-            - button "folder"
-          - columnheader "before_gb":
-            - button "before_gb"
-          - columnheader "after_gb":
-            - button "after_gb"
-          - columnheader "note":
-            - button "note"
-      - rowgroup:
-        - row "transcode cache 180 0 Moved to transcode-cache.old":
-          - gridcell "transcode cache"
-          - gridcell "180"
-          - gridcell "0"
-          - gridcell "Moved to transcode-cache.old"
-        - row "container images 40 40 In use, kept":
-          - gridcell "container images"
-          - gridcell "40"
-          - gridcell "40"
-          - gridcell "In use, kept"
-        - row "rotated logs 6 6 Weekly, \"keep 4\"":
-          - gridcell "rotated logs"
-          - gridcell "6"
-          - gridcell "6"
-          - gridcell "Weekly, \"keep 4\""
-        - row "media library 1210 1210":
-          - gridcell "media library"
-          - gridcell "1210"
-          - gridcell "1210"
-          - gridcell
-        - row "backups 24 24 Two copies; one on rack-1":
-          - gridcell "backups"
-          - gridcell "24"
-          - gridcell "24"
-          - gridcell "Two copies; one on rack-1"
-    - status
+    - region "disk-by-folder.csv":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table" [selected]
+        - tab "Chart"
+      - status: 5 rows
+      - button "Copy table"
+      - grid "disk-by-folder.csv":
+        - rowgroup:
+          - row "folder before_gb after_gb note":
+            - columnheader "folder":
+              - button "folder"
+            - columnheader "before_gb":
+              - button "before_gb"
+            - columnheader "after_gb":
+              - button "after_gb"
+            - columnheader "note":
+              - button "note"
+        - rowgroup:
+          - row "transcode cache 180 0 Moved to transcode-cache.old":
+            - gridcell "transcode cache"
+            - gridcell "180"
+            - gridcell "0"
+            - gridcell "Moved to transcode-cache.old"
+          - row "container images 40 40 In use, kept":
+            - gridcell "container images"
+            - gridcell "40"
+            - gridcell "40"
+            - gridcell "In use, kept"
+          - row "rotated logs 6 6 Weekly, \"keep 4\"":
+            - gridcell "rotated logs"
+            - gridcell "6"
+            - gridcell "6"
+            - gridcell "Weekly, \"keep 4\""
+          - row "media library 1210 1210":
+            - gridcell "media library"
+            - gridcell "1210"
+            - gridcell "1210"
+            - gridcell
+          - row "backups 24 24 Two copies; one on rack-1":
+            - gridcell "backups"
+            - gridcell "24"
+            - gridcell "24"
+            - gridcell "Two copies; one on rack-1"
+      - status
   - status
 - status

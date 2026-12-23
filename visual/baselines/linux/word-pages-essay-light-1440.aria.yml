@@ -1,0 +1,181 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the fern essay, the creek survey and both copies of the ravine essay.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
+    - button "fern-essay.docx, Word document, 7.2 KB. Open in the Work pane.": fern-essay.docx Word document · 7.2 KB
+    - button "Save fern-essay.docx": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "creek-survey.docx, Word document, 9.4 KB. Open in the Work pane.": creek-survey.docx Word document · 9.4 KB
+    - button "Save creek-survey.docx": Save
+    - status
+    - button "ravine-essay.docx, Word document, 10 KB. Open in the Work pane.": ravine-essay.docx Word document · 10 KB
+    - button "Save ravine-essay.docx": Save
+    - status
+    - button "ravine-essay-unmarked.docx, Word document, 10 KB. Open in the Work pane.": ravine-essay-unmarked.docx Word document · 10 KB
+    - button "Save ravine-essay-unmarked.docx": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "fern-essay.docx" [level=3]
+    - button "About fern-essay.docx"
+    - button "Outline"
+    - button "Find in this file"
+    - button "Save fern-essay.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 8
+    - button "Next file"
+    - region "fern-essay.docx":
+      - group "Page 1 of 2":
+        - 'heading "Shade and Spores: How Ferns Hold the Forest Floor" [level=1]'
+        - paragraph: Mara Quill
+        - paragraph: "Field Ecology 204: Forest Understory"
+        - paragraph: Professor D. Okafor
+        - paragraph: October 14, 2026
+        - paragraph: "On the north slope of the ravine, where the canopy closes by late May, ferns are often the only green below knee height. They are easy to pass over as filler, yet the ground they cover behaves differently from the bare ground beside it: it holds water longer after rain, it loses less soil in a storm, and it shelters seedlings that would otherwise dry out within a week."
+        - paragraph:
+          - text: This essay argues that ferns do quiet structural work in a shaded forest. Drawing on three seasons of plot counts and on published studies of understory cover, it shows how a fern layer slows runoff, how its litter feeds the soil, and why its loss after a dry summer is
+          - emphasis: felt
+          - text: far more widely than the ferns themselves.
+        - paragraph: The plots were laid out in pairs, one inside a stand of ferns and one on open ground a few metres away, so that slope, light and soil were as close to the same as the site allowed.
+      - group "Page 2 of 2":
+        - heading "References" [level=1]:
+          - strong: References
+        - paragraph:
+          - text: Brennan, L., & Sato, K. (2021). Understory cover and soil moisture after summer storms in temperate ravines.
+          - emphasis: Journal of Forest Floor Studies, 14
+          - text: (3), 211–229.
+        - paragraph:
+          - text: Hollis, M. (2019).
+          - emphasis: "Shade and spores: A field guide to woodland ferns"
+          - text: (2nd ed.). Northfield Press.
+        - paragraph:
+          - text: Okafor, D., Lind, P., & Varga, E. (2024). Litter fall and nutrient return under fern canopies over three growing seasons.
+          - emphasis: Ecology of the Understory, 9
+          - text: ", 45–63."
+  - status
+- status

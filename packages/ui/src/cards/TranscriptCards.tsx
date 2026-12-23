@@ -5,9 +5,9 @@
 // how each looks (cards.css).
 
 import {
-  MAX_INTER_SESSION,
   selectLateQuestions,
   selectStartedTasks,
+  serviceWaitId,
   tasksShownHere,
   type LateQuestion,
   type Run,
@@ -26,6 +26,9 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
+import { markJump } from "../folds.ts";
+import { scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
@@ -46,19 +49,14 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "./MessagedCard.tsx";
-import {
-  botMessageKey,
-  mayDispatch,
-  nameOf,
-  routineMessage,
-  sentToTask,
-  sentVerb,
-} from "./model.ts";
+import { mayDispatch, routineMessage, sentToTask } from "./model.ts";
 import { Announcer } from "./parts.tsx";
-import { cardDomId, codingCalls, placeCards, refKey, type CardRef } from "./placement.ts";
+import { cardDomId, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
+import { ServiceCardView } from "./ServiceCard.tsx";
+import { ServiceWaitsContext, type ServiceWaits } from "./service-waits.ts";
 import { useCards } from "./useCards.ts";
 import "./cards.css";
 
@@ -73,6 +71,8 @@ type Scope = {
   sessionId: string | null;
   /** The task list of the connection this conversation is shown from (`tasksShownHere`). */
   listed: Record<string, Task[]>;
+  /** What waits for the person here from Slack and Discord (#4187). */
+  services: ServiceWaits;
 };
 
 const ScopeContext = createContext<Scope | null>(null);
@@ -84,10 +84,13 @@ const MAX_STEP_STATES = 64;
 export function CardScope({
   taskKey,
   transcript,
+  onTarget,
   children,
 }: {
   taskKey: string;
   transcript: Transcript;
+  /** A card is to be found as the task opens, from "Open in <bot>" or coming back from it. */
+  onTarget?: () => void;
   children: ReactNode;
 }) {
   const state = useClawtrateState();
@@ -131,6 +134,7 @@ export function CardScope({
   // On the engine, everything in the conversation is in time order: a card is never grouped under
   // the message that started its run.
   const inTime = useEngineMachine() !== undefined;
+  const services = useContext(ServiceWaitsContext);
   const placement = useMemo(
     () =>
       placeCards(
@@ -144,21 +148,14 @@ export function CardScope({
         cards.selected,
         startedTasks,
         lateQuestions,
-        { inTime },
+        { inTime, services: services.waits },
       ),
-    [transcript, cards.selected, startedTasks, lateQuestions, inTime],
+    [transcript, cards.selected, startedTasks, lateQuestions, inTime, services.waits],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
-  const { selected, settledRaw } = cards;
-  const handover: StepHandover = useMemo(() => {
-    const drawn = new Set(
-      codingCalls(selected)
-        .filter((card) => card.toolCallId !== null && settledRaw(card.stepId))
-        .map((card) => card.toolCallId!),
-    );
-    return {
-      isCard: (callId) => drawn.has(callId),
+  const handover: StepHandover = useMemo(
+    () => ({
       note: (callId, value) => {
         const states = stepStates.current;
         states.delete(callId);
@@ -166,8 +163,9 @@ export function CardScope({
         while (states.size > MAX_STEP_STATES) states.delete(states.keys().next().value as string);
       },
       stateOf: (callId) => stepStates.current.get(callId),
-    };
-  }, [selected, settledRaw]);
+    }),
+    [],
+  );
   const runOf = useCallback(
     (runId: string | null): Run | undefined =>
       runId ? transcript.runs.find((run) => run.id === runId) : undefined,
@@ -217,7 +215,8 @@ export function CardScope({
   useLayoutEffect(() => {
     const runId = takeArrival(taskKey);
     arriving.current = runId === null ? null : { taskKey, runId };
-  }, [taskKey]);
+    if (runId !== null) onTarget?.();
+  }, [taskKey, onTarget]);
   useLayoutEffect(() => {
     const pending = arriving.current;
     if (!pending || pending.taskKey !== taskKey) return;
@@ -226,9 +225,15 @@ export function CardScope({
         `details[data-target="from"][data-run-id="${CSS.escape(pending.runId)}"]`,
       );
       if (!element) return false;
-      element.open = true;
-      element.scrollIntoView({ block: "center" });
-      element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      // Once this commit is over, when React can draw the opened message before it is centred.
+      queueMicrotask(() => {
+        element.open = true;
+        flushSync(() => element.dispatchEvent(new Event("toggle")));
+        // A transcript that follows its end leaves the view here.
+        markJump(element);
+        scrollToMessage(element, "center");
+        element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      });
       return true;
     };
     if (open()) arriving.current = null;
@@ -245,6 +250,7 @@ export function CardScope({
   useLayoutEffect(() => {
     const back = takeReturnPoint(taskKey);
     if (!back) return;
+    onTarget?.();
     let frame = 0;
     const restore = (tries: number) => {
       const element = document.getElementById(back.domId);
@@ -257,7 +263,7 @@ export function CardScope({
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         scroller.dispatchEvent(new Event("scroll"));
-      } else element.scrollIntoView({ block: "center" });
+      } else scrollToMessage(element, "center");
       const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
         (each) => each.textContent?.startsWith("Open"),
       );
@@ -265,7 +271,7 @@ export function CardScope({
     };
     frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => restore(10))));
     return () => cancelAnimationFrame(frame);
-  }, [taskKey]);
+  }, [taskKey, onTarget]);
 
   // ⌘[ goes back to where "Open in <bot>" was chosen.
   useEffect(() => {
@@ -280,17 +286,20 @@ export function CardScope({
     return () => window.removeEventListener("keydown", onKey);
   }, [taskKey, openTask]);
 
+  const scope = useMemo(
+    () => ({
+      placement,
+      cards,
+      startedTasks,
+      lateQuestions,
+      sessionId: transcript.sessionId ?? null,
+      listed,
+      services,
+    }),
+    [placement, cards, startedTasks, lateQuestions, transcript.sessionId, listed, services],
+  );
   return (
-    <ScopeContext.Provider
-      value={{
-        placement,
-        cards,
-        startedTasks,
-        lateQuestions,
-        sessionId: transcript.sessionId ?? null,
-        listed,
-      }}
-    >
+    <ScopeContext.Provider value={scope}>
       <CardEnvContext.Provider value={env}>
         <StepHandoverContext.Provider value={handover}>
           <Announcer>{children}</Announcer>
@@ -303,7 +312,7 @@ export function CardScope({
 export function focusPending(ref: CardRef): void {
   const element = document.getElementById(cardDomId(ref));
   if (!element) return;
-  element.scrollIntoView({ block: "start" });
+  scrollToMessage(element, "start");
   // An approval's first decision, Allow, once the whole request shows; while it is cut, the
   // request, so nobody allows what they haven't seen.
   const decision =
@@ -338,7 +347,7 @@ export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 export { refKey };
 
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
-  const { cards, startedTasks, lateQuestions, sessionId, listed } = useScope();
+  const { cards, startedTasks, lateQuestions, sessionId, listed, services } = useScope();
   const env = useCardEnv();
   const domId = cardDomId(cardRef);
   switch (cardRef.kind) {
@@ -358,19 +367,20 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
           card={card}
           task={sentToTask(card, listed, env.taskKey)}
           read={cards.rawState(card.stepId)}
-          related={related(env, cards.selected, card.recipient.sessionKey, card.recipient.agentId)}
-          partial={partialHistory(env.transcript)}
         />
       );
     }
     case "t3-code": {
-      const card = codingCalls(cards.selected).find((each) => each.id === cardRef.id);
-      if (!card || !cards.settledRaw(card.stepId)) return null;
-      return <T3CodeCardView card={card} read={cards.rawState(card.stepId)} />;
+      const card = cards.selected.mcpCalls.find((each) => each.id === cardRef.id);
+      return card ? <T3CodeCardView card={card} read={cards.rawState(card.stepId)} /> : null;
     }
     case "late-question": {
       const card = lateQuestions.find((each) => each.id === cardRef.id);
       return card ? <LateQuestionCard card={card} sessionId={sessionId} domId={domId} /> : null;
+    }
+    case "service": {
+      const wait = services.waits.find((each) => serviceWaitId(each.seq) === cardRef.id);
+      return wait ? <ServiceCardView wait={wait} domId={domId} decide={services.decide} /> : null;
     }
     case "started-task": {
       // Drawn from what the step keeps of the call and its result, so it never waits on a read of
@@ -380,84 +390,6 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
       return <StartedTaskCardView card={card} read={cards.rawState(card.stepId)} />;
     }
   }
-}
-
-/**
- * Whether what this viewer holds of the task may leave out some of its
- * messages: history has earlier pages, which the engine does not load
- * (`hasMore`); runs or a run's steps were let go under the engine's bounds
- * (`runsOmitted`, `omittedSteps`); or the incoming messages fill their bound.
- */
-function partialHistory(transcript: Transcript): boolean {
-  return (
-    transcript.hasMore ||
-    transcript.runsOmitted > 0 ||
-    transcript.runs.some((run) => run.omittedSteps > 0) ||
-    transcript.interSession.length >= MAX_INTER_SESSION
-  );
-}
-
-/** Every message between this task's bot and one recipient that this task holds, oldest first. */
-function related(
-  env: CardEnv,
-  selected: ReturnType<typeof useCards>["selected"],
-  sessionKey: string | null,
-  agentId: string | null,
-) {
-  const sender = env.bot;
-  const same = (key: string | null, agent: string | null) =>
-    (sessionKey !== null && key === sessionKey) || (agentId !== null && agent === agentId);
-  const sent = selected.botMessages
-    .filter((card) => same(card.recipient.sessionKey, card.recipient.agentId) && card.text)
-    .map((card) => ({
-      id: card.id,
-      who: sender ?? {
-        id: "bot",
-        name: "The bot",
-        emoji: null,
-        avatarUrl: null,
-        theme: null,
-        model: null,
-        isDefault: false,
-      },
-      verb: sentVerb(botMessageKey(card)),
-      text: card.text!,
-      at: card.requestedAt,
-    }));
-  const replies = selected.botMessages
-    .filter((card) => same(card.recipient.sessionKey, card.recipient.agentId) && card.reply)
-    .map((card) => ({
-      id: `${card.id}:reply`,
-      who: recipientBot(env, card.recipient.agentId),
-      verb: "replied",
-      text: card.reply!.text,
-      at: card.resultAt,
-    }));
-  const incoming = env.transcript.interSession
-    .filter((message) => same(message.sourceSessionKey, message.senderAgentId))
-    .map((message) => ({
-      id: message.itemId,
-      who: recipientBot(env, message.senderAgentId),
-      verb: "sent",
-      text: message.text,
-      at: message.timestamp,
-    }));
-  return [...sent, ...replies, ...incoming].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-}
-
-function recipientBot(env: CardEnv, id: string | null) {
-  const name = nameOf(env.bots, id, "another bot");
-  return (
-    env.bots.find((bot) => bot.id === id) ?? {
-      id: id ?? name,
-      name,
-      emoji: null,
-      avatarUrl: null,
-      theme: null,
-      model: null,
-      isDefault: false,
-    }
-  );
 }
 
 /**

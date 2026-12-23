@@ -1,0 +1,740 @@
+/* A framed scene changes only what is drawn behind the chat. Reading, pressing and scrolling
+   stay with the chat, and every crop comes from the same picture. */
+:root[data-scene-frame] {
+  --scene-ink: var(--bg-pane);
+  --scene-display: var(--font-ui);
+  --scene-strength: 0.87;
+  --scene-haze: 0.23;
+}
+:root[data-scene-heading="serif"] {
+  --scene-display: ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+}
+:root[data-scene-heading="mono"] {
+  --scene-display: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-scene-heading="rounded"] {
+  --scene-display: ui-rounded, "Avenir Next", "Figtree Variable", sans-serif;
+}
+:root[data-scene-frame][data-look-depth="vivid"] {
+  --scene-strength: 1;
+  --scene-haze: 0.36;
+}
+:root[data-scene-frame][data-look-depth="quiet"],
+:root[data-scene-frame] [data-contrast]:not([data-contrast="original"]) > .scene-frame {
+  --scene-strength: 0.45;
+  --scene-haze: 0.095;
+}
+
+.scene-frame {
+  display: none;
+}
+:root[data-scene-frame] .scene-frame,
+.scene-still {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+  contain: strict;
+  container: scenery / size;
+  isolation: isolate;
+  pointer-events: none;
+  user-select: none;
+  background: var(--scene-ink);
+}
+/* A gallery theme's own light or weather, with no layout: its full picture stays exactly as it is,
+   and only the moving layer is drawn, over the picture and its wash, beside the chat by the same
+   mask as a layout's. */
+:root[data-scene-alive] {
+  --scene-strength: 0.87;
+}
+:root[data-scene-alive] .scene-frame {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  contain: strict;
+  container: scenery / size;
+  pointer-events: none;
+  user-select: none;
+}
+:root[data-scene-alive] .scene-frame > :not(.scene-side),
+:root[data-scene-alive] .scene-frame .scene-side > :not(.scene-motion) {
+  display: none;
+}
+/* With a layout the picture shows only through the frame, never in full behind it first. */
+:root[data-scene-frame] :is(.chat-landscape, .conversation-wallpaper) > :is(canvas, img) {
+  display: none;
+}
+/* A moving wallpaper's video (#3353) moves only in Full framing, where the picture shows whole:
+   drawn in the picture's place, with the picture's crop, strength and haze. The side framings
+   show its still frame. */
+.scene-horizon > .moving-video {
+  display: none;
+}
+:root[data-scene-frame="full"] .scene-horizon:has(> .moving-video) {
+  background-image: none;
+}
+:root[data-scene-frame="full"] .scene-horizon > .moving-video {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center var(--scene-height);
+}
+:root[data-scene-frame] .chat-landscape::after {
+  content: none;
+}
+:root[data-scene-frame]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper) > .scene-frame) {
+  container: scene-chat / inline-size;
+}
+/* Side crops narrow the column to keep them in view. Full keeps the app's own width. */
+:root[data-scene-frame]:not([data-scene-frame="full"])
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper) > .scene-frame)
+  :is(.transcript-inner, .composer-inner, .scene-frame) {
+  --transcript-max: min(760px, max(500px, 74cqw));
+}
+
+.scene-horizon,
+.scene-side,
+.scene-portrait,
+.scene-ground {
+  position: absolute;
+  display: block;
+  inset: 0;
+}
+.scene-horizon {
+  background: center top / 228% auto no-repeat;
+  opacity: var(--scene-haze);
+  mask-image: linear-gradient(to bottom, #000, transparent 36%, transparent 73%, #000);
+}
+.scene-side {
+  --wing: clamp(17cqw, calc((100cqw - 720px) / 2 + 40px), 36cqw);
+  --pos: calc(var(--scene-left) + 0.25 * var(--wing));
+  --wide: var(--scene-left-wide);
+  --leaf: left;
+  --flow: 90deg;
+  width: var(--wing);
+  right: auto;
+  overflow: clip;
+  opacity: var(--scene-strength);
+  mask-image: linear-gradient(var(--flow), #000 0 42%, #000e 61%, #0007 79%, transparent 100%);
+}
+.scene-side.scene-right {
+  --pos: calc(var(--scene-right) - 0.25 * var(--wing));
+  --leaf: right;
+  --wide: var(--scene-right-wide);
+  --flow: 270deg;
+  left: auto;
+  right: 0;
+}
+.scene-portrait {
+  top: clamp(4cqh, calc(24cqh - var(--wing) * 0.45), 16cqh);
+  bottom: auto;
+  height: min(108cqh, calc(3.25 * var(--wing)));
+  background: clamp(100%, var(--pos), 0px) center / auto 100% no-repeat;
+  transform: translateY(clamp(-26%, calc((40% - var(--scene-height)) * 0.72), 26%));
+  mask-image: linear-gradient(180deg, transparent, #000 10%, #000 31%, #000c 41%, transparent 61%);
+}
+.scene-filters {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+/* Light on water is drawn as short strokes. Enlarged in a side crop they would read as flat
+   bars, so the crop draws them out along the water (the filters are in the frame). */
+.scene-ground {
+  filter: var(--scene-water);
+  top: auto;
+  height: clamp(60cqh, calc(2.5 * var(--wing)), 88cqh);
+  background: var(--leaf) bottom / auto 133% no-repeat;
+  mask-image: linear-gradient(0deg, #000 0 36%, #000d 48%, transparent 72%);
+}
+/* Each picture answers to its own framing while two are on screen. */
+[data-framing="left"] .scene-right :is(.scene-portrait, .scene-ground),
+[data-framing="right"] .scene-left :is(.scene-portrait, .scene-ground) {
+  opacity: 0.24;
+}
+[data-framing="left"] .scene-left .scene-portrait,
+[data-framing="right"] .scene-right .scene-portrait {
+  background-size: auto max(55%, min(100%, calc(2 * var(--wing))));
+  mask-image: linear-gradient(to bottom, transparent, #000 19%, #000 60%, transparent 92%);
+}
+:where([data-framing="full"], .conversation:has(.transcript-inner[data-empty])) .scene-horizon {
+  background-size: cover;
+  background-position: center var(--scene-height);
+  mask-image: none;
+  opacity: calc(var(--scene-strength) * 0.74);
+}
+:where([data-framing="full"], .conversation:has(.transcript-inner[data-empty]))
+  :is(.scene-portrait, .scene-ground) {
+  display: none;
+}
+.scene-middle,
+.scene-periphery {
+  display: none;
+}
+/* As a chat narrows its two crops get shorter. Carry the quiet middle of the same picture
+   through the space between them. */
+@container scenery (min-width: 560px) and (max-aspect-ratio: 3/2) {
+  :root
+    .conversation:not(:has(.transcript-inner[data-empty]))
+    [data-shot="close"]:not([data-framing="full"])
+    .scene-middle {
+    display: block;
+    position: absolute;
+    inset: 7% 0 2%;
+    background: center center / auto 135% no-repeat;
+    mask-image: linear-gradient(transparent 6%, #000 31% 68%, transparent 95%);
+    opacity: 0.5;
+  }
+  :root .conversation [data-shot="close"] .scene-portrait {
+    mask-image: linear-gradient(transparent, #000 10%, #000 32%, #000c 43%, transparent 71%);
+  }
+  :root .conversation [data-shot="close"] .scene-ground {
+    min-height: 67cqh;
+  }
+}
+@container scenery (min-width: 560px) and (max-width: 720px) {
+  .scene-side {
+    --wing: 18cqw;
+    opacity: calc(0.87 * var(--scene-strength));
+  }
+  .scene-portrait {
+    height: calc(3 * var(--wing));
+  }
+}
+@container scenery (max-width: 559px) {
+  .scene-side {
+    --wing: 24cqw;
+  }
+  .scene-horizon {
+    background-size: cover;
+    background-position: center var(--scene-height);
+    mask-image: none;
+    opacity: calc(var(--scene-strength) * 0.47);
+  }
+  .scene-portrait,
+  .scene-ground {
+    display: none;
+  }
+}
+@container scenery (max-aspect-ratio: 4/5) {
+  .scene-portrait,
+  .scene-ground {
+    height: calc(3 * var(--wing));
+  }
+}
+@container scenery (min-aspect-ratio: 12/5) {
+  .scene-side {
+    --wing: 27cqw;
+  }
+  .scene-portrait {
+    height: 105cqh;
+    top: -2cqh;
+  }
+}
+
+/* Distant subjects need the top and bottom of the picture. Keep their outlines whole and show
+   the nearer half at each side. */
+:root [data-shot="wide"] .scene-side {
+  mask-image: linear-gradient(var(--flow), #000 0 62%, #000d 75%, transparent 100%);
+}
+:root [data-shot="wide"] .scene-portrait {
+  height: clamp(31cqh, calc(1.29 * var(--wing)), 95cqh);
+  top: max(1cqh, min(28cqh, calc(42cqh - 0.63 * var(--wing))));
+  background-size: auto 100%;
+  background-position: var(--wide) center;
+  mask-image: linear-gradient(
+    0deg,
+    transparent 0,
+    #000b 20%,
+    #000 34%,
+    #000 71%,
+    #000a 87%,
+    transparent 100%
+  );
+}
+:root [data-shot="wide"] .scene-ground {
+  filter: var(--scene-water-wide);
+  height: 61cqh;
+  background-size: auto 420%;
+  mask-image: linear-gradient(to top, #000e 0 47%, #0008 66%, transparent 96%);
+}
+:root [data-shot="wide"] .scene-horizon {
+  background-position: 24% top;
+  background-size: 440% auto;
+  opacity: calc(var(--scene-strength) * 0.31);
+  mask-image: linear-gradient(to bottom, #000, transparent 54%);
+}
+:root [data-shot="wide"][data-framing="full"] .scene-horizon,
+:root .conversation:has(.transcript-inner[data-empty]) [data-shot="wide"] .scene-horizon {
+  background-size: cover;
+  background-position: center var(--scene-height);
+  mask-image: none;
+  opacity: calc(var(--scene-strength) * 0.74);
+}
+@container scenery (max-width: 559px) {
+  :root .conversation [data-shot="wide"] .scene-horizon {
+    background-size: cover;
+    background-position: center var(--scene-height);
+    mask-image: none;
+    opacity: calc(var(--scene-strength) * 0.47);
+  }
+}
+:root [data-framing="full"] .scene-horizon {
+  inset: -9%;
+  transform: translateY(calc((40% - var(--scene-height)) * 0.12));
+}
+
+/* One continuous picture for a chat with nothing in it yet. Keep both edges of a landscape in
+   narrower layouts and feather only the sky and the foreground. */
+:root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-horizon {
+  inset: 0;
+  transform: none;
+  background-size: cover;
+  background-position: center var(--scene-height);
+  mask-image: none;
+  opacity: calc(var(--scene-strength) * 0.85);
+}
+:root
+  .conversation:has(.transcript-inner[data-empty])
+  [data-framing]
+  :is(.scene-portrait, .scene-ground) {
+  display: none;
+}
+@container scenery (max-aspect-ratio: 7/5) {
+  :root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-horizon {
+    background-size: 100% auto;
+    background-position: center center;
+    inset: auto 0;
+    height: 66.667cqw;
+    top: calc((100cqh - 66.667cqw) * 0.44);
+    mask-image: linear-gradient(transparent, #000 11%, #000 89%, transparent);
+  }
+}
+@container scenery (max-aspect-ratio: 7/5) or (min-aspect-ratio: 9/5) {
+  :root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-periphery {
+    display: block;
+    position: absolute;
+    inset: -36px;
+    pointer-events: none;
+    background: center / cover no-repeat;
+    filter: blur(24px);
+    opacity: calc(var(--scene-strength) * 0.64);
+  }
+}
+@container scenery (min-aspect-ratio: 9/5) {
+  :root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-horizon {
+    width: 150cqh;
+    left: calc((100cqw - 150cqh) / 2);
+    background-size: auto 100%;
+    background-position: center;
+    mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  }
+}
+
+/* Light and weather: the only parts that move, and only on transform and opacity. Motion sets a
+   pace that every period scales by, rain's own quicker one included. */
+:root:is([data-scene-frame], [data-scene-alive]) {
+  --scene-glow: var(--accent);
+  --scene-pace: 1;
+  --scene-speed: calc(8s * var(--scene-pace));
+}
+:root[data-scene-motion="lively"] {
+  --scene-pace: 0.5;
+}
+/* They move only beside the chat, never under its column, its message box or the controls and
+   strip across its top, so they never sit behind text and its contrast never counts them. The
+   column's own width and the frame's (the chat's) place the edge, so it follows the sidebar, the
+   work pane and the window. The edge stays 25 px from the column, so a scrollbar that takes up to
+   18 px (and moves the column half that) still leaves 16. It fades in over the feather. With no
+   room beside it for any of it at full strength, it holds (`watchRoom`): nothing runs unseen. */
+@property --scene-clear {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.scene-motion {
+  --scene-clear: max(0px, (100cqw - min(var(--transcript-max), 100cqw)) / 2 - 25px);
+  --scene-feather: 24px;
+  --scene-top: var(--header-height);
+  mask-image:
+    linear-gradient(
+      var(--flow),
+      #000 calc(var(--scene-clear) - var(--scene-feather)),
+      transparent var(--scene-clear)
+    ),
+    linear-gradient(transparent var(--scene-top), #000 calc(var(--scene-top) + 24px));
+  mask-composite: intersect;
+}
+.conversation[data-strip="true"] .scene-motion {
+  --scene-top: calc(var(--header-height) + var(--strip-band));
+}
+.scene-motion,
+.scene-light,
+.scene-weather {
+  position: absolute;
+  display: block;
+  inset: 0;
+}
+.scene-light {
+  inset: auto auto 3% 0;
+  width: 100%;
+  height: 44%;
+  opacity: 0.65;
+  background: radial-gradient(
+    ellipse closest-side at 35% 60%,
+    color-mix(in srgb, var(--scene-glow) 40%, transparent),
+    transparent
+  );
+}
+.scene-right .scene-light {
+  transform: scaleX(-1);
+}
+[data-scene-aura="none"] .scene-light {
+  display: none;
+}
+[data-scene-aura="northern"] .scene-light {
+  top: 0;
+  bottom: auto;
+  height: 70%;
+  background:
+    radial-gradient(
+      ellipse 55% 64% at 20% 7%,
+      color-mix(in srgb, var(--scene-glow) 56%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 64% 48% at 39% 20%,
+      color-mix(in srgb, var(--scene-glow) 35%, transparent),
+      transparent
+    );
+}
+[data-scene-aura="glints"] .scene-light {
+  background:
+    radial-gradient(
+      closest-side at 35% 70%,
+      var(--scene-glow),
+      transparent 6%,
+      color-mix(in srgb, var(--scene-glow) 29%, transparent) 14%,
+      transparent 75%
+    ),
+    radial-gradient(
+      closest-side at 65% 35%,
+      var(--scene-glow),
+      transparent 5%,
+      color-mix(in srgb, var(--scene-glow) 22%, transparent) 12%,
+      transparent 65%
+    );
+}
+.scene-weather {
+  color: var(--scene-glow);
+}
+.scene-weather i {
+  --flicker: scene-lift;
+  position: absolute;
+  left: var(--sx);
+  top: var(--sy);
+  width: var(--size);
+  height: var(--size);
+  background: currentColor;
+  border-radius: 80% 20% 80% 20%;
+  box-shadow: 0 0 5px 1px currentColor;
+  opacity: 0.72;
+}
+.scene-right .scene-weather {
+  transform: scaleX(-1) translateY(3%);
+}
+.scene-weather i:nth-child(4n) {
+  color: #fff5d8;
+}
+[data-scene-effect="none"] .scene-weather {
+  display: none;
+}
+[data-scene-effect="snow"] .scene-weather i {
+  --flicker: scene-fall;
+  border-radius: 50%;
+  box-shadow: 0 0 3px 1px #e9fdff55;
+  color: #ebfdff;
+}
+[data-scene-effect="petals"] .scene-weather i {
+  --flicker: scene-fall;
+  box-shadow: none;
+  width: calc(2.8 * var(--size));
+  height: calc(1.35 * var(--size));
+  background: linear-gradient(130deg, #fff3e3, currentColor);
+}
+[data-scene-effect="rain"] .scene-weather i {
+  --flicker: scene-rain;
+  --scene-speed: calc(1.55s * var(--scene-pace));
+  width: 1px;
+  height: calc(6 * var(--size));
+  border-radius: 0;
+  box-shadow: none;
+  background: linear-gradient(transparent, #b4d9efaa);
+}
+[data-scene-effect="stars"] .scene-weather i {
+  --flicker: scene-spark;
+  background: radial-gradient(circle, #fff8d9 10%, currentColor);
+  border-radius: 50%;
+}
+[data-scene-effect="embers"] .scene-weather i {
+  color: #ffad59;
+  box-shadow: 0 0 7px 1px #ff702b;
+}
+/* Still unless Motion is on, the frame is on screen in a visible window, and nothing asks for
+   less motion or more contrast. */
+@media (prefers-reduced-motion: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+  :root:not([data-motion="reduce"])[data-scene-motion]:not([data-scene-motion="still"])
+    .scene-frame[data-moving]
+    .scene-weather
+    i {
+    animation: var(--flicker) calc(var(--scene-speed) * var(--rate)) var(--delay) linear infinite
+      both;
+  }
+  :root:not([data-motion="reduce"])[data-scene-motion]:not([data-scene-motion="still"])
+    .scene-frame[data-moving]
+    .scene-right
+    .scene-weather
+    i {
+    animation-delay: calc(var(--delay) - 2.25s);
+  }
+  :root:not([data-motion="reduce"])[data-scene-motion]:not([data-scene-motion="still"])
+    .scene-frame[data-moving]
+    .scene-light {
+    animation: scene-breathe var(--scene-speed) ease-in-out infinite alternate;
+  }
+}
+@keyframes scene-breathe {
+  from {
+    opacity: 0.34;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+@keyframes scene-lift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 58px, 0) rotate(0);
+  }
+  26% {
+    opacity: 0.86;
+  }
+  68% {
+    opacity: 0.69;
+    transform: translate3d(var(--drift), -14px, 0) rotate(85deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(2px, -64px, 0) rotate(144deg);
+  }
+}
+@keyframes scene-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -74px, 0);
+  }
+  32% {
+    opacity: 0.96;
+    transform: translate3d(var(--drift), -27px, 0) rotate(68deg) scaleX(0.6);
+  }
+  65% {
+    opacity: 0.74;
+    transform: translate3d(1px, 28px, 0) rotate(180deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift), 84px, 0) rotate(222deg) scaleX(0.4);
+  }
+}
+@keyframes scene-rain {
+  from {
+    opacity: 0;
+    transform: translate3d(6px, -110px, 0) rotate(6deg);
+  }
+  28%,
+  73% {
+    opacity: 0.52;
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-15px, 100px, 0) rotate(6deg);
+  }
+}
+@keyframes scene-spark {
+  0%,
+  100% {
+    opacity: 0.18;
+    transform: scale(0.6);
+  }
+  45% {
+    opacity: 0.92;
+    transform: scale(1.12);
+  }
+}
+
+/* Headings, motif, edges and the message box decorate the app's own surfaces only. */
+:root[data-scene-frame]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  :is(.md :is(h1, h2, h3), .title-pill-name),
+:root[data-scene-frame] .ap-sample strong {
+  font-family: var(--scene-display);
+}
+:root[data-scene-frame] .ap-sample strong {
+  color: var(--accent);
+}
+:root[data-scene-frame]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .msg[data-role="assistant"]
+  .md
+  :is(h1, h2, h3) {
+  color: color-mix(in srgb, var(--text) 76%, var(--accent));
+  letter-spacing: -0.016em;
+}
+:root[data-scene-frame]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .msg[data-role="assistant"]
+  .md
+  h2 {
+  font-size: 1.26em;
+}
+:root[data-scene-emblem]:not([data-scene-emblem="none"])
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .msg[data-role="assistant"]
+  .md
+  :is(h1, h2)::before,
+:root[data-scene-emblem]:not([data-scene-emblem="none"]) .ap-sample strong::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+  margin-right: 0.34em;
+  background-color: var(--accent);
+  mask: var(--scene-emblem) center / contain no-repeat;
+}
+:root[data-scene-frame]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .composer-box,
+:root[data-scene-frame] .ap-sample-box {
+  position: relative;
+  isolation: isolate;
+}
+:root[data-scene-composer="art"]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .composer-box::before,
+:root[data-scene-composer="art"] .ap-sample-box::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  pointer-events: none;
+  z-index: -1;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, var(--bg-raised) 56%, transparent 97%),
+    var(--scene-picture, none) right bottom / 53% auto no-repeat;
+  opacity: 0.32;
+}
+:root[data-scene-composer="art"]
+  .conversation
+  .composer-box:has(.composer-input:not(:placeholder-shown))::before {
+  opacity: 0.1;
+}
+:root[data-scene-composer]:not([data-scene-composer="plain"])
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .composer-box::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse 28% 97% at 88% 85%,
+    color-mix(in srgb, var(--accent) 22%, transparent),
+    transparent
+  );
+}
+/* Lit while the box has focus, a little less while it holds a draft. */
+:root[data-scene-composer]:not([data-scene-composer="plain"])
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .composer-box:focus-within::after {
+  opacity: 1;
+}
+:root[data-scene-composer]:not([data-scene-composer="plain"])
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .composer-box:has(.composer-input:not(:placeholder-shown))::after {
+  opacity: 0.76;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"])[data-scene-motion]:not([data-scene-motion="still"])
+    .conversation
+    .composer-box::after {
+    transition: opacity 0.4s ease;
+  }
+}
+/* A message box the contrast check approved as solid (the Solid surface, or a picture too bright
+   for anything else) stays solid: no picture and no glow in it. */
+:root[data-look-finish="solid"] :is(.composer-box, .ap-sample-box)::before,
+:root[data-look-finish="solid"] .composer-box::after,
+.conversation:has(> :is([data-solid], [data-contrast="opaque"])) .composer-box::before,
+.conversation:has(> :is([data-solid], [data-contrast="opaque"])) .composer-box::after,
+.ap-sample[data-solid] .ap-sample-box::before {
+  content: none !important;
+}
+/* Edges never replace the focus ring: a focused message box keeps the chat's own. */
+:root[data-scene-trim="etched"]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  :is(.msg[data-role="assistant"] .bubble, .composer-box:not(:focus-within)),
+:root[data-scene-trim="etched"] :is(.ap-sample-reply, .ap-sample-box) {
+  --scene-line: color-mix(in srgb, var(--accent) 24%, var(--border));
+  box-shadow:
+    inset 0 0 0 1px var(--scene-line),
+    inset 0 1px 0 color-mix(in srgb, var(--accent) 19%, transparent),
+    0 3px 13px #0001;
+}
+:root[data-scene-frame]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  .msg[data-role="user"]
+  .bubble {
+  background-image: linear-gradient(
+    119deg,
+    transparent 65%,
+    color-mix(in srgb, var(--bg-inverse) 6%, transparent)
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+:root[data-scene-trim="luminous"]
+  .conversation:has(> :is(.chat-landscape, .conversation-wallpaper))
+  :is(.msg[data-role="user"] .bubble, .composer-box:not(:focus-within)),
+:root[data-scene-trim="luminous"] :is(.ap-sample-sent, .ap-sample-box) {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent),
+    0 2px 23px color-mix(in srgb, var(--accent) 13%, transparent);
+}
+:root[data-scene-trim]:not([data-scene-trim="quiet"]) .rail .bot-list .bot[aria-current="true"],
+:root[data-scene-trim]:not([data-scene-trim="quiet"])
+  .rail
+  .task-list
+  .task[aria-current="true"]::before {
+  background-image: linear-gradient(
+    112deg,
+    color-mix(in srgb, var(--accent) 7%, transparent),
+    transparent
+  );
+}
+@media (prefers-contrast: more), (forced-colors: active), (prefers-reduced-transparency: reduce) {
+  .scene-frame,
+  .scene-still,
+  :root[data-scene-frame] :is(.composer-box, .ap-sample-box)::before,
+  :root[data-scene-frame] .composer-box::after {
+    display: none !important;
+  }
+}

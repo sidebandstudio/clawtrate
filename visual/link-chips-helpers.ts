@@ -26,7 +26,7 @@ export const onEngine = (page: Page, status: "connected" | "reconnecting" = "con
   }, status);
 
 /**
- * The connection coming back, a step at a time, as `packages/core/src/client.ts` sets it: `dropped`,
+ * The connection coming back, a step at a time, as the client sets it: `dropped`,
  * as a socket close leaves it, with no access until the next hello; `greeted`, that hello, before
  * the bots are read again, with no gateway identity yet; `read`, the bots read again.
  */
@@ -42,10 +42,10 @@ export const reconnect = (page: Page, step: "dropped" | "greeted" | "read") =>
         const connection = {
           ...state.connection,
           status: "reconnecting" as const,
-          canWrite: false,
+          canOperate: false,
           canAnswer: false,
           canApprove: false,
-          canAdmin: false,
+          canManage: false,
         };
         return { ...state, connection };
       }
@@ -139,3 +139,31 @@ export async function withKeptChip(page: Page, which: "own" | "other"): Promise<
   await openFixture(page, OPEN);
   return key;
 }
+
+/** The engine's line that Otto has used its runs for the day, after the task's last message. */
+export const runsUsedLine = (page: Page) =>
+  page.evaluate((task) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const transcript = state.transcripts[task]!;
+      const line: TranscriptItem = {
+        id: "runs-used",
+        role: "system",
+        timestamp: (transcript.items.at(-1)?.timestamp ?? 0) + 60_000,
+        blocks: [
+          {
+            kind: "text",
+            text: "Otto has used its 20 runs for today. Routines and other bots can start it again tomorrow.",
+          },
+        ],
+        model: null,
+        messageId: "runs-used",
+        runsUsed: 20,
+      };
+      const items = [...transcript.items, line];
+      return {
+        ...state,
+        transcripts: { ...state.transcripts, [task]: { ...transcript, items } },
+      };
+    });
+  }, TASK);

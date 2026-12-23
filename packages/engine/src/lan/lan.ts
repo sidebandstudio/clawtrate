@@ -10,13 +10,8 @@ import type { TurnClock } from "../turns/runner.ts";
 import { lanPortTaken, type ShellLan } from "../wire/frames.ts";
 import { LAN_ADDRESS_LOOK_MS, privateAddresses } from "./addresses.ts";
 import { BONJOUR_TYPE, bonjourName, type Bonjour, type BonjourPublished } from "./bonjour.ts";
-import {
-  LAN_NOT_ON_WINDOWS,
-  LAN_NOT_PRIVATE_LINE,
-  makeLanMaterial,
-  readLanMaterial,
-  type LanMaterial,
-} from "./key.ts";
+import { KEY_GONE, KEY_UNREADABLE } from "../key-words.ts";
+import { LAN_NOT_ON_WINDOWS, type EngineKey, type LanMaterial } from "./key.ts";
 
 /**
  * The host a code or a device session for the local network carries, whichever address it came in
@@ -27,9 +22,6 @@ export const LAN_HOST = "(local network)";
 export const LAN_NOT_AVAILABLE = { refused: "This engine does not listen on the local network." };
 export const LAN_NO_ADDRESS = "This computer has no address on the local network now.";
 export const LAN_FAILED = "The engine could not listen on the local network.";
-/** Said at a start that finds no key and certificate to listen with: `lan.on` makes them again. */
-export const LAN_NO_CERT_LINE =
-  "The engine's certificate for the local network is missing; it listens there again once the local network is turned on.";
 /** Said once a publish on Bonjour fails: the engine still listens. */
 export const LAN_BONJOUR_FAILED_LINE = "The engine could not be published on Bonjour.";
 
@@ -74,8 +66,6 @@ export interface LanKept {
  * engine. Tests give a stand-in Bonjour, their own addresses and loopback to listen on.
  */
 export interface LanSetUp {
-  /** Where `openssl` is, looked for only when a certificate must be made; undefined for none. */
-  openssl(): string | undefined;
   bonjour: Bonjour;
   /** The computer's private IPv4 addresses now; by default read from its interfaces. */
   addresses?: () => string[];
@@ -96,7 +86,7 @@ export interface LanDoor {
 export interface Lan {
   /** The server's door; called once, before `start`. */
   attach(door: LanDoor): void;
-  /** At a start: listens again when on, with the key and certificate kept. Never runs `openssl`. */
+  /** At a start, and once there is a new key: listens when on, with the engine's key. */
   start(): Promise<void>;
   /** The `Host` headers answered: each address and the Bonjour name, with the port. */
   hosts(): string[];
@@ -116,7 +106,7 @@ export interface Lan {
 
 export interface LanOptions {
   setUp: LanSetUp;
-  home: string;
+  key: EngineKey;
   record: LanKept;
   engineId: string;
   clock: TurnClock;
@@ -138,7 +128,7 @@ const validPort = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65_535;
 
 export function createLan(options: LanOptions): Lan {
-  const { setUp, home, record, engineId, clock, log } = options;
+  const { setUp, key, record, engineId, clock, log } = options;
   const platform = setUp.platform ?? process.platform;
   const readAddresses = setUp.addresses ?? (() => privateAddresses());
   const bindHost = setUp.bindHost ?? "0.0.0.0";
@@ -337,6 +327,20 @@ export function createLan(options: LanOptions): Lan {
       ? undefined
       : { port: listening.port, pin: listening.material.pin, addresses: [...addresses] };
 
+  /** The engine's key, for a start; the shell says when there is none to listen with. */
+  const kept = (): LanMaterial | { refused: string } => {
+    const material = key.now();
+    if ("refused" in material) {
+      reason =
+        material.refused === KEY_GONE
+          ? "no-certificate"
+          : material.refused === KEY_UNREADABLE
+            ? "key-unreadable"
+            : "failed";
+    }
+    return material;
+  };
+
   /** The kept port, tried again on the address timer while another program holds it. */
   const retryLater = (): void => {
     cancelRetry?.();
@@ -346,11 +350,8 @@ export function createLan(options: LanOptions): Lan {
       void inTurn(async () => {
         const { on, port } = record.lanKept();
         if (mine !== epoch || !on || listening !== undefined || port === undefined) return;
-        const material = readLanMaterial(home);
-        if (typeof material === "string") {
-          reason = material === "missing" ? "no-certificate" : "failed";
-          return changed();
-        }
+        const material = kept();
+        if ("refused" in material) return changed();
         const opened = await open(material, port);
         // Turned off while it opened: what it opened goes.
         if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
@@ -363,24 +364,17 @@ export function createLan(options: LanOptions): Lan {
 
   /** `mine`: the turns off so far when it was asked for; one after it lets go of what it made. */
   const turnOn = async (payload: Record<string, unknown>, mine: number) => {
-    if (Object.keys(payload).some((key) => key !== "port")) return { refused: LAN_BAD_PORT };
+    if (Object.keys(payload).some((name) => name !== "port")) return { refused: LAN_BAD_PORT };
     if (payload.port !== undefined && !validPort(payload.port)) return { refused: LAN_BAD_PORT };
     if (platform === "win32") return { refused: LAN_NOT_ON_WINDOWS };
     if (mine !== epoch) return { refused: LAN_TURNED_OFF };
-    const kept = record.lanKept().port;
-    const port = payload.port ?? kept ?? firstPort;
+    const port = payload.port ?? record.lanKept().port ?? firstPort;
     if (listening !== undefined) {
       return payload.port === undefined || payload.port === listening.port
         ? { value: shown()! }
         : { refused: lanListensOn(listening.port) };
     }
-    const material = await makeLanMaterial({
-      home,
-      openssl: () => setUp.openssl(),
-      signal: closing.signal,
-    });
-    if (closing.signal.aborted) return CLOSING;
-    if (mine !== epoch) return { refused: LAN_TURNED_OFF };
+    const material = key.now();
     if ("refused" in material) return material;
     const opened = await open(material, port);
     if (opened === "taken") return { refused: lanPortTaken(port) };
@@ -422,15 +416,9 @@ export function createLan(options: LanOptions): Lan {
       // In turn, so a `lan.on` that comes meanwhile waits for it.
       const mine = epoch;
       await inTurn(async () => {
-        if (mine !== epoch) return;
-        const material = readLanMaterial(home);
-        if (material === "missing") {
-          reason = "no-certificate";
-          log?.(LAN_NO_CERT_LINE);
-        } else if (material === "not-private") {
-          reason = "failed";
-          log?.(LAN_NOT_PRIVATE_LINE);
-        } else {
+        if (mine !== epoch || listening !== undefined) return;
+        const material = kept();
+        if (!("refused" in material)) {
           const opened = await open(material, port ?? firstPort);
           // Turned off while it opened: what it opened goes.
           if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());

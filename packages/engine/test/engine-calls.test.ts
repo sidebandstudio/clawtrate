@@ -48,11 +48,12 @@ const made = (result: Frame) => (result.made as string[])[0] as string;
 
 /** The items as the person's app reads them: id, status and what says they are the engine's. */
 const calls = (shown: Frame) =>
-  (shown.items as Frame[]).map(({ id, status, engineTool, engineTitle }) => ({
+  (shown.items as Frame[]).map(({ id, status, engineTool, engineTitle, existed }) => ({
     id,
     status,
     ...(engineTool === undefined ? {} : { engineTool }),
     ...(engineTitle === undefined ? {} : { engineTitle }),
+    ...(existed === undefined ? {} : { existed }),
   }));
 
 /**
@@ -119,6 +120,27 @@ describe("the engine's own calls, with the scripted agent", () => {
       { id: "sent", status: "completed", engineTool: "send_file", engineTitle: "chart.png" },
       // Answered by the engine, refused: its mark stays, with no title.
       { id: "missing", status: "failed", engineTool: "send_file" },
+    ]);
+  });
+
+  it("#3546: marks a remember that found its item already there, so its row offers nothing to undo", async () => {
+    const save = { scope: "bot", text: "Keeps a weekly plan." };
+    const { peer, botId } = await engineWith([
+      [
+        { type: "tool", id: "saved", tool: "remember", input: save },
+        { type: "tool", id: "again", tool: "remember", input: save },
+        { type: "say", pieces: ["Done."] },
+      ],
+    ]);
+    expect(calls(await run(peer, botId, "Plan"))).toEqual([
+      { id: "saved", status: "completed", engineTool: "remember", engineTitle: save.text },
+      {
+        id: "again",
+        status: "completed",
+        engineTool: "remember",
+        engineTitle: save.text,
+        existed: true,
+      },
     ]);
   });
 

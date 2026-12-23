@@ -4,14 +4,24 @@
 // they can be started from outside the card too.
 
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
+import { themePanel } from "../theme-panel.ts";
 import { haptic } from "../../haptics.ts";
 import type { ArtContrast } from "../art-contrast.ts";
 import { illustrateTheme, type ArtworkProgress } from "./illustration.ts";
-import { artworkSchema, readTheme, THEME_SCHEMA, themeQuestion } from "./answer.ts";
+import { applyDesign, designRequest, UNCHANGED_ART } from "./design-request.ts";
+import {
+  artworkSchema,
+  extendedThemeSchema,
+  ANSWER_TOO_LONG,
+  checkExtendedTheme,
+  readTheme,
+  THEME_SCHEMA,
+  themeQuestion,
+} from "./answer.ts";
 import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
 import { SELECTION_CHANGED } from "./host.ts";
-import type { DesignedTheme, KeptTheme, ThemeDesignerHost } from "./host.ts";
+import type { DesignedTheme, HostPick, KeptTheme, ThemeDesignerHost } from "./host.ts";
 
 /** Without a stated long wait the designer keeps its original limit. */
 export const ASK_TIME_LIMIT_MS = 90_000;
@@ -22,8 +32,6 @@ const BACKSTOP_MS = 60_000;
 const DECLINED =
   "The model declined this request. Your theme is unchanged. Try describing the scene or colors directly.";
 const INCOMPLETE = "Studio didn't receive a complete reply. Your theme is unchanged.";
-const ANSWER_TOO_LONG =
-  "The reply was too large to open. Your theme is unchanged. Try a simpler scene.";
 const PROGRAM_LIMIT = "The model stopped before completing the request. Your theme is unchanged.";
 const MALFORMED = "The theme data was missing or malformed. Your theme is unchanged.";
 const CONNECTION_LOST = "The connection timed out. Your theme is unchanged.";
@@ -89,6 +97,9 @@ export const turnsFor = (state: DesignerState, target: string) =>
 
 export const selectedTheme = (host: ThemeDesignerHost) => host.themeId?.() ?? host.current().name;
 
+export const savedDuringEdit = (name: string, editing: string) =>
+  `Saved ${name}. Finish editing ${editing} to switch to it.`;
+
 export const NO_IMAGES =
   "This subscription can’t receive image references. Choose another model or remove the images.";
 
@@ -134,7 +145,11 @@ export type DesignerState = Draft & {
   /** New was pressed: the next question makes a new theme rather than refining one. */
   fresh: boolean;
   /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
-  kept: (KeptTheme & { turn: number; updated?: true })[];
+  kept: (KeptTheme & {
+    turn: number;
+    updated?: true;
+    aside?: { after: HostPick | undefined; panel: number };
+  })[];
 };
 
 export const canSuggest = (state: DesignerState) =>
@@ -253,7 +268,7 @@ export type AskOptions = {
  */
 export type AskOutcome =
   | { kept: KeptTheme; turn: number }
-  | { saved: string; turn: number }
+  | { saved: string; turn: number; note?: string }
   | { failure: string }
   | { stopped: true }
   | { busy: true }
@@ -281,7 +296,7 @@ export function createDesignerSession(
   // A checked design the store refused stays in this window. Sending the same draft again
   // retries the save without asking the agent for a different design.
   let unsaved:
-    | { key: string; theme: DesignedTheme; galleryOnly: boolean; mark: string }
+    | { key: string; theme: DesignedTheme; extended: boolean; galleryOnly: boolean; mark: string }
     | undefined;
   let previousSuggestion = "";
   let explicitRefine = false;
@@ -313,7 +328,8 @@ export function createDesignerSession(
    * a theme it made before (the window was opened again since), unless New was pressed.
    */
   const refining = (host?: ThemeDesignerHost) =>
-    !state.fresh && (explicitRefine || state.kept.length > 0 || host?.designed?.() === true);
+    !state.fresh &&
+    (explicitRefine || state.kept.some((each) => !each.aside) || host?.designed?.() === true);
 
   const stopAsking = () => void bridge.invoke({ type: "stopAskingAgent" }).catch(() => {});
 
@@ -328,7 +344,10 @@ export function createDesignerSession(
   ): Promise<AskOutcome> {
     const typed = options.words === undefined;
     const refine = options.fresh !== true && refining(host);
-    const images = typed ? state.references.map((item) => item.wire) : [];
+    // A moving wallpaper's reference is only ever local: never sent.
+    const images = typed
+      ? state.references.filter((item) => !item.moving).map((item) => item.wire)
+      : [];
     const fallback = picturePrompt(refine, images.length);
     const text = (options.words ?? state.question).trim().slice(0, QUESTION_MAX_CHARS) || fallback;
     if (text === "") return { empty: true };
@@ -378,7 +397,9 @@ export function createDesignerSession(
     const asked = { stop: () => finish("stopped") };
     out = asked;
     // Refining: the theme in use goes with the question, so only what is asked for changes.
-    const current: DesignedTheme | undefined = refine ? host.current() : undefined;
+    const extended = host.extended?.() === true && !artwork;
+    const current = refine ? host.current(extended) : undefined;
+    const request = extended ? designRequest(text, current, host.hasWallpaper?.()) : undefined;
     const source = refine ? host.source?.() : undefined;
     const key = JSON.stringify([
       text,
@@ -390,7 +411,7 @@ export function createDesignerSession(
       artwork,
       refine ? host.mark() : null,
     ]);
-    const retry = unsaved?.key === key ? unsaved : undefined;
+    const retry = unsaved?.key === key && (!extended || unsaved.extended) ? unsaved : undefined;
     unsaved = undefined;
     change({
       asking: true,
@@ -424,9 +445,13 @@ export function createDesignerSession(
                 subscription: choice.subscription,
                 model: choice.model,
                 ...(choice.effort === undefined ? {} : { effort: choice.effort }),
-                prompt: themeQuestion(text, current),
+                prompt: themeQuestion(text, current, extended),
                 ...(images.length ? { images } : {}),
-                schema: artwork ? artworkSchema(artwork.edit ? "revise" : "paint") : THEME_SCHEMA,
+                schema: artwork
+                  ? artworkSchema(artwork.edit ? "revise" : "paint")
+                  : request
+                    ? extendedThemeSchema(request)
+                    : THEME_SCHEMA,
                 ...(long ? { wait: "long" as const } : {}),
               })
               .then(async (first) => {
@@ -479,8 +504,18 @@ export function createDesignerSession(
       return failed(failureOf(end, long, choice.effort));
     }
     if (artFailure) return failed(artFailure);
-    const theme = retry?.theme ?? prepared ?? readTheme(end.answer);
-    if (theme === undefined) return failed(long ? MALFORMED : NO_THEME);
+    let theme: DesignedTheme | undefined;
+    if (request && !retry) {
+      const reply = checkExtendedTheme(end.answer, request);
+      if (!reply) return failed(long ? MALFORMED : NO_THEME);
+      if ("refused" in reply) return failed(reply.refused);
+      theme = applyDesign(reply, current);
+      if (!theme) return failed(UNCHANGED_ART);
+    } else {
+      // Turning Extended off after a refusal lets the same draft save its colours.
+      theme = prepared ?? (request || artwork ? retry?.theme : readTheme(end.answer));
+      if (!theme) return failed(long ? MALFORMED : NO_THEME);
+    }
     let checkedPicture: ArtContrast | undefined;
     if (refine && !theme.artwork?.wallpaper && (source || revision() === started)) {
       try {
@@ -495,20 +530,24 @@ export function createDesignerSession(
     // Follow newer writes even if their storage event has yet to reach this window.
     // Making room in a full gallery retries only the save. A newer choice still wins,
     // whether made during the question or while the answer waited for space.
+    const editing = themePanel.changedEdit();
     const changed =
       revision() !== started ||
+      editing !== null ||
       (retry !== undefined && (retry.galleryOnly || retry.mark !== host.mark()));
-    if (changed && (!host.saveAside || options.fromChat)) return failed(SELECTION_CHANGED);
+    if (changed && (!host.saveAside || (options.fromChat && !editing)))
+      return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;
+    if (!changed) themePanel.allowsChoice();
     const kept = changed
       ? host.saveAside!(theme, source, checkedPicture)
       : refine
         ? host.refine(theme, checkedPicture)
         : host.keep(theme);
     if ("refused" in kept) {
-      unsaved = { key, theme, galleryOnly: changed, mark: host.mark() };
+      unsaved = { key, theme, extended, galleryOnly: changed, mark: host.mark() };
       return failed(kept.refused, theme.name);
     }
     const updated = refine && "copied" in kept && !kept.copied;
@@ -564,23 +603,37 @@ export function createDesignerSession(
         });
       }
     }
+    // Clear only what was sent. Moving wallpapers stay in the box for local use.
+    const remaining = typed
+      ? { question: "", references: state.references.filter((item) => item.moving) }
+      : {};
     if ("target" in kept) {
       // Keep this turn with its own card. Its colours have never been in use, so neither
       // the header reveal nor the Undo for the newer choice belongs to this answer.
+      const note = editing ? savedDuringEdit(kept.name, editing.name) : SELECTION_CHANGED;
       change({
         asking: false,
         turns,
-        note: SELECTION_CHANGED,
+        note: editing ? "" : note,
+        ...(editing && {
+          kept: [
+            ...state.kept,
+            {
+              ...kept.reversal,
+              turn: id,
+              aside: { after: host.picks?.().at(-1), panel: editing.serial },
+            },
+          ],
+        }),
         fresh: false,
-        ...(typed ? blank : {}),
+        ...remaining,
       });
-      return { saved: kept.name, turn: id };
+      return { saved: kept.name, turn: id, ...(editing && { note }) };
     }
     change({
       asking: false,
       turns,
-      // What was sent from the box is done: it is clear for the next change.
-      ...(typed ? blank : {}),
+      ...remaining,
       fresh: false,
       kept: [
         ...state.kept,

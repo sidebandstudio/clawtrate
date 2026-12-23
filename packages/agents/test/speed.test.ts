@@ -43,7 +43,9 @@ function nameStandIn(stdout: string) {
   const calls: ProgramCall[] = [];
   const start = (call: ProgramCall) => {
     calls.push(call);
-    return { ended: Promise.resolve({ code: 0, stdout }), stop() {} };
+    // A name run also lists the bot's tool servers first; that call is `codex mcp list`.
+    const out = call.args.includes("mcp") ? "[]" : stdout;
+    return { ended: Promise.resolve({ code: 0, stdout: out }), stop() {} };
   };
   return { calls, start };
 }
@@ -190,7 +192,7 @@ describe("standard speed unless asked, wherever a program is started or continue
     expect(nameCall?.args).toEqual(expect.arrayContaining(["-c", 'service_tier="default"']));
 
     codex.sent.length = 0;
-    await adapter.look(look);
+    await adapter.look({ ...look, readLimits: () => true });
     expect(codex.sent.map((frame) => frame.method)).toEqual([
       "initialize",
       "initialized",

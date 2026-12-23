@@ -9,16 +9,17 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ActionScope, ItemFeed, RunFeed } from "../../ui/src/actions/feed.tsx";
+import { ActionScope, ItemFeed, RunFeed, WorkingLine } from "../../ui/src/actions/feed.tsx";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { CardScope, TrailingCards } from "../../ui/src/cards/TranscriptCards.tsx";
+import { statusLineFor } from "../../ui/src/live.ts";
 import { RunReply } from "../../ui/src/LiveTurn.tsx";
 import { Rail } from "../../ui/src/Rail.tsx";
 import { useSelection } from "../../ui/src/selection.ts";
 import { bot, engine, peer, until } from "./engine.ts";
 
 // The device's "Show commands" and "Show thinking" switches read its storage, which a markup
-// render has none of: commands shown, so a running turn's finished command is drawn as its card.
+// render has none of: commands shown, so a running turn's finished command is in its working line.
 vi.mock("../../ui/src/preferences.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useShowCommands: () => [true, () => {}],
@@ -30,7 +31,7 @@ vi.mock("../../ui/src/actions/view-state.ts", async (original) => ({
   useView: (_task: string, _key: string, fallback: unknown) => [fallback, () => {}],
 }));
 
-const info = { kind: "desktop", version: "test", devGateway: null } as const;
+const info = { kind: "desktop", version: "test" } as const;
 
 /** A bridge over a state that stays as it is. */
 function bridgeOf(state: ClawtrateState): ClawtrateBridge {
@@ -97,6 +98,7 @@ describe("the UI's screens on the engine's state", () => {
         onePane: false,
         onOpen: nothing,
         onShowList: nothing,
+        onShowWaiting: () => false,
         onOpenSettings: nothing,
         onNewBot: null,
         inert: false,
@@ -128,6 +130,19 @@ describe("the UI's screens on the engine's state", () => {
           reply: (each: Run) => createElement(RunReply, { run: each }),
         }),
         createElement(TrailingCards, { key: "cards" }),
+        createElement(WorkingLine, {
+          key: "line",
+          taskKey: key,
+          run,
+          callId: null,
+          bot: state.bots.find((each) => each.id === botId)!,
+          view: statusLineFor(run, transcript, {
+            connected: true,
+            engine: true,
+            interactive: true,
+          }),
+          onShow: null,
+        }),
       ],
     });
     const conversation = renderToStaticMarkup(
@@ -136,12 +151,14 @@ describe("the UI's screens on the engine's state", () => {
         children: createElement(CardScope, { taskKey: key, transcript, children: feed }),
       }),
     );
-    // The bot's reply, its finished command read by the screens' own reading, and the approval
-    // with the decisions the agent's options have.
-    const text = conversation.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ");
-    expect(text).toContain("Looked at the files.");
-    expect(text).toMatch(/Ran\s+ls\s+-la src/);
-    expect(text).toContain("Delete b.ts?");
+    // The bot's reply and the approval with the decisions the agent's options have, and in the block
+    // of the working line under them its finished command, read by the screens' own reading.
+    const textOf = (html: string) => html.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ");
+    const [chat, block] = conversation.split('data-testid="status-panel"');
+    expect(textOf(chat!)).toContain("Looked at the files.");
+    expect(textOf(chat!)).toContain("Delete b.ts?");
+    expect(textOf(chat!)).not.toMatch(/Ran\s+ls/);
+    expect(textOf(block!)).toMatch(/Ran\s+ls\s+-la src/);
     expect(conversation).toContain('data-decision="allow-once"');
     expect(conversation).toContain('data-decision="deny"');
   });

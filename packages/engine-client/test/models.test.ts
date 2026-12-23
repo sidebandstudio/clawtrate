@@ -49,7 +49,7 @@ describe("models on the engine", () => {
       {
         provider: "codex",
         id: "default",
-        name: "Codex's default",
+        name: "Codex picks",
         available: true,
         levels: ["low", "high"],
         defaultLevel: "high",
@@ -86,7 +86,7 @@ describe("models on the engine", () => {
     expect(codexModels(me.client.state)[0]).toEqual({
       provider: "codex",
       id: "default",
-      name: "Codex's default",
+      name: "Codex picks",
       available: true,
       levels: [],
       defaultLevel: null,
@@ -102,7 +102,7 @@ describe("models on the engine", () => {
       {
         provider: "codex",
         id: "default",
-        name: "Codex's default",
+        name: "Codex picks",
         available: true,
         levels: [],
         defaultLevel: null,
@@ -126,7 +126,7 @@ describe("models on the engine", () => {
     expect(me.client.state.tasksByBot[botId]?.find((each) => each.key === main.key)).toBe(main);
   });
 
-  it("changes a task's model from its next turn, and the bot's own puts back null", async () => {
+  it("F-044: changes a task's model from its next turn, whose run records it, and the bot's own puts back null", async () => {
     const { address, agent } = await engine(
       [[{ type: "say", pieces: ["One"] }], [{ type: "say", pieces: ["Two"] }]],
       listing(LISTED),
@@ -158,6 +158,8 @@ describe("models on the engine", () => {
     await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });
     await until(me.client, (state) => replied(state.transcripts[key], "Two"));
     expect(agent.started.map((turn) => turn.choice?.model)).toEqual([undefined, "gpt-b"]);
+    // The run on the agent's default names none; the next one, the model it was given.
+    expect(me.client.state.transcripts[key]?.runs.map((run) => run.model)).toEqual([null, "gpt-b"]);
 
     // The bot runs on its agent's default: choosing that is the bot's own again.
     await me.apply({
@@ -213,7 +215,7 @@ describe("models on the engine", () => {
     });
     const patch = { model: "codex/gpt-b" };
     await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
-    expect(sent("bot.update").slice(before.bot)).toEqual([{ botId, model: "gpt-b", effort: null }]);
+    expect(sent("bot.update").slice(before.bot)).toEqual([{ botId, model: "gpt-b" }]);
     expect(sent("task.model.set").slice(before.task)).toEqual([{ taskId: key, model: null }]);
 
     await until(me.client, () => me.client.bot(botId)?.model === "gpt-b");

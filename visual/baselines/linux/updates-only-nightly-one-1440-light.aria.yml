@@ -1,11 +1,13 @@
 - region "Updates":
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
-  - paragraph: This build can't install updates itself.
   - group "Update status":
-    - text: Clawtrate 0.1.0 Not checked yet.
-    - button "Check for Updates"
+    - text: Clawtrate Version 0.1.0 · Not checked yet.
+    - button "Check for updates"
   - text: Update track The next check asks the Beta source.
-  - group: Build details
-  - button "Credits and licenses"
+  - group: Build details Stable
+  - paragraph: This build can't install updates itself.
   - status: Not checked yet. This build can't install updates itself.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "This Mac": This Mac Engine 0.1.0

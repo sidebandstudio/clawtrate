@@ -16,6 +16,7 @@ import {
   createWriteStream,
   existsSync,
   fstatSync,
+  futimesSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -109,6 +110,12 @@ export const UPDATE_WAITS = {
   codesign: 30_000,
   /** The new version answering `--version --json`. */
   version: 15_000,
+  /**
+   * Before the service's restart, its engine's running and queued turns ending: the restart then
+   * stops the ones still at work, and the engine that starts records what it did to each
+   * (`Turn.recovery`).
+   */
+  turns: 10 * 60_000,
   /** The service's engine answering on the new version after its restart, its start finished. */
   up: 60_000,
   /**
@@ -119,6 +126,10 @@ export const UPDATE_WAITS = {
 };
 /** How often the service's engine is asked for its version while it comes up. */
 const UP_POLL_MS = 500;
+/** How often it is asked whether turns still run, before its restart. */
+const TURNS_POLL_MS = 2_000;
+/** How many of those asks in a row may go unanswered before the wait gives up. */
+const TURNS_MISSED = 3;
 
 /** The system's own programs, `tar` and `codesign`, are looked for here alone. */
 const SYSTEM_ENV: Readonly<Record<string, string>> = { PATH: "/usr/bin:/bin" };
@@ -161,8 +172,11 @@ export interface UpdateOptions {
   run: UpdateRun;
   /** Where the service's unit is, and how its programs are run (`service.ts`). */
   service: Pick<ServiceOptions, "unitFolder" | "uid" | "starter" | "stopWaitMs">;
-  /** Asks the engine on `home` for its status; rejects when none answers. */
-  ask: (home: string) => Promise<ControlAnswer>;
+  /**
+   * Asks the engine on `home` for its status; rejects when none answers. `waiting`, while it waits
+   * for the engine's turns before its restart.
+   */
+  ask: (home: string, waiting?: true) => Promise<ControlAnswer>;
   stdout: Writable;
   /** Shorter waits, for tests. */
   waits?: Partial<typeof UPDATE_WAITS>;
@@ -220,7 +234,7 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
     "The new version changes the engine's record, and a copy of it could not be made first; nothing is changed.",
   "record-newer":
     "The version kept from before can't open the engine's record as the update left it; nothing is changed.",
-  usage: "Use: clawtrate-engine update [--back | --check] [--json]",
+  usage: "Use: clawtrate-engine update [--now | --back | --check] [--json]",
   failed:
     "The update could not be finished: a file or folder of the engine's could not be changed.",
 };
@@ -231,7 +245,7 @@ const refuse = (reason: UpdateRefusal, line = LINES[reason]): Refusal => new Ref
 export const UPDATE_LOCK = ".update.lock";
 /**
  * A lock older than this is taken over whatever pid it holds: no run lasts so long, as its steps'
- * waits come to under 20 minutes together, so a pid the system has given to another program since
+ * waits come to under 30 minutes together, so a pid the system has given to another program since
  * keeps an update out for this long at most.
  */
 export const LOCK_STALE_MS = 60 * 60_000;
@@ -348,6 +362,19 @@ function takeLock(root: string): () => void {
     throw lockBusy();
   } finally {
     rmSync(fresh, { force: true });
+  }
+}
+
+/**
+ * Takes the update lock of `root` for this process, as an update run does, taking over one left by
+ * a process that ended; undefined while a live run holds it. Gives the way to let it go.
+ */
+export function tryUpdateLock(root: string): (() => void) | undefined {
+  try {
+    return takeLock(root);
+  } catch (error) {
+    if (error instanceof Refusal) return undefined;
+    throw error;
   }
 }
 
@@ -1412,7 +1439,7 @@ async function finishSwitch(
 /** `update`, `update --back` or `update --check`, as `argv` says. */
 export async function runUpdate(options: UpdateOptions): Promise<void> {
   // `--home` is what `engine.update` adds: the update restarts a service only when it runs that home.
-  let values: { back?: boolean; check?: boolean; json?: boolean; home?: string };
+  let values: { back?: boolean; check?: boolean; json?: boolean; home?: string; now?: boolean };
   try {
     ({ values } = parseArgs({
       args: [...options.argv],
@@ -1421,6 +1448,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
         check: { type: "boolean" },
         json: { type: "boolean" },
         home: { type: "string" },
+        now: { type: "boolean" },
       },
       strict: true,
       allowPositionals: false,
@@ -1458,7 +1486,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     const home = serviceFor(options, root, undefined)?.home;
     if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
     if (values.back === true) await goBack(options, root, waits, say, answer);
-    else await update(options, root, waits, say, answer, values.home);
+    else await update(options, root, waits, say, answer, values.home, values.now === true);
   } catch (error) {
     // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
     throw error instanceof Refusal ? error : refuse("failed");
@@ -1534,6 +1562,7 @@ async function update(
   say: Say,
   answer: Answer,
   home: string | undefined,
+  now: boolean,
 ): Promise<void> {
   const { fetch, version: from } = options;
   const release = await newerRelease(options, waits, say, answer);
@@ -1581,6 +1610,12 @@ async function update(
       // Removed at the next run.
     }
   }
+  const service = serviceFor(options, root, home);
+  if (service !== undefined && !now) {
+    await turnsEnded(service, options, waits.turns, say);
+    // A computer asleep during the wait can leave the lock older than `LOCK_STALE_MS`.
+    renewLock(root);
+  }
   // 10 and 11.
   const { running } = await switchTo(options, root, from, to, waits, { home, migrates });
   tidy(root);
@@ -1599,6 +1634,66 @@ async function update(
   }
   // On macOS, whether the Node program's team was checked: a build with no team skips it.
   answer({ updated: true, from, to, ...(mac && { teamChecked: options.team !== undefined }) });
+}
+
+/**
+ * Waits up to `wait` while the service's engine says a turn is running or queued that the restart
+ * would stop, so it does not cut a bot off in the middle of its turn. The wait is counted in asks,
+ * not by the clock, so a computer asleep meanwhile has not waited. An engine that does not say, as
+ * one from before `turnsRunning`, is not waited for, nor one that misses `TURNS_MISSED` in a row.
+ * Each ask says it is waiting: the engine tells its apps, and ends the wait when one asks for now.
+ */
+async function turnsEnded(
+  service: PackagedService,
+  options: UpdateOptions,
+  wait: number,
+  say: Say,
+): Promise<void> {
+  const clock = options.clock ?? SYSTEM_CLOCK;
+  const asks = Math.ceil(wait / TURNS_POLL_MS);
+  const minutes = Math.round(wait / 60_000);
+  let missed = 0;
+  let told = false;
+  for (let asked = 0; ; asked += 1) {
+    let answer = await options.ask(service.home, true).catch(() => undefined);
+    // An engine from before the mark refuses it, and is asked as before.
+    if (answer?.ok === false && answer.reason === "unknown request")
+      answer = await options.ask(service.home).catch(() => undefined);
+    if (answer?.ok !== true) {
+      missed += 1;
+      if (missed >= TURNS_MISSED) return;
+    } else if (answer.turnsRunning !== true) {
+      return;
+    } else {
+      missed = 0;
+      if (!told) {
+        say(
+          `Bots are working, so the restart waits up to ${minutes} minutes for them to finish. To restart at once, press Ctrl-C and run clawtrate-engine update --now.`,
+        );
+        told = true;
+      }
+    }
+    if (asked >= asks) {
+      say(`Bots are still working after ${minutes} minutes, so the restart stops their turns.`);
+      return;
+    }
+    await clock.sleep(TURNS_POLL_MS);
+  }
+}
+
+/** Marks this run's lock as made now, so no other run takes it over as stale. */
+function renewLock(root: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(join(root, UPDATE_LOCK), constants.O_RDONLY | constants.O_NOFOLLOW);
+    if (/^\d+/.exec(readFileSync(fd, "utf8"))?.[0] !== String(process.pid)) return;
+    const at = new Date();
+    futimesSync(fd, at, at);
+  } catch {
+    // Not there, or not ours: a run that took it over holds it now.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 /** `update --back`: `current` to the version `previous` names, and `previous` to this one. */

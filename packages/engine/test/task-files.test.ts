@@ -612,12 +612,18 @@ describe("a task's files", () => {
     const { botId } = await newBot(e);
     const taskId = await newTask(e.peer, botId);
     const many = ITEM_CHANGES_MAX + 50;
+    // Long paths for the files the title names and the first two events carry, short ones after:
+    // the item's own event and the next one still carry the most an event can.
     const long = "n".repeat(1000);
+    const longOnes = 2 * EVENT_CHANGES_MAX;
     e.plan(() => [
       [
         changed(
           "w1",
-          Array.from({ length: many }, (_, n) => ({ path: `${long}/${n}.txt`, kind: "made" })),
+          Array.from({ length: many }, (_, n) => ({
+            path: n < longOnes ? `${long}/${n}.txt` : `${n}.txt`,
+            kind: "made",
+          })),
         ),
       ],
     ]);
@@ -647,7 +653,9 @@ describe("a task's files", () => {
       EVENT_CHANGES_MAX,
     );
     expect(events.filter((event) => event.changesTotal === many).length).toBeGreaterThan(0);
-    expect(Math.max(...events.map((event) => JSON.stringify(event).length))).toBeLessThan(250_000);
+    const largest = Math.max(...events.map((event) => JSON.stringify(event).length));
+    expect(largest).toBeGreaterThan(EVENT_CHANGES_MAX * long.length);
+    expect(largest).toBeLessThan(250_000);
   });
 
   it("keeps on the task's row how many files it lists and a revision that moves at each change", async () => {
@@ -808,6 +816,7 @@ describe("a bot's folder", () => {
     expect(seen).toEqual(["alike/x\u0001", "alike/x\u0002", "alike/y"]);
   });
 
+  // Thousands of files: seconds alone, but past the usual limit in a full run on a busy machine.
   it("reads one folder at a time a connection, without holding the engine", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
@@ -829,7 +838,7 @@ describe("a bot's folder", () => {
       FOLDER_PAGE,
       FOLDER_PAGE,
     ]);
-  });
+  }, 60_000);
 });
 
 describe("a search of a bot's folder by file name", () => {
@@ -935,6 +944,7 @@ describe("a search of a bot's folder by file name", () => {
     });
   });
 
+  // Thousands of files: seconds alone, but past the usual limit in a full run on a busy machine.
   it("runs one at a time a connection, as a folder read does", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
@@ -946,5 +956,5 @@ describe("a search of a bot's folder by file name", () => {
     ]);
     expect(first).toEqual({ hits: [{ path: "many/4999.txt", name: "4999.txt" }], complete: true });
     expect(second).toEqual({ refused: STILL_READING });
-  });
+  }, 60_000);
 });

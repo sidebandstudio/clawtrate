@@ -1,26 +1,43 @@
 // On the engine, what a bot runs on and the subscriptions it can run on: a bot's Runs on row, the
-// sheet that moves it, and Settings › Providers. A subscription is named by its agent and its own
-// name ("Claude Code · Work"); the one an agent is signed in to on its own is named by its plan.
+// sheet that moves it, and Settings › Providers. The Mac names a subscription by its agent's
+// program and the name a person gave it ("Claude Code · Work", `providerName`), with its plan in the
+// grey line; the iPhone by the plan a person pays for ("Your Claude plan · Work", `subscriptionName`).
 
 import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
+import {
+  DEFAULT_NAME,
+  ownPart,
+  planWordOf,
+  subscriptionNameOf,
+  type NamedSubscription,
+  type NamePlace,
+} from "@clawtrate/engine/subscription-name";
 import { clockTime, fullDate } from "../format.ts";
-import { ENGINE_AGENT_NAMES, PROVIDER_ROW_WORDS as R, stateWord, uncheckedLine } from "./words.ts";
+import {
+  ENGINE_AGENT_NAMES,
+  PLAN_SERVICES,
+  PROVIDER_ROW_WORDS as R,
+  stateWord,
+  uncheckedLine,
+} from "./words.ts";
 
 export const RUNS_ON_WORDS = {
   row: "Runs on",
   sheetTitle: (bot: string) => `${bot} runs on`,
   moves: (bot: string) =>
     `${bot} moves from its next task. A task that's running finishes where it started.`,
-  section: "Providers",
+  /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
+  section: "Subscriptions",
   name: "Name",
   plan: "Plan",
+  limitsRead: "Limits read",
   botsOn: "Bots on it",
   remove: "Remove",
   removeAsk: "Remove…",
   removeTitle: (name: string) => `Remove ${name}?`,
-  /** Asked before a subscription is removed: what it leaves on the computer. */
-  keepsFolders:
-    "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+  /** Asked before a subscription is removed: what it leaves on the machine its folder is on. */
+  keepsFolders: (machine: string) =>
+    `Clawtrate keeps folders that may contain your files. Sign-in data may stay on ${machine}.`,
   /**
    * Once a subscription's removal is confirmed, what became of its folder on the machine it was
    * removed from, one line an outcome; none says the person is signed out.
@@ -43,17 +60,19 @@ export const RUNS_ON_WORDS = {
   homeChanged: "Its folder has moved or changed.",
   /** "Claude Code · Personal is used up until 4:20 PM." */
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
-  /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
+  /** "Claude Code is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
+  /** A subscription its own look found signed in, as its row's dot says. */
+  signedIn: "Signed in",
   /** A usage-limited turn the used-up card doesn't take: the reason, which no account is named by. */
   turnUsageLimit: "This turn hit a usage limit.",
   /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */
   reportedReset: (time: string) => `The reported reset time is ${time}.`,
-  /** "Move to Codex · Plus" */
+  /** "Move to Codex · Work" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
-  /** "Otto now runs on Codex · Plus." */
+  /** "Otto now runs on Codex · Work." */
   nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
   /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
@@ -61,6 +80,16 @@ export const RUNS_ON_WORDS = {
     `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
   done: "Done",
   noSubscriptions: "No subscriptions yet.",
+  /** The row under the list that opens the page adding a named subscription. */
+  add: "Add a subscription",
+  /** That page's one filled button. */
+  addButton: "Add",
+  /** What its name box shows while it is empty. */
+  namePlaceholder: "Work",
+  /** The page's grey line: what comes after Add, and what it leaves alone. */
+  addLine: "You sign in next. Your other subscriptions stay as they are.",
+  /** Under the name, refused for one its agent has already: "You already have Codex · Work." */
+  nameTaken: (subscription: string) => `You already have ${subscription}.`,
   nameEmpty: "Give it a name.",
   nameLong: (max: number) => `Up to ${max} characters.`,
 } as const;
@@ -80,6 +109,26 @@ export function namesInLine(names: readonly string[]): string {
     : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 }
 
+/** The engine's refusal of a name in use, as it words it (`subscriptions/record.ts`). */
+const ENGINE_NAME_IN_USE = "Another subscription of that agent has that name.";
+
+/**
+ * Why Add was refused. A name in use, whatever its case, is said with its agent's `program` and the
+ * name as the list has it, from `listed`, the names of that agent's; any other refusal is the
+ * engine's own.
+ */
+export function addRefusedWords(
+  said: string,
+  program: string,
+  name: string,
+  listed: readonly string[],
+): string {
+  if (!said.includes(ENGINE_NAME_IN_USE)) return said;
+  const key = name.trim().toLowerCase();
+  const same = listed.find((each) => each.trim().toLowerCase() === key);
+  return same === undefined ? said : RUNS_ON_WORDS.nameTaken(titled(program, same));
+}
+
 /** Why a name can't be kept, in the app's own words; null for one that can. */
 export function nameProblem(name: string, max: number | undefined): string | null {
   const kept = name.trim();
@@ -88,70 +137,87 @@ export function nameProblem(name: string, max: number | undefined): string | nul
   return null;
 }
 
-/** The plans' short names an agent reports, as a person reads them; any other is not shown. */
-const PLAN_WORDS: Readonly<Record<string, string>> = {
-  free: "Free",
-  go: "Go",
-  plus: "Plus",
-  pro: "Pro",
-  max: "Max",
-  team: "Team",
-  business: "Business",
-  enterprise: "Enterprise",
-  edu: "Edu",
-};
-
 /** The one an agent is signed in to on its own, which the engine keeps no row of. */
 export const isAgentsOwn = (account: GatewayAccount): boolean =>
   account.id === `${account.provider}:${account.provider}`;
 
 /** The plan's name ("Max"), when the agent reported one this app knows. */
-export const planWord = (account: GatewayAccount): string | null =>
-  account.plan !== undefined && Object.hasOwn(PLAN_WORDS, account.plan)
-    ? PLAN_WORDS[account.plan]!
-    : null;
-
-/** Its own name: the one given it, or for the agent's own, its plan's; null when it has none. */
-export const ownName = (account: GatewayAccount): string | null =>
-  isAgentsOwn(account) ? planWord(account) : account.label;
-
-/** What the agent's own is called when it reported no plan, or its plan's name is another's. */
-export const DEFAULT_NAME = "Default";
+export const planWord = (account: GatewayAccount): string | null => planWordOf(account.plan);
 
 export const agentName = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
 
+/** "Claude plan", "ChatGPT plan": what a person pays for, by the agent that runs on it. */
+export const servicePlan = (agent: "claude" | "codex"): string => `${PLAN_SERVICES[agent]} plan`;
+
 /**
- * "Claude Code · Work". The agent's own is named by its reported plan ("Codex · Plus"), or
- * "Codex · Default" when it reported none, or when a named one of the same agent among `accounts`
- * has its plan's name: never a guessed plan, and never two alike. No-break spaces around the "·",
- * so a sentence never breaks a name there.
+ * A subscription's name as the iPhone shows it (`subscriptionNameOf`): "Your Claude plan", or
+ * "Your Claude plan · Work" for a named one; "your Claude plan · Work" `inside` a sentence.
  */
-export function subscriptionName(
+export const subscriptionName = (
   account: GatewayAccount,
   accounts: readonly GatewayAccount[],
-): string {
-  const name = shortName(account, accounts);
-  return name === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${name}`;
+  place: NamePlace = "start",
+): string => subscriptionNameOf(account.provider, shortName(account, accounts), place);
+
+/** The part of its name after its plan's ("Work", "Plus", "Default"); null when it has none. */
+export const shortName = (
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): string | null =>
+  isAgentsOwn(account) ? ownPart(asNamed(account), accounts.map(asNamed)) : account.label;
+
+const asNamed = (account: GatewayAccount): NamedSubscription => ({
+  id: account.id,
+  agent: account.provider,
+  name: isAgentsOwn(account) ? null : account.label,
+  plan: account.plan,
+});
+
+/**
+ * A subscription's one name on the Mac, the same at a sentence's start and inside one: its agent's
+ * program, then the name a person gave it ("Codex · Work"), never one given for them. Where two
+ * would read alike, the name `subscriptionName` gives it.
+ */
+export function providerName(account: GatewayAccount, accounts: readonly GatewayAccount[]): string {
+  const title = (each: GatewayAccount) =>
+    isAgentsOwn(each) || each.label === null
+      ? agentName(each)
+      : titled(agentName(each), each.label);
+  const mine = title(account);
+  return accounts.some((each) => each.id !== account.id && title(each) === mine)
+    ? subscriptionName(account, accounts)
+    : mine;
 }
 
-/** The part of its name after its agent's ("Work", "Plus", "Default"); null when it has none. */
-export function shortName(
-  account: GatewayAccount,
-  accounts: readonly GatewayAccount[],
-): string | null {
-  const own = ownName(account);
-  if (!isAgentsOwn(account)) return own;
-  const taken =
-    own !== null &&
-    accounts.some(
-      // As the engine tells names apart: trimmed, whatever their case.
-      (each) =>
-        each.provider === account.provider &&
-        !isAgentsOwn(each) &&
-        each.label?.trim().toLowerCase() === own.toLowerCase(),
-    );
-  return own === null || taken ? DEFAULT_NAME : own;
+/** "Codex · Work": no-break spaces, so a sentence never breaks a name there. */
+const titled = (program: string, name: string): string => `${program}\u00a0·\u00a0${name}`;
+
+/**
+ * The same name for a line in a chat, from what the line kept. A line with the subscription's id
+ * tells the agent's own by it. One without has only the last part of its name: "Default" or a
+ * plan's word is the agent's own, unless one of its agent's has that name now.
+ */
+export function programNames(accounts: readonly GatewayAccount[]) {
+  return (agent: string, name: string | null, _place?: NamePlace, id?: string): string => {
+    const program = ENGINE_AGENT_NAMES[agent] ?? agent;
+    const given =
+      name !== null &&
+      (id === undefined
+        ? !(name === DEFAULT_NAME || planWordOf(name.toLowerCase()) === name) ||
+          accounts.some(
+            (each) => each.provider === agent && !isAgentsOwn(each) && each.label === name,
+          )
+        : id !== agent);
+    return given ? titled(program, name) : program;
+  };
+}
+
+/** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */
+export function providerPlan(account: GatewayAccount): string | null {
+  const plan = planWord(account);
+  if (plan === null || !Object.hasOwn(PLAN_SERVICES, account.provider)) return plan;
+  return `${PLAN_SERVICES[account.provider]} ${plan}`;
 }
 
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */
@@ -362,9 +428,10 @@ export function usedUpLine(account: GatewayAccount, now: number): string | null 
  * hook gives it. An agent's own row reads its agent's state, as ever. An added one reads only its
  * own evidence, looks of its own folder, never its agent's. From an engine that doesn't say, it
  * makes no sign-in claim, and only a program found missing from the computer is said. A moved or
- * changed folder is said first; then an added one's confirmed sign-out, unreachable sign-in or
- * missing program; then a used-up mark; then an added one's unknown or unchecked sign-in; else its
- * plan (unless that is its name among `siblings`), its bots and whether new bots start here.
+ * changed folder is said first; then an added one never signed in, in grey until a bot is on it;
+ * then its confirmed sign-out, unreachable sign-in or missing program; then a used-up mark; then an
+ * added one's unknown or unchecked sign-in; else its plan (unless that is its name among
+ * `siblings`), its bots and whether new bots start here, which is `usual`.
  */
 export function providerRowState(
   account: GatewayAccount,
@@ -372,21 +439,24 @@ export function providerRowState(
   bots: number,
   computer: string,
   now: number,
-): { line: string; warn: boolean; signIn: string | undefined } {
-  const plain = (line: string) => ({ line, warn: false });
-  const warn = (line: string) => ({ line, warn: true });
+): { line: string; warn: boolean; usual: boolean; signIn: string | undefined } {
+  const plain = (line: string) => ({ line, warn: false, usual: false });
+  const warn = (line: string) => ({ line, warn: true, usual: false });
   const usedUp = usedUpLine(account, now);
-  const normal = () =>
-    plain(
-      // Its plan, unless that is already its name or it has none, then its bots.
+  const normal = () => ({
+    ...plain(
+      // The program it runs through, its plan unless that is already its name, then its bots.
       [
+        agentName(account),
         planWord(account) !== shortName(account, siblings) ? planWord(account) : null,
         botsWord(bots),
         startsHereSaid(account, siblings) ? RUNS_ON_WORDS.startsHere : null,
       ]
         .filter(Boolean)
         .join(" · "),
-    );
+    ),
+    usual: true,
+  });
   if (isAgentsOwn(account)) {
     const signIn = account.status ?? undefined;
     // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
@@ -411,16 +481,27 @@ export function providerRowState(
     ? warn(RUNS_ON_WORDS.homeChanged)
     : signIn === "unreachable"
       ? warn(R.unreachable)
-      : own === "not-signed-in"
-        ? warn(bots > 0 ? `${R.signedOut} · ${botsWord(bots)}` : R.signedOut)
-        : own === "not-found" || (own === undefined && account.status === "not-found")
-          ? warn(`Not on ${computer}`)
-          : usedUp !== null
-            ? warn(usedUp)
-            : own === "unknown"
-              ? plain(R.unknown)
-              : own === "unchecked"
-                ? plain(R.notCheckedYet)
-                : normal();
+      : account.neverSignedIn && (own === "not-signed-in" || own === "unchecked")
+        ? bots > 0
+          ? warn(`${R.notSignedInYet} · ${botsWord(bots)}`)
+          : plain(`${R.notSignedInYet}.`)
+        : own === "not-signed-in"
+          ? warn(bots > 0 ? `${R.signedOut} · ${botsWord(bots)}` : R.signedOut)
+          : own === "not-found" || (own === undefined && account.status === "not-found")
+            ? warn(`Not on ${computer}`)
+            : usedUp !== null
+              ? warn(usedUp)
+              : own === "unknown"
+                ? plain(R.unknown)
+                : own === "unchecked"
+                  ? plain(R.notCheckedYet)
+                  : normal();
   return { ...said, signIn };
 }
+
+/**
+ * A row's sign-in, as the dot beside it says it: only one its look found signed in. A sign-out is
+ * the row's amber line, which says what it holds up; anything else says nothing here.
+ */
+export const signedInDot = (signIn: string | undefined): boolean =>
+  signIn === "ok" || signIn === "ready";

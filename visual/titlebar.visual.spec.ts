@@ -30,6 +30,85 @@ const sent = (page: Page) =>
       .map((command) => ({ ...command })),
   );
 
+/**
+ * Where the fixture's bots live, for what a restart does to them (#4044): only on another
+ * computer (`elsewhere`), or on this computer's own engine with Otto's run going (`here`), Pip's
+ * too (`second`), none (`ended`) or Otto's again (`first`).
+ */
+const setFixture = (page: Page, move: "elsewhere" | "here" | "second" | "ended" | "first") =>
+  page.evaluate((move) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      if (move === "elsewhere")
+        return {
+          ...state,
+          connection: {
+            ...state.connection,
+            engine: true,
+            computer: "studio",
+            otherComputer: {
+              name: "studio",
+              host: "studio.example.net",
+              current: true,
+              here: "this Mac",
+            },
+          },
+          botHomeId: "studio",
+          botHomes: [
+            {
+              id: "here",
+              name: "this Mac",
+              kind: "here",
+              current: false,
+              connected: true,
+              bots: [],
+              tasksByBot: {},
+            },
+            {
+              id: "studio",
+              name: "studio",
+              kind: "code",
+              current: true,
+              connected: true,
+              bots: state.bots,
+              tasksByBot: state.tasksByBot,
+            },
+          ],
+        };
+      const id = (name: string) => state.bots.find((bot) => bot.name === name)!.id;
+      const going =
+        move === "ended" ? [] : move === "second" ? [id("Otto"), id("Pip")] : [id("Otto")];
+      return {
+        ...state,
+        connection: {
+          ...state.connection,
+          engine: true,
+          bundledEngine: true,
+          computer: "this Mac",
+        },
+        // Each going bot's first task runs; no other task does.
+        tasksByBot: Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map((task, index) => ({
+              ...task,
+              status:
+                going.includes(botId) && index === 0
+                  ? ("running" as const)
+                  : task.status === "running"
+                    ? ("idle" as const)
+                    : task.status,
+            })),
+          ]),
+        ),
+      };
+    });
+  }, move);
+
 for (const size of [DESKTOP, PHONE])
   for (const theme of THEMES)
     test.describe(`${size.name} ${theme}`, () => {
@@ -64,7 +143,7 @@ for (const size of [DESKTOP, PHONE])
       }) => {
         await openFixture(
           page,
-          `scene=main&${OTTO_DISK}&panel=closed&updates=ready&buildTrack=nightly&gatewayName=Devbox`,
+          `gateway=on&scene=main&${OTTO_DISK}&panel=closed&updates=ready&buildTrack=nightly&gatewayName=Devbox`,
           theme,
         );
         await expect(page.getByTestId("transcript-turn").first()).toBeVisible();
@@ -77,7 +156,7 @@ for (const size of [DESKTOP, PHONE])
       test("F-525: a gear named Settings opens Settings, and focus comes back to it", async ({
         page,
       }) => {
-        await openFixture(page, "scene=main", theme);
+        await openFixture(page, "gateway=on&scene=main", theme);
         await showList(page);
         const gear = page.getByRole("button", { name: "Settings", exact: true });
         await expect(gear).toBeVisible();
@@ -98,7 +177,7 @@ for (const size of [DESKTOP, PHONE])
       test("F-526: naming the gateway from its menu shows the name over the address", async ({
         page,
       }) => {
-        await openFixture(page, "scene=main", theme);
+        await openFixture(page, "gateway=on&scene=main", theme);
         await showList(page);
         const unnamed = await card(page).getAttribute("aria-label");
         const address = unnamed!.replace(/, connected\. Open the gateway menu\.$/, "");
@@ -284,10 +363,10 @@ test.describe("1440 dark", () => {
     await expect(panel(page)).toContainText("2 updates newer than yours");
     // The newest lines of what the builds add, newest first, a few at most.
     await expect(panel(page).getByRole("listitem")).toHaveText([
-      "Settings shows what an update adds (#457)",
-      "The download page lists what each beta added (#456)",
-      "Conversations hide a bot's thinking unless you turn it on (#447)",
-      "iPhone Settings can show chats from Discord, Telegram and others (#441)",
+      "Settings shows what an update adds",
+      "The download page lists what each beta added",
+      "Conversations hide a bot's thinking unless you turn it on",
+      "iPhone Settings can show chats from Discord, Telegram and others",
     ]);
     await expect(panel(page).getByRole("button")).toHaveText(["Download"]);
     await settle(page);
@@ -302,7 +381,7 @@ test.describe("1440 dark", () => {
   test("F-524: Restart shows the bots going on, and the app reopens on the same conversation", async ({
     page,
   }) => {
-    await openFixture(page, "scene=main&updates=ready&buildTrack=nightly", "dark");
+    await openFixture(page, "gateway=on&scene=main&updates=ready&buildTrack=nightly", "dark");
     await page.getByTestId("bot").filter({ hasText: "Pip" }).first().click();
     await expect(page.locator(".title-pill-name")).toHaveText("Pip");
     await updateButton(page).click();
@@ -336,6 +415,61 @@ test.describe("1440 dark", () => {
     await page.locator(".app").waitFor();
     await expect(page.locator(".title-pill-name")).toHaveText("Pip");
   });
+
+  for (const size of [DESKTOP, PHONE])
+    test.describe(`${size.name}`, () => {
+      test.use(contextFor(size, "dark"));
+
+      test(`#4044: with the bots only on another computer, Restart says they go on (${size.name})`, async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=main&updates=ready&buildTrack=nightly", "dark");
+        await setFixture(page, "elsewhere");
+        await showList(page);
+        await updateButton(page).click();
+        await expect(panel(page)).toContainText("Your bots keep working while Clawtrate updates.");
+        await expect(panel(page)).not.toContainText("when Clawtrate restarts");
+        await settle(page);
+        await expect(panel(page)).toHaveScreenshot(
+          `titlebar/panel-elsewhere-${size.name}-dark.png`,
+        );
+        await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
+        const restarting = page.getByTestId("restarting");
+        await expect(restarting).toContainText("Your bots keep working while Clawtrate updates.");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`titlebar/restarting-elsewhere-${size.name}-dark.png`);
+      });
+
+      test(`#4044: with a run going on this computer's engine, Restart says it stops (${size.name})`, async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=main&updates=ready&buildTrack=nightly", "dark");
+        await setFixture(page, "here");
+        await showList(page);
+        await updateButton(page).click();
+        await expect(panel(page)).toContainText("1 run on this Mac stops when Clawtrate restarts.");
+        await expect(panel(page)).not.toContainText("Your bots keep working");
+        await settle(page);
+        await expect(panel(page)).toHaveScreenshot(`titlebar/panel-here-${size.name}-dark.png`);
+        // While the panel is open: a second run starts, then both end.
+        await setFixture(page, "second");
+        await expect(panel(page)).toContainText("2 runs on this Mac stop when Clawtrate restarts.");
+        await setFixture(page, "ended");
+        await expect(
+          panel(page).getByRole("button", { name: "Restart", exact: true }),
+        ).toBeVisible();
+        await expect(panel(page)).not.toContainText("when Clawtrate restarts");
+        await expect(panel(page)).not.toContainText("Your bots keep working");
+        await setFixture(page, "first");
+        await expect(panel(page)).toContainText("1 run on this Mac stops when Clawtrate restarts.");
+        await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
+        const restarting = page.getByTestId("restarting");
+        await expect(restarting).toContainText("1 run on this Mac stops when Clawtrate restarts.");
+        await expect(restarting).not.toContainText("Your bots keep working");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`titlebar/restarting-here-${size.name}-dark.png`);
+      });
+    });
 
   test("F-524: while a download runs, the update button still opens Updates", async ({ page }) => {
     await openFixture(page, "scene=main&updates=offered&download=hold", "dark");
@@ -381,7 +515,7 @@ test.describe("1440 dark", () => {
   });
 
   test("F-526: a name given before shows on the card and in the menu", async ({ page }) => {
-    await openFixture(page, "scene=main&gatewayName=Devbox", "dark");
+    await openFixture(page, "gateway=on&scene=main&gatewayName=Devbox", "dark");
     await expect(card(page)).toHaveAccessibleName("Devbox, connected. Open the gateway menu.");
     await card(page).click();
     await expect(page.getByRole("menuitem", { name: "Rename gateway…" })).toBeVisible();
@@ -418,8 +552,8 @@ const bands = (page: Page) =>
 test.describe("window dragging", () => {
   test.use(contextFor(DESKTOP, "dark"));
 
-  test("F-524: the welcome screen's top edge drags the window", async ({ page }) => {
-    await openFixture(page, "scene=connect", "dark");
+  test("F-524: the connection screen's top edge drags the window", async ({ page }) => {
+    await openFixture(page, "scene=connecting&engine=on", "dark");
     expect(await bands(page)).toEqual(["connect-drag"]);
   });
 
@@ -454,7 +588,7 @@ test.describe("window dragging", () => {
     ],
     [
       "the gateway's rename dialog",
-      "scene=main",
+      "gateway=on&scene=main",
       async (page: Page) => {
         await card(page).click();
         await page.getByRole("menuitem", { name: "Name this gateway…" }).click();
@@ -569,28 +703,14 @@ for (const size of [DESKTOP, PHONE])
       test(`F-748: the engine is behind when the app reports ${updates}`, async ({ page }) => {
         await openFixture(
           page,
-          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${updates}`,
+          `scene=main&engine=on&engineupdate=working&panel=closed&${OTTO_DISK}&updates=${updates}`,
           "dark",
         );
-        await page.evaluate(() => {
-          const { clawtrateFixture } = window as unknown as {
-            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-          };
-          clawtrateFixture.setState((state) => ({
-            ...state,
-            connection: {
-              ...state.connection,
-              engine: true,
-              computer: "Devbox",
-              scopes: ["read", "operate", "manage"],
-              serverVersion: "0.0.9",
-            },
-          }));
-        });
         await showList(page);
         const button = updateButton(page);
         await button.click();
-        const surface = updates === "failcheck" ? page.locator(".updates-section") : panel(page);
+        const surface =
+          updates === "failcheck" ? page.getByTestId("updates-computers") : panel(page);
         await expect(surface).toBeVisible();
         await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
         await expect(surface.getByRole("button", { name: "Update now" })).toBeVisible();

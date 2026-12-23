@@ -10,10 +10,13 @@
 //                        (covers: PDFs sent whole on this Mac's engine (`wifi=`), as it sends them:
 //                        one that draws, one that isn't a PDF, one that won't parse, one past the
 //                        engine's limit; on a gateway, none is sent)
+//                        (word-covers: covers' PDFs, and Word files sent whole on this Mac's engine:
+//                        one that draws, one named a Word file that can't be read)
 //                        (error: the first fetch fails; stale: every fetch after the first)
 //   &checkout=1          the task works in a git checkout
 //   &fileload=failed     the first opening of a file fails; Try again succeeds
 //   window.fileReadsHeld while true, every opening of a file waits (its loading state)
+//   window.fileListsHeld while true, every fetch of the task's list waits (its loading state)
 //   window.fileReadsSeen when set to a list, every path read is added to it
 //   window.ledgerChanged when true, report/ledger.pdf (files=covers) reads as a new version,
 //                        changed a minute later, in its reads and in the lists fetched after
@@ -38,6 +41,9 @@ import {
 import { OPEN_TASK } from "./data.ts";
 import { KINDS_FILES } from "./files-kinds.ts";
 import { TOOLS_NOTES, TOOLS_REPORT, TOOLS_SCRIPT } from "./files-tools.ts";
+import { layoutReportDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
+
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 export const FILE_STATES = [
   "loaded",
@@ -53,6 +59,7 @@ export const FILE_STATES = [
   "kinds",
   "save",
   "covers",
+  "word-covers",
 ] as const;
 export type FileState = (typeof FILE_STATES)[number];
 
@@ -200,6 +207,17 @@ export function chartPicture(): Uint8Array {
       if (inRow >= 16 && inRow < 28 && x < 24 + width(after!)) return [69, 189, 245];
     }
     return [251, 251, 250];
+  });
+}
+
+/** A crew's mark: a white peak on a green disc, on white, 48 pixels square. */
+export function crewMark(): Uint8Array {
+  return png(48, 48, (x, y) => {
+    const [dx, dy] = [x - 23.5, y - 23.5];
+    if (dx * dx + dy * dy > 23 * 23) return [255, 255, 255];
+    // The peak: a triangle from the disc's lower third up to its middle's top.
+    if (y >= 12 && y <= 34 && Math.abs(dx) <= (y - 12) * 0.75) return [255, 255, 255];
+    return [10, 110, 92];
   });
 }
 
@@ -415,7 +433,25 @@ function taskFiles(now: number, params: FileParams): FixtureFile[] {
         mimeType: "text/plain",
       },
     );
-  if (params.state === "covers")
+  if (params.state === "word-covers")
+    files.push(
+      {
+        path: "report/survey.docx",
+        kind: "modified",
+        ago: 1,
+        content: layoutReportDocx(),
+        mimeType: DOCX,
+      },
+      // Named a Word file, with a zip's start, but no document: its row keeps its icon.
+      {
+        path: "report/old-minutes.docx",
+        kind: "modified",
+        ago: 1,
+        content: utf8Bytes("PK\u0003\u0004 these minutes were never saved whole"),
+        mimeType: DOCX,
+      },
+    );
+  if (params.state === "covers" || params.state === "word-covers")
     files.push(
       // Not a PDF, though named one: its row keeps its icon.
       {
@@ -651,7 +687,8 @@ export function withFileRuns(
     ...transcripts,
     [OPEN_TASK]: {
       ...disk,
-      runs,
+      // A scene's own turns keep their runs: the engine keeps a turn's work in its run.
+      runs: [...disk.runs, ...runs],
       live: active ? { runId: active.id, text: "" } : disk.live,
     },
   };
@@ -760,17 +797,18 @@ export function fileAnswers(now: number, params: FileParams) {
       updatedAt: changedAt(file, now),
       mimeType: file.mimeType ?? null,
     };
-    // A gateway's readers send no PDF at all.
-    if (file.mimeType === "application/pdf" && !params.engine)
+    // A gateway's readers send no PDF or Word file at all.
+    const whole = file.mimeType === "application/pdf" || file.mimeType === DOCX;
+    if (whole && !params.engine)
       return {
         status: "cannot-show",
         facts,
-        limit: { code: "not-text-or-media", mimeType: "application/pdf" },
+        limit: { code: "not-text-or-media", mimeType: file.mimeType ?? null },
       };
     if (file.limit) return { status: "cannot-show", facts, limit: file.limit };
-    // A PDF, as the engine sends one: no view of the reader's draws it, so its whole bytes.
-    // `window.ledgerChanged`: a check sets it to have the ledger read as a new version of itself.
-    if (file.mimeType === "application/pdf" && file.content) {
+    // A PDF or Word file, as the engine sends one: no view of the reader's draws it, so its whole
+    // bytes. `window.ledgerChanged`: a check sets it to have the ledger read as a new version.
+    if (whole && file.content) {
       const content = ledgerChanged(path) ? pagesPdf("Ledger, revised", 6) : file.content;
       return {
         status: "cannot-show",
@@ -833,6 +871,8 @@ export function fileAnswers(now: number, params: FileParams) {
       case "listTaskFiles": {
         lists += 1;
         if (params.state === "loading") return forever;
+        const held = globalThis as { fileListsHeld?: boolean };
+        while (held.fileListsHeld === true) await new Promise((wait) => setTimeout(wait, 20));
         // The first fetch fails; Try again succeeds.
         if (params.state === "error" && lists === 1)
           throw new Error("The gateway did not answer in time.");

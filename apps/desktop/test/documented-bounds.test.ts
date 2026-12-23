@@ -16,9 +16,6 @@ import {
   hostWorstCase,
   hostWorstTotal,
   MAX_CHECKIN_PROMPT_CHARS,
-  MAX_NOT_RUN_FILE_BYTES,
-  MAX_NOT_RUN_FILE_EVIDENCE,
-  MAX_NOT_RUN_FILE_MESSAGES,
   MAX_PENDING_APPROVAL_COUNT,
   MAX_PENDING_QUESTIONS_PER_TASK,
   MAX_SETTLED_APPROVAL_COUNT,
@@ -51,7 +48,6 @@ import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
 import * as claudeCode from "../../../packages/core/src/claude-code.ts";
-import * as client from "../../../packages/core/src/client.ts";
 import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
@@ -152,7 +148,11 @@ const items: Row[] = [
   ["Approval card", [max(APPROVAL, "exec.commandArgv")], worstCase(APPROVAL)],
 ];
 const taskParts: Row[] = [
-  ["Runs", [max(T, "runs"), pool(T, "runs", "steps")], size(T, "runs")],
+  [
+    "Runs",
+    [max(T, "runs"), pool(T, "runs", "steps"), pool(T, "runs", "filesRead")],
+    size(T, "runs"),
+  ],
   ["Outbox", [max(T, "outbox")], size(T, "outbox")],
   ["Questions", [MAX_PENDING_QUESTIONS_PER_TASK, MAX_SETTLED_QUESTION_COUNT], size(T, "questions")],
   ["Approvals", [MAX_PENDING_APPROVAL_COUNT, MAX_SETTLED_APPROVAL_COUNT], size(T, "approvals")],
@@ -165,6 +165,7 @@ const taskParts: Row[] = [
       pool(T, "items", "files"),
       pool(T, "items", "attachments"),
       pool(T, "items", "quotes"),
+      pool(T, "items", "briefRows"),
     ],
     size(T, "items"),
   ],
@@ -183,6 +184,7 @@ const taskParts: Row[] = [
     [max(T, "reactions"), key(T, "reactions"), max(T, "reactions.value")],
     size(T, "reactions"),
   ],
+  ["Calls", [max(T, "calls")], size(T, "calls")],
 ];
 const task: Row[] = [
   ...taskParts,
@@ -340,7 +342,6 @@ const constantModules = {
   bridge,
   chatFiles,
   claudeCode,
-  client,
   computer,
   computerLimits,
   desktop,
@@ -583,15 +584,6 @@ describe("the documented retention bounds", () => {
     const printed = table();
     if (process.env.npm_lifecycle_event === "bounds") process.stdout.write(`${printed}\n`);
     for (const name of totals.keys()) expect(printed).toContain(name);
-  });
-
-  it("state how many messages, bytes and runs with files the host holds for a retry before a run", () => {
-    const line = list("- **The host:**").find((each) => each.startsWith("`notRunFiles`: "));
-    expect(figures(split(line ?? "")[1])).toEqual([
-      MAX_NOT_RUN_FILE_MESSAGES,
-      MAX_NOT_RUN_FILE_BYTES / 1024 / 1024,
-      MAX_NOT_RUN_FILE_EVIDENCE,
-    ]);
   });
 
   it("count each viewer's results at its command slots", () => {

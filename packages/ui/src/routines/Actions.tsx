@@ -9,7 +9,6 @@ import {
   sameStamp,
   sameSchedule,
   type ConnectionState,
-  type HostInfo,
   type Routine,
   type RoutineRunNow,
   type RoutineSchedule,
@@ -21,14 +20,26 @@ import { Note } from "../bots/parts.tsx";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf } from "./draft.ts";
+import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
+import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
 import { viewerZone, zoneCity } from "./schedule.ts";
 import { deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
+import type { RailNotice } from "../RailActions.tsx";
+import { ROUTINE_SAID, UNDO } from "./words.ts";
 
-export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
-  return connection.status === "connected" && connection.canAdmin && !info.readOnly;
+/**
+ * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
+ * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
+ */
+export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
+  return connection.routineRestore === true;
+}
+
+export function canManage(connection: ConnectionState): boolean {
+  return connection.status === "connected" && connection.canManage;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -53,6 +64,8 @@ export function useRoutineActions(
   routines: Routine[],
   listedOn: number,
   shown: ShownStamp,
+  /** Says a pause or resume in the view's notice, with Undo, which also announces it. */
+  tell: (notice: RailNotice) => void = (notice) => announce(notice.text),
 ) {
   const { gatewayId, target, connectedAt } = shown;
   const bridge = useBridge();
@@ -85,33 +98,61 @@ export function useRoutineActions(
   const putRun = (id: string, value: RunNote | null) => setRuns((all) => assign(all, id, value));
 
   const setEnabled = useCallback(
-    async (routine: Routine, enabled: boolean) => {
+    async function setRoutineEnabled(
+      routine: Routine,
+      enabled: boolean,
+      undoing = false,
+      /** An Undo's: the change it undoes, so it does nothing once another has superseded it. */
+      ifChange?: string | null,
+    ): Promise<void> {
       putPending(routine.id, enabled);
-      haptic("align");
+      if (!undoing) haptic("align");
       putNote(routine.id, null);
       const word = enabled ? "resume" : "pause";
+      // An Undo can come from Calendar or History, where no row shows a note: it says so in the
+      // notice. A switch's own failure stays under its row.
+      const failed = (text: string | null) =>
+        undoing && text !== null ? tell({ tone: "danger", text }) : putNote(routine.id, text);
       try {
         const result = await bridge.invoke({
           type: "setRoutineEnabled",
           id: routine.id,
           enabled,
+          // Undo of a resume puts back one that came over with its bot as it was.
+          ...(undoing && !enabled && routine.pausedReason === "imported"
+            ? { pausedReason: "imported" as const }
+            : {}),
+          ...(ifChange === undefined ? {} : { ifChange }),
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
         });
-        if (result.status === "saved")
-          announce(`${enabled ? "Resumed" : "Paused"} ${routine.name}`);
-        else putNote(routine.id, switchNote(word, result));
+        if (result.status !== "saved") failed(switchNote(word, result));
+        else if (undoing) {
+          // Put back: the trackpad says so only once the engine has.
+          haptic("return");
+          announce(ROUTINE_SAID.putBack(routine.name));
+        } else
+          tell({
+            tone: "info",
+            text: enabled ? ROUTINE_SAID.resumed(routine.name) : ROUTINE_SAID.paused(routine.name),
+            action: {
+              label: UNDO,
+              undo: true,
+              onSelect: () =>
+                void setRoutineEnabled({ ...routine, enabled }, !enabled, true, result.change),
+            },
+          });
       } catch (error) {
-        putNote(routine.id, `Couldn't ${word}: ${errorText(error)}`);
+        failed(`Couldn't ${word}: ${errorText(error)}`);
       } finally {
         putPending(routine.id, null);
       }
     },
-    [bridge, announce, listedOn, gatewayId, target, connectedAt],
+    [bridge, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
   const runNow = useCallback(
-    async (routine: Routine) => {
+    async (routine: Routine, pastWeek = false) => {
       putRun(routine.id, { status: "starting" });
       let result: RoutineRunNow;
       try {
@@ -120,6 +161,7 @@ export function useRoutineActions(
           id: routine.id,
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
+          ...(pastWeek && { pastWeekLimit: true as const }),
         });
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
@@ -139,6 +181,7 @@ export function useRoutineActions(
             : {
                 status: "failed",
                 error: result.status === "not-sent" ? notSentNote(result.reason) : result.error,
+                ...(result.status === "refused" && result.weekLimit && { week: result.weekLimit }),
               },
       );
       if (result.status === "already-running") {
@@ -152,7 +195,9 @@ export function useRoutineActions(
     [bridge, announce, listedOn, gatewayId, target, connectedAt],
   );
 
-  return { pending, notes, runs, setEnabled, runNow };
+  const clearRun = useCallback((id: string) => putRun(id, null), []);
+
+  return { pending, notes, runs, setEnabled, runNow, clearRun };
 }
 
 export type RoutineActions = ReturnType<typeof useRoutineActions>;
@@ -184,6 +229,8 @@ export function routineEntries(
     page?: () => void;
     edit: () => void;
     remove: () => void;
+    /** Delete goes at once, with Undo after: no "…", since nothing asks first. */
+    removesNow?: boolean;
   },
   close: () => void,
   only?: Array<"pause" | "run" | "edit" | "delete">,
@@ -229,7 +276,7 @@ export function routineEntries(
   if (want("delete"))
     entries.push({
       kind: "item",
-      label: "Delete…",
+      label: open.removesNow ? "Delete" : "Delete…",
       tone: "danger",
       onSelect: () => {
         close();
@@ -239,9 +286,24 @@ export function routineEntries(
   return entries;
 }
 
+/** Run now, refused at its bot's weekly limit: on the routine's row, and on its page. */
+export function RunAtLimit({ routine, actions }: { routine: Routine; actions: RoutineActions }) {
+  const note = actions.runs[routine.id];
+  if (note?.status !== "failed" || !note.week) return null;
+  return (
+    <WeekLimitRefusal
+      at={{ refused: note.week, reason: note.error }}
+      title="Couldn't start a run."
+      once={WEEK_LIMIT_WORDS.runOnce}
+      onSend={() => void actions.runNow(routine, true)}
+      onOver={() => actions.clearRun(routine.id)}
+    />
+  );
+}
+
 /** Under the page's header: how the last Run now went (section 10). */
 export function RunNoteLine({ note, paused }: { note: RunNote | undefined; paused: boolean }) {
-  if (!note) return null;
+  if (!note || (note.status === "failed" && note.week)) return null;
   return (
     <p
       className="r-hint r-run-note"
@@ -268,7 +330,11 @@ export function DeleteRoutine({
   /** Where that list was drawn: the confirmation keeps the one it opened with. */
   shown: ShownStamp;
   onCancel: () => void;
-  onDeleted: () => void;
+  /**
+   * `restorable`: the engine keeps it for an hour, so Undo can put it back; `change`, the id of the
+   * delete, which that Undo names.
+   */
+  onDeleted: (restorable: boolean, change?: string) => void;
 }) {
   const bridge = useBridge();
   // The machine the routine is on.
@@ -295,7 +361,7 @@ export function DeleteRoutine({
         listedOn,
         stamp: await screenStamp(bridge, opened),
       });
-      if (result.status === "removed") return onDeleted();
+      if (result.status === "removed") return onDeleted(result.restorable === true, result.change);
       if (result.status === "unknown") return setStatus("unknown");
       setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
       setStatus("idle");
@@ -308,7 +374,7 @@ export function DeleteRoutine({
     setError(null);
     try {
       const fresh = await bridge.invoke({ type: "readRoutine", id: routine.id });
-      if (fresh === null) return onDeleted();
+      if (fresh === null) return onDeleted(false);
       setStatus("present");
     } catch (failure) {
       setError(errorText(failure));

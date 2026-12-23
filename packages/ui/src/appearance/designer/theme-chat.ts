@@ -1,6 +1,7 @@
 // Studio answers its own commands. These exchanges belong to the chat in this window only.
 // They never become transcript items, message actions, bot context or engine runs.
-import { themeTokens } from "../paint.ts";
+import { themeColors } from "../theme-overrides.ts";
+import { themePanel } from "../theme-panel.ts";
 import { DEFAULT_THEME_ID } from "../themes.ts";
 import { SESSION_LINE, type AppearanceStore } from "../store.ts";
 import { undoable, type DesignerSession } from "./session.ts";
@@ -37,10 +38,10 @@ export function savedUndo(
   store: AppearanceStore,
   session: DesignerSession,
   turn: number,
+  name = store.shownTheme().name,
 ): ReplyUndo {
-  const theme = store.shownTheme();
   return {
-    label: "Undo creating " + theme.name,
+    label: "Undo creating " + name,
     available: () => undoable(session.get()).some((each) => each.turn === turn),
     run: () => session.undoTurn(turn),
   };
@@ -56,7 +57,7 @@ function undoReply(store: AppearanceStore, session: DesignerSession): Answer {
   let undo: ReplyUndo;
   let note: string | undefined;
   let action: string;
-  if (pick) {
+  if (pick && saved?.aside?.after !== pick) {
     if (pick.kind === "adjust") action = pick.previous ? "theme edit" : "new theme";
     else action = pick.kind === "theme" ? "theme switch" : "appearance change";
     const result = store.undoPick();
@@ -132,11 +133,15 @@ export function localThemeReply(
     key === "what theme am i using?"
   ) {
     const mode = store.shownMode();
-    const colors = themeTokens(store.shownTheme()[mode], mode, store.get().bubbles);
+    const colors = themeColors(store.shownTheme()[mode], mode, store.get().bubbles);
     return {
       reply: `${active()} uses ${colors["--bg"]} for the background, ${colors["--bg-rail"]} for the sidebar and ${colors["--accent"]} for accents in ${mode} mode.`,
     };
   }
+  // Everything else either changes a choice or starts a design.
+  const editing = themePanel.changedEdit();
+  if (editing) return { reply: `Finish editing ${editing.name} first.`, failed: true };
+  themePanel.allowsChoice();
   if (key === "undo") return undoReply(store, session);
   const previous = store.picks().at(-1);
   let kept: boolean;

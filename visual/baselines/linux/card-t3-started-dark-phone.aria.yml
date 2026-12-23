@@ -1,11 +1,13 @@
 - group:
-  - text: Messaged T3 Code Call started
+  - text: Messaged T3 Code Sent
   - list:
     - listitem:
-      - text: Otto asked to send
+      - text: Otto sent
       - time: 5:38 PM
-      - text: In backup-scripts, make the weekly check skip machines that are asleep instead of failing, and add a test for it. Project backup-scripts Branch main
+      - paragraph: Make the weekly check skip machines that are asleep instead of failing, and add a test for it.
+      - paragraph: Leave the monthly report as it is.
+      - group "Where it was sent": Thread New Project ~/Projects/backup-scripts Computer studio
     - listitem:
       - text: T3 Code
-      - paragraph: Otto began this call. Nothing yet shows that it was made, and nothing more is reported until it returns.
+      - paragraph: T3 Code started a new thread with it.
   - button "Raw"

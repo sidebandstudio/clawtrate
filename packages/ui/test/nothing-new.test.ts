@@ -87,9 +87,9 @@ const live = { connected: true, interactive: true, nothingNewFor: 3 };
 
 describe("F-642: the status line of a run that has sent nothing for a while", () => {
   it("F-642: keeps its step's words and adds how long it has been quiet", () => {
-    const thinking = run({ text: "The backup finished at 02:14 and" });
-    expect(statusLineFor(thinking, transcript([thinking]), live)).toMatchObject({
-      phrase: "Thinking",
+    const writing = run({ text: "The backup finished at 02:14 and" });
+    expect(statusLineFor(writing, transcript([writing]), live)).toMatchObject({
+      phrase: "Writing",
       nothingNew: "nothing new for 3 min",
       tone: "live",
     });
@@ -143,22 +143,22 @@ describe("F-642: the status line of a run that has sent nothing for a while", ()
   });
 
   it("F-642: the line reads it after the phrase, and says it in its name; Stop stays offered", () => {
-    const thinking = run({ text: "The backup finished at 02:14 and" });
-    const shown = transcript([thinking]);
-    const view = statusLineFor(thinking, shown, live);
+    const writing = run({ text: "The backup finished at 02:14 and" });
+    const shown = transcript([writing]);
+    const view = statusLineFor(writing, shown, live);
     const bot = { id: "otto", name: "Otto", emoji: null, avatarUrl: null } as Bot;
     const html = renderToStaticMarkup(createElement(StatusLine, { bot, view, onShow: null }));
     expect(html).toContain(
       '<span class="status-nothing-new" data-testid="status-nothing-new">· nothing new for 3 min</span>',
     );
-    expect(html).toContain('aria-label="Otto, thinking: Thinking · nothing new for 3 min."');
-    expect(html).toContain('title="Thinking · nothing new for 3 min"');
-    const plain = statusLineFor(thinking, shown, { ...live, nothingNewFor: null });
+    expect(html).toContain('aria-label="Otto, thinking: Writing · nothing new for 3 min."');
+    expect(html).toContain('title="Writing · nothing new for 3 min"');
+    const plain = statusLineFor(writing, shown, { ...live, nothingNewFor: null });
     expect(
       renderToStaticMarkup(createElement(StatusLine, { bot, view: plain, onShow: null })),
     ).not.toContain("nothing new");
     expect(composerFor(shown, { bot: "Otto", connected: true, chosen: null }).stoppable).toBe(
-      thinking,
+      writing,
     );
   });
 });

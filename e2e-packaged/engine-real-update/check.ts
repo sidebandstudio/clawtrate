@@ -417,6 +417,10 @@ await device.until(
 const task = await device.command("task.create", { botId, title: "Plan" });
 const taskId = (task.made as string[])[0]!;
 log(`bot ${botId} and task ${taskId} made`);
+// The offer first: the feed can take minutes to offer a release just published, and a turn
+// started before it would wait on the stand-in agent that long.
+const { outcome: offered, called } = await offer(device);
+log(`offered v${String(offered.newest)}`);
 if (round === "busy") {
   await device.command("message.send", { taskId, text: "Hello" });
   device.send({ t: "follow", stream: "task", taskId });
@@ -433,8 +437,6 @@ if (round === "busy") {
   }
   log("the turn runs on the stand-in agent");
 }
-const { outcome: offered, called } = await offer(device);
-log(`offered v${String(offered.newest)}`);
 if (round === "busy") {
   if (called) {
     const asked = (await device.call("engine.update", {})).value as Frame;

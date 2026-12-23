@@ -1,0 +1,19 @@
+- status
+- region "Codex · Side project":
+  - button "Back to Providers"
+  - heading "Codex · Side project" [level=3]
+  - paragraph: Sign in with the account for Side project.
+  - list:
+    - listitem:
+      - paragraph: Sign in
+      - paragraph: Codex opens its sign-in page in your browser. Clawtrate never sees your sign-in.
+      - button "Sign in"
+  - button "Name Side project"
+  - term: New bots start here
+  - definition:
+    - switch "New bots start here"
+  - term: Bots on it
+  - definition: None yet
+  - button "Remove…"
+  - status
+- status

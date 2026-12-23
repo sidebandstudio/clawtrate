@@ -5,6 +5,7 @@
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
 import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
+import { severalSentences } from "@clawtrate/engine/question-words";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
@@ -20,6 +21,7 @@ import {
 import {
   answersAtOnce,
   answersOf,
+  asksApproval,
   chooseOption,
   dismissName,
   draftOf,
@@ -34,6 +36,7 @@ import {
   readyToSend,
   sendWords,
   settledName,
+  titleWords,
   typedDraft,
   unanswerableTitle,
   type Drafts,
@@ -41,6 +44,7 @@ import {
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
+import { QuestionText } from "../Markdown.tsx";
 import { shownStamp } from "../stamp.ts";
 import { engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
@@ -105,7 +109,19 @@ export function dismissPress(card: Pick<Question, "id" | "questions">, key: stri
  */
 const keptDrafts = new Map<string, Drafts>();
 
-export function QuestionCardView({ card, domId }: { card: Question; domId: string }) {
+export function QuestionCardView({
+  card,
+  domId,
+  answerOnly = false,
+}: {
+  card: Question;
+  domId: string;
+  /**
+   * Drawn away from its task, where it is only answered (a brief): no ×, Esc is left to what holds
+   * it, and it is not one of the conversation's own waiting cards.
+   */
+  answerOnly?: boolean;
+}) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
   const name = env.bot?.name ?? "The bot";
@@ -158,7 +174,9 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
       >
         {card.questions.map((item) => (
           <div key={item.id} className="question-settled">
-            <h2 className="request-title">{itemTitle(item)}</h2>
+            <h2 className="request-title">
+              <QuestionText text={itemTitle(item)} plain={asksApproval(card)} />
+            </h2>
             {card.status === "answered" ? (
               answeredRows(item, card.answers?.[item.id]).map((row, index) => (
                 <div className="answer" key={index}>
@@ -203,7 +221,9 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
           const options = optionsLine(item);
           return (
             <div key={item.id}>
-              <p className="request-summary">{itemTitle(item)}</p>
+              <p className="request-summary">
+                <QuestionText text={itemTitle(item)} plain={asksApproval(card)} />
+              </p>
               {options !== null && <p className="request-foot">{options}</p>}
             </div>
           );
@@ -214,7 +234,16 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
     );
   }
 
-  return <PendingQuestion card={card} domId={domId} name={name} raw={raw} track={track} />;
+  return (
+    <PendingQuestion
+      card={card}
+      domId={domId}
+      name={name}
+      raw={raw}
+      track={track}
+      answerOnly={answerOnly}
+    />
+  );
 }
 
 function PendingQuestion({
@@ -223,17 +252,20 @@ function PendingQuestion({
   name,
   raw,
   track,
+  answerOnly,
 }: {
   card: Question;
   domId: string;
   name: string;
   raw: ReturnType<typeof useRawDisclosure>;
   track: { onFocus: () => void; onBlur: (event: React.FocusEvent) => void };
+  answerOnly: boolean;
 }) {
   const env = useCardEnv();
   const bridge = useBridge();
   const items = card.questions;
   const several = items.length > 1;
+  const plain = asksApproval(card);
   const instant = answersAtOnce(items);
   const draftKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
@@ -316,26 +348,40 @@ function PendingQuestion({
   };
 
   // ⌘↵ anywhere in the card sends when the answers are complete, including from a typed field.
-  // Escape clears a typed draft first, and dismisses on the next press.
+  // Escape clears a typed draft first, and dismisses on the next press; answered only, it is left
+  // to what holds the card.
   const onCardKey = (event: KeyboardEvent) => {
+    // A key an input method takes (ending or cancelling a composition) is its own, not the card's
+    // nor what holds it: a brief's answer would close on its Escape.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      // On a link in the question it opens the link, which is the browser's to do.
+      if ((event.target as HTMLElement).closest(".question-text a")) {
+        event.stopPropagation();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if (ready && !readOnly) submit();
       return;
     }
     if (event.key === "Escape" && !readOnly) {
-      event.stopPropagation();
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
       if (target instanceof HTMLTextAreaElement && id && draftFor(id).own !== "") {
+        event.stopPropagation();
         type(
           items.find((item) => item.id === id)!,
           "",
         );
         return;
       }
+      if (answerOnly) return;
+      event.stopPropagation();
       dismiss();
     }
   };
@@ -345,7 +391,7 @@ function PendingQuestion({
       className="card request"
       data-kind="question"
       data-state="pending"
-      data-pending="true"
+      data-pending={answerOnly ? undefined : "true"}
       id={domId}
       tabIndex={-1}
       role="region"
@@ -356,8 +402,17 @@ function PendingQuestion({
       {...track}
     >
       <header className="request-head">
-        <h2 className="request-title">{pendingTitle(items, name)}</h2>
-        {!readOnly && (
+        <h2
+          className="request-title"
+          data-prose={(!several && severalSentences(titleWords(card, items[0]!))) || undefined}
+        >
+          {several ? (
+            pendingTitle(items, name)
+          ) : (
+            <QuestionText text={pendingTitle(items, name)} plain={plain} />
+          )}
+        </h2>
+        {!readOnly && !answerOnly && (
           <button
             type="button"
             className="icon-button"
@@ -374,13 +429,13 @@ function PendingQuestion({
       {items.map((item, number) => {
         const draft = draftFor(item.id);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
-        const title = itemTitle(item);
+        const title = titleWords(card, item);
         return (
           <div className="question" key={item.id} data-question={item.id}>
             {several && (
-              <h3 className="question-title">
+              <h3 className="question-title" data-prose={severalSentences(title) || undefined}>
                 <span>{itemCount(number, items.length)}</span>
-                {title}
+                <QuestionText text={itemTitle(item)} plain={plain} />
               </h3>
             )}
             {item.multiSelect && <p className="request-hint">{QUESTION_WORDS.chooseAll}</p>}
@@ -419,7 +474,7 @@ function PendingQuestion({
               ))}
             </ul>
             {item.allowsOther && !readOnly && (
-              <div className="own-answer" onMouseDown={focusField}>
+              <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
                   rows={1}
                   aria-label={ownAnswerName(several, number)}
@@ -433,6 +488,8 @@ function PendingQuestion({
                     if (
                       instant &&
                       event.key === "Enter" &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229 &&
                       !event.shiftKey &&
                       !event.metaKey &&
                       !event.ctrlKey &&

@@ -44,6 +44,13 @@
   background: var(--bg-scrim);
 }
 
+/* A sheet with another open over it, until that one closes: only the one in use shows, over one
+   scrim. A page stays in sight behind its sheets. */
+.b-dialog[data-under]:not([data-kind="page"]),
+.b-dialog[data-under]:not([data-kind="page"])::backdrop {
+  visibility: hidden;
+}
+
 .b-dialog[data-kind="settings"] {
   width: min(800px, calc(100vw - 48px));
   height: min(640px, calc(100dvh - 48px));
@@ -115,6 +122,21 @@
   margin: 0;
 }
 
+/* New bot's Create, and Create and ask beside it once there is a request to send (#3734). */
+.b-create-pair {
+  display: flex;
+  gap: 10px;
+}
+
+.b-create-pair > .button {
+  flex: 1;
+}
+
+/* The line under the first request, scrolled into view, stays whole and clear of the edge. */
+#b-request-line {
+  scroll-margin-block: 12px;
+}
+
 /* A sentence under a title, or between blocks. */
 .b-lead {
   margin: 0 0 var(--space-4);
@@ -127,9 +149,15 @@
 
 .b-hint {
   margin: 10px 2px 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-faint);
+}
+
+/* A refusal in the line's place, in a field error's colour. */
+.b-hint[data-tone="danger"] {
+  color: var(--danger);
 }
 
 .b-hint code,
@@ -287,6 +315,15 @@ button.b-job-text {
   cursor: text;
 }
 
+.b-job-changed {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text-faint);
+}
+
 .b-job-text[data-empty] {
   color: var(--text-faint);
 }
@@ -302,8 +339,40 @@ button.b-job-text {
 
 /* new: what the bot is for, in a sentence or two, under its name. */
 .b-job-label {
-  display: block;
-  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.b-body > .b-job-label {
+  margin: 14px 0 6px;
+}
+
+.b-job-label select.b-select {
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 4px;
+  font-size: var(--text-sm);
+  border-radius: var(--radius-pill);
+}
+
+[data-input="touch"] .b-job-label select.b-select {
+  min-height: 44px;
+}
+
+.b-sheet .b-job-label + .b-job:not(:placeholder-shown) {
+  field-sizing: content;
+  height: auto;
+  max-height: 35vh;
+}
+
+/* It grows with its words, and scrolls once a long request reaches the field's cap. */
+.b-job[data-grow] {
+  min-height: 0;
+  resize: none;
+  overflow-y: auto;
 }
 
 .b-job {
@@ -677,6 +746,40 @@ button.b-choice:hover {
   color: var(--text-faint);
 }
 
+.b-body:has(.b-machine) :is(.b-choice-title, .b-choice-sub) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* A subscription's name wraps whole where a bot's subscription is chosen, as in Settings: its own
+   name comes last, and it is what tells two of one agent apart. */
+:is([data-testid="runs-on"], [data-testid="account-choices"][data-plans])
+  :is(.b-choice-title, .b-choice-title > .b-choice-name) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* Add a subscription (#4119), its row and its page: cards a step apart, Add a step under the note,
+   and the chosen agent's fill reaching the card's edges. */
+.settings-card + .settings-card:has(> div > [data-page="add-subscription"]),
+[data-testid="add-subscription"] > .settings-card + .settings-card,
+[data-testid="add-subscription"] > .b-actions {
+  margin-top: 12px;
+}
+
+.b-settings [data-testid="add-subscription"] .b-choice {
+  width: calc(100% + 36px);
+  margin: 0 -18px;
+  padding: 9px 18px;
+}
+
+.b-machine .b-menu {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .b-choice-sub [data-tone="warn"] {
   color: var(--warn);
 }
@@ -726,6 +829,26 @@ button.b-choice:hover {
   color: var(--text-muted);
 }
 
+/* New bot's narrowest width with large text: its two choices go on two lines, never past the edge. */
+.ap-segments.b-ask-first {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.ap-segments.b-ask-first button {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 30px;
+  padding-block: 5px;
+  white-space: normal;
+}
+
+/* Held as sent while a Create may have made the bot (#3734): no hover to suggest a change. */
+.ap-segments.b-ask-first button:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
 /* new: model and effort, side by side. Two pill buttons that open menus. */
 /* The engine's one model for an account, as words: nothing opens. */
 .b-model-plain {
@@ -763,7 +886,8 @@ button.b-choice[data-state="unready"]:hover {
 }
 
 /* In a narrow pane a task's model name wraps rather than losing its end. */
-.task-model-pair .b-select span {
+.task-model-pair .b-select span,
+.b-machine .b-select span {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -1242,6 +1366,10 @@ button.b-choice[data-state="unready"]:hover {
     margin-top: var(--space-3);
   }
 
+  .b-sheet[data-first] .b-field + .b-field {
+    margin-top: var(--space-1);
+  }
+
   .b-sheet[data-first] .b-copy-checks > li + li {
     margin-top: var(--space-2);
   }
@@ -1623,35 +1751,136 @@ button.b-open > .icon {
   background: var(--bg-rail);
 }
 
+/* Settings' list: its title with the way back, search, then four headed groups. */
 .b-nav {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 2px;
-  padding: 0 8px 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 12px 20px;
+  scrollbar-width: none;
+}
+
+.b-nav-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 4px 19px 0;
+}
+
+/* In the rail, Settings' own search stands in for the rail's while Settings is open, and its title
+   takes the rail's top band beside the fold button. The list scrolls under it. */
+.rail:not([data-width="pictures"]):has(> .rail-settings .b-nav-search)
+  :is(.rail-find, .rail-search, .rail-filter) {
+  display: none;
+}
+
+@container app (min-width: 688px) {
+  .rail:not([data-width="pictures"]):has(> .rail-settings .b-nav-search) > .rail-top {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 2;
+  }
+
+  .rail:not([data-width="pictures"]) > .rail-settings > .b-nav:has(> .b-nav-search) {
+    padding-top: 0;
+  }
+
+  .rail:not([data-width="pictures"]) > .rail-settings .b-nav-head:has(+ .b-nav-search) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: none;
+    height: var(--header-height);
+    margin: 0 0 6px;
+    padding-right: 44px;
+    background: var(--bg-rail);
+    -webkit-app-region: drag;
+  }
+
+  .rail > .rail-settings .b-nav-back {
+    -webkit-app-region: no-drag;
+  }
 }
 
 .b-nav h2 {
-  margin: 14px 12px 12px;
-  font-size: var(--text-title-sm);
-  font-weight: var(--weight-medium);
+  margin: 0;
+  font-size: 23px;
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.6px;
   line-height: 1.25;
 }
 
-.b-nav-back,
+.b-nav-head > .b-nav-back {
+  width: 29px;
+  height: 29px;
+  border-radius: 9px;
+  color: var(--text-muted);
+}
+
+.b-nav-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  width: calc(100% - 8px);
+  height: 38px;
+  margin: 0 4px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text-faint);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.b-nav-search:hover {
+  background: var(--bg-selected);
+}
+
+.b-nav-search > kbd {
+  margin-left: auto;
+  font: 500 12px var(--font-ui);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+/* A group: its grey heading, then its pages. */
+.b-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.b-nav-group > h3 {
+  margin: 23px 12px 6px;
+  font-size: var(--text-sm);
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--text-faint);
+}
+
 .b-nav-item {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
-  height: 36px;
+  gap: 12px;
+  min-height: 38px;
   padding: 0 12px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 11px;
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--text-md);
+  font-size: 14.5px;
   font-weight: var(--weight-medium);
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
 }
@@ -1665,6 +1894,11 @@ button.b-open > .icon {
 .b-nav-item[aria-current="page"] {
   background: var(--bg-selected);
   color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+.b-nav-item[aria-current="page"] > .icon:first-child {
+  color: var(--accent);
 }
 
 .b-nav-back .icon,
@@ -1672,18 +1906,26 @@ button.b-open > .icon {
   flex: none;
 }
 
+.b-nav-head > .b-nav-back .icon,
+.b-section-head > .b-back > .icon-24,
+.b-nav-item > .icon:first-child {
+  width: 18px;
+  height: 18px;
+}
+
+/* The app's version, beside Updates. */
+.b-nav-version {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
 /* A section's chevron shows only where the list stands alone (one pane). */
 .b-nav-item .b-nav-chevron {
   display: none;
   margin-left: auto;
-  color: var(--text-faint);
-}
-
-/* The list's foot: the app's version, quiet, at the end of the list. */
-.b-nav-foot {
-  margin: auto 12px 0;
-  padding-top: 12px;
-  font-size: var(--text-sm);
   color: var(--text-faint);
 }
 
@@ -1841,6 +2083,13 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* The name a device gives itself stands apart from the question's own words, whatever it says. */
+.join-question bdi {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
 .b-confirm .b-actions {
   justify-content: flex-end;
 }
@@ -1876,6 +2125,11 @@ button.b-open > .icon {
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+[data-testid="delete-teams"] > .b-delete-lead {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
 }
 
 .b-dialog[data-kind="delete"] .b-list,
@@ -2193,6 +2447,7 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
+.b-field > .b-export-text,
 .b-import-row .b-export-text {
   margin-left: 0;
 }
@@ -2248,10 +2503,22 @@ button.b-open > .icon {
 }
 .b-import-file {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin: 0;
+}
+.b-import-file > span {
+  min-width: 0;
+}
+.b-import-file > button {
+  flex: none;
+}
+/* The "i" at the row's right edge, as in Export. */
+.b-import-row > .b-import-file > .info-tip-button {
+  margin-left: auto;
+}
+.b-import-row > .b-hint + div {
+  margin-top: 8px;
 }
 .b-import-file .link-button {
   margin-left: auto;
@@ -2278,12 +2545,19 @@ button.b-open > .icon {
 }
 
 .facts + .b-job-fact,
+.b-job-fact + .facts,
 .facts.b-solo {
   margin-top: 8px;
 }
 
-.b-tab > .b-tabgroup:first-child {
+.b-tab > .b-tabgroup:first-child,
+.b-tab > .b-section:first-child > .b-tabgroup:first-child {
   margin-top: 6px;
+}
+
+/* A section whose first card carries its name has no label above it: the label's gap instead. */
+.b-section > .b-solo:first-child {
+  margin-top: 18px;
 }
 
 /* new: a page inside the tab: Back and a title, no band. */
@@ -2300,7 +2574,8 @@ button.b-open > .icon {
   font-weight: var(--weight-medium);
 }
 
-.b-subhead h3:focus {
+.b-subhead h3:focus,
+.b-tabgroup:focus {
   outline: none;
 }
 
@@ -2420,35 +2695,99 @@ button.b-open > .icon {
   }
 
   .b-nav {
-    gap: 6px;
-    padding: 0 var(--space-4) 16px;
+    gap: 0;
+    padding: 18px 16px 14px;
+  }
+
+  .rail:has(> .rail-settings .b-nav-search) .rail-find-row {
+    display: none;
+  }
+
+  .b-nav-head {
+    margin: 0 0 14px -3px;
   }
 
   .b-nav h2 {
-    margin: 10px 0 10px;
+    font-size: 25px;
   }
 
-  .b-nav-back {
-    align-self: flex-start;
-    margin-left: -8px;
-    padding: 0 8px;
+  .b-nav-search {
+    width: 100%;
+    height: 41px;
+    margin: 0;
+    font-size: var(--text-base);
   }
 
-  /* The list alone is rows that open a page: a card each, with a chevron. */
+  .b-nav-search > kbd {
+    display: none;
+  }
+
+  /* The list alone: each group a card of rows that open a page, with a chevron. */
+  .b-nav-group {
+    gap: 0;
+  }
+
+  .b-nav-group > h3 {
+    margin: 0;
+    padding: 19px 13px 8px;
+  }
+
   .b-nav-item {
-    height: 52px;
-    padding: 0 16px;
+    position: relative;
+    min-height: 47px;
+    padding: 0 15px;
+    gap: 13px;
+    border-radius: 0;
     background: var(--bg-bubble);
     color: var(--text);
-    font-size: var(--text-base);
+    font-size: 16px;
+  }
+
+  .b-nav-group > h3 + .b-nav-item {
+    border-radius: 16px 16px 0 0;
+  }
+
+  .b-nav-group > .b-nav-item:last-child {
+    border-radius: 0 0 16px 16px;
+  }
+
+  .b-nav-group > h3 + .b-nav-item:last-child {
+    border-radius: 16px;
+  }
+
+  .b-nav-item + .b-nav-item::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 14px;
+    left: 46px;
+    height: 1px;
+    background: var(--border);
   }
 
   .b-nav-item[aria-current="page"] {
     background: var(--bg-bubble);
+    font-weight: var(--weight-medium);
+  }
+
+  .b-nav-item[aria-current="page"] > .icon:first-child {
+    color: var(--text-muted);
+  }
+
+  .b-nav-item > .icon:first-child {
+    color: var(--text-muted);
   }
 
   .b-nav-item .b-nav-chevron {
     display: block;
+  }
+
+  .b-nav-item:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .b-nav-version ~ .b-nav-chevron {
+    margin-left: 0;
   }
 
   :is(.settings-pane, .b-settings-page) .b-section-head {
@@ -2538,8 +2877,9 @@ button.b-open > .icon {
   min-height: 56px;
 }
 
-/* The switch of bots.md's prototype: off is an outlined track, on the neutral
-   inverse fill. Never the accent. */
+/* The switch: off is a filled neutral track, on is the accent. The knob's side says it without
+   colour, and knob and track each keep 3:1 on what is under them, in every theme
+   (contrast.test.ts). */
 .b-switch {
   position: relative;
   flex: none;
@@ -2548,30 +2888,29 @@ button.b-open > .icon {
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--text-faint);
+  background: color-mix(in srgb, var(--text) 46%, transparent);
   cursor: pointer;
 }
 
 .b-switch::after {
   content: "";
   position: absolute;
-  top: 4px;
-  left: 4px;
-  width: 16px;
-  height: 16px;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: var(--text-faint);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
   transition: transform var(--dur-quick) var(--ease-out);
 }
 
 .b-switch[aria-checked="true"] {
-  background: var(--bg-inverse);
-  box-shadow: none;
+  background: var(--accent);
 }
 
 .b-switch[aria-checked="true"]::after {
-  background: var(--text-inverse);
+  background: var(--accent-on);
   transform: translateX(16px);
 }
 
@@ -2579,22 +2918,10 @@ button.b-open > .icon {
   cursor: progress;
 }
 
+/* One that can't be changed now keeps its side and its colour, fainter. */
 .b-switch:disabled {
-  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  opacity: 0.45;
   cursor: default;
-}
-
-.b-switch:disabled::after {
-  background: var(--border-strong);
-}
-
-.b-switch[aria-checked="true"]:disabled {
-  background: color-mix(in srgb, var(--bg-bubble) 70%, var(--text-faint));
-  box-shadow: none;
-}
-
-.b-switch[aria-checked="true"]:disabled::after {
-  background: var(--bg-bubble);
 }
 
 [data-input="touch"] .b-switch::before {
@@ -2683,6 +3010,27 @@ button.b-open > .icon {
   min-width: 0;
   width: 100%;
   resize: vertical;
+}
+
+/* Preview context: a part's name, and its size at the row's right end. */
+.ctx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.ctx-head small {
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* What stands in for a name not known yet, tinted as a selection so it never reads as the text. */
+.ctx-placeholder {
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-selected);
+  color: var(--text-muted);
 }
 
 /* Delete bot…: what doesn't come back, said by the button, and the name typed to confirm. */
@@ -3085,10 +3433,37 @@ button.b-open > .icon {
   padding: 8px 0;
 }
 
+/* Messages from other bots: its choice stays whole beside the row's name and line. */
+.b-fast select.b-select {
+  flex-shrink: 0;
+}
+
 .b-fast-line {
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-faint);
+}
+
+/* What the bot may do on its Mac, under that switch (MacLevel.tsx). */
+.b-mac-level {
+  margin-top: 8px;
+}
+
+/* A bot's daily run limit (RunLimit.tsx): its number beside the runs used, amber once none is left. */
+.b-run-limit .input {
+  flex-shrink: 0;
+  width: 88px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--text-md);
+}
+
+.b-run-limit label {
+  color: var(--text);
+}
+
+.b-run-limit small[data-tone="warn"] {
+  color: var(--warn);
 }
 
 /* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,
@@ -3269,4 +3644,141 @@ pre.instructions-text {
   display: grid;
   justify-items: start;
   gap: var(--space-2);
+}
+
+/* A bot's rules: each one's lines and status under its name, its why below, Remove at the right. */
+.b-rules,
+.b-rule-files {
+  list-style: none;
+}
+
+.b-rules > li,
+.b-rule-files > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 42px;
+  font-size: var(--text-md);
+}
+
+.b-rules > li + li,
+.b-rule-files > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.b-rules > li {
+  flex-wrap: wrap;
+}
+
+.b-rules > li > .b-row-main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.b-allowed-call {
+  overflow-wrap: anywhere;
+}
+
+.b-allowed-at {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* Settings › Allowed without asking: its top line from the left, and each bot's picture before its
+   name, over its card. */
+.b-allowed > .b-lead {
+  text-align: left;
+}
+
+.b-allowed-bot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.b-allowed-bot .avatar {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.b-allowed-never {
+  margin-top: var(--space-4);
+}
+
+.b-allowed-never .link-button {
+  font-size: inherit;
+}
+
+.b-rules > li > .info-tip-card {
+  flex-basis: 100%;
+}
+
+.b-rule-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.b-rule-pick {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-rule-files label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* A skill's instructions (#3651): the whole SKILL.md, tall enough to read, as the instructions are. */
+.b-field textarea.b-skill-text {
+  height: auto;
+  min-height: 240px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.b-skill-removed .button {
+  margin-left: 4px;
+}
+
+/* What is said of a skill wraps, and whose it is stays whole beside it. */
+.b-skills .b-row > dt {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.b-skills .b-row > dd {
+  flex: none;
+}
+
+.b-skills > .b-actions {
+  margin-top: 8px;
+}
+
+/* A named subscription's sign-in on its page (#4119): the account's line, then first run's step,
+   without its number. */
+.b-settings .settings-card.b-sign-in {
+  padding: 14px 18px 1px;
+}
+
+.b-sign-in > .b-hint {
+  margin: 0;
+}
+
+.b-sign-in > .fr-steps {
+  margin: 0;
+}
+
+/* Its page's cards, a step apart. */
+[data-testid="subscription"] > .settings-card + .settings-card {
+  margin-top: 12px;
 }

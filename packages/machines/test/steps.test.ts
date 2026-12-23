@@ -326,6 +326,17 @@ describe("connect", () => {
     expect(transport.calls[1]?.args.slice(0, 2)).toEqual(["box", 4790]);
   });
 
+  it("#4124: makes no code for a caller that has one", async () => {
+    const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    expect(await connect(transport, "box", { code: false })).toMatchObject({
+      state: "connected",
+      socketPath: LOCAL_SOCKET,
+      engineId: ENGINE_ID,
+      code: "",
+    });
+    expect(runs(transport)).toEqual([STATUS, "forward"]);
+  });
+
   it("says not-running when the engine does not answer, and does nothing more", async () => {
     for (const status of [
       json({ running: false, home: "/srv/sam/.clawtrate-engine" }, { code: 1 }),
@@ -579,6 +590,20 @@ describe("connect", () => {
     expect(runs(held)).toEqual([STATUS, "forward"]);
     expect(held.closed.count).toBe(1);
 
+    // Aborted a moment later, by a caller that has a code: the forward is closed all the same.
+    const afterForward = new AbortController();
+    const given = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    const forwards = given.forward.bind(given);
+    given.forward = async (name, remotePort, options) => {
+      const made = await forwards(name, remotePort, options);
+      // As that is awaited, and then once more before it is handed on.
+      void Promise.resolve().then(() => queueMicrotask(() => afterForward.abort(reason)));
+      return made;
+    };
+    const kept = connect(given, "box", { signal: afterForward.signal, code: false });
+    await expect(kept).rejects.toBe(reason);
+    expect(given.closed.count).toBe(1);
+
     // Aborted just after the pairing command answered with a good code: never connected.
     const afterPair = new AbortController();
     const paired = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
@@ -791,6 +816,28 @@ describe("remove", () => {
     const refused = fakeTransport(removeTable(json({ refused: "unit-not-ours" }, { code: 1 })));
     expect(await remove(refused, "box")).toEqual({ state: "remove-failed", at: "service" });
     expect(runs(refused)).toEqual([TUNNEL_OFF, UNINSTALL]);
+  });
+
+  it("#4227: says no answer came when ssh couldn't reach the box, never that its service stayed", async () => {
+    for (const uninstall of [
+      { code: 255, stderr: "ssh: connect to host box.example port 22: Connection refused\n" },
+      { code: null, timedOut: true },
+    ]) {
+      const away = fakeTransport(removeTable(uninstall));
+      expect(await remove(away, "box")).toEqual({ state: "remove-failed", at: "no-answer" });
+      expect(runs(away)).toEqual([TUNNEL_OFF, UNINSTALL]);
+    }
+  });
+
+  it("#4269: says the box wasn't reached when ssh fails at the first call, and tries nothing more", async () => {
+    const table = removeTable(json({ installed: false }));
+    const failed = {
+      code: 255,
+      stderr: "ssh: connect to host box.example port 22: Connection refused\n",
+    };
+    const away = fakeTransport({ ...table, run: { ...table.run, [TUNNEL_OFF]: failed } });
+    expect(await remove(away, "box")).toEqual({ state: "remove-failed", at: "reach" });
+    expect(runs(away)).toEqual([TUNNEL_OFF]);
   });
 
   it("removes nothing while an engine still answers after its service is gone", async () => {

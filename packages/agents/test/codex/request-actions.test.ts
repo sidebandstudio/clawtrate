@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { describeAsk } from "../../src/codex/requests.ts";
+import { OwnSettings } from "../../src/settings-files.ts";
 
 const actionOf = (method: string, params: unknown, changed?: (id: string) => string[]) =>
-  describeAsk(method, params, undefined, undefined, undefined, changed)!.parts[0]!.action;
+  describeAsk(method, params, undefined, undefined, changed)!.parts[0]!.action;
 
 describe("F-721: what a Codex approval asks to do", () => {
   const ids = { threadId: "t", turnId: "u", itemId: "item-1", startedAtMs: 0, reason: null };
 
-  it("is the command, or a command with none named", () => {
+  it("is the command, or a command with none named; exact only as Codex runs it", () => {
     const command = "rm -rf ~/Downloads/old-receipts";
     expect(actionOf("item/commandExecution/requestApproval", { ...ids, command })).toEqual({
       kind: "command",
       command,
+      exact: true,
     });
     expect(actionOf("item/commandExecution/requestApproval", { ...ids, command: null })).toEqual({
       kind: "command",
@@ -56,7 +58,7 @@ describe("F-721: what a Codex approval asks to do", () => {
         command,
         reason: ` ${reason}\n`,
       }),
-    ).toEqual({ kind: "command", command, reason });
+    ).toEqual({ kind: "command", command, reason, exact: true });
     expect(
       actionOf("item/fileChange/requestApproval", { ...ids, reason }, () => ["/work/a.md"]),
     ).toEqual({ kind: "file_change", paths: ["/work/a.md"], reason });
@@ -72,14 +74,38 @@ describe("F-721: what a Codex approval asks to do", () => {
     // A blank reason is none.
     expect(
       actionOf("item/commandExecution/requestApproval", { ...ids, command, reason: " " }),
-    ).toEqual({ kind: "command", command });
+    ).toEqual({ kind: "command", command, exact: true });
+  });
+
+  it("is exact for a change of one file in the bot's folder, uncut, while asking", () => {
+    const own = new OwnSettings("/work");
+    const ask = (paths: string[]) =>
+      describeAsk("item/fileChange/requestApproval", ids, own, undefined, () => paths)!.parts[0]!
+        .action;
+    expect(ask(["/work/notes.md"])).toEqual({
+      kind: "file_change",
+      paths: ["/work/notes.md"],
+      exact: true,
+    });
+    expect(ask(["/elsewhere/notes.md"])).toEqual({
+      kind: "file_change",
+      paths: ["/elsewhere/notes.md"],
+    });
+    expect(ask(["/work/a.md", "/work/b.md"])).toEqual({
+      kind: "file_change",
+      paths: ["/work/a.md", "/work/b.md"],
+    });
+    expect(ask(["/work/../etc/hosts"])).toEqual({
+      kind: "file_change",
+      paths: ["/work/../etc/hosts"],
+    });
   });
 
   it("is more access, or a tool server's tool, and nothing for any other ask", () => {
     const permissions = { network: { enabled: true }, fileSystem: null };
     expect(
       actionOf("item/permissions/requestApproval", { ...ids, permissions, cwd: "/work" }),
-    ).toEqual({ kind: "access" });
+    ).toEqual({ kind: "access", paths: [] });
     const elicitation = {
       threadId: "t",
       turnId: "u",
@@ -96,5 +122,85 @@ describe("F-721: what a Codex approval asks to do", () => {
     expect(
       actionOf("mcpServer/elicitation/request", { ...elicitation, _meta: null }),
     ).toBeUndefined();
+  });
+});
+
+describe("what a Codex request for more access lets it write", () => {
+  const ids = { threadId: "t", turnId: "u", itemId: "item-1", startedAtMs: 0, reason: null };
+  const asked = (fileSystem: unknown, network: unknown = null) =>
+    actionOf("item/permissions/requestApproval", {
+      ...ids,
+      cwd: "/work",
+      permissions: { network, fileSystem },
+    });
+
+  it("#4484: is nothing for network or reading alone, else each place, and unnamed past a pattern", () => {
+    expect(asked(null, { enabled: true })).toEqual({ kind: "access", paths: [] });
+    expect(asked({ read: ["/etc"], write: null })).toEqual({ kind: "access", paths: [] });
+    expect(
+      asked({
+        read: null,
+        write: ["reports"],
+        entries: [{ path: { type: "path", path: "/tmp/out" }, access: "write" }],
+      }),
+    ).toEqual({ kind: "access", paths: ["/work/reports", "/tmp/out"] });
+    expect(
+      asked({
+        read: null,
+        write: null,
+        entries: [{ path: { type: "glob_pattern", pattern: "/tmp/*" }, access: "write" }],
+      }),
+    ).toEqual({ kind: "access" });
+  });
+
+  it("#4484: leaves a place to write unnamed when it starts from the home or a variable", () => {
+    expect(asked({ read: null, write: ["~/.clawtrate-work"] })).toEqual({ kind: "access" });
+    expect(
+      asked({
+        read: null,
+        write: null,
+        entries: [{ path: { type: "path", path: "$HOME/.clawtrate-work" }, access: "write" }],
+      }),
+    ).toEqual({ kind: "access" });
+    expect(asked({ read: ["~/notes"], write: null })).toEqual({ kind: "access", paths: [] });
+  });
+
+  it("#4484: shows the network and every place to write before the places to read", () => {
+    const read = Array.from({ length: 10 }, (_, n) => `/read/${n}`);
+    const prompt = describeAsk("item/permissions/requestApproval", {
+      ...ids,
+      cwd: "/work",
+      permissions: {
+        network: { enabled: true },
+        fileSystem: {
+          read,
+          write: ["/out/a"],
+          entries: [{ path: { type: "path", path: "/out/b" }, access: "write" }],
+        },
+      },
+    })!.parts[0]!.prompt;
+    expect(prompt.split("\n")).toEqual([
+      "Network",
+      "Write: /out/a",
+      "Write: /out/b",
+      ...read.slice(0, 8).map((path) => `Read: ${path}`),
+      "And 2 more.",
+    ]);
+  });
+});
+
+describe("the work item a Codex request waits on", () => {
+  const ids = { threadId: "t", turnId: "u", itemId: "item-1", startedAtMs: 0 };
+
+  it("#4259 #4455: a request for more access names the item it came with", () => {
+    const permissions = { network: { enabled: true }, fileSystem: null };
+    const params = { ...ids, environmentId: null, cwd: "/work", reason: null, permissions };
+    expect(describeAsk("item/permissions/requestApproval", params)?.itemId).toBe("item-1");
+  });
+
+  it("#4259 #4455: a tool's questions name the item they came with", () => {
+    const question = { id: "q", header: "", question: "Which one?", isOther: true, options: null };
+    const params = { ...ids, questions: [question], isBlocking: true, autoResolutionMs: null };
+    expect(describeAsk("item/tool/requestUserInput", params)?.itemId).toBe("item-1");
   });
 });

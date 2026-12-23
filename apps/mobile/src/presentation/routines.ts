@@ -15,28 +15,44 @@ import {
   nextRunWords,
   nextRunZoneWords,
 } from "../../../../packages/ui/src/routines/words.ts";
-import { when } from "../../../../packages/ui/src/routines/schedule.ts";
+import { viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
 
 export const ROUTINES_BACK = "Back to routines";
 export const HISTORY_BACK = "Back to run history";
 
+export function allTimeZones(): string[] {
+  const intl = Intl as typeof Intl & {
+    supportedValuesOf?: (key: string) => string[];
+  };
+  if (typeof intl.supportedValuesOf === "function") {
+    try {
+      return intl.supportedValuesOf("timeZone");
+    } catch {
+      return [viewerZone()];
+    }
+  }
+  return [viewerZone()];
+}
+
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
 
 export function routineList(
   state: ClawtrateState["routines"],
-  botId: string,
+  botId: string | null,
   read: Read<BotRoutines>,
   kept?: BotRoutines,
   /** On the engine, its machine's name. */
   on?: string,
 ) {
-  const scoped = state.omitted > 0;
+  const scoped = botId !== null && state.omitted > 0;
   const confirmed = read.status === "ready" ? read.value : kept;
   const all = scoped ? (confirmed?.routines ?? []) : state.routines;
   const removed = scoped && read.status !== "ready" ? state.removed?.id : undefined;
-  const rows = ordered(all.filter((routine) => routine.botId === botId && routine.id !== removed));
+  const rows = ordered(
+    all.filter((routine) => (botId === null || routine.botId === botId) && routine.id !== removed),
+  );
   const omitted = scoped ? (confirmed?.omitted ?? state.omitted) : state.omitted;
   const loading =
     state.status === "idle" || state.status === "loading" || (scoped && read.status === "loading");
@@ -55,7 +71,11 @@ export function routineList(
     loading: loading && error === null,
     error,
     empty: !loading && error === null && rows.length === 0 && omitted === 0,
-    omitted: omitted > 0 ? omittedWords(omitted, on) : null,
+    omitted:
+      omitted > 0
+        ? omittedWords(omitted, on) +
+          (botId === null ? " Choose a bot to see all of its routines." : "")
+        : null,
   };
 }
 
@@ -116,7 +136,7 @@ export function routineActionTarget(state: ClawtrateState, routine: Routine) {
   const stamp = gatewayStamp(state.connection);
   if (
     state.connection.status !== "connected" ||
-    !state.connection.canAdmin ||
+    !state.connection.canManage ||
     stamp.gatewayId === null ||
     state.routines.status !== "loaded"
   )
@@ -143,7 +163,7 @@ export function canActOnRoutine(target: RoutineActionTarget, state: ClawtrateSta
       : latest?.botId === target.botId;
   return (
     sameRoutineConnection(target.drawn, state) &&
-    state.connection.canAdmin &&
+    state.connection.canManage &&
     routines.status === "loaded" &&
     routines.listedOn === target.listedOn &&
     owned

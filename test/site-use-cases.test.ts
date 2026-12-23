@@ -1,15 +1,11 @@
-// The use cases page at clawtrate.dev/use-cases/ is one hand-kept page. These hold what its
-// readers rely on: every link and picture on the site lands on a file, each picture shows in
-// both themes with words for it, the install commands are the home page's, and the site's
-// other pages link to it beside Docs.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+// Check the use cases, setup instructions and links without running a bot.
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const SITE = new URL("../site/", import.meta.url);
 const HERE = new URL("use-cases/", SITE);
 const page = readFileSync(new URL("index.html", HERE), "utf8");
 const read = (path: string) => readFileSync(new URL(path, SITE), "utf8");
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Every value of one attribute, in page order. */
 const values = (html: string, name: string) =>
@@ -46,68 +42,72 @@ describe("the use cases page (site/use-cases/index.html)", () => {
     expect(local.filter(([, url]) => !existsSync(url!)).map(([ref]) => ref)).toEqual([]);
   });
 
-  /** The screens of the app, one img each, in page order. */
-  const pictures = [...page.matchAll(/<img\b[^>]*>/g)]
-    .map((match) => match[0])
-    .filter((tag) => /\sclass="uc-shot\b/.test(tag));
-
-  it("has each picture in both themes, and keeps no picture it doesn't show", () => {
-    const shown = pictures.map((tag) => /\ssrc="([^"]*)"/.exec(tag)![1]!);
-    expect(shown.length).toBeGreaterThan(0);
-    const scenes = new Set(shown.map((src) => src.replace(/-(dark|light)\.webp$/, "")));
-    for (const scene of scenes) {
-      expect(shown, scene).toContain(`${scene}-dark.webp`);
-      expect(shown, scene).toContain(`${scene}-light.webp`);
-    }
-    const kept = readdirSync(new URL("shots/", HERE)).map((file) => `shots/${file}`);
-    expect(kept.filter((file) => !shown.includes(file))).toEqual([]);
-  });
-
-  it("describes every picture, and gives both themes the same words", () => {
-    expect(pictures.length).toBeGreaterThan(0);
-    const alt = (tag: string) => /\salt=(?:"([^"]*)"|'([^']*)')/.exec(tag)?.slice(1).join("");
-    expect(pictures.filter((tag) => (alt(tag) ?? "").length < 12)).toEqual([]);
-    for (let index = 0; index < pictures.length; index += 2)
-      expect(alt(pictures[index]!)).toBe(alt(pictures[index + 1]!));
-  });
-
-  it("gives the home page's install commands", () => {
+  it("gives every use case a prompt and a way to see the result", () => {
+    const samples = page.match(/<article class="field-prompt">[\s\S]*?<\/article>/g)!;
+    expect(samples).toHaveLength(3);
     const home = read("index.html");
-    for (const command of [
-      "brew install --cask sidebandstudio/tap/clawtrate",
-      "curl -fsSL https://clawtrate.dev/install.sh | sh",
-    ]) {
-      expect(home).toContain(`<code>${command}</code>`);
-      expect(page).toContain(`<code>${command}</code>`);
+    for (const [i, story] of ["leasing", "bakery", "outreach"].entries()) {
+      const sample = samples[i]!;
+      expect(sample).toContain('href="../#' + story + '"');
+      expect(values(home, "data-owner")).toContain(story);
+    }
+    const cases = page.match(/<section class="case"[\s\S]*?<\/section>/g)!;
+    expect(cases.map((block) => values(block, "id")[0])).toEqual([
+      "research",
+      "routines",
+      "coding",
+      "home-server",
+    ]);
+    for (const block of cases) {
+      expect(block).toMatch(/<details class="instructions">\s*<summary>\s*How to set it up/);
+      expect(block).toMatch(/<ol>[\s\S]*?<li>[\s\S]*?<\/ol>/);
+      expect(block).toMatch(/<figure\b[\s\S]*?class="mini-result [\s\S]*?<\/figure>/);
+    }
+    for (const block of [...samples, ...cases]) {
+      expect(block).toMatch(/<code\s*>[^<]{25,}<\/code\s*>/);
+      expect(block).toContain("data-copy");
+      expect(block).toContain("Copy prompt");
     }
   });
 
-  it("gives each card one short grey line, and its longer words behind a named info control", () => {
-    const list = /<ul class="uc-adds-list[^"]*">([\s\S]*?)<\/ul>/.exec(page)![1]!;
-    const cards = [...list.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1]!);
-    expect(cards.length).toBeGreaterThan(0);
-    const text = (html: string) =>
-      html
+  it("describes each illustration and keeps the avatars decorative", () => {
+    const pictures = page.match(/<img\b[^>]*>/g)!;
+    expect(pictures.length).toBeGreaterThan(0);
+    for (const tag of pictures) {
+      const alt = /\balt="([^"]*)"/.exec(tag)?.[1];
+      if (
+        tag.includes('class="face"') ||
+        tag.includes('class="symbol"') ||
+        tag.includes('class="mark-img ')
+      ) {
+        expect(alt, tag).toBe("");
+      } else {
+        expect(alt?.length, tag).toBeGreaterThan(12);
+      }
+      expect(values(tag, "width")).toHaveLength(1);
+      expect(values(tag, "height")).toHaveLength(1);
+    }
+  });
+
+  it("points at the Mac download page's Terminal commands", () => {
+    expect(page).toContain('href="../download/mac/#terminal"');
+    expect(read("download/mac/index.html")).toContain('id="terminal"');
+  });
+
+  it("keeps the details about working in a task behind short named summaries", () => {
+    const extras = page.match(/<details name="inside">[\s\S]*?<\/details>/g)!;
+    expect(extras).toHaveLength(4);
+    const labels = extras.map((block) => {
+      const title = /<summary>([\s\S]*?)<\/summary>/
+        .exec(block)![1]!
         .replace(/<[^>]+>/g, "")
-        .replace(/\s+/g, " ")
         .trim();
-    for (const card of cards) {
-      const title = text(/<h3>([\s\S]*?)<\/h3>/.exec(card)![1]!);
-      const control = /<details class="uc-more">([\s\S]*?)<\/details>/.exec(card);
-      expect(control, title).not.toBeNull();
-      const lines = [...card.replace(control![0], "").matchAll(/<p>([\s\S]*?)<\/p>/g)];
-      expect(lines.length, title).toBe(1);
-      expect(text(lines[0]![1]!).length, title).toBeLessThanOrEqual(50);
-      const summary = /<summary>([\s\S]*?)<\/summary>/.exec(control![1]!)![1]!;
-      expect(text(/<span class="uc-sr">([\s\S]*?)<\/span>/.exec(summary)![1]!), title).toBe(
-        `More about ${title[0]!.toLowerCase()}${title.slice(1)}`,
-      );
-      expect(text(control![1]!.split("</summary>")[1]!).length, title).toBeGreaterThan(12);
-    }
-  });
-
-  it("draws nothing on the page in the warning's colour, since nothing on it is a fault", () => {
-    expect(read("use-cases/use-cases.css")).not.toMatch(/--warn/);
+      expect(title.length).toBeGreaterThan(3);
+      expect(title.length).toBeLessThanOrEqual(50);
+      expect(block).toMatch(/<p>[\s\S]{20,}<\/p>/);
+      return title;
+    });
+    expect(new Set(labels).size).toBe(labels.length);
   });
 
   it("says only what a released build does, and promises nothing to come (#1914)", () => {
@@ -119,18 +119,20 @@ describe("the use cases page (site/use-cases/index.html)", () => {
     expect(page).not.toMatch(/__CLAWTRATE_[A-Z0-9_]+__/);
   });
 
-  it("is linked beside Docs in the bar and the footer of the site's other pages", () => {
+  it("is linked with Docs in the bar and in the footer of the site's other pages", () => {
     const pages: [string, string, string][] = [
       ["index.html", "use-cases/", "docs/"],
-      ["docs/index.html", "../use-cases/", "./"],
+      ["docs/index.html", "../use-cases/", "../docs/"],
+      ["integrations/index.html", "../use-cases/", "../docs/"],
+      ["pricing/index.html", "../use-cases/", "../docs/"],
+      ["privacy/index.html", "../use-cases/", "../docs/"],
       ["download/mac/index.html", "../../use-cases/", "../../docs/"],
     ];
     for (const [path, link, docs] of pages) {
       const html = read(path);
       const bar = /<header\b[\s\S]*?<\/header>/.exec(html)![0];
-      expect(bar, path).toMatch(
-        new RegExp(`href="${escape(link)}">Use cases</a>\\s*<a href="${escape(docs)}"`),
-      );
+      expect(values(bar, "href"), path).toEqual(expect.arrayContaining([link, docs]));
+      expect(bar, path).toContain("Use cases");
       if (path !== "docs/index.html") {
         const foot = /<footer\b[\s\S]*?<\/footer>/.exec(html)![0];
         expect(values(foot, "href"), path).toContain(link);

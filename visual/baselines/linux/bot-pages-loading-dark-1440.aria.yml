@@ -8,39 +8,50 @@
       - heading "Bots" [level=2]
       - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
           - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
           - list "Otto's tasks":
             - listitem:
               - button "Main"
             - listitem:
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
             - listitem:
               - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
             - listitem:
               - button "Show 11 more"
+            - listitem:
+              - button "Settled"
         - listitem:
           - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
           - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -53,6 +64,8 @@
     - group "You":
       - paragraph: Make a page for the ridge loop, and its legs as JSON.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Here's the page, and the loop's legs.
@@ -60,15 +73,19 @@
     - button "Save ridge-loop.html": Save
     - status
     - text: Loading ridge-loop.html…
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
     - button "Save legs.json": Save
     - status
     - text: Loading legs.json…
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - group "You":
       - paragraph: And the atlas and the photos?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: The atlas is large; the photos page didn't come through.
@@ -76,6 +93,10 @@
     - button "Save trail-atlas.html": Save
     - status
     - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
     - button "Save ridge-photos.html": Save
     - status
@@ -84,11 +105,11 @@
     - button "Save map-tiles.html": Save
     - status
     - text: Loading map-tiles.html…
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - group "You":
       - paragraph: How do I use it for three legs?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Import it and ask for three parts:"
@@ -96,11 +117,13 @@
         - button "Copy the code"
         - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
   - button "Jump to latest"
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

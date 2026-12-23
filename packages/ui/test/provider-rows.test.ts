@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { ProviderRow } from "../src/bots/ProvidersSection.tsx";
+import { ProviderRow } from "../src/settings/ProvidersPage.tsx";
 
 const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
 const NOW = 1_795_000_000_000;
@@ -70,7 +70,8 @@ function row(account: GatewayAccount, bots = 1, siblings: readonly GatewayAccoun
       children: createElement(ProviderRow, {
         account,
         siblings,
-        bots,
+        on: Array.from({ length: bots }, (_, at) => `bot-${at}`),
+        bots: [],
         computer: "Harbor",
         now: NOW,
         onOpen: () => {},
@@ -118,9 +119,9 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
     const rows = accounts([own("claude"), work("ready")], agent("not-found"));
     expect(row(byId(rows, "claude:claude")).line).toBe("Not on Harbor");
     expect(row(byId(rows, "claude:work"))).toEqual({
-      line: "1 bot",
+      line: null,
       warn: false,
-      spoken: "Claude Code · Work, 1 bot. Open.",
+      spoken: "Claude Code · Work, 1 bot, Signed in. Open.",
       signIn: "ready",
     });
   });
@@ -202,7 +203,7 @@ describe("an added subscription's row says its own sign-in, never its agent's", 
       agent("unknown"),
     ]) {
       expect(row(byId(accounts([own("claude"), work()], found), "claude:work"))).toEqual({
-        line: "1 bot",
+        line: null,
         warn: false,
         spoken: "Claude Code · Work, 1 bot. Open.",
         signIn: null,

@@ -1,14 +1,10 @@
-// Message cards: a typed view over steps, for the "Messaged <bot>" card
-// (grok-bot-flows §6.1) and the external MCP / coding-agent card (§6.2).
-// Steps are not changed. Every field comes from the step's own call and result
-// as the gateway sent them (capability map rows 7 and 19, section 5); where the
-// events do not tie two things together, the selector does not either.
+// Message cards: a typed view over steps, for the "Messaged <bot>" card and the
+// "Messaged T3 Code" card. Steps are not changed. Every field comes from the
+// step's own call and result as they were sent; where the events do not tie two
+// things together, the selector does not either.
 
-import { T3_CODE_TOOLS } from "./actions.ts";
-export { T3_CODE_TOOLS } from "./actions.ts";
 import type { ApprovalCard } from "./approvals.ts";
-import { asRecord, interSessionStart, type RawRecord } from "./mapping.ts";
-import type { TranscriptItem } from "./types.ts";
+import { asRecord, type RawRecord } from "./mapping.ts";
 import {
   isOpenStep,
   isTerminal,
@@ -17,8 +13,8 @@ import {
   type RunState,
   type Step,
   type StepRaw,
-  type StepText,
 } from "./runs.ts";
+import type { MessageFile } from "./types.ts";
 
 /** The state of another session's run, when this connection received its events. */
 export type LinkedRun = {
@@ -52,6 +48,10 @@ export type InterSessionMessage = {
    * started, shown by this row even when that turn wrote none of its own (#842).
    */
   runId?: string;
+  /** On the engine, the files that came with it. */
+  files?: MessageFile[];
+  /** On the engine, its word on a T3 Code thread the bot wrote to or started: from T3 Code. */
+  t3Code?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -101,8 +101,14 @@ export type BotMessageCard = {
   /** The sender's run. */
   runId: string;
   recipient: Recipient;
+  /** A call of the engine's own (`Step.messaged`), whose record says what became of it. */
+  engine?: true;
   /** `args.message`. */
   text: string | null;
+  /** Only the start of the message is in `text`. */
+  textCut?: true;
+  /** On the engine, the files it carries: each with its id once sent, else by its name alone. */
+  files?: MessageFile[];
   /** `result.details.reply`. A late reply is never attached: no identifier ties it to one card. */
   reply: { text: string } | null;
   /** `result.details.runId`: the recipient's run. */
@@ -137,60 +143,39 @@ export type BotMessageCard = {
   correction: number;
 };
 
-export type McpCallState =
-  /** The call started; whether the server received it is not established. */
-  | "started"
-  /** The tool returned a result. That is not a claim that the external work is finished. */
-  | "returned"
-  /** The call ended without a result that says what happened, or the sender was stopped. */
-  | "unknown"
-  // Terminal
-  | "failed"
-  | "not-sent";
+export type T3CodeState =
+  /** The engine is sending it: its call is open and T3 Code hasn't answered. */
+  | "sending"
+  | "sent"
+  /** T3 Code took it, and runs it once the thread's current work ends. */
+  | "queued"
+  /** T3 Code took it as the answer it was waiting for. */
+  | "answered"
+  /**
+   * It got there, and this is what T3 Code last said of the thread; `waiting` is for the person.
+   * `expired` is once the engine stopped asking after a day.
+   */
+  | NonNullable<NonNullable<Step["t3"]>["watch"]>
+  /** T3 Code didn't take it, or it never went out: nothing was sent. */
+  | "not-sent"
+  /** The call is over, and whether T3 Code took it was never learned. */
+  | "unknown";
 
-export type McpCallCard = {
+/** A message a bot sent to a T3 Code thread, or a thread it started there (`Step.t3`). */
+export type T3CodeCard = {
+  /** Its run and its step: one card per call, though an agent may name calls alike in two runs. */
   id: string;
   stepId: string;
   toolCallId: string | null;
+  /** The sender's run. */
   runId: string;
-  server: string;
-  tool: string;
-  /**
-   * The call is T3 Code's: its tool, as identified, is one of T3 Code's
-   * published tools (`T3_CODE_TOOLS`), on whatever server. Decided per call;
-   * no server is T3 Code as a whole.
-   */
-  codingAgent: boolean;
-  /** `args.message`, when the call has one. */
-  text: string | null;
-  /** The call's arguments exactly as sent, for target fields such as a project or thread. */
-  args: unknown;
-  result: StepText | null;
-  /** `result.details.structuredContent` as sent. */
-  structuredContent: unknown;
-  /** Only what the call's own result content carries. */
-  files: Array<{ name: string | null; mimeType: string | null; uri: string | null }>;
-  links: Array<{ uri: string; title: string | null }>;
-  state: McpCallState;
-  /** The error the call returned, whenever it returned one, including after Stop. */
-  error: string | null;
-  /**
-   * Whether the external server received the call is not established: the
-   * sender was stopped before a result, or the result says the call was
-   * aborted or cancelled. Kept apart from whether the call returned an error.
-   */
-  deliveryUncertain: boolean;
-  /** The sender's run was stopped after the call returned: work it handed over may continue there. */
-  workMayContinue: boolean;
-  approvalId: string | null;
-  /** When the model asked for the call (the tool's start). Not a delivery time. */
+  /** What the engine's record says of the call. */
+  call: Omit<NonNullable<Step["t3"]>, "outcome" | "watch">;
+  /** Only the start of what was sent is in `call.sent`. */
+  textCut?: true;
+  state: T3CodeState;
   requestedAt: number | null;
-  /** The gateway reports no delivery time, so this stays null. */
-  sentAt: null;
-  /** When this connection saw the call's result, if it has one. */
-  resultAt: number | null;
   endedAt: number | null;
-  /** Bumped when the gateway explicitly corrected the call's result. */
   correction: number;
 };
 
@@ -205,65 +190,7 @@ export type CardInput = {
 /** A tool-server tool, by its server and its own name. */
 export type McpToolIdentity = { server: string; tool: string };
 
-/**
- * The tool-server tools of a `tools.effective` answer, by effective name:
- * `{groups: [{tools: [{id, source: "mcp", mcpServer, mcpToolName}]}]}`
- * (`ToolsEffectiveEntrySchema` in OpenClaw 2026.10.6). A tool the session is
- * denied is left out; past `max`, the rest are not kept.
- */
-export function mcpToolMap(value: unknown, max: number): Record<string, McpToolIdentity> {
-  const out: Record<string, McpToolIdentity> = {};
-  let count = 0;
-  const groups = asRecord(value)?.groups;
-  for (const group of Array.isArray(groups) ? groups : []) {
-    const tools = asRecord(group)?.tools;
-    for (const entry of Array.isArray(tools) ? tools : []) {
-      const tool = asRecord(entry);
-      if (tool?.source !== "mcp" || tool.deniedBySession === true) continue;
-      const name = str(tool.id);
-      const server = str(tool.mcpServer);
-      const own = str(tool.mcpToolName);
-      if (!name || !server || !own || name in out) continue;
-      if (count >= max) return out;
-      out[name] = { server, tool: own };
-      count += 1;
-    }
-  }
-  return out;
-}
-
-/**
- * The built-in and plugin tools of a `tools.effective` answer, by effective
- * name (`source` `core` or `plugin`): the tools a general card may fold by
- * name (8.3). A tool the session is denied is left out; past `max`, the rest
- * are not kept.
- */
-export function builtinToolNames(value: unknown, max: number): string[] {
-  const out = new Set<string>();
-  const groups = asRecord(value)?.groups;
-  for (const group of Array.isArray(groups) ? groups : []) {
-    const tools = asRecord(group)?.tools;
-    for (const entry of Array.isArray(tools) ? tools : []) {
-      const tool = asRecord(entry);
-      if ((tool?.source !== "core" && tool?.source !== "plugin") || tool.deniedBySession === true)
-        continue;
-      const name = str(tool.id);
-      if (!name) continue;
-      if (out.size >= max) return [...out];
-      out.add(name);
-    }
-  }
-  return [...out];
-}
-
 export type CardOptions = {
-  /**
-   * Exact tool names known to be MCP tools, with their server and tool, for
-   * example from the gateway's tool catalog. Tool names are sanitized,
-   * shortened and de-duplicated by the gateway, so they are never parsed; a
-   * call is recognized before its result only through this map.
-   */
-  mcpTools?: Readonly<Record<string, McpToolIdentity>>;
   /** Cards returned last time, so states only move forward. */
   previous?: SelectedCards;
   /** Full raw payloads for steps too large to carry theirs inline (the client's `stepRaw`). */
@@ -272,7 +199,8 @@ export type CardOptions = {
 
 export type SelectedCards = {
   botMessages: BotMessageCard[];
-  mcpCalls: McpCallCard[];
+  /** The calls of the engine's T3 Code tools, by its record alone. */
+  mcpCalls: T3CodeCard[];
   /**
    * Inter-session messages, shown as incoming messages. The gateway's late
    * reply carries only its source session and tool, not the send it answers,
@@ -377,25 +305,6 @@ export function advanceBotMessageState(
   return BOT_RANK[next] >= BOT_RANK[previous] ? next : previous;
 }
 
-const MCP_RANK: Record<McpCallState, number> = {
-  started: 0,
-  returned: 1,
-  unknown: -1,
-  failed: 2,
-  "not-sent": 2,
-};
-
-/** §6.2: Started, then Returned, then Failed; Unknown can move to any correlated state; terminal is final. */
-export function advanceMcpCallState(
-  previous: McpCallState | undefined,
-  next: McpCallState,
-): McpCallState {
-  if (previous === undefined || previous === "unknown") return next;
-  if (MCP_RANK[previous] === 2) return previous;
-  if (next === "unknown") return previous === "started" ? next : previous;
-  return MCP_RANK[next] >= MCP_RANK[previous] ? next : previous;
-}
-
 function recipientState(run: LinkedRun | undefined): BotMessageState | null {
   if (!run) return null;
   // An ending that history could not establish says nothing about the recipient's outcome.
@@ -419,12 +328,24 @@ function recipientState(run: LinkedRun | undefined): BotMessageState | null {
   }
 }
 
+/** What the engine's record says became of a message, as the card's state (`Step.messaged`). */
+const ENGINE_STATES = {
+  waiting: "started",
+  refused: "not-sent",
+  failed: "failed",
+  stopped: "recipient-stopped",
+  "timed-out": "no-reply-yet",
+  "cut-off": "no-reply-yet",
+} as const satisfies Record<string, BotMessageState>;
+
 /**
- * The Messaged card of an engine's `message_bot` call that started a task (`Step.messaged`): sent,
+ * The Messaged card of an engine's `message_bot` call (`Step.messaged`), with what it asked: sent,
  * to that bot, opening that task at the run its message started, when the engine named it; replied
- * once the record has that bot's reply back in this task, which stays its own line, so the card
- * holds no reply. The engine keeps no status, so the card claims none (`resultStatus` null); the
- * call's result is its own words.
+ * once the record says that bot replied, which is its own line or in the call's result, so the card
+ * holds no reply; else what the record says became of it. The engine keeps no status, so the card
+ * claims none (`resultStatus` null). A call that failed gives its result as `error`: the engine's
+ * reason when it was refused, or the person's words for it (`refusal`) when it was for its files. When the recipient's own run failed it gives none, since that result
+ * says nothing of the run.
  */
 function engineMessageCard(
   step: Step,
@@ -437,21 +358,31 @@ function engineMessageCard(
     toolCallId: step.toolCallId,
     runId: run.id,
     recipient: {
-      sessionKey: messaged.taskId,
-      agentId: messaged.botId,
-      label: null,
-      source: "result",
+      sessionKey: messaged.taskId ?? null,
+      agentId: messaged.botId ?? null,
+      label: messaged.botId === undefined ? str(asRecord(step.args)?.label) : null,
+      source: messaged.taskId === undefined ? "arguments" : "result",
     },
-    text: null,
+    engine: true,
+    text: messaged.asked ?? null,
+    ...(messaged.askedCut ? { textCut: true as const } : {}),
+    ...(messaged.files ? { files: messaged.files } : {}),
     reply: null,
     recipientRunId: messaged.turnId ?? null,
     ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
-    recipientRunState: null,
+    recipientRunState: messaged.outcome === "failed" ? "failed" : null,
     recipientRunHasAnswer: false,
     resultStatus: null,
-    error: null,
+    error:
+      step.status === "failed" && messaged.outcome !== "failed"
+        ? (messaged.refusal ?? str(step.result?.text))
+        : null,
     deliveryUncertain: false,
-    state: messaged.replied ? "replied" : "sent",
+    state: messaged.replied
+      ? "replied"
+      : messaged.outcome === undefined
+        ? "sent"
+        : ENGINE_STATES[messaged.outcome],
     approvalId: null,
     requestedAt: step.startedAt,
     sentAt: null,
@@ -578,116 +509,70 @@ function botMessageCard(
   };
 }
 
-function contentAttachments(body: RawRecord | null) {
-  const files: McpCallCard["files"] = [];
-  const links: McpCallCard["links"] = [];
-  for (const part of Array.isArray(body?.content) ? body.content : []) {
-    const block = asRecord(part);
-    if (!block) continue;
-    if (block.type === "resource_link" && str(block.uri)) {
-      links.push({ uri: block.uri as string, title: str(block.title) ?? str(block.name) });
-    } else if (block.type === "resource") {
-      const resource = asRecord(block.resource);
-      files.push({
-        name: str(resource?.name),
-        mimeType: str(resource?.mimeType),
-        uri: str(resource?.uri),
-      });
-    } else if (block.type === "image") {
-      files.push({ name: null, mimeType: str(block.mimeType), uri: null });
-    }
-  }
-  return { files, links };
-}
+/** What a newer engine may say of a thread that this build has no words for is left out. */
+const T3_WATCHES: ReadonlySet<unknown> = new Set([
+  "working",
+  "waiting",
+  "finished",
+  "failed",
+  "stopped",
+  "expired",
+]);
 
-/**
- * Recognize an external MCP call from its result's `details.mcpServer` and
- * `details.mcpTool`, or, before a result, from the caller's map of exact tool
- * names. The tool name itself is opaque.
- */
-function mcpIdentity(step: Step, body: RawRecord | null, options: CardOptions) {
-  const details = asRecord(body?.details);
-  const server = str(details?.mcpServer);
-  const tool = str(details?.mcpTool);
-  if (server && tool) return { server, tool };
-  const known = step.toolName ? options.mcpTools?.[step.toolName] : undefined;
-  return known && str(known.server) && str(known.tool) ? known : null;
-}
-
-function mcpCallCard(
+/** The state of a call to T3 Code: the engine's word, and before it has one, the call's own. */
+function t3CodeState(
   step: Step,
   run: Run,
-  raw: StepRaw | null,
-  identity: { server: string; tool: string },
-  input: CardInput,
-): McpCallCard {
-  const args = callArgs(raw);
-  const body = resultBody(raw);
-  const details = asRecord(body?.details);
-  const approval = approvalFor(step, input.approvals ?? []);
-  const stopped = run.state === "stopped" || run.state === "stopping";
-  const hasResult = raw?.result !== null && raw?.result !== undefined;
-  // Only the result's own structured fields identify an abort; error text is never read for it.
-  const aborted =
-    details?.aborted === true || details?.status === "aborted" || details?.status === "cancelled";
-  let state: McpCallState;
-  if (isOpenStep(step)) state = "started";
-  else if (approval?.status === "denied") state = "not-sent";
-  else if (!hasResult || (step.status === "failed" && aborted)) state = "unknown";
-  // A returned error stays an error: Stop winning the sender's run does not undo it.
-  else if (step.status === "failed") state = "failed";
-  else state = "returned";
-  const { files, links } = contentAttachments(body);
+  { outcome, watch }: Pick<NonNullable<Step["t3"]>, "outcome" | "watch">,
+) {
+  switch (outcome) {
+    case "sent":
+    case "queued":
+    case "answered":
+      return watch !== undefined && T3_WATCHES.has(watch) ? watch : outcome;
+    case "refused":
+    case "failed":
+      return "not-sent";
+    case "unknown":
+      return isOpenStep(step) && !isTerminal(run.state) ? "sending" : "unknown";
+  }
+}
+
+function t3CodeCard(
+  step: Step,
+  run: Run,
+  { outcome, watch, ...call }: NonNullable<Step["t3"]>,
+): T3CodeCard {
   return {
-    id: step.id,
+    id: `${run.id}:${step.id}`,
     stepId: step.id,
     toolCallId: step.toolCallId,
     runId: run.id,
-    server: identity.server,
-    tool: identity.tool,
-    codingAgent: T3_CODE_TOOLS.includes(identity.tool),
-    text: str(args?.message),
-    args: args ?? null,
-    result: step.result,
-    structuredContent: details?.structuredContent ?? null,
-    files,
-    links,
-    state,
-    error: hasResult && step.status === "failed" ? step.error : null,
-    deliveryUncertain: state === "unknown" || (stopped && step.status === "failed"),
-    workMayContinue: stopped && state === "returned",
-    approvalId: approval?.id ?? null,
+    call,
+    ...(step.cut?.includes("t3.sent") ? { textCut: true as const } : {}),
+    state: t3CodeState(step, run, { outcome, ...(watch && { watch }) }),
     requestedAt: step.startedAt,
-    sentAt: null,
-    resultAt: hasResult ? step.endedAt : null,
     endedAt: step.endedAt,
     correction: step.correction,
   };
 }
 
-/** Turn a task's steps into Messaged cards and MCP call cards. */
+/** Turn a task's steps into Messaged cards. */
 export function selectMessageCards(input: CardInput, options: CardOptions): SelectedCards {
   const rawOf = options.rawOf ?? ((step: Step) => step.raw);
   // A previous state holds only for the same result: an explicit correction starts again from the facts.
   const previousBot = new Map(options.previous?.botMessages.map((card) => [card.id, card]));
-  const previousMcp = new Map(options.previous?.mcpCalls.map((card) => [card.id, card]));
-  const prior = <T extends { correction: number }>(
-    previous: Map<string, T>,
-    card: { id: string; correction: number },
-  ): T | undefined => {
-    const before = previous.get(card.id);
-    return before && before.correction === card.correction ? before : undefined;
-  };
   const botMessages: BotMessageCard[] = [];
-  const mcpCalls: McpCallCard[] = [];
+  const mcpCalls: T3CodeCard[] = [];
 
   for (const run of input.runs) {
     for (const step of run.steps) {
       if (step.kind !== "tool") continue;
-      const raw = rawOf(step);
-      if (step.toolName === BOT_MESSAGE_TOOL) {
-        const card = botMessageCard(step, run, raw, input);
-        const before = prior(previousBot, card);
+      if (step.t3) mcpCalls.push(t3CodeCard(step, run, step.t3));
+      else if (step.toolName === BOT_MESSAGE_TOOL) {
+        const card = botMessageCard(step, run, rawOf(step), input);
+        const last = previousBot.get(card.id);
+        const before = last?.correction === card.correction ? last : undefined;
         card.state = advanceBotMessageState(before?.state, card.state);
         // The recipient's outcome once seen holds after its run leaves `linkedRuns`: Finished reads it.
         if (card.recipientRunState === null && before) {
@@ -695,67 +580,10 @@ export function selectMessageCards(input: CardInput, options: CardOptions): Sele
           card.recipientRunHasAnswer = before.recipientRunHasAnswer;
         }
         botMessages.push(card);
-        continue;
       }
-      const identity = mcpIdentity(step, resultBody(raw), options);
-      if (!identity) continue;
-      const card = mcpCallCard(step, run, raw, identity, input);
-      card.state = advanceMcpCallState(prior(previousMcp, card)?.state, card.state);
-      mcpCalls.push(card);
     }
   }
   return { botMessages, mcpCalls, incoming: [...(input.interSession ?? [])] };
-}
-
-/**
- * Inter-session messages in a history page: rows with `provenance.kind:
- * "inter_session"`. The map names the fields but not whether they sit on the
- * row or under `__openclaw`, so both are read. The brief of a task a bot started
- * (`TranscriptItem.brief` in `items`, the same page as `mapHistory` made it) is
- * none: OpenClaw 2026.11.10 stores it with the provenance of the task it came
- * from (`sourceTool: "sessions_spawn"`), 2026.10.6 with none, and either way it
- * shows as the bot's brief (F-565).
- */
-export function interSessionMessages(
-  messages: unknown,
-  items: readonly TranscriptItem[] = [],
-): InterSessionMessage[] {
-  const out: InterSessionMessage[] = [];
-  const briefs = new Set(items.filter((item) => item.brief).map((item) => item.id));
-  (Array.isArray(messages) ? messages : []).forEach((entry, index) => {
-    const row = asRecord(entry);
-    if (!row) return;
-    const meta = asRecord(row["__openclaw"]) ?? {};
-    const provenance = asRecord(row.provenance) ?? asRecord(meta.provenance);
-    if (provenance?.kind !== "inter_session") return;
-    const itemId = `${str(meta.id) ?? `row-${index}`}:${index}`;
-    if (briefs.has(itemId)) return;
-    const senderSession = asRecord(row.senderSession) ?? asRecord(meta.senderSession);
-    // As `runsFromHistory` reads a turn's start (`interSessionStart`): a row of the gateway's, not
-    // a user row, keyed by the run it started, and naming no other run.
-    const started = interSessionStart(row);
-    const content = row.content;
-    const text =
-      typeof content === "string"
-        ? content
-        : (Array.isArray(content) ? content : [])
-            .map((part) => {
-              const block = asRecord(part);
-              return block?.type === "text" && typeof block.text === "string" ? block.text : "";
-            })
-            .join("");
-    out.push({
-      itemId,
-      text,
-      sourceSessionKey: str(provenance.sourceSessionKey),
-      sourceTool: str(provenance.sourceTool),
-      senderLabel: str(row.senderLabel) ?? str(meta.senderLabel),
-      senderAgentId: str(senderSession?.agentId),
-      timestamp: typeof row.timestamp === "number" ? row.timestamp : null,
-      ...(started !== null ? { runId: started } : {}),
-    });
-  });
-  return out;
 }
 
 /** The linked-run summary of a run. */
@@ -769,46 +597,4 @@ export function linkedRunOf(run: Run, sessionKey: string): LinkedRun {
     startedAt: run.startedAt,
     endedAt: run.endedAt,
   };
-}
-
-/**
- * The recipients a task's `sessions_send` results name: the recipient's run and session, as sent,
- * and whether the result left the reply to come later (`delivery.status: "pending"`). For such a
- * send the gateway itself starts a turn in the sending task once the recipient's run ends: the
- * reply when that run ended well, a note that the delivery failed when it did not (2026.10.6 and
- * 2026.11.10, `runSessionsSendA2AFlow`).
- */
-export function recipientLinks(
-  runs: Run[],
-  rawOf: (step: Step) => StepRaw | null,
-): Array<{ runId: string | null; sessionKey: string | null; deliveryPending: boolean }> {
-  const links: Array<{
-    runId: string | null;
-    sessionKey: string | null;
-    deliveryPending: boolean;
-  }> = [];
-  for (const run of runs) {
-    for (const step of run.steps) {
-      if (step.toolName !== BOT_MESSAGE_TOOL) continue;
-      const details = sendDetails(resultBody(rawOf(step)));
-      const runId = str(details?.runId);
-      const sessionKey = str(details?.sessionKey);
-      const deliveryPending = str(asRecord(details?.delivery)?.status) === "pending";
-      if (runId || sessionKey) links.push({ runId, sessionKey, deliveryPending });
-    }
-  }
-  return links;
-}
-
-/** Recipient run ids named by a task's `sessions_send` results. */
-export function recipientRunIds(runs: Run[], rawOf: (step: Step) => StepRaw | null): string[] {
-  const ids: string[] = [];
-  for (const run of runs) {
-    for (const step of run.steps) {
-      if (step.toolName !== BOT_MESSAGE_TOOL) continue;
-      const id = str(sendDetails(resultBody(rawOf(step)))?.runId);
-      if (id) ids.push(id);
-    }
-  }
-  return ids;
 }

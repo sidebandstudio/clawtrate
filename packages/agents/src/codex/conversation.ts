@@ -5,11 +5,14 @@ import type { OpenSessionInput, SessionEvent } from "../adapter.ts";
 import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
 import { RpcError, type Rpc } from "./rpc.ts";
 
+/** How long a conversation's first model request waits for tool servers still starting. */
+export const TOOL_SERVERS_GRACE_MS = 10_000;
+
 /** Codex settings every conversation gets, as the recordings show them. */
 const THREAD_CONFIG = {
   "tools.update_plan.enabled": true,
   // Gives slow-starting tool servers time before the first model request.
-  mcp_optional_startup_grace_ms: 10_000,
+  mcp_optional_startup_grace_ms: TOOL_SERVERS_GRACE_MS,
   "features.concurrent_reasoning_summaries": true,
 };
 
@@ -35,6 +38,7 @@ export async function openConversation(rpc: Rpc, input: OpenSessionInput): Promi
     ...(instructions ? { developerInstructions: instructions } : {}),
   };
   if (resumeSessionId) {
+    input.beforeActing?.();
     const resumed = await rpc
       .request<ThreadStartResponse>("thread/resume", {
         ...params,
@@ -47,6 +51,7 @@ export async function openConversation(rpc: Rpc, input: OpenSessionInput): Promi
       });
     if (resumed) return { threadId: resumed.thread.id, gone: false, ran: ranOn(resumed) };
   }
+  input.beforeActing?.();
   const started = await rpc.request<ThreadStartResponse>("thread/start", params);
   return { threadId: started.thread.id, gone: Boolean(resumeSessionId), ran: ranOn(started) };
 }

@@ -6,6 +6,7 @@
 // the wire; time is the test's own clock.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as flushQueue } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
@@ -20,21 +21,18 @@ const sent = (me: Peer, kind: string) =>
 const queries = (me: Peer) =>
   sent(me, "bot.workspace.search").map((frame) => (frame.payload as { query: string }).query);
 
-/** Holds the engine's answers to the reads of `kinds` this client has sent, until `free`. */
-function holdAnswers(me: Peer, kinds: Set<string>) {
-  me.hold.when = (frame) =>
-    frame.t === "answer" &&
-    me.sockets[0]!.sent.some((each) => each.id === frame.id && kinds.has(String(each.kind)));
-  return {
-    free() {
+/** Hold one reply on the wire. Once it arrives, the test can release it or drop the connection. */
+function holdAnswer(me: Peer, kind: string) {
+  return new Promise<() => void>((resolve) => {
+    me.hold.when = (frame) =>
+      frame.t === "answer" && sent(me, kind).some((read) => read.id === frame.id);
+    me.hold.onHeld = () => {
       me.hold.when = null;
-      for (const each of me.hold.frames.splice(0)) each.deliver();
-    },
-  };
+      delete me.hold.onHeld;
+      resolve(me.hold.frames.shift()!.deliver);
+    };
+  });
 }
-
-/** Lets what is ready run: the engine's answers and the client's queue. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 async function gardenBot(me: Peer, home: string) {
   const botId = await bot(me);
@@ -47,14 +45,13 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const started = await engine([]);
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
-    const held = holdAnswers(me, new Set(["bot.workspace"]));
+    const held = holdAnswer(me, "bot.workspace");
     // The Files tab's read goes; its answer is held, so the searches wait behind it.
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
-    await settle();
+    const release = await held;
     const old = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
     const fresh = me.apply({ type: "searchFiles", query: "plan", botId, search: 2 });
-    await settle();
-    held.free();
+    release();
     expect(await old).toEqual({ status: "dropped", botId });
     expect(await fresh).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
     await tab;
@@ -68,14 +65,13 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
     const other = createEngineSession(me.client, {}, me.clock);
-    const held = holdAnswers(me, new Set(["bot.workspace"]));
+    const held = holdAnswer(me, "bot.workspace");
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
-    await settle();
+    const release = await held;
     const closed = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
     const theirs = other.apply({ type: "searchFiles", query: "plan", botId, search: 1 });
-    await settle();
     await me.apply({ type: "endFileSearches" });
-    held.free();
+    release();
     expect(await closed).toEqual({ status: "dropped", botId });
     expect(await theirs).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
     await tab;
@@ -87,16 +83,14 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const started = await engine([]);
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
-    const held = holdAnswers(me, new Set(["bot.workspace"]));
+    const held = holdAnswer(me, "bot.workspace");
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
-    await settle();
+    const release = await held;
     const closed = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
-    await settle();
     await me.apply({ type: "endFileSearches" });
     // Reopened, the palette counts its searches from the start again: the same query, the same number.
     const reopened = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
-    await settle();
-    held.free();
+    release();
     expect(await closed).toEqual({ status: "dropped", botId });
     expect(await reopened).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
     await tab;
@@ -107,22 +101,23 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const old = await engine([]);
     const me = await peer(old.address);
     const botId = await gardenBot(me, old.home);
-    holdAnswers(me, new Set(["bot.workspace"]));
+    const held = holdAnswer(me, "bot.workspace");
     const tab = me
       .apply({ type: "listWorkspace", botId, path: "", offset: 0 })
       .catch((error: unknown) => error);
-    await settle();
+    await held;
     const search = me
       .apply({ type: "searchFiles", query: "garden", botId, search: 1 })
       .catch((error: unknown) => error);
-    await settle();
+    await flushQueue();
     expect(queries(me)).toEqual([]);
     await old.close();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.hold.when = null;
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     expect(await search).toMatchObject({ message: CHANGED_WHILE_CHOOSING });
     await tab;
     const searches = () =>
@@ -141,15 +136,14 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
     const other = createEngineSession(me.client, {}, me.clock);
-    const held = holdAnswers(me, new Set(["bot.workspace"]));
+    const held = holdAnswer(me, "bot.workspace");
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
-    await settle();
+    const release = await held;
     const gone = other
       .apply({ type: "searchFiles", query: "garden", botId, search: 1 })
       .catch((error: unknown) => error);
-    await settle();
     other.dispose();
-    held.free();
+    release();
     await gone;
     await tab;
     expect(queries(me)).toEqual([]);
@@ -159,20 +153,21 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const started = await engine([]);
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
-    const held = holdAnswers(me, new Set(["bot.workspace", "bot.workspace.search"]));
+    const held = holdAnswer(me, "bot.workspace");
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
-    await settle();
+    const release = await held;
     const search = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
     // The search is in the line, its 8 s to go counted from now, before any time passes.
-    await settle();
+    await flushQueue();
     expect(queries(me)).toEqual([]);
     me.clock.advance(7_000);
     // The Files read answers: the search goes, and its own answer is held for 2 s.
-    me.hold.frames.splice(0).forEach((each) => each.deliver());
-    await settle();
+    const searchAnswer = holdAnswer(me, "bot.workspace.search");
+    release();
+    const releaseSearch = await searchAnswer;
     expect(queries(me)).toEqual(["garden"]);
     me.clock.advance(2_000);
-    held.free();
+    releaseSearch();
     expect(await search).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
     await tab;
   });
@@ -181,11 +176,11 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const started = await engine([]);
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
-    const held = holdAnswers(me, new Set(["bot.workspace.search"]));
+    const held = holdAnswer(me, "bot.workspace.search");
     const batch = Array.from({ length: 8 }, () =>
       me.apply({ type: "searchFiles", query: "garden", botId, search: 1 }),
     );
-    await settle();
+    const release = await held;
     expect(queries(me)).toEqual(["garden"]);
     // Its answer doesn't come: 8 s after it went, it and every search behind it settle.
     me.clock.advance(WAIT);
@@ -202,23 +197,23 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
       status: "unsent",
       botId,
     });
-    held.free();
+    release();
   });
 
   it("F-033: the stuck read's late answer frees the queue: nothing old is sent, and a new search goes and answers", async () => {
     const started = await engine([]);
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
-    const held = holdAnswers(me, new Set(["bot.workspace.search"]));
+    const held = holdAnswer(me, "bot.workspace.search");
     const first = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
     const behind = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
-    await settle();
+    const release = await held;
     me.clock.advance(WAIT);
     expect(await first).toEqual({ status: "timed-out", botId });
     expect(await behind).toEqual({ status: "unsent", botId });
     // The late answer comes: it goes to no one, and nothing expired goes after it.
-    held.free();
-    await settle();
+    release();
+    await flushQueue();
     expect(queries(me)).toEqual(["garden"]);
     // Try again: a new search goes and answers.
     expect(
@@ -281,7 +276,6 @@ describe("a file search and its connection (F-033, #2570)", () => {
         expect(searchQueries(me)).toEqual(["garden"]);
         expect(perSocket(me)).toEqual([0, 1]);
       } else {
-        await settle();
         expect(searchQueries(me)).not.toContain("garden");
         if (change === "closed") expect(outcome).toEqual({ status: "dropped", botId });
         // Its time ran out with no socket to take it: not sent for lack of a connection.
@@ -303,11 +297,11 @@ describe("a file search and its connection (F-033, #2570)", () => {
       const botId = await gardenBot(me, started.home);
       const viewer = createEngineSession(me.client, {}, me.clock);
       const hello = me.client.state.connection.hello;
-      const held = holdAnswers(me, new Set(["bot.workspace.search"]));
+      const held = holdAnswer(me, "bot.workspace.search");
       const asked = viewer
         .apply({ type: "searchFiles", query: "garden", botId, search: 1 })
         .catch((error: unknown) => error);
-      await settle();
+      const release = await held;
       expect(perSocket(me)).toEqual([1]);
       if (change === "closed") await viewer.apply({ type: "endFileSearches" });
       if (change === "disposed") viewer.dispose();
@@ -317,11 +311,11 @@ describe("a file search and its connection (F-033, #2570)", () => {
       }
       me.sockets[0]!.socket.close();
       await until(me.client, ({ connection }) => connection.status === "reconnecting");
-      held.free();
+      release();
       if (change === "still wanted") expect(await asked).toEqual({ status: "cut-off", botId });
       me.clock.advance(RETRY_FIRST_MS);
       await welcomedAgain(me, hello);
-      await settle();
+      await flushQueue();
       expect(perSocket(me)).toEqual([1, 0]);
       viewer.dispose();
     });
@@ -331,12 +325,12 @@ describe("a file search and its connection (F-033, #2570)", () => {
     const me = await peer(started.address);
     const botId = await gardenBot(me, started.home);
     const hello = me.client.state.connection.hello;
-    const held = holdAnswers(me, new Set(["bot.workspace"]));
+    const held = holdAnswer(me, "bot.workspace");
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
-    await settle();
+    const release = await held;
     me.sockets[0]!.socket.close();
     await until(me.client, ({ connection }) => connection.status === "reconnecting");
-    held.free();
+    release();
     me.clock.advance(RETRY_FIRST_MS);
     await welcomedAgain(me, hello);
     expect((await tab).entries.map((entry) => entry.name)).toContain("garden-plan.txt");
@@ -350,17 +344,18 @@ describe("a file search and its connection (F-033, #2570)", () => {
     const old = await engine([]);
     const me = await peer(old.address);
     const botId = await gardenBot(me, old.home);
-    holdAnswers(me, new Set(["bot.workspace.search"]));
+    const held = holdAnswer(me, "bot.workspace.search");
     const asked = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
-    await settle();
+    await held;
     expect(perSocket(me)).toEqual([1]);
     await old.close();
     expect(await asked).toEqual({ status: "cut-off", botId });
-    me.hold.when = null;
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
-    await settle();
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
+    await flushQueue();
     expect(perSocket(me).slice(1)).toEqual(me.sockets.slice(1).map(() => 0));
   });
 
@@ -379,12 +374,12 @@ describe("a file search and its connection (F-033, #2570)", () => {
         () => (tab = "loaded"),
         () => (tab = "refused"),
       );
-      await settle();
+      await flushQueue();
       if (search !== null) {
         expect(tab).toBe("pending");
         me.clock.advance(WAIT);
         expect(await search).toEqual({ status: "not-connected", botId });
-        await settle();
+        await flushQueue();
       }
       expect(tab).toBe("refused");
       expect(allSearches(me)).toEqual([]);
@@ -398,27 +393,31 @@ describe("a file search and its connection (F-033, #2570)", () => {
     const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Plan." });
     await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
     // The Files tab's read is out, its answer held: the search, then the menu's read, wait behind it.
-    holdAnswers(me, new Set(["bot.workspace"]));
+    const held = holdAnswer(me, "bot.workspace");
     const tab = me
       .apply({ type: "listWorkspace", botId, path: "", offset: 0 })
       .catch((error: unknown) => error);
-    await settle();
+    await held;
     const search = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
     let menu = "pending";
+    const files = holdAnswer(me, "task.files");
     void me.apply({ type: "readComposerMenu", key, trigger: "@", query: "garden" }).then(
       () => (menu = "answered"),
       () => (menu = "refused"),
     );
-    await settle();
+    // The menu queues its folder read only after the task file list arrives.
+    const releaseFiles = await files;
+    releaseFiles();
+    await flushQueue();
     expect(menu).toBe("pending");
     // The connection ends: the Files read with it; the search waits at the front for a connection.
     me.client.disconnect();
     await tab;
-    await settle();
+    await flushQueue();
     expect(menu).toBe("pending");
     me.clock.advance(WAIT);
     expect(await search).toEqual({ status: "not-connected", botId });
-    await settle();
+    await flushQueue();
     // Its read goes on and the menu settles, as it does when its connection ends under it.
     expect(menu).toBe("refused");
     expect(allSearches(me)).toEqual([]);
@@ -445,8 +444,9 @@ describe("a palette's stamp on its searches (F-033, #2570)", () => {
     const asked = me
       .apply({ type: "searchFiles", query: "garden", botId, search: 1, stamp })
       .catch((error: unknown) => error);
-    await settle();
-    const b = await engine([], { port: a.port });
+    await flushQueue();
+    const b = await engine([]);
+    me.routeTo(b);
     const owner = await peer(b.address);
     for (const name of ["Fern", "Pond"]) await bot(owner, name);
     // Ready is never said while A's state is still being cleared for B.
@@ -460,8 +460,9 @@ describe("a palette's stamp on its searches (F-033, #2570)", () => {
       me.client,
       (state) => state.connection.gatewayId === b.engineId && state.bots.length === 2,
     );
-    await settle();
+    await flushQueue();
     stop();
+    expect(me.sockets.at(-1)!.requested).toBe(a.address);
     expect(readyAs.every((each) => each === "B connected")).toBe(true);
     expect(await asked).toMatchObject({ message: CHANGED_WHILE_CHOOSING });
     expect(readsWith(me.sockets.at(-1)!, "garden")).toEqual([]);
@@ -472,23 +473,19 @@ describe("a palette's stamp on its searches (F-033, #2570)", () => {
     const me = await peer(a.address);
     await bot(me);
     const stamp = stampOf(me);
-    me.hold.when = (frame) =>
-      frame.t === "answer" &&
-      me.sockets[0]!.sent.some((each) => each.id === frame.id && each.kind === "messages.search");
+    const held = holdAnswer(me, "messages.search");
     const asked = me
       .apply({ type: "searchMessages", query: "garden", botId: null, stamp })
       .catch((error: unknown) => error);
-    await settle();
-    expect(me.hold.frames).toHaveLength(1);
+    await held;
     me.sockets[0]!.socket.close();
     await until(me.client, ({ connection }) => connection.status === "reconnecting");
-    me.hold.when = null;
     me.clock.advance(RETRY_FIRST_MS);
     await until(
       me.client,
       ({ connection }) => connection.gatewayId === a.engineId && connection.hello > stamp.hello,
     );
-    await settle();
+    await flushQueue();
     expect(me.sockets.map((socket) => readsWith(socket, "garden").length)).toEqual([1, 0]);
     expect(await asked).toBeInstanceOf(Error);
   });

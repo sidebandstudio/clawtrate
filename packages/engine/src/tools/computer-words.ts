@@ -1,0 +1,54 @@
+import { data } from "../situation.ts";
+
+/**
+ * What the computer tool and its view say when they can't go on, to the bot and in its action's
+ * card. `host` is the engine's own computer as its sentences name it (`computerNames`): a
+ * sentence is read on any device, so it never says "this Mac". With no name it says the bot's.
+ */
+export function computerWords(host?: string) {
+  const name = data(host ?? "") || undefined;
+  const it = name ?? "the bot's computer";
+  const It = name ?? "The bot's computer";
+  return {
+    locked: `${It} is locked.`,
+    display: `${It} has no available display.`,
+    inUse: `${It} is already in use.`,
+    failed: `${It} couldn't carry out that action.`,
+    accessibility: `Clawtrate needs Accessibility access on ${it}.`,
+    recording: `Clawtrate needs Screen Recording access on ${it}.`,
+    noHost: `Computer use is unavailable on ${it}.`,
+    /** A Mac with no host for the screen: the background service, as Add a computer runs it. */
+    background:
+      `The engine on ${it} runs in the background, where computer use isn't available. ` +
+      "System Settings and restarting Clawtrate won't change that.",
+    // Which copy of Clawtrate is in the way or too old, or that there is none. The bot passes it on to the person. Never a path.
+    copies:
+      `There is more than one copy of Clawtrate on ${it}. The other one may be in Downloads, or ` +
+      "on a disk image that is still open. Keep only the one in Applications, then ask again.",
+    absent:
+      `Clawtrate isn't installed on ${it}. Put it in the Applications folder there and open it ` +
+      "once, then ask again.",
+    old: `Clawtrate on ${it} is too old for this. Update it there, then ask again.`,
+    outside:
+      `Clawtrate has to be in the Applications folder before a bot can use ${it}. Move it ` +
+      "there, open it, then ask again.",
+    unopened: `Clawtrate didn't open on ${it}. Open it there once, then ask again.`,
+    "capture-failed": `Clawtrate couldn't capture the screen on ${it}.`,
+    confirmation: `Screen capture needs confirmation on ${it}.`,
+    dialog: `A person needs to answer the dialog on ${it}.`,
+    // The person used the keyboard or mouse there: before it, or with a part of a text typed.
+    meanwhile: `The person used ${it} meanwhile, so this wasn't sent.`,
+    meanwhileRest: `The person used ${it} meanwhile, so the rest wasn't sent.`,
+    /** They went on for too long. The bot passes it on to them. */
+    busy: `You're using ${it}. Tell me when I can go on.`,
+    /** A bot on View only that would do more than look. */
+    viewOnly:
+      `You can only look at ${it}. To click or type, ask the person to choose View and control ` +
+      "for you in Settings, under Computer use. Don't try another way.",
+    // Of a bot that works on another computer, whose own this one isn't.
+    otherBot: `This bot can't use ${name ?? "that Mac"}.`,
+    otherTask: `This task isn't on ${name ?? "that computer"}.`,
+  };
+}
+
+export type ComputerWords = ReturnType<typeof computerWords>;

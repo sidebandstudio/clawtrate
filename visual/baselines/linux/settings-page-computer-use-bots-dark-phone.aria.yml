@@ -1,0 +1,47 @@
+- status
+- region "Computer use":
+  - button "Back to settings"
+  - heading "Computer use" [level=3]
+  - region "Let bots use this Mac":
+    - heading "Let bots use this Mac" [level=4]
+    - paragraph: A bot asks before it uses this Mac, unless you turn it on here. You stay in control of each session.
+    - link "How it works":
+      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
+  - group "Bots on this Mac":
+    - heading "Bots on this Mac" [level=4]
+    - text: main Ask every time
+    - radiogroup "What main may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "main"
+    - text: Juniper Ask every time
+    - radiogroup "What Juniper may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Juniper"
+    - text: Marlow Ask every time
+    - radiogroup "What Marlow may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Marlow"
+    - text: Otto Allowed without asking
+    - radiogroup "What Otto may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Otto" [checked]
+    - text: Pip Ask every time
+    - radiogroup "What Pip may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands Ask every time
+    - radiogroup "What Quartermaster of the Family Calendar and Errands may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Quartermaster of the Family Calendar and Errands"
+  - paragraph: The first time a bot needs Screen Recording or Accessibility, its task offers to open System Settings on this Mac. Only you can approve a macOS permission.
+  - group "During a session":
+    - heading "During a session" [level=4]
+    - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.
+  - status
+- status

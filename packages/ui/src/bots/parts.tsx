@@ -5,6 +5,7 @@
 import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { spokenAfter } from "../announcer.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { CheckIcon, ChevronIcon, ClockIcon, CloseIcon, CopyIcon, WarnIcon } from "../icons.tsx";
@@ -339,7 +340,8 @@ export function Select({
     (n, entry) => n + (entry.kind === "panel" ? entry.lines.length : 1),
     0,
   );
-  const wanted = Math.min(MENU_MAX_HEIGHT, 10 + MENU_ROW * rowsTall);
+  const rowHeight = anchor?.element.closest('[data-input="touch"]') ? 44 : MENU_ROW;
+  const wanted = Math.min(MENU_MAX_HEIGHT, 10 + rowHeight * rowsTall);
   const below = rect ? floor - (rect.bottom + 6) : wanted;
   const above = rect ? rect.top - 6 - ceiling : 0;
   const under = below >= wanted || below >= above;
@@ -394,11 +396,14 @@ export function Select({
 /** One polite live region and a way to speak into it. */
 export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean) => void] {
   const [text, setText] = useState("");
+  const last = useRef("");
   // `still` says whether the words still apply when the frame comes.
   const announce = useCallback((next: string, still?: () => boolean) => {
     setText("");
     requestAnimationFrame(() => {
-      if (still?.() ?? true) setText(next);
+      if (!(still?.() ?? true)) return;
+      last.current = spokenAfter(last.current, next);
+      setText(last.current);
     });
   }, []);
   const node = (
@@ -423,12 +428,12 @@ export function askingAdmin(connection: ConnectionState): boolean {
 export function useGranted(connection: ConnectionState): boolean {
   // The gateway address and device the grant came on, or null.
   const [granted, setGranted] = useState<string | null>(null);
-  const [had, setHad] = useState(connection.canAdmin);
+  const [had, setHad] = useState(connection.canManage);
   const on = `${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}`;
-  const live = connection.status === "connected" && connection.canAdmin;
-  if (connection.canAdmin !== had) {
-    setHad(connection.canAdmin);
-    if (connection.canAdmin && askingAdmin(connection) && connection.upgrade.status === "approved")
+  const live = connection.status === "connected" && connection.canManage;
+  if (connection.canManage !== had) {
+    setHad(connection.canManage);
+    if (connection.canManage && askingAdmin(connection) && connection.upgrade.status === "approved")
       setGranted(on);
   }
   if (granted !== null && (!live || granted !== on)) setGranted(null);

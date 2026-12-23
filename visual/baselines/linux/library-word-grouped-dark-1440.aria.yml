@@ -1,0 +1,7 @@
+- listitem:
+  - button "Preview trail-report.pdf"
+  - button "Trail report"
+  - text: 5:22 PM
+  - button "Open trail-report.pdf": PDF
+  - button "Open trail-report.docx": Word
+  - button "Pin Trail report"

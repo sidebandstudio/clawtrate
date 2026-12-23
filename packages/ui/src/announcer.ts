@@ -17,13 +17,20 @@ export function spokenReply(run: Run, items: TranscriptItem[]): string | null {
   return words.slice(0, space > 0 ? space : REPLY_LIMIT);
 }
 
+/**
+ * `next`, as a live region that last said `last` says it: the same words again end in a space no one
+ * sees or hears. Unchanged on the page, they would not be spoken. No words stay none.
+ */
+export const spokenAfter = (last: string, next: string): string =>
+  last === next && next !== "" ? `${next}\u00a0` : next;
+
 /** The live region's words, and the bot whose run status they are, when they are one. */
 type Said = { text: string; botId: string | null };
 
 const NOTHING: Said = { text: "", botId: null };
 
 /**
- * The conversation's live region. A repeated message needs a text change to be heard again.
+ * The conversation's live region.
  * A removed bot's status, while it is still the line, is not
  * left to be read: emptied as the render happens, saying nothing new, as the delete is said once
  * in its own place. Anything said after it is kept, and another bot's status is never touched.
@@ -44,7 +51,7 @@ export function useAnnouncer(
     setSaid(NOTHING);
   }
   const say = useCallback((text: string, botId: string | null = null) => {
-    setSaid((current) => ({ text: current.text === text ? `${text}\u00a0` : text, botId }));
+    setSaid((current) => ({ text: spokenAfter(current.text, text), botId }));
   }, []);
   const clear = useCallback(() => setSaid(NOTHING), []);
   return { text: said.text, say, clear };

@@ -6,7 +6,7 @@
   flex-direction: column;
 }
 
-.app:has(> .titlebar) > .shell {
+.app:has(> .titlebar) > :is(.shell, .connect) {
   flex: 1;
   min-height: 0;
   height: auto;
@@ -29,7 +29,126 @@
   padding-left: 80px;
 }
 
-/* The brand: the mark, the name and, on a Beta build only, the Beta pill. Not a control. */
+/* Windows desktop: no system title bar. Windows draws its caption buttons over one end of the title
+   row, 40 DIP tall at any zoom (main/window-frame.ts), and env(titlebar-area-*) says where the row
+   is free of them, in CSS px. That is the right end, or the left in a window laid out right to
+   left, so the row keeps clear of both ends. It is as tall as the buttons, never less than 24 px,
+   which its own controls need. In full screen Windows draws no buttons but still gives their
+   place, so the window's own state frees the row to both ends there (main/index.ts). */
+:root[data-host="desktop"][data-platform="win32"] {
+  --titlebar-area-x: env(titlebar-area-x, 0px);
+  --titlebar-area-width: env(titlebar-area-width, 100vw);
+  --titlebar-area-height: env(titlebar-area-height, 40px);
+  --caption-start: var(--titlebar-area-x);
+  --caption-end: calc(100vw - var(--titlebar-area-x) - var(--titlebar-area-width));
+  --titlebar-height: max(var(--titlebar-area-height), 24px);
+}
+
+:root[data-host="desktop"][data-platform="win32"][data-full-screen] {
+  --caption-start: 0px;
+  --caption-end: 0px;
+}
+
+[data-host="desktop"][data-platform="win32"] .titlebar {
+  height: var(--titlebar-height);
+  padding: 0 calc(var(--caption-end) + 12px) 0 calc(var(--caption-start) + 12px);
+}
+
+/* The brand that opens the window's menu, in the title row or in the one-pane rail, draws as the
+   brand does elsewhere. Only its focus ring shows it is a button. */
+button.brand {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+
+/* In the title row its padding, taken back by its margin, gives the focus ring room. It and the
+   update button stay 4 px clear of the row's edges, so their focus rings stay in the window. */
+.titlebar button.brand {
+  height: min(32px, var(--titlebar-height, 40px) - 8px);
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+
+[data-host="desktop"][data-platform="win32"] .titlebar .update-button {
+  height: min(26px, var(--titlebar-height) - 8px);
+}
+
+/* The connection screens stand under the row, which drags the window in their place. */
+[data-host="desktop"][data-platform="win32"] .connect-drag {
+  display: none;
+}
+
+/* Nothing laid over the window reaches under the caption buttons, and no scrim dims the row they
+   stand in: each overlay starts under the row. A dialog keeps its size where the window has room. */
+[data-host="desktop"][data-platform="win32"] dialog:modal:not(.search-layer, .mac-view) {
+  top: var(--titlebar-height);
+  max-height: calc(100dvh - var(--titlebar-height) - 16px);
+}
+
+[data-host="desktop"][data-platform="win32"]
+  .b-dialog:modal:not([data-kind="copy"], [data-kind="picture"]) {
+  max-height: min(720px, calc(100dvh - var(--titlebar-height) - 16px));
+}
+
+[data-host="desktop"][data-platform="win32"] dialog:modal::backdrop {
+  top: var(--titlebar-height);
+}
+
+[data-host="desktop"][data-platform="win32"] :is(.search-layer, .mac-view):modal,
+[data-host="desktop"][data-platform="win32"] .desktop-picture[data-full="true"],
+[data-host="desktop"][data-platform="win32"] .b-settings-page,
+[data-host="desktop"][data-platform="win32"] .drawer-scrim,
+[data-host="desktop"][data-platform="win32"] .sheet-scrim {
+  top: var(--titlebar-height);
+  bottom: 0;
+  height: auto;
+  max-height: none;
+}
+
+[data-host="desktop"][data-platform="win32"] .app > .settings-layer {
+  top: var(--titlebar-height);
+}
+
+[data-host="desktop"][data-platform="win32"] .shortcuts {
+  top: calc(50% + var(--titlebar-height) / 2);
+  max-height: calc(100% - var(--titlebar-height) - 32px);
+}
+
+/* Below the one-pane width a sheet still meets the window's foot. */
+@media (max-width: 687px) {
+  [data-host="desktop"][data-platform="win32"]
+    .b-dialog:modal:not([data-kind="copy"], [data-kind="picture"], [data-kind="confirm"]) {
+    max-height: calc(100dvh - var(--titlebar-height) - 8px);
+  }
+}
+
+/* First-run pages fill the window below the row, without a card's height cap or a sheet's gap. */
+[data-host="desktop"][data-platform="win32"] .b-dialog[data-kind="page"]:modal {
+  max-height: calc(100dvh - var(--titlebar-height));
+}
+
+/* The setup page alone leaves its own row available, even while its content scrolls. */
+[data-host="desktop"][data-platform="win32"] .b-dialog[data-kind="page"]:modal > .titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  -webkit-app-region: drag !important;
+}
+
+[data-host="desktop"][data-platform="win32"]
+  .b-dialog[data-kind="page"]:modal
+  > .titlebar
+  .window-menu {
+  -webkit-app-region: no-drag !important;
+}
+
+/* The brand: the mark, the name and, on a Beta build only, the Beta pill. A control only on
+   Windows, where it opens the window's menu. */
 .brand {
   display: flex;
   flex: none;
@@ -190,6 +309,27 @@
   transform: none;
 }
 
+/* An app offer's release notes can push Update engine below a short window. */
+.update-panel:has(.engine-update) {
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+  scroll-padding-block: 16px;
+}
+
+.update-panel:has(.engine-scene) {
+  --panel-width: min(456px, calc(100vw - 24px));
+}
+
+/* The single update fills the pane. A panel sharing space with an app offer keeps
+   the usual row alignment, as does the card in Settings. */
+.update-panel .engine-update[data-scene]:only-child .settings-card-text {
+  text-align: center;
+}
+
+.update-panel .engine-update[data-scene]:only-child .settings-actions {
+  justify-content: center;
+}
+
 @starting-style {
   .update-panel:popover-open {
     opacity: 0;
@@ -315,6 +455,22 @@
 
   [data-host="desktop"][data-platform="darwin"] .titlebar > * {
     display: none;
+  }
+
+  /* The Windows app keeps its row too, empty, for the caption buttons. The brand at the start of
+     the rail's top band opens the window's menu instead, and F10 and Alt still do. */
+  [data-host="desktop"][data-platform="win32"] .titlebar {
+    display: flex;
+  }
+
+  /* A restart confirmation opened from the wider row is still in the top layer. */
+  [data-host="desktop"][data-platform="win32"] .titlebar > :not(:modal) {
+    display: none;
+  }
+
+  /* Restarting stands under that row too, where the Mac's one-pane screen covers the window. */
+  [data-host="desktop"][data-platform="win32"] .app:has(> .titlebar) > .restarting {
+    top: var(--titlebar-height);
   }
 
   .rail-top > .brand {

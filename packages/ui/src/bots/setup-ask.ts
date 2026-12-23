@@ -3,11 +3,14 @@
 
 import {
   cleanJob,
+  refusedWeekLimit,
   setupMessage,
+  unansweredSend,
   type BridgeCommand,
   type ClawtrateBridge,
   type ConnectionState,
   type GatewayStamp,
+  type WeekLimitRefused,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
@@ -28,11 +31,18 @@ export type SetupAsk = {
   id?: string;
   /** On the engine, why its last send was refused, in the engine's words: shown under its button. */
   refused?: string;
+  /** With `refused`: that was for the bot's weekly limit, so it can go once past it. */
+  week?: WeekLimitRefused;
   /**
    * On the engine, for a bot a bot made: its whole job as read from it, shown before the ask is
    * pressed. The ask itself doesn't repeat it: the bot has it whole as its own instructions.
    */
   job?: string;
+  /**
+   * The person's own first request from New bot's Create and ask (`first-request.ts`), not an ask
+   * to set up: a line that it wasn't sent says so in its own words, and shows it.
+   */
+  request?: true;
 };
 
 export const JOB_PROMPT = "What is it for?";
@@ -54,23 +64,18 @@ export const noJobWords = (bot: string) => `${bot} has no job yet.`;
 export const SET_JOB = "Set what it's for";
 
 /**
- * Whether this window can change a bot's job (#1647): admin rights, connected, on a host that
- * isn't read-only. The Settings row is a field only then, and the conversation's line offers its
+ * Whether this window can change a bot's job (#1647): admin rights and connected. The Settings row is a field only then, and the conversation's line offers its
  * button only then: never a button that can't open the field.
  */
-export const canChangeJob = (
-  connection: Pick<ConnectionState, "canAdmin" | "status">,
-  readOnly: boolean | undefined,
-): boolean => connection.canAdmin && connection.status === "connected" && !readOnly;
+export const canChangeJob = (connection: Pick<ConnectionState, "canManage" | "status">): boolean =>
+  connection.canManage && connection.status === "connected";
 
 /**
- * Whether this window can send the ask to set up (#1743): connected, allowed to write, on a host
- * that isn't read-only. Its button is drawn only then.
+ * Whether this window can send the ask to set up (#1743): connected and allowed to write. Its
+ * button is drawn only then.
  */
-export const canAsk = (
-  connection: Pick<ConnectionState, "canWrite" | "status">,
-  readOnly: boolean | undefined,
-): boolean => connection.status === "connected" && connection.canWrite && !readOnly;
+export const canAsk = (connection: Pick<ConnectionState, "canOperate" | "status">): boolean =>
+  connection.status === "connected" && connection.canOperate;
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";
@@ -93,6 +98,8 @@ export function setupAskFor(
  * one a press of its button is made on (`now`) for one that wasn't sent. What it leaves: nothing
  * once sent, the line when it was refused or there was nowhere to send it. Never tried again.
  * On the engine (`engine`) a refusal is kept in its words, and the engine says why it can't send.
+ * A first request that went and whose answer was lost is in the chat: it is never said to be unsent.
+ * `past`: once anyway, though its bot has used its tokens for the week.
  */
 export async function sendSetup(
   ask: SetupAsk,
@@ -100,8 +107,10 @@ export async function sendSetup(
   now: GatewayStamp | null,
   invoke: (command: Extract<BridgeCommand, { type: "sendSetupMessage" }>) => Promise<unknown>,
   engine = false,
+  past = false,
 ): Promise<SetupAsk | null> {
-  const unasked: SetupAsk = { ...ask, state: "unasked" };
+  const { week: _before, ...asked } = ask;
+  const unasked: SetupAsk = { ...asked, state: "unasked" };
   if (ask.state === "sending") return ask;
   const stamp = ask.state === "send" ? ask.stamp : now;
   if (!stamp || (stamp.gatewayId === null && !engine)) return unasked;
@@ -112,12 +121,16 @@ export async function sendSetup(
       text: ask.text,
       stamp,
       ...(ask.id ? { id: ask.id } : {}),
+      ...(past && { pastWeekLimit: true as const }),
     })) as { messageId: string; sent?: false } | undefined;
     // An offer's ask the gateway didn't take: its next press goes under the id this one ended on.
     return receipt?.sent === false ? { ...unasked, id: receipt.messageId } : null;
   } catch (error) {
+    if (ask.request && unansweredSend(error)) return null;
     if (!engine) return unasked;
-    return { ...unasked, refused: error instanceof Error ? error.message : String(error) };
+    const week = refusedWeekLimit(error);
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ...unasked, refused: reason, ...(week && { week }) };
   }
 }
 
@@ -148,9 +161,14 @@ let saved: Saved | null = null;
 let seq = 0;
 const listeners = new Set<() => void>();
 
+// The number of the last save of each bot's job here, by gateway and bot.
+const savesOf = new Map<string, number>();
+const saveKey = (scope: string | null, botId: string) => JSON.stringify([scope, botId]);
+
 export function noteJobSaved(scope: string | null, botId: string, job: string): void {
   seq += 1;
   saved = { scope, botId, job, seq };
+  savesOf.set(saveKey(scope, botId), seq);
   for (const listener of listeners) listener();
 }
 
@@ -174,6 +192,19 @@ export function useSavedJob(botId: string, scope: string | null, since: number):
     () => saved,
   );
   return savedJobFor(botId, scope, since);
+}
+
+/** The number of the last save here of `botId`'s job on `scope`: 0 before any. */
+export function useJobSave(botId: string, scope: string | null): number {
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => saved,
+    () => saved,
+  );
+  return savesOf.get(saveKey(scope, botId)) ?? 0;
 }
 
 /** How many more times a bot's job is read after a failed read while the view stays open. */

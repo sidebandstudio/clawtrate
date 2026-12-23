@@ -1,0 +1,18 @@
+- status
+- region "studio":
+  - button "Back to Computers"
+  - heading "studio" [level=3]
+  - text: Setup code It was removed there, or went unused for 30 days. To use it again, paste a new setup code. Not connected
+  - button "Paste a setup code"
+  - button "Remove studio from This Mac…"
+  - status
+- status
+- dialog "Connect to another computer":
+  - heading "Connect to another computer" [level=2]
+  - button "Close"
+  - paragraph: Paste the setup code or link from the computer your bots run on.
+  - textbox "Setup code"
+  - button "Paste"
+  - status
+  - button "Where do I get one?"
+  - button "Connect" [disabled]

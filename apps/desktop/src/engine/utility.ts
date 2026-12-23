@@ -2,11 +2,13 @@
 // them: an Electron utility process the main process starts (`process.ts`). It takes its start, the
 // owner's secret with it, once over its parent port, with a port of the main process's for the rest:
 // it says there where it listens, and closes when told to stop there or when that port closes.
+import { join } from "node:path";
+import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   ciaoBonjour,
+  defaultWorkHome,
   FILE_NOT_REMOVED_LINE,
-  findOpenssl,
   ownEnvironment,
   realAgents,
   realEngineOptions,
@@ -35,6 +37,8 @@ export interface EngineStart {
   /** Whether it reaches the person's own home, as the main process decided (`engineReachesHome`). */
   reachesHome: boolean;
   useComputer?: true;
+  /** Only a desktop host that owns the session can answer its local Stop. */
+  computerActivity?: true;
 }
 
 /** Where it listens, sent back once the engine has started. */
@@ -112,9 +116,8 @@ function readAgents(agents: unknown): EngineAgents {
 }
 
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port, agents, reachesHome, useComputer } = (data ?? {}) as Partial<
-    Record<keyof EngineStart, unknown>
-  >;
+  const { home, secret, port, agents, reachesHome, useComputer, computerActivity } = (data ??
+    {}) as Partial<Record<keyof EngineStart, unknown>>;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
   if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
   return {
@@ -123,6 +126,7 @@ function readStart(data: unknown): EngineStart | null {
     ...(port === undefined ? {} : { port: port as number }),
     agents: readAgents(agents),
     ...(useComputer === true && { useComputer: true as const }),
+    ...(useComputer === true && computerActivity === true && { computerActivity: true as const }),
     reachesHome: reachesHome === true,
   };
 }
@@ -130,24 +134,31 @@ function readStart(data: unknown): EngineStart | null {
 /** What the engine gets of this computer besides its agents and their environment; a test, its clock. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computerHost" | "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash" | "clock"
+  | "google"
+  | "chat"
+  | "computerHost"
+  | "computer"
+  | "importFrom"
+  | "setUp"
+  | "tunnel"
+  | "lan"
+  | "trash"
+  | "workHome"
+  | "clock"
 >;
 
-/**
- * The local network, listened on only once the person turns it on from the app: `openssl` looked
- * for on `path`, and run, only when a certificate must be made then; Bonjour loaded only then.
- */
-export const realLan = (path: string, platform: NodeJS.Platform): LanSetUp => ({
-  openssl: () => findOpenssl(path, platform),
+/** The local network, listened on, and Bonjour loaded, only once the person turns it on from the app. */
+export const realLan = (platform: NodeJS.Platform): LanSetUp => ({
   bonjour: ciaoBonjour(),
   platform,
 });
 
 /**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
- * own home, that home to import from, their Trash, the installs and sign-ins of agents' programs
+ * own home, the build's service for Slack and Discord, that home to import from, their Trash, the installs and sign-ins of agents' programs
  * there, the person's tunnel program, run with `programs`, the environment the engine's programs
- * get, and, except on Windows, where the engine can't listen there, the local network.
+ * get, and, except on Windows, the local network, where the engine can't listen there, and the
+ * `work` home `clawtrate-engine work join` keeps the engine this computer joined in.
  */
 export function fromThisComputer(
   reachesHome: boolean,
@@ -157,14 +168,19 @@ export function fromThisComputer(
   platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
-  const { importFrom, computer, trash } = real.realEngineOptions(env);
+  const { importFrom, computer, trash, chat } = real.realEngineOptions(env);
   return {
     computer,
     importFrom,
     trash,
+    ...(chat && { chat }),
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
-    ...(platform !== "win32" && { lan: real.realLan(programs.PATH ?? "", platform) }),
+    // `work` runs on macOS and Linux.
+    ...(platform !== "win32" && {
+      workHome: defaultWorkHome(importFrom.home),
+      lan: real.realLan(platform),
+    }),
   };
 }
 
@@ -243,6 +259,8 @@ export function serveEngine(
   machine: (
     reachesHome: boolean,
     env: Readonly<Record<string, string>>,
+    /** The engine's own home. */
+    home: string,
   ) => FromThisComputer = () => ({}),
 ): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -261,8 +279,8 @@ export function serveEngine(
         agents(start.agents),
         programs,
         {
-          ...machine(start.reachesHome, programs),
-          ...(start.useComputer && { computerHost: computerOnPort(main) }),
+          ...machine(start.reachesHome, programs, start.home),
+          ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
         },
         fileNotRemovedTo(main),
       );
@@ -311,7 +329,11 @@ if (parentPort !== undefined) {
     parentPort,
     (choice) => agentsFor(choice, realAgents, scriptedAgents),
     () => ownEnvironment(withLoginPath(process.env, process.platform)),
-    (reachesHome, programs) => fromThisComputer(reachesHome, process.env, programs),
+    (reachesHome, programs, home) => ({
+      ...fromThisComputer(reachesHome, process.env, programs),
+      ...(reachesHome &&
+        macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"), home)),
+    }),
   ).then(
     () => process.exit(0),
     (error: unknown) => {

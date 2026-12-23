@@ -1,18 +1,27 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
   - button "This Mac, running."
   - button "Settings"
@@ -21,6 +30,6 @@
   - button "Back to This Mac"
   - heading "Details" [level=3]
   - term: Version
-  - definition: 2026.10.6
+  - definition: 0.1.0
   - status
 - status

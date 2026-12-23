@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkPackage, type ReleasePackage } from "@clawtrate/machines";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WINDOWS_BETA_FEED_URL } from "../packaging/beta-files.ts";
 import { artifactName, makeFeed } from "../packaging/feed.ts";
 import {
   checkMacSignature,
@@ -305,6 +306,17 @@ describe("the constants the build writes for the update engine", () => {
     ).toThrow(/https/);
   });
 
+  it("#4005: a Windows beta build refuses a Stable feed beside the Windows Beta feed", () => {
+    const beta = { CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: WINDOWS_BETA_FEED_URL };
+    expect(updateDefines(beta, now)).toMatchObject({
+      __CLAWTRATE_UPDATE_FEED__: "null",
+      __CLAWTRATE_NIGHTLY_UPDATE_FEED__: JSON.stringify(WINDOWS_BETA_FEED_URL),
+    });
+    expect(() =>
+      updateDefines({ ...beta, CLAWTRATE_UPDATE_FEED_URL: "https://updates.example/stable" }, now),
+    ).toThrow(/CLAWTRATE_UPDATE_FEED_URL/);
+  });
+
   it("takes the feed address and SOURCE_DATE_EPOCH from the build's environment", () => {
     const defines = updateDefines(
       {
@@ -502,6 +514,8 @@ describe("the engine the app bundles, and the engine package its release ships",
 
   it("without the variables, leaves the version undefined, the team empty and the package null", () => {
     expect(engineDefines({}, () => expect.unreachable("no file is read"))).toEqual({
+      __CLAWTRATE_ENGINE_CHAT_URL__: '""',
+      __CLAWTRATE_ENGINE_DISCORD_KEY__: '""',
       __CLAWTRATE_ENGINE_TEAM_ID__: '""',
       __CLAWTRATE_ENGINE_PACKAGE__: "null",
     });
@@ -512,11 +526,16 @@ describe("the engine the app bundles, and the engine package its release ships",
       engineDefines({ CLAWTRATE_ENGINE_VERSION: VERSION, CLAWTRATE_ENGINE_TEAM_ID: "ABCDE12345" }),
     ).toEqual({
       __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(VERSION),
+      __CLAWTRATE_ENGINE_CHAT_URL__: '""',
+      __CLAWTRATE_ENGINE_DISCORD_KEY__: '""',
       __CLAWTRATE_ENGINE_TEAM_ID__: '"ABCDE12345"',
       __CLAWTRATE_ENGINE_PACKAGE__: "null",
     });
     expect(() => engineDefines({ CLAWTRATE_ENGINE_VERSION: "latest" })).toThrow(
       "CLAWTRATE_ENGINE_VERSION is not a version",
+    );
+    expect(() => engineDefines({ CLAWTRATE_ENGINE_CHAT_URL: "http://chat.example" })).toThrow(
+      "CLAWTRATE_ENGINE_CHAT_URL",
     );
     expect(() => engineDefines({ CLAWTRATE_ENGINE_TEAM_ID: "abc" })).toThrow(
       "CLAWTRATE_ENGINE_TEAM_ID is not a team identifier",

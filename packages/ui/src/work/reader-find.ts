@@ -145,36 +145,61 @@ function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Eleme
   return root;
 }
 
-/** The matches found, at most `MAX_FIND_MATCHES`, and whether there are more past them. */
-export type Found = { ranges: Range[]; more: boolean };
+/**
+ * The matches found, at most `MAX_FIND_MATCHES`, in the order they are drawn, and whether there are
+ * more past them. `split` gives, for a match that runs from a Word paragraph's part before a new
+ * page into its part after it with a header or footer drawn between them, the two parts' ranges:
+ * those are marked, so the header and footer between never are.
+ */
+export type Found = { ranges: Range[]; more: boolean; split?: Map<Range, Range[]> };
+
+/** The ranges a match marks: its parts, where it has them, else itself. */
+export const marksOf = (found: Found, match: Range): Range[] => found.split?.get(match) ?? [match];
+
+/** A Word sheet's header or footer: its text is searched on its own, apart from the body's. */
+const FRAME = ".docx-header, .docx-footer";
 
 /**
  * Every occurrence of `needle` in the text drawn under `root`, letter case ignored, up to `limit`.
  * The needle is plain text: nothing in it is a pattern. A match never runs from one block into the
- * next (one line of code into the next, a paragraph into a list), and never takes in a line number,
- * a button or text drawn only for a screen reader.
+ * next (one line of code into the next, a paragraph into a list), except from a Word paragraph's
+ * part before a new page into its part after it, past any header or footer drawn between them, and
+ * never takes in a line number, a button or text drawn only for a screen reader. A Word sheet's
+ * header and footer are searched on their own: no match joins their text to the body's.
  */
 export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATCHES): Found {
   const query = foldCase(needle);
   const ranges: Range[] = [];
   if (!query) return { ranges, more: false };
   let more = false;
+  const split = new Map<Range, Range[]>();
   const cache = new Map<Element, boolean>();
-  let run: { text: string; nodes: { node: Text; start: number }[] } = { text: "", nodes: [] };
+  /** Text to search, its nodes, and where a part after a new page joins it past a frame. */
+  type Run = { text: string; nodes: { node: Text; start: number }[]; gaps: number[] };
+  const empty = (): Run => ({ text: "", nodes: [], gaps: [] });
+  let run = empty();
   let runBlock: Element | null = null;
-  const at = (offset: number, end: boolean): [Text, number] => {
+  // A header's or footer's text, searched apart.
+  let side = empty();
+  let sideBlock: Element | null = null;
+  // Whether a header's or footer's text came since the body's last text.
+  let framed = false;
+  const at = (of: Run, offset: number, end: boolean): [Text, number] => {
     // The node holding the offset; an end offset belongs to the node it closes.
-    let index = run.nodes.length - 1;
-    while (
-      index > 0 &&
-      (end ? run.nodes[index]!.start >= offset : run.nodes[index]!.start > offset)
-    )
+    let index = of.nodes.length - 1;
+    while (index > 0 && (end ? of.nodes[index]!.start >= offset : of.nodes[index]!.start > offset))
       index -= 1;
-    const { node, start } = run.nodes[index]!;
+    const { node, start } = of.nodes[index]!;
     return [node, offset - start];
   };
-  const search = () => {
-    const text = foldCase(run.text);
+  const rangeOf = (of: Run, from: number, to: number) => {
+    const range = document.createRange();
+    range.setStart(...at(of, from, false));
+    range.setEnd(...at(of, to, true));
+    return range;
+  };
+  const search = (of: Run) => {
+    const text = foldCase(of.text);
     for (
       let from = text.indexOf(query);
       from !== -1;
@@ -184,12 +209,25 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
         more = true;
         break;
       }
-      const range = document.createRange();
-      range.setStart(...at(from, false));
-      range.setEnd(...at(from + query.length, true));
+      const to = from + query.length;
+      const range = rangeOf(of, from, to);
       ranges.push(range);
+      // Across a header or footer: marked as its parts, the text between left unmarked.
+      const cuts = of.gaps.filter((gap) => gap > from && gap < to);
+      if (cuts.length)
+        split.set(
+          range,
+          [from, ...cuts].map((start, index) => rangeOf(of, start, cuts[index] ?? to)),
+        );
     }
-    run = { text: "", nodes: [] };
+  };
+  const searchBody = () => {
+    search(run);
+    run = empty();
+  };
+  const searchSide = () => {
+    search(side);
+    side = empty();
   };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
     acceptNode: (node) =>
@@ -198,21 +236,43 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
         : NodeFilter.FILTER_ACCEPT,
   });
   for (let node = walker.nextNode(); node && !more; node = walker.nextNode()) {
+    if (!(node instanceof Text) && !(node instanceof HTMLBRElement)) continue;
+    const inFrame = (node instanceof Element ? node : node.parentElement)?.closest(FRAME) != null;
     if (node instanceof HTMLBRElement) {
-      search();
+      if (inFrame) searchSide();
+      else searchBody();
       continue;
     }
-    if (!(node instanceof Text)) continue;
     const block = blockOf(node, root, cache);
+    if (inFrame) {
+      if (block !== sideBlock) searchSide();
+      sideBlock = block;
+      side.nodes.push({ node, start: side.text.length });
+      side.text += node.data;
+      framed = true;
+      continue;
+    }
+    if (side.nodes.length) searchSide();
+    sideBlock = null;
     if (block !== runBlock) {
-      search();
+      // A Word paragraph a page splits is one paragraph: its part after the new page goes on.
+      const goesOn =
+        block.hasAttribute("data-continued") && runBlock?.hasAttribute("data-continues");
+      if (!goesOn) searchBody();
+      else if (framed) run.gaps.push(run.text.length);
       runBlock = block;
     }
+    framed = false;
     run.nodes.push({ node, start: run.text.length });
     run.text += node.data;
   }
-  if (!more) search();
-  return { ranges, more };
+  if (!more) {
+    searchSide();
+    searchBody();
+  }
+  // A paragraph run on past a frame is searched after the frame: back in the order drawn.
+  ranges.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
+  return split.size ? { ranges, more, split } : { ranges, more };
 }
 
 /** "3 of 12", "No matches", or past the bound "3 of the first 1,000"; nothing before a word. */

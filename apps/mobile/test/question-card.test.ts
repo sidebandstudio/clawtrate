@@ -3,58 +3,44 @@
 // React Native's components are host elements that keep their props; the parts that draw files,
 // markdown, avatars and the strip are left out. A control is found as VoiceOver finds it, by its
 // role and name, or by its test id as the Simulator checks do. A task's files are the engine's
-// too: the files a turn changed in the bot's folder, read through the engine. An engine asks one
-// question with one-line options, so several answers to one question, or several questions
-// (F-114), stay on core's in-memory gateway, and so do the run markers and the live refresh of a
-// task's files (F-321, F-448); those are the only iOS checks of those rows.
+// too: the files a turn changed in the bot's folder, read through the engine.
 
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { utf8Bytes, type BridgeCommand, type ClawtrateState, type Task } from "@clawtrate/core";
 import {
-  AttachmentStore,
-  createBridgeSession,
-  utf8Bytes,
-  type BridgeCommand,
-  type ClawtrateClient,
-  type ClawtrateState,
-  type Task,
-} from "@clawtrate/core";
-import {
+  act,
   createElement,
   useEffect,
   useSyncExternalStore,
   type ComponentProps,
   type ReactElement,
 } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { mount, waitForScreen, stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
-import { agentEvent, KEY, openTask } from "../../../packages/core/test/client-harness.ts";
-import {
-  deferred,
-  memoryStorage,
-  sleep,
-  until,
-  type FakeGateway,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
-import { READ_SCOPE } from "../../../packages/core/src/scopes.ts";
-import { historyStamps } from "../src/bot-files.ts";
-import { createAttached } from "../src/attached.ts";
-import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
+import { KEY } from "../../../packages/core/test/client-harness.ts";
+import { deferred, sleep, until } from "../../../packages/core/test/helpers.ts";
 import type { ChatMenuButton } from "../src/components/ChatMenuButton.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
-import { createDrafts, draftKey } from "../src/drafts.ts";
-import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
+import { draftKey } from "../src/drafts.ts";
+import { questionKey } from "../src/question-drafts.ts";
 import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S } from "../src/theme/index.ts";
-import { engineChat, type EngineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
+import {
+  engineChat,
+  paced,
+  PAUSE,
+  type EngineChat,
+  type ScriptStep,
+} from "./fixtures/engine-chat.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -101,24 +87,37 @@ vi.mock("react-native", async () => ({
     },
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
-vi.mock("../src/components/ChatMenuButton.tsx", () => ({
+vi.mock("../src/components/ChatMenuButton.tsx", async (actual) => ({
+  ...(await actual<Record<string, unknown>>()),
   ChatMenuButton: (props: ComponentProps<typeof ChatMenuButton>) => {
     useEffect(() => {
       if (props.focus) native.focused.push("chat-more");
     }, [props.focus]);
     return createElement("View", {
       ...props,
-      testID: "chat-more",
+      testID: props.buttonId ?? "chat-more",
       accessibilityRole: "button",
       accessibilityLabel: props.buttonLabel,
     });
   },
 }));
-vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/components/Markdown.tsx", () => ({
+  Markdown: "Markdown",
+  QuestionText: ({ text }: { text: string }) => text,
+}));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
@@ -136,8 +135,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /**
  * A credential the gateway echoes back: it is never shown. Not the fake gateway's own device
@@ -164,121 +161,20 @@ const TASK: Task = {
   status: "idle",
   unread: false,
 };
-const RUN = "run-q";
-
-const ROUTE = {
-  questionId: "route",
-  header: "Route",
-  question: "Which route should I plan for Saturday?",
-  options: [
-    { label: "Lake loop", description: "3 miles, mostly flat" },
-    { label: "Ridge trail", description: "6 miles, one steep climb" },
-    { label: "Town walk" },
-  ],
-  isOther: true,
-};
-const PACKING = {
-  questionId: "packing",
-  header: "Packing",
-  question: "What should I pack?",
-  multiSelect: true,
-  options: [{ label: "Rain shell" }, { label: "Snacks" }, { label: "Water" }, { label: "Map" }],
-  isOther: true,
-};
-const TIME = {
-  questionId: "start_time",
-  header: "Start",
-  question: "When should we leave?",
-  options: [{ label: "8:00" }, { label: "9:30" }],
-  isOther: true,
-};
-
-/** The question an ask-user call of the run asks, under the gateway's id for that call. */
-const ASKED = askUserQuestionId(RUN, "call_ask");
-
-const record = (questions: unknown[], id = ASKED) => ({
-  id,
-  questions,
-  agentId: "otto",
-  sessionKey: KEY,
-  runId: RUN,
-  createdAtMs: 1,
-  expiresAtMs: 9_000_000_000_000,
-  status: "pending",
-});
 
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.focused = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-});
-/** What each test drew and opened: put away after it, also when an assertion failed. */
-const live = { renderers: [] as ReactTestRenderer[], clients: [] as ClawtrateClient[] };
-afterEach(async () => {
-  for (const renderer of live.renderers.splice(0)) {
-    try {
-      await act(async () => renderer.unmount());
-    } catch {
-      // A test that unmounted it already.
-    }
-  }
-  for (const client of live.clients.splice(0)) client.stop();
-  vi.unstubAllGlobals();
+  stubAnimationFrames();
 });
 
 /**
  * A gateway whose run asks: `question.list` lists what is still open, as a real one does, and
  * `question.resolve` takes an answer or a dismissal once, as the gateway records it.
  */
-function asking(gateway: FakeGateway) {
-  const open = new Map<string, unknown>();
-  gateway.handlers["question.list"] = () => ({ questions: [...open.values()] });
-  gateway.handlers["question.resolve"] = (params) => {
-    const sent = params as { id: string; cancel?: boolean; answers?: unknown };
-    open.delete(sent.id);
-    return sent.cancel ? { status: "cancelled" } : { status: "answered", answers: sent.answers };
-  };
-  return {
-    open,
-    /** The run starts and asks. */
-    ask: (asked: ReturnType<typeof record>) => {
-      open.set(asked.id, asked);
-      gateway.emit("agent", agentEvent(RUN, 1, "lifecycle", { phase: "start" }));
-      gateway.emit("question.requested", asked);
-    },
-  };
-}
-
-/**
- * The app's runtime over a client: its bridge session, its scrubbing, and its drafts. `refuse`
- * stands for a refusal before core marks the card (the bridge's or core's own checks).
- */
-function runtimeOf(client: ClawtrateClient) {
-  const session = createBridgeSession(client);
-  const commands: BridgeCommand[] = [];
-  const refusals: Error[] = [];
-  const runtime = {
-    client,
-    send: (command: BridgeCommand) => {
-      commands.push(command);
-      const refused = command.type === "answerQuestion" ? refusals.shift() : undefined;
-      return refused ? Promise.reject(refused) : session.apply(command);
-    },
-    redact: (text: string) => text.replaceAll(SECRET, REDACTED),
-    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
-    drafts: createDrafts(memoryStorage(), client.store),
-    questions: createQuestionDrafts(client.store),
-    // Files have checks of their own (attachments.test.ts).
-    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
-      read: async () => "",
-      remove: () => {},
-    }),
-    pickers: { pasted: () => () => {} },
-  } as unknown as Runtime;
-  return { runtime, commands, refuse: (error: Error) => refusals.push(error) };
-}
+/** The app's runtime over the engine's session, with the commands it sent. */
+type Made = { runtime: Runtime; commands: BridgeCommand[]; refuse: (error: Error) => number };
 
 const scroll = {
   scrollTo: vi.fn(),
@@ -305,16 +201,19 @@ type Screen = {
   dark?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
   /** The runtime of a chat drawn before: its drafts are kept. */
-  runtime?: ReturnType<typeof runtimeOf>;
+  runtime?: Made;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
   commands: BridgeCommand[];
-  runtime: ReturnType<typeof runtimeOf>;
+  runtime: Made;
 };
 
-async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn> {
-  const made = screen.runtime ?? runtimeOf(client);
+async function draw(
+  client: EngineChat["me"]["client"],
+  screen: Screen & { runtime: Made },
+): Promise<Drawn> {
+  const made = screen.runtime;
   const { runtime, commands } = made;
   function Live({ task, state: shape, swipe, onRead }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -328,29 +227,25 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
       ...(swipe ? { backSwipe: { page: "chat" } } : {}),
     });
   }
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    const chat = createElement(Live, screen);
-    renderer = create(
+  const chat = createElement(Live, screen);
+  const renderer = await mount(
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
       createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor(screen.dark ? "dark" : "light") },
-          screen.shape && screen.BarView
-            ? createElement(
-                VerticalBarHost.Provider,
-                { value: { shape: screen.shape, BarView: screen.BarView } },
-                chat,
-              )
-            : chat,
-        ),
+        ThemeContext.Provider,
+        { value: themeFor(screen.dark ? "dark" : "light") },
+        screen.shape && screen.BarView
+          ? createElement(
+              VerticalBarHost.Provider,
+              { value: { shape: screen.shape, BarView: screen.BarView } },
+              chat,
+            )
+          : chat,
       ),
-      { createNodeMock },
-    );
-  });
-  live.renderers.push(renderer);
+    ),
+    { createNodeMock },
+  );
   return { renderer, commands, runtime: made };
 }
 
@@ -381,8 +276,6 @@ const buttons = (drawn: Drawn, name: string) =>
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
 const option = (drawn: Drawn, letter: string) => one(drawn, `question-option-${letter}`);
-/** The answer rows of the folded card: letter and words. */
-const answers = (drawn: Drawn) => all(drawn, "question-answer").map((row) => textOf(row));
 /**
  * On the engine, the person's messages in order: each answer as the question quoted above it and
  * its words, any other as its words.
@@ -416,170 +309,8 @@ const layout = (y: number, height: number, width = 390) => ({
   nativeEvent: { layout: { x: 0, y, width, height } },
 });
 
-/** A task open on the gateway, with a run of Otto's that asks this. */
-async function asked(questions: unknown[], options: Parameters<typeof openTask>[0] = {}) {
-  const opened = await openTask(options);
-  live.clients.push(opened.client);
-  const gateway = asking(opened.gateway);
-  gateway.ask(record(questions));
-  await until(() => opened.transcript().questions.length === 1);
-  return { ...opened, ...gateway };
-}
-
-describe("several answers to a question, on a gateway (F-114)", () => {
-  it("F-114: a multiple-choice question says Choose all that apply and sends every option chosen; the folded card shows each", async () => {
-    const { client, gateway, transcript } = await asked([PACKING]);
-    const drawn = await draw(client);
-    expect(textOf(one(drawn, "question-hint"))).toBe("Choose all that apply.");
-    expect(textOf(one(drawn, "question-progress"))).toBe("Nothing chosen yet");
-    expect(one(drawn, "question-send").props.accessibilityState).toMatchObject({ disabled: true });
-    for (const letter of ["D", "B", "A", "B"]) await press(option(drawn, letter));
-    expect(
-      ["A", "B", "C", "D"].map((l) => option(drawn, l).props.accessibilityState.selected),
-    ).toEqual([true, false, false, true]);
-    expect(textOf(one(drawn, "question-progress"))).toBe("2 chosen");
-    // Nothing goes until Send answer.
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    const reply = deferred<unknown>();
-    const take = gateway.handlers["question.resolve"]!;
-    gateway.handlers["question.resolve"] = (params) => reply.promise.then(() => take(params));
-    // Pressed twice, and an option tapped while it goes: one answer, and the choice stays.
-    await press(one(drawn, "question-send"));
-    expect(textOf(one(drawn, "question-send"))).toBe("Sending…");
-    await press(one(drawn, "question-send"));
-    await press(option(drawn, "C"));
-    expect(["A", "C", "D"].map((l) => option(drawn, l).props.accessibilityState.selected)).toEqual([
-      true,
-      false,
-      true,
-    ]);
-    expect(drawn.commands.filter((command) => command.type === "answerQuestion")).toHaveLength(1);
-    reply.resolve(undefined);
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { packing: ["Rain shell", "Map"] } } },
-    ]);
-    expect(answers(drawn)).toEqual(["ARain shell", "DMap"]);
-    client.stop();
-  });
-
-  it("F-114: with several questions, Send answers waits until each has an answer, and each has its own field", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE, TIME]);
-    const drawn = await draw(client);
-    expect(textOf(one(drawn, "question-title"))).toBe("Otto has 2 questions");
-    expect(buttons(drawn, "Dismiss Otto's questions")).toHaveLength(1);
-    expect(all(drawn, "question-own").map((field) => field.props.accessibilityLabel)).toEqual([
-      "Type your own answer to question 1",
-      "Type your own answer to question 2",
-    ]);
-    const [first] = all(drawn, "question-item");
-    await press(within(first!, "question-option-B")[0]!);
-    expect(textOf(one(drawn, "question-progress"))).toBe("1 of 2 answered");
-    expect(one(drawn, "question-send").props.accessibilityState).toMatchObject({ disabled: true });
-    await act(async () => all(drawn, "question-own")[1]!.props.onChangeText("Noon"));
-    expect(textOf(one(drawn, "question-send"))).toBe("Send answers");
-    await press(one(drawn, "question-send"));
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Ridge trail"], start_time: ["Noon"] } } },
-    ]);
-    expect(answers(drawn)).toEqual(["BRidge trail", "Noon"]);
-    client.stop();
-  });
-});
-
 // Still on core's in-memory gateway: the run markers and the live refresh of the list and an open
 // file come from a run's file-tool steps; these are F-321's only iOS checks.
-describe("a task's files on iPhone, on a gateway", () => {
-  const note = {
-    path: `notes/${SECRET}/trail.txt`,
-    workspacePath: `notes/${SECRET}/trail.txt`,
-    name: `trail-${SECRET}.txt`,
-    kind: "modified",
-    size: 45,
-    updatedAtMs: 2,
-  };
-  const read = { ...note, path: "guide.md", name: "guide.md", kind: "read" };
-  const content = `Café 🗺️\r\n${SECRET}\n`;
-  const listed = { root: "/workspace", files: [note, read] };
-  const answer = (text = content) => ({
-    file: { ...note, content: text, previewKind: "text", mimeType: "text/plain" },
-  });
-
-  async function setup(screen: Screen = {}) {
-    const { gateway, client } = await openTask({ held: [READ_SCOPE] });
-    live.clients.push(client);
-    await until(() => client.state.discovery.tasksRead?.gatewayId != null);
-    gateway.handlers["sessions.files.list"] = () => listed;
-    gateway.handlers["sessions.files.get"] = () => answer();
-    const task = client.state.tasksByBot.otto?.find((row) => row.key === KEY) ?? TASK;
-    const drawn = await draw(client, { dark: true, task, ...screen });
-    return { gateway, client, drawn };
-  }
-  const noteRow = (drawn: Drawn) =>
-    all(drawn, "task-file-row").find((node) =>
-      String(node.props.accessibilityLabel).startsWith(`trail-${REDACTED}.txt`),
-    );
-  async function rendered(check: () => boolean) {
-    await vi.waitFor(
-      async () => {
-        await act(() => sleep(10));
-        expect(check()).toBe(true);
-      },
-      { timeout: 3000 },
-    );
-  }
-  const open = async (drawn: Drawn) => {
-    const more = one(drawn, "chat-more");
-    await act(async () =>
-      more.props.onChoose({ nativeEvent: { id: "details", offer: more.props.menu.offer } }),
-    );
-  };
-  const back = (drawn: Drawn, to: string) => press(buttons(drawn, `Back to ${to}`)[0]!);
-
-  it("F-321 F-448: uses file-tool evidence to mark rows and refreshes both the list and the open file", async () => {
-    const { drawn, gateway } = await setup();
-    await open(drawn);
-    await rendered(() => !!noteRow(drawn));
-    await press(noteRow(drawn)!);
-    await rendered(() => all(drawn, "task-file-text").length === 1);
-    const calls = gateway.calls("sessions.files.list").length;
-    let seq = 0;
-    const event = (stream: string, data: Record<string, unknown>) =>
-      gateway.emit("agent", agentEvent("run-files", ++seq, stream, data));
-    await act(async () => {
-      event("lifecycle", { phase: "start" });
-      event("tool", {
-        phase: "start",
-        name: "write",
-        toolCallId: "write-file",
-        args: { path: note.path },
-      });
-    });
-    gateway.handlers["sessions.files.get"] = () => answer("The file changed.");
-    await act(async () =>
-      event("tool", {
-        phase: "result",
-        name: "write",
-        toolCallId: "write-file",
-        isError: false,
-        result: {
-          content: [{ type: "text", text: "Wrote the file." }],
-          details: { changed: true },
-        },
-      }),
-    );
-    await rendered(() => textOf(one(drawn, "task-file-text")) === "The file changed.");
-    expect(gateway.calls("sessions.files.list").length).toBeGreaterThanOrEqual(calls + 2);
-    await back(drawn, "this task's files");
-    expect(noteRow(drawn)!.props.accessibilityLabel).toContain("Changed this run");
-    await act(async () => event("lifecycle", { phase: "end" }));
-    await rendered(() =>
-      String(noteRow(drawn)?.props.accessibilityLabel).includes("Changed last run"),
-    );
-  });
-});
-
 // On the engine: the bot's question asked by a real engine in this process (fixtures/engine-chat.ts)
 // whose agent asks in the turn of your message and says one more line once answered. An engine's
 // question is one question with options of one line each, answered by one choice or by words.
@@ -589,7 +320,7 @@ const ROUTE_ASKED = "Which route should I plan for Saturday?";
 /** How the answer to the route reads on the engine: the question above, then the answer. */
 const answered = (answer: string) => `Answer to: ${ROUTE_ASKED} | ${answer}`;
 const ROUTES = ["Lake loop", "Ridge trail", "Town walk"];
-const ASKING: ScriptStep[] = [
+const ASKING = [
   {
     type: "ask",
     id: "route",
@@ -598,10 +329,10 @@ const ASKING: ScriptStep[] = [
     options: ROUTES.map((label, index) => ({ id: `route-${index}`, label })),
   },
   { type: "say", pieces: ["Noted."] },
-];
+] satisfies [ScriptStep, ScriptStep];
 
 /** The app's runtime over the engine's session, as `runtimeOf` makes it over core's client. */
-function engineRuntime(chat: EngineChat): ReturnType<typeof runtimeOf> {
+function engineRuntime(chat: EngineChat): Made {
   const commands: BridgeCommand[] = [];
   const refusals: Error[] = [];
   const runtime = chat.runtime({
@@ -627,8 +358,8 @@ type Asking = {
 };
 
 /** Your message on an engine whose bot asks in its turn, the card open and waiting. */
-async function askedOnEngine(): Promise<Asking> {
-  const chat = await engineChat([ASKING]);
+async function askedOnEngine(script: ScriptStep[] = ASKING): Promise<Asking> {
+  const chat = await engineChat([script]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   await chat.session.apply({
     type: "sendMessage",
@@ -642,7 +373,7 @@ async function askedOnEngine(): Promise<Asking> {
     chat,
     transcript,
     draw: (screen = {}) =>
-      draw(chat.me.client as unknown as ClawtrateClient, {
+      draw(chat.me.client, {
         runtime: engineRuntime(chat),
         task: chat.task(),
         ...screen,
@@ -686,6 +417,25 @@ describe("a bot's question in a task's chat, on the engine (F-112)", () => {
   });
 });
 
+describe("a question with more than four options (#3222)", () => {
+  it("#3222: letters every option from A, so VoiceOver reads the fifth with its letter and a tap on it answers", async () => {
+    const plans = ["Water", "Weed", "Plant", "Prune", "Rest"];
+    const asking = await askedOnEngine([
+      { ...ASKING[0], options: plans.map((label, index) => ({ id: `plan-${index}`, label })) },
+      ASKING[1],
+    ]);
+    const drawn = await asking.draw();
+    expect(["A", "B", "C", "D", "E"].map((letter) => option(drawn, letter).props)).toMatchObject(
+      plans.map((label, index) => ({ accessibilityLabel: `${"ABCDE"[index]}, ${label}` })),
+    );
+    await press(option(drawn, "E"));
+    await settle(() => asking.sent().length === 1);
+    expect(asking.sent()).toEqual([
+      { turnId: expect.any(String), requestId: "route", answer: { optionId: "plan-4" } },
+    ]);
+  });
+});
+
 describe("answering on the engine (F-113, F-303, F-302)", () => {
   it("F-113: a tap shows the choice at once and answers once; the card leaves, and the answer is your message under the question's muted line, which opens to the whole question", async () => {
     const asking = await askedOnEngine();
@@ -723,6 +473,45 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(one(drawn, "question-quote").props.accessibilityState).toEqual({ expanded: true });
     await press(one(drawn, "question-quote"));
     expect(line().props.numberOfLines).toBe(1);
+  });
+
+  it.each(["tapped", "typed"] as const)(
+    "#3220: a %s answer says Sending… until the task's record ends the card, so the card never shows ready again as it leaves",
+    async (how) => {
+      const asking = await askedOnEngine();
+      const drawn = await asking.draw();
+      const came: unknown[] = [];
+      asking.chat.held.hold((frame) => {
+        came.push(frame.t);
+        return frame.t === "task.events";
+      });
+      if (how === "tapped") await press(option(drawn, "A"));
+      else {
+        await act(async () => one(drawn, "composer-field").props.onChangeText("Coast weekend"));
+        await press(one(drawn, "send"));
+      }
+      // The engine took the answer and its list caught up; the task's record hasn't come yet.
+      await settle(
+        () => came.includes("result") && came.lastIndexOf("shell") > came.indexOf("result"),
+      );
+      await sleep(20);
+      expect(textOf(one(drawn, "question-sending"))).toBe("Sending…");
+      expect(option(drawn, "A").props.accessibilityState).toMatchObject({ disabled: true });
+      await act(() => asking.chat.held.release());
+      await settle(() => all(drawn, "question-card").length === 0);
+    },
+  );
+
+  it("#3273: an expanded question stays open when its answer row remounts", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    await press(option(drawn, "A"));
+    await settle(() => mine(drawn).length === 2);
+    await press(one(drawn, "question-quote"));
+    await act(async () => drawn.renderer.unmount());
+    const again = await asking.draw({ runtime: drawn.runtime });
+    await settle(() => all(again, "question-quote").length === 1);
+    expect(one(again, "question-quote").props.accessibilityState).toEqual({ expanded: true });
   });
 
   it("F-113: once the turn ends, your answer stands under its question, after your message and before the bot's reply", async () => {
@@ -785,12 +574,14 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     await until(
       () => other.client.state.transcripts[asking.chat.key]?.questions[0]?.status === "pending",
     );
-    await other.apply({
-      type: "answerQuestion",
-      key: asking.chat.key,
-      questionId: card.id,
-      answers: { [card.questions[0]!.id]: [{ option: 2 }] },
-    } as never);
+    await act(() =>
+      other.apply({
+        type: "answerQuestion",
+        key: asking.chat.key,
+        questionId: card.id,
+        answers: { [card.questions[0]!.id]: [{ option: 2 }] },
+      } as never),
+    );
     await settle(() => mine(drawn).length === 2);
     expect(mine(drawn)).toEqual([PLAN, answered("Town walk")]);
     expect(asking.sent()).toEqual([]);
@@ -943,25 +734,20 @@ describe("leaving the chat on the engine (F-113, F-303)", () => {
 describe("the keyboard and the chat's line while an engine's question is open (F-303, F-292)", () => {
   it("F-303: the question, composer and Send rise together above the keyboard outside the transcript", async () => {
     const drawn = await (await askedOnEngine()).draw();
-    const padding = drawn.renderer.root.findByType(KeyboardPadding)
-      .children[0] as ReactTestInstance;
     const field = one(drawn, "composer-field");
     await act(async () => {
-      padding.props.onLayout(layout(700, 144));
       field.props.onFocus();
       field.props.onChangeText("Coast weekend");
     });
-    await act(async () => {
-      for (const show of native.keyboard)
-        show({
-          endCoordinates: { screenX: 0, screenY: 508, width: 390, height: 336 },
-          duration: 0,
-          easing: "keyboard",
-        });
-    });
-    expect(padding.props.style[1].paddingBottom.value).toBe(336);
+    const riding = drawn.renderer.root.findAll(
+      (node) =>
+        (node.type as string) === "KeyboardStickyView" && within(node, "composer-field").length > 0,
+    );
+    // The keyboard carries the composer up; risen, it sits on the keyboard, not the home bar's inset.
+    expect(riding).toHaveLength(1);
+    expect(riding[0]!.props.offset).toEqual({ opened: 0 });
     for (const id of ["answer-bar", "composer-field", "send"]) {
-      expect(within(padding, id)).toHaveLength(1);
+      expect(within(riding[0]!, id)).toHaveLength(1);
       expect(within(one(drawn, "transcript"), id)).toHaveLength(0);
     }
   });
@@ -1059,6 +845,25 @@ describe("opening a task on the engine that waits for an answer", () => {
     expect(moves()).toHaveLength(1);
   });
 
+  it("#3222: Jump to latest stays off the card the run waits on, and comes back once the card is out of view", async () => {
+    const drawn = await opened();
+    const { scroller } = await laidOut(drawn);
+    const at = (y: number) =>
+      act(async () =>
+        scroller.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        }),
+      );
+    await at(1_500);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await at(0);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+  });
+
   it("goes no further than the end of the content", async () => {
     const drawn = await opened();
     await laidOut(drawn, 2_800);
@@ -1081,17 +886,19 @@ describe("opening a task on the engine that waits for an answer", () => {
   it("a question that comes while the chat is open moves nothing", async () => {
     const chat = await engineChat([ASKING]);
     scroll.scrollTo.mockClear();
-    const drawn = await draw(chat.me.client as unknown as ClawtrateClient, {
+    const drawn = await draw(chat.me.client, {
       runtime: engineRuntime(chat),
       task: chat.task(),
     });
-    await chat.session.apply({
-      type: "sendMessage",
-      key: chat.key,
-      text: PLAN,
-      mode: "auto",
-      attachmentIds: [],
-    });
+    await act(() =>
+      chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: PLAN,
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
     await settle(() => all(drawn, "question-card").length === 1);
     await laidOut(drawn);
     expect(moves()).toEqual([]);
@@ -1099,7 +906,7 @@ describe("opening a task on the engine that waits for an answer", () => {
 });
 
 describe("an engine's question at the largest text size and in dark", () => {
-  it("nothing in the card is cut: rows grow with their text, nothing has a fixed width, and every target is 44 points", async () => {
+  it("#4519: each choice uses the full line below its letter and grows with its text at the largest size", async () => {
     native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
     const drawn = await (await askedOnEngine()).draw();
     const card = one(drawn, "question-card");
@@ -1108,6 +915,7 @@ describe("an engine's question at the largest text size and in dark", () => {
     expect(card.findAll((node) => drawnAs(node, "Text") && node.props.numberOfLines)).toEqual([]);
     for (const letter of ["A", "B", "C"]) {
       const style = option(drawn, letter).props.style({ pressed: false });
+      expect(style.flexDirection, letter).toBe("column");
       expect(style.minHeight, letter).toBe(52);
       expect(style.height, letter).toBeUndefined();
       // The letter's tile grows with the letter.
@@ -1155,13 +963,17 @@ describe("a task's files on iPhone, on the engine", () => {
    */
   async function setup(
     screen: Screen = {},
-    given: { files?: Record<string, string | Uint8Array>; turns?: ScriptStep[][] } = {},
+    given: {
+      files?: Record<string, string | Uint8Array>;
+      turns?: ScriptStep[][];
+      clock?: ReturnType<typeof paced>["clock"];
+    } = {},
   ) {
     const files = given.files ?? { [NOTE]: content, "guide.md": "# Guide\n" };
-    const chat = await engineChat([
-      [changes("w1", Object.keys(files)), DONE],
-      ...(given.turns ?? []),
-    ]);
+    const chat = await engineChat(
+      [[changes("w1", Object.keys(files)), DONE], ...(given.turns ?? [])],
+      given.clock ? { agent: { clock: given.clock } as never } : {},
+    );
     const folder = join(chat.home, "bots", chat.botId);
     const write = (path: string, text: string | Uint8Array, changedAt?: number) => {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -1177,7 +989,7 @@ describe("a task's files on iPhone, on the engine", () => {
       attachmentIds: [],
     });
     await until(() => chat.task().status === "done" && chat.task().preview === "Done.");
-    const drawn = await draw(chat.me.client as unknown as ClawtrateClient, {
+    const drawn = await draw(chat.me.client, {
       runtime: engineRuntime(chat),
       task: chat.task(),
       dark: true,
@@ -1193,15 +1005,6 @@ describe("a task's files on iPhone, on the engine", () => {
   const noteRow = (drawn: Drawn) => rowNamed(drawn, `trail-${REDACTED}.txt`);
   const folderRow = (drawn: Drawn, name: string) =>
     all(drawn, "task-folder-row").find((node) => textOf(node).includes(name));
-  async function rendered(check: () => boolean) {
-    await vi.waitFor(
-      async () => {
-        await act(() => sleep(10));
-        expect(check()).toBe(true);
-      },
-      { timeout: 3000 },
-    );
-  }
   const open = async (drawn: Drawn) => {
     const more = one(drawn, "chat-more");
     await act(async () =>
@@ -1249,17 +1052,50 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(focused).toHaveBeenCalledExactlyOnceWith("chat-more");
   });
 
+  it("F-321 F-448: a file the running turn changes is marked on its row and the open file is read again, then marked as the last run's", async () => {
+    const pace = paced();
+    const { chat, drawn, write } = await setup(
+      {},
+      { turns: [[changes("w2", [NOTE]), PAUSE, DONE]], clock: pace.clock },
+    );
+    await open(drawn);
+    await waitForScreen(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
+    const before = reads(chat, "task.files.file").length;
+    // The agent writes the file in Otto's folder, then reports the change, and the turn goes on.
+    write(NOTE, "The file changed.");
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Change the notes.",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await waitForScreen(() =>
+      all(drawn, "task-file-text").some((node) => textOf(node) === "The file changed."),
+    );
+    expect(reads(chat, "task.files.file").length).toBeGreaterThan(before);
+    expect(chat.task().status).toBe("running");
+    await back(drawn, "this task's files");
+    expect(noteRow(drawn)!.props.accessibilityLabel).toContain("Changed this run");
+    await act(() => pace.next());
+    await waitForScreen(() =>
+      String(noteRow(drawn)?.props.accessibilityLabel).includes("Changed last run"),
+    );
+  });
+
   it("F-618: swipes from the reader through its folders and info to chat without reading or focusing previews", async () => {
     const onRead = vi.fn();
     const { drawn } = await setup({ swipe: true, onRead });
     await open(drawn);
-    await rendered(() => !!noteRow(drawn));
+    await waitForScreen(() => !!noteRow(drawn));
     await press(folderRow(drawn, "Otto's workspace")!);
-    await rendered(() => !!folderRow(drawn, "notes"));
+    await waitForScreen(() => !!folderRow(drawn, "notes"));
     await press(folderRow(drawn, "notes")!);
-    await rendered(() => all(drawn, "task-file-row").length === 1);
+    await waitForScreen(() => all(drawn, "task-file-row").length === 1);
     await press(one(drawn, "task-file-row"));
-    await rendered(() => all(drawn, "task-file-text").length === 1);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
 
     const drag = async () => {
       const commands = drawn.commands.length;
@@ -1267,7 +1103,7 @@ describe("a task's files on iPhone, on the engine", () => {
       const read = onRead.mock.calls.length;
       const swipe = await startSwipe(swipeHandlers(drawn.renderer.root)[0]!);
       expect(swipe.captured).toBe(true);
-      await swipe.move(240, 300);
+      await swipe.move(240);
       expect(drawn.commands).toHaveLength(commands);
       expect(native.focused).toHaveLength(focused);
       expect(onRead).toHaveBeenCalledTimes(read);
@@ -1289,7 +1125,7 @@ describe("a task's files on iPhone, on the engine", () => {
     await (await drag()).release(240);
     expect(all(drawn, "task-info")).toHaveLength(0);
     expect(one(drawn, "transcript")).toBeDefined();
-    await rendered(() => native.focused.includes("chat-more"));
+    await waitForScreen(() => native.focused.includes("chat-more"));
     expect(native.gatewayRead.mock.lastCall?.[2]).toBe(true);
   });
 
@@ -1297,15 +1133,15 @@ describe("a task's files on iPhone, on the engine", () => {
     const path = "reports/notes‮txt.exe";
     const { chat, drawn } = await setup({}, { files: { [path]: "Not a program.\n" } });
     await open(drawn);
-    await rendered(() => all(drawn, "task-file-row").length === 1);
+    await waitForScreen(() => all(drawn, "task-file-row").length === 1);
     const file = one(drawn, "task-file-row");
     expect(file.props.accessibilityLabel).toMatch(/^notes.txt\.exe/);
     expect(file.props.accessibilityLabel).not.toContain("‮");
     expect(textOf(file)).not.toContain("‮");
     await press(file);
-    await rendered(() => reads(chat, "task.files.file").length >= 1);
+    await waitForScreen(() => reads(chat, "task.files.file").length >= 1);
     expect(reads(chat, "task.files.file")[0]).toMatchObject({ path });
-    await rendered(() => all(drawn, "task-file-text").length === 1);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
     const preview = textOf(one(drawn, "task-file-preview"));
     expect(preview).toContain("reports/notestxt.exe");
     expect(preview).not.toContain("‮");
@@ -1333,8 +1169,42 @@ describe("a task's files on iPhone, on the engine", () => {
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
       await back(drawn, "chat");
       expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+      const at = (y: number) =>
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 1200 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
+      await act(async () => at(480));
+      expect(transcript().props.maintainScrollAtEnd).toBe(false);
+      await act(async () => {
+        transcript().props.onScrollBeginDrag();
+        at(500);
+      });
+      expect(transcript().props.maintainScrollAtEnd).toBe(true);
     },
   );
+
+  it("#3273: follows again when the whole reply received behind Task info fits on screen", async () => {
+    const { drawn } = await setup();
+    const transcript = () => one(drawn, "transcript");
+    await act(async () => {
+      transcript().props.onLayout(layout(0, 600));
+      transcript().props.onContentSizeChange(390, 700);
+    });
+    await open(drawn);
+    await act(async () => transcript().props.onContentSizeChange(390, 900));
+    await back(drawn, "chat");
+    await act(async () => transcript().props.onLayout(layout(0, 850)));
+    expect(transcript().props.maintainScrollAtEnd).toBe(false);
+    await act(async () => transcript().props.onLayout(layout(0, 900)));
+    expect(transcript().props.maintainScrollAtEnd).toBe(true);
+    expect(transcript().props.keyboardLiftBehavior).toBe("always");
+    await act(async () => transcript().props.onContentSizeChange(390, 1100));
+    expect(transcript().props.maintainScrollAtEnd).toBe(true);
+  });
 
   it("F-322 F-446: on an engine that lets this phone only read, opens task info, lists the files the task changed, and browses and sorts the bot's folders", async () => {
     native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };
@@ -1343,7 +1213,7 @@ describe("a task's files on iPhone, on the engine", () => {
     const { chat, drawn, write } = await setup({
       state: (state) => ({
         ...state,
-        connection: { ...state.connection, engine: true, scopes: ["read"], canWrite: false },
+        connection: { ...state.connection, engine: true, scopes: ["read"], canOperate: false },
       }),
     });
     // Older than the note the turn wrote, z after a.
@@ -1355,7 +1225,7 @@ describe("a task's files on iPhone, on the engine", () => {
       accessibilityLabel: "More chat actions",
     });
     await open(drawn);
-    await rendered(() => !!noteRow(drawn));
+    await waitForScreen(() => !!noteRow(drawn));
     expect(one(drawn, "task-info").props).toMatchObject({
       accessibilityViewIsModal: true,
       style: { position: "absolute" },
@@ -1367,9 +1237,9 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(reads(chat, "task.files.file")).toEqual([]);
     expect(reads(chat, "bot.workspace")).toEqual([]);
     await press(folderRow(drawn, "Otto's workspace")!);
-    await rendered(() => !!folderRow(drawn, "notes"));
+    await waitForScreen(() => !!folderRow(drawn, "notes"));
     await press(folderRow(drawn, "notes")!);
-    await rendered(() => all(drawn, "task-file-row").length === 3);
+    await waitForScreen(() => all(drawn, "task-file-row").length === 3);
     const names = () => all(drawn, "task-file-row").map(textOf).join();
     expect(names()).toMatch(/^a\.txt.*,trail.*,z\.txt/);
     await press(buttons(drawn, "Sort: Name")[0]!);
@@ -1378,7 +1248,7 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(names()).toMatch(/^trail.*,z\.txt.*,a\.txt/);
     expect(reads(chat, "bot.workspace.file")).toEqual([]);
     await back(drawn, "Otto's workspace");
-    await rendered(() => !!folderRow(drawn, "notes"));
+    await waitForScreen(() => !!folderRow(drawn, "notes"));
     await back(drawn, "this task's files");
     expect(noteRow(drawn)).toBeDefined();
   });
@@ -1395,17 +1265,17 @@ describe("a task's files on iPhone, on the engine", () => {
       else payload.path = "nowhere.pdf";
     };
     await open(drawn);
-    await rendered(() => all(drawn, "task-files-error").length === 1);
+    await waitForScreen(() => all(drawn, "task-files-error").length === 1);
     refuse = null;
     await press(buttons(drawn, "Try again")[0]!);
-    await rendered(() => !!rowNamed(drawn, "lease.pdf"));
+    await waitForScreen(() => !!rowNamed(drawn, "lease.pdf"));
     expect(all(drawn, "task-files-error")).toHaveLength(0);
     refuse = "task.files.file";
     await press(rowNamed(drawn, "lease.pdf")!);
-    await rendered(() => all(drawn, "task-files-error").length === 1);
+    await waitForScreen(() => all(drawn, "task-files-error").length === 1);
     refuse = null;
     await press(buttons(drawn, "Try again")[0]!);
-    await rendered(
+    await waitForScreen(
       () =>
         all(drawn, "task-files-error").length === 0 &&
         textOf(one(drawn, "task-file-preview")).includes(`${pdf.length} B`),
@@ -1441,9 +1311,9 @@ describe("a task's files on iPhone, on the engine", () => {
       },
     }).share;
     await open(drawn);
-    await rendered(() => !!noteRow(drawn));
+    await waitForScreen(() => !!noteRow(drawn));
     await press(noteRow(drawn)!);
-    await rendered(() => all(drawn, "task-file-text").length === 1);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
     expect(textOf(one(drawn, "task-file-text"))).toBe(content.replace(SECRET, REDACTED));
     expect(textOf(one(drawn, "task-file-preview"))).not.toContain(SECRET);
     await press(buttons(drawn, "Share")[0]!);
@@ -1460,32 +1330,33 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(sheet).toHaveBeenCalledTimes(2);
     expect(remove.mock.calls).toEqual([["file"], ["file"]]);
     scroll.scrollTo.mockClear();
-    const chat = transcript.parent!.parent!;
+    let chat = transcript.parent!;
+    while (chat.props.accessibilityElementsHidden === undefined) chat = chat.parent!;
     expect(chat.props.accessibilityElementsHidden).toBe(true);
     await back(drawn, "this task's files");
     await back(drawn, "chat");
     expect(one(drawn, "transcript")).toBe(transcript);
     expect(chat.props.accessibilityElementsHidden).toBe(false);
-    await rendered(() => native.focused.at(-1) === "chat-more");
+    await waitForScreen(() => native.focused.at(-1) === "chat-more");
     expect(scroll.scrollTo).not.toHaveBeenCalled();
   });
 
   it("drops a result from a reader that left, and closes task info when the connection changes", async () => {
     const { chat, drawn, write } = await setup();
     await open(drawn);
-    await rendered(() => !!noteRow(drawn));
+    await waitForScreen(() => !!noteRow(drawn));
     // The engine's answer to the read waits until the reader has left.
     write(NOTE, "Old file read");
     chat.held.hold();
     await press(noteRow(drawn)!);
-    await rendered(() => reads(chat, "task.files.file").length === 1);
+    await waitForScreen(() => reads(chat, "task.files.file").length === 1);
     await back(drawn, "this task's files");
     await act(() => chat.held.release());
     await act(() => sleep(30));
     expect(all(drawn, "task-file-text")).toHaveLength(0);
     chat.held.hold();
     await press(noteRow(drawn)!);
-    await rendered(() => reads(chat, "task.files.file").length === 2);
+    await waitForScreen(() => reads(chat, "task.files.file").length === 2);
     expect(all(drawn, "task-file-text")).toHaveLength(0);
     // The chat's connection moves to another target while a preview is on its way.
     await act(async () => {
@@ -1505,9 +1376,9 @@ describe("a task's files on iPhone, on the engine", () => {
     const shareFile = vi.fn<Runtime["shareFile"]>(async () => "saved");
     drawn.runtime.runtime.shareFile = shareFile;
     await open(drawn);
-    await rendered(() => !!noteRow(drawn));
+    await waitForScreen(() => !!noteRow(drawn));
     await press(noteRow(drawn)!);
-    await rendered(() => all(drawn, "task-file-text").length === 1);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
     const share = () => buttons(drawn, "Share")[0]!;
     const save = () => buttons(drawn, "Save to Files")[0]!;
     expect(share().props.disabled).toBe(false);
@@ -1518,7 +1389,7 @@ describe("a task's files on iPhone, on the engine", () => {
       if (frame.kind === "task.files.file") (frame.payload as { path: string }).path = "gone.txt";
     };
     chat.me.sockets.at(-1)!.socket.terminate();
-    await rendered(() => {
+    await waitForScreen(() => {
       // The client's wait before it dials again, on its own clock.
       chat.me.clock.advance(1_000);
       const { connection } = chat.me.client.state;
@@ -1538,7 +1409,7 @@ describe("a task's files on iPhone, on the engine", () => {
     chat.held.rewrite = null;
     write(NOTE, "From the new socket.");
     await press(buttons(drawn, "Try again")[0]!);
-    await rendered(() => share().props.disabled === false);
+    await waitForScreen(() => share().props.disabled === false);
     await press(save());
     expect(shareFile).toHaveBeenCalledWith(
       `trail-${REDACTED}.txt`,

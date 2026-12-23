@@ -1,11 +1,15 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type { ClawtrateState, EngineUpdateFailure } from "@clawtrate/core";
+import type { ClawtrateState, EngineUpdateFailure, EngineUpdateState } from "@clawtrate/core";
 import { machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
 export const ENGINE_RESTARTING = "Engine restarting…";
+
+/** The person chose to update once the bots finish, or the engine's own update waits for them. */
+export const waitsForBots = (update: EngineUpdateState | undefined): boolean =>
+  update?.phase === "waiting" || (update?.phase === "updating" && update.waitsForBots === true);
 
 /** `engineBehind`'s answer: the engine's computer and version, and the app's. */
 type Behind = { computer: string; version: string; app: string };
@@ -73,7 +77,11 @@ const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
  * A check the engine gave no answer: it has no such call (switched off, or from before it), this
  * device may not use it, or the connection went. Then nothing is offered but the command.
  */
-const NO_ANSWER: readonly EngineUpdateFailure[] = ["not-available", "not-allowed", "not-connected"];
+export const NO_ANSWER: readonly EngineUpdateFailure[] = [
+  "not-available",
+  "not-allowed",
+  "not-connected",
+];
 
 /**
  * Whether the card asks the engine first: it is behind and nothing is known of its update. Update
@@ -138,8 +146,14 @@ export function engineCard(
       case "updating":
         return {
           title: `Updating the engine on ${on}…`,
-          line: "Downloading and checking the new version.",
-          actions: [],
+          line: update.waitsForBots
+            ? "Waiting for the bots to finish before restarting. Updating now stops them."
+            : "Downloading and checking the new version.",
+          // Not while the connection is lost: Update now couldn't reach the engine.
+          actions:
+            update.waitsForBots && state.connection.status === "connected"
+              ? [{ label: "Update now", send: "now" }]
+              : [],
           busy: true,
         };
       case "restarting":

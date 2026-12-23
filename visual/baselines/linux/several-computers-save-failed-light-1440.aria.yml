@@ -1,0 +1,40 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "mac-mini":
+  - button "Back to Computers"
+  - heading "mac-mini" [level=3]
+  - text: Over SSH Not connected
+  - button "Remove Clawtrate from mac-mini…"
+  - alertdialog "Remove Clawtrate from mac-mini?":
+    - heading "Remove Clawtrate from mac-mini?" [level=2]
+    - button "Close"
+    - alert: Couldn't update the list of computers. mac-mini is still on it.
+    - button "Try again"
+  - status
+- status

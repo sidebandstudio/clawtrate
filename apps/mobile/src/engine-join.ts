@@ -2,6 +2,7 @@
 // code is redeemed once, by a connection of its own that never dials twice: what the engine hands
 // over is kept with the host (`host/engine-session.ts`), and the app then runs on that session.
 
+import type { JoinWait } from "@clawtrate/core";
 import {
   createEngineClient,
   PAIR_CODE_REFUSED,
@@ -9,7 +10,13 @@ import {
   type EngineSocket,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import { deviceNameFor, isEngineLink, parseEngineLink, type EngineLink } from "./engine-link.ts";
+import {
+  deviceNameFor,
+  isEngineLink,
+  isNewerLink,
+  parseEngineLink,
+  type EngineLink,
+} from "./engine-link.ts";
 
 // The code page's contract with what reads and redeems a code (`SetupCodeEntry`).
 export type SetupCodeSource = "scan" | "paste";
@@ -17,6 +24,8 @@ export type SetupCodeSource = "scan" | "paste";
 /** Why a code didn't join this phone to an engine. */
 export type SetupCodeProblem =
   | "invalid"
+  /** A link only a newer Clawtrate can use. */
+  | "newer"
   | "unsafe-address"
   | "expired"
   | "code-refused"
@@ -24,6 +33,10 @@ export type SetupCodeProblem =
   | "unavailable"
   /** The code went, and the connection dropped before the engine let the phone in. */
   | "join-dropped"
+  /** The engine held the code for a yes, and the wait ended without one. */
+  | `join-${Exclude<NonNullable<JoinWait["ended"]>, "nobody">}`
+  /** The person ended that wait here: its code is used up all the same. */
+  | "join-cancelled"
   | "failed";
 
 export type SetupCodeReview = {
@@ -32,7 +45,8 @@ export type SetupCodeReview = {
   engine: EngineLink;
   expiresAtMs: number;
   discard?: () => void;
-  redeem(): Promise<SetupCodeProblem | "paired" | void>;
+  /** `waiting` hears it once the engine holds the code until a yes from a device already connected. */
+  redeem(waiting?: (join: JoinWait) => void): Promise<SetupCodeProblem | "paired" | void>;
 };
 
 type Inspection = { review: SetupCodeReview } | { problem: SetupCodeProblem };
@@ -92,13 +106,19 @@ export const JOIN_WAIT_MS = 20_000;
 export const REVOKE_WAIT_MS = 5_000;
 
 export type EngineJoin = {
-  open: (url: string) => EngineSocket;
+  open: (url: string, pin?: string) => EngineSocket;
   /** The model's machine identifier, as iOS gives it. */
   deviceModel: () => string | null;
   /** On a device, loopback is the phone's own: only the Simulator reaches its computer there. */
   loopback: boolean;
   /** Keeps the session the engine handed over, with the name it was given, and moves onto it. */
-  joined: (host: string, device: PairedDevice, name: string) => Promise<void>;
+  joined: (
+    host: string,
+    device: PairedDevice,
+    name: string,
+    engineId: string,
+    pin?: string,
+  ) => Promise<void>;
   /** A code read from a link, to be scrubbed wherever it could show. */
   learn: (code: string) => void;
   now?: () => number;
@@ -116,9 +136,14 @@ export function engineCodes(join: EngineJoin): SetupCodes {
   const waitMs = join.waitMs ?? JOIN_WAIT_MS;
   let cancel: (() => boolean) | null = null;
 
-  const pair = (url: string, host: string, code: string, name: string) =>
+  const pair = (
+    { url, host, code, pin }: EngineLink,
+    name: string,
+    waiting?: (join: JoinWait) => void,
+  ) =>
     new Promise<Outcome>((resolve) => {
       let sent = false;
+      let waited = false;
       let paired: PairedDevice | null = null;
       let done = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -129,7 +154,7 @@ export function engineCodes(join: EngineJoin): SetupCodes {
       };
       const client = createEngineClient({
         open: (address) => {
-          const socket = join.open(address);
+          const socket = join.open(address, pin);
           const send = socket.send.bind(socket);
           // The hello carries the code: once it went, the code may be used up.
           socket.send = (data) => {
@@ -142,6 +167,9 @@ export function engineCodes(join: EngineJoin): SetupCodes {
           return socket;
         },
         reconnect: false,
+        // The phone shows the wait for a yes, and is never the engine's own computer.
+        waits: true,
+        here: false,
         pair: { code, name },
         onPaired: (device) => {
           paired = device;
@@ -158,23 +186,37 @@ export function engineCodes(join: EngineJoin): SetupCodes {
       };
       cancel = () => {
         const went = sent;
-        end(went ? "join-dropped" : undefined);
+        // Closing the socket ends the wait on the engine too, and its code with it.
+        end(waited ? "join-cancelled" : went ? "join-dropped" : undefined);
         return went;
       };
       const stop = client.store.subscribe(() => {
-        const { status, error } = client.state.connection;
-        if (status === "connected" && paired) {
+        const { status, error, gatewayId, join: wait } = client.state.connection;
+        if (status === "connected" && paired && gatewayId) {
           const device = paired;
           end(
-            join.joined(host, device, name).then(
+            join.joined(host, device, name, gatewayId, pin).then(
               () => "paired" as const,
               () => "failed" as const,
             ),
           );
         } else if (status === "error")
-          end(error?.code === PAIR_CODE_REFUSED ? "code-refused" : "failed");
+          end(
+            // With nobody there to say yes, the engine refused the code.
+            wait?.ended && wait.ended !== "nobody"
+              ? `join-${wait.ended}`
+              : error?.code === PAIR_CODE_REFUSED
+                ? "code-refused"
+                : "failed",
+          );
         // Not dialled again: a code works once, so a lost welcome means a new one.
         else if (status === "reconnecting") end(sent ? "join-dropped" : "unreachable");
+        else if (wait && !wait.ended && !waited) {
+          // The engine ends the wait, after up to 10 minutes: none of the app's own limits holds.
+          waited = true;
+          clearTimeout(timer);
+          waiting?.(wait);
+        }
       });
       limit();
       void client.connect({ url }).catch(() => end("failed"));
@@ -182,20 +224,21 @@ export function engineCodes(join: EngineJoin): SetupCodes {
 
   return {
     inspect(value) {
+      if (isNewerLink(value)) return { problem: "newer" };
       if (!isEngineLink(value)) return { problem: "invalid" };
       const link = parseEngineLink(value);
-      if (!link) return { problem: "invalid" };
+      if (!link || (link.pin !== undefined && link.loopback)) return { problem: "invalid" };
       join.learn(link.code);
       if (link.loopback && !join.loopback) return { problem: "unsafe-address" };
       return {
         review: {
           url: link.url,
-          engine: link,
+          engine: Object.freeze(link),
           expiresAtMs: now() + ENGINE_CODE_MS,
-          redeem: async () => {
+          redeem: async (waiting) => {
             if (cancel) return "code-refused";
             const name = deviceNameFor(join.deviceModel());
-            return pair(link.url, link.host, link.code, name);
+            return pair(link, name, waiting);
           },
         },
       };

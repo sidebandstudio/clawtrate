@@ -27,7 +27,7 @@ async function computer(page: Page, wifi: string, theme: Theme) {
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="here"] .mh-open').click();
@@ -51,6 +51,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const name = (scene: string) => `this-mac-phone-${scene}-${theme}-${size.name}.png`;
     test.describe(`A phone on the same Wi-Fi, ${theme}, at ${size.name}`, () => {
       test.use(contextFor(size, theme));
+
+      test("#4654: Your iPhone on Computers, with nothing paired, opens the code sheet in one step, over this Mac's page", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&wifi=on`, theme);
+        // The fixture has a phone paired, whose row opens the list of them instead.
+        await page.evaluate(() => {
+          type Host = { invoke(command: { type: string }): Promise<unknown> };
+          const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            const answer = await invoke(command);
+            return command.type === "pairedDevices"
+              ? { ...(answer as object), devices: [] }
+              : answer;
+          };
+        });
+        await page.keyboard.press("ControlOrMeta+,");
+        const settings = settingsPage(page);
+        await settings.getByRole("button", { name: "Computers", exact: true }).click();
+        await settings.getByRole("button", { name: "Your iPhone", exact: true }).click();
+        const shown = page.getByTestId("this-mac-phone-sheet");
+        await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();
+        await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
+        await picture(page, name("your-iphone"));
+        await page.keyboard.press("Escape");
+        await expect(shown).toBeHidden();
+        await expect(settings.getByTestId("machine-page")).toBeVisible();
+        await expect(settings.getByRole("heading", { name: /This Mac/ })).toBeVisible();
+      });
 
       test("panel 4: the same Wi-Fi, its line, Turn on and its i", async ({ page }) => {
         const shown = await sheet(page, "off", theme);
@@ -107,6 +137,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, name("joined"));
       });
 
+      test("#4446: only Remove's question shows while it is open; Cancel brings the sheet back, on Remove", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "joined", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await shown.getByRole("button", { name: "Remove" }).click();
+        const ask = page.getByTestId("phone-remove");
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await expect(shown).toBeHidden();
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Remove" })).toBeFocused();
+      });
+
       test("panel 2's Remove asks first, then removes", async ({ page }) => {
         const shown = await sheet(page, "joined", theme);
         await shown.getByRole("button", { name: "Turn on" }).click();
@@ -120,6 +166,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, name("remove"));
         await ask.getByRole("button", { name: "Remove" }).click();
         await expect(shown).toHaveCount(0);
+      });
+
+      test("#4551: the engine's key is gone: its words, Make a new key's question, then the code", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "no-key", theme);
+        await expect(shown.getByTestId("wifi-problem")).toHaveText(
+          "This computer lost the key your devices check. To add a device or use the local network, make a new key. Devices that check the old one must then be connected again.",
+        );
+        await expect(shown.getByRole("button", { name: "Try again" })).toHaveCount(0);
+        await picture(page, name("no-key"));
+        await shown.getByRole("button", { name: "Make a new key" }).click();
+        const ask = page.getByRole("alertdialog", { name: "Make a new key?" });
+        await expect(ask).toHaveAccessibleDescription(
+          "Devices that check the old key stop connecting. Each needs a new setup code.",
+        );
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await picture(page, name("new-key"));
+        await ask.getByRole("button", { name: "Make a new key" }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
       });
 
       test("Sharing: the Wi-Fi as its own line, with Turn off sharing…", async ({ page }) => {
@@ -279,6 +346,30 @@ test.describe("A phone on the same Wi-Fi, on and not listening, on the Sharing c
         ).toBeVisible();
         await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
         await picture(page, `this-mac-phone-sharing-not-listening-dark-${size.name}.png`);
+      });
+
+      test("#4551: its key can't be read: Make a new key, by hand where the engine can't move it, and the Wi-Fi is on again", async ({
+        page,
+      }) => {
+        const settings = await computer(page, "key-by-hand", "dark");
+        const card = settings.getByTestId("this-mac-sharing");
+        await expect(
+          card.getByText(
+            "Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.",
+          ),
+        ).toBeVisible();
+        await picture(page, `this-mac-phone-sharing-key-unreadable-dark-${size.name}.png`);
+        await card.getByRole("button", { name: "Make a new key" }).click();
+        const ask = page.getByRole("alertdialog", { name: "Make a new key?" });
+        await ask.getByRole("button", { name: "Make a new key" }).click();
+        await expect(ask.getByTestId("new-key-stop")).toHaveText(
+          "Clawtrate can't move the old key. Run this in Terminal on this Mac, then press Try again.",
+        );
+        await expect(ask.getByRole("button", { name: "Copy command" })).toBeVisible();
+        await picture(page, `this-mac-phone-new-key-by-hand-dark-${size.name}.png`);
+        await ask.getByRole("button", { name: "Try again" }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(card.getByText("Reachable on your Wi-Fi")).toBeVisible();
       });
     });
 });

@@ -1,9 +1,17 @@
 // The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
-import type { RefusedLinkState } from "@clawtrate/core";
+import {
+  refusedWeekLimit,
+  type ConnectionState,
+  type KeyMissing,
+  type RefusedLinkState,
+  type WeekLimitRefused,
+} from "@clawtrate/core";
+import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import {
   ASK_END_KINDS,
+  isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
   type AskEndKind,
@@ -22,7 +30,9 @@ export const ALREADY_WAITING = "That is already waiting for the engine's answer.
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
  * for one task the command named (a link a message can't make), as the command named it, and with
  * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
- * is about (`RefusalKind` for a command or `AskEndKind` for a question).
+ * is about (`RefusalKind` for a command or an Undo, or `AskEndKind` for a question);
+ * `connectionId` with a Google sign-in's `already-connected`, the account row the engine already
+ * keeps; `weekLimit` when it was new work, refused at its bot's weekly limit.
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
@@ -30,12 +40,16 @@ export class EngineRefusal extends Error {
   readonly taskId: string | undefined;
   readonly linkState: RefusedLinkState | undefined;
   readonly kind: RefusalKind | AskEndKind | undefined;
+  readonly connectionId: string | undefined;
+  readonly weekLimit: WeekLimitRefused | undefined;
 
   constructor(
     reason: string,
     taskId?: string,
     linkState?: RefusedLinkState,
     kind?: RefusalKind | AskEndKind,
+    connectionId?: string,
+    weekLimit?: WeekLimitRefused,
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -43,27 +57,92 @@ export class EngineRefusal extends Error {
     this.taskId = taskId;
     this.linkState = taskId === undefined ? undefined : linkState;
     this.kind = kind;
+    this.connectionId = kind === "already-connected" ? connectionId : undefined;
+    this.weekLimit = weekLimit;
   }
 }
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
-  kind === "active-run" ? kind : undefined;
+  kind === "active-run" || kind === "undo-blocked" || kind === "group-unavailable"
+    ? kind
+    : undefined;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
   reason === LINK_ARCHIVED ? "archived" : reason === LINK_GONE ? "gone" : undefined;
 
+/** What a refusal says of the engine's own key, by the engine's own sentence; undefined for any other. */
+export function keyMissing(error: unknown): KeyMissing | undefined {
+  const reason = error instanceof EngineRefusal ? error.reason : undefined;
+  if (reason === KEY_GONE) return { kind: "no-key", why: "gone" };
+  return reason === KEY_UNREADABLE ? { kind: "no-key", why: "unreadable" } : undefined;
+}
+
 /** A request's id, and how many times it went out: what its caller knows of where it is. */
 export type Went = { id: string | null; sends: number };
 
-/** A command the engine took: the sequence it reached and the ids it made, in order. */
-export type Committed = { sequence: number; made: string[] };
+/**
+ * A command the engine took: the sequence it reached, the ids it made, in order, and when it took
+ * it (`at`, none from an engine before it).
+ */
+export type Committed = { sequence: number; made: string[]; at?: number };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
+type Support = Pick<
+  ConnectionState,
+  | "replyQuotes"
+  | "briefs"
+  | "briefRoutines"
+  | "routineGuards"
+  | "proposalReceipts"
+  | "botTeamProposals"
+  | "botEdits"
+  | "queueSends"
+>;
+
+/** A command may already have taken effect. Never try it again where its fields would be ignored. */
+function canRepeat(
+  { frame: { kind, payload }, sentWithBriefRoutines }: Pending,
+  now: Support,
+): boolean {
+  // A message asked to wait would steer on an engine that ignores `queue`.
+  if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
+  if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
+    return now.replyQuotes === true;
+  if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
+  if (
+    (kind === "checkin.update" || kind === "checkin.remove") &&
+    payload.ifChange !== undefined &&
+    now.routineGuards !== true
+  )
+    return false;
+  // A bot team saved from its card goes only where the card's receipt is written with it.
+  if (kind === "botTeam.create" || kind === "botTeam.update")
+    return payload.proposal === undefined || now.botTeamProposals === true;
+  if (kind !== "checkin.create" && kind !== "checkin.update") return true;
+  // A press on a proposal's card goes only where its receipt is written with it.
+  if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;
+  const { purpose, reads, deliver, taskId } = payload;
+  if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
+  if (now.briefs !== true) return false;
+  if (now.briefRoutines === true) return true;
+  if (taskId !== undefined) return false;
+  // Older engines can keep a delivery choice without honouring it. A retry must not lose
+  // the promise that this brief stays off the phone.
+  const quiet =
+    typeof deliver === "object" &&
+    deliver !== null &&
+    "phone" in deliver &&
+    deliver.phone === false;
+  return !quiet || sentWithBriefRoutines === false;
+}
+
 interface Pending {
   frame: Request;
+  /** The first welcome at send time. A change of address can reset the connection before retry. */
+  sentWithBriefRoutines?: boolean | undefined;
   /** Its id, and how many times it went out. */
   went: Went;
   /** A read sent once: never kept for a later connection, and never sent again. */
@@ -77,7 +156,7 @@ interface Pending {
   reject(error: unknown): void;
 }
 
-export function createRequests(prefix: string) {
+export function createRequests(prefix: string, support: () => Support = () => ({})) {
   const pending = new Map<string, Pending>();
   let count = 0;
 
@@ -120,7 +199,14 @@ export function createRequests(prefix: string) {
         if (send === null) return reject(new Error(NOT_CONNECTED));
         const frame = { t, id: went.id ?? `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
-        const entry: Pending = { frame, went, once, resolve, reject };
+        const entry: Pending = {
+          frame,
+          went,
+          once,
+          resolve,
+          reject,
+          sentWithBriefRoutines: support().briefRoutines,
+        };
         pending.set(frame.id, entry);
         let taken: boolean;
         try {
@@ -150,13 +236,25 @@ export function createRequests(prefix: string) {
       payload: Payload,
       id: string,
       send: ((frame: Request) => boolean) | null,
+      signal?: AbortSignal,
     ) {
-      return new Promise<unknown>((resolve, reject) => {
+      let detach: (() => void) | undefined;
+      const asked = new Promise<unknown>((resolve, reject) => {
+        if (signal?.aborted) return reject(new OutcomeUnknownError());
         if (send === null) return reject(new Error(NOT_CONNECTED));
         if (pending.has(id)) return reject(new Error(ALREADY_WAITING));
         const frame: Request = { t: "command", id, kind, payload };
         const went: Went = { id, sends: 0 };
         pending.set(id, { frame, went, once: false, oneShot: true, resolve, reject });
+        if (signal) {
+          const stop = () => {
+            if (pending.get(id)?.went !== went) return;
+            pending.delete(id);
+            reject(new OutcomeUnknownError());
+          };
+          signal.addEventListener("abort", stop, { once: true });
+          detach = () => signal.removeEventListener("abort", stop);
+        }
         let taken: boolean;
         try {
           taken = send(frame);
@@ -169,17 +267,13 @@ export function createRequests(prefix: string) {
           reject(new Error(NOT_CONNECTED));
         }
       });
+      return detach ? asked.finally(detach) : asked;
     },
-    /** On a new connection: everything still waiting goes (again), but what goes only once. */
-    resend(send: (frame: Request) => void, replyQuotes: boolean) {
+    /** On a new connection, repeat only requests that still mean the same thing. */
+    resend(send: (frame: Request) => void, now: Support) {
       for (const entry of pending.values()) {
         if (entry.once || entry.oneShot === true) continue;
-        if (
-          !replyQuotes &&
-          entry.frame.kind === "message.send" &&
-          Array.isArray(entry.frame.payload.quotes) &&
-          entry.frame.payload.quotes.length
-        ) {
+        if (!canRepeat(entry, now)) {
           pending.delete(entry.frame.id);
           entry.reject(new OutcomeUnknownError());
           continue;
@@ -215,13 +309,31 @@ export function createRequests(prefix: string) {
         const kind =
           frame.t === "result"
             ? kindOf(frame.kind)
-            : ASK_END_KINDS.find((known) => known === frame.kind);
+            : isConnectionRefusal(frame.kind) && entry.frame.kind.startsWith("connection.")
+              ? frame.kind
+              : frame.kind === "undo-unfinished" || frame.kind === "own-skill"
+                ? frame.kind
+                : ASK_END_KINDS.find((known) => known === frame.kind);
+        const connectionId =
+          frame.t === "answer" && typeof frame.connectionId === "string"
+            ? frame.connectionId
+            : undefined;
+        const weekLimit =
+          frame.t === "result" && frame.kind === "week-limit" ? refusedWeekLimit(frame) : null;
         return entry.reject(
-          new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
+          new EngineRefusal(
+            frame.reason,
+            taskId,
+            linkStateOf(frame.reason),
+            kind,
+            connectionId,
+            weekLimit ?? undefined,
+          ),
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
-      entry.resolve({ sequence: frame.sequence, made: frame.made });
+      const { sequence, made, at } = frame;
+      entry.resolve(at === undefined ? { sequence, made } : { sequence, made, at });
     },
   };
 }

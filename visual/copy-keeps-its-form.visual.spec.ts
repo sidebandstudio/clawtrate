@@ -418,6 +418,166 @@ async function asTheBrowser(page: Page, act: () => Promise<void>, event = true) 
   return copied;
 }
 
+test.describe("copying a bot's messages keeps their form (#3089)", () => {
+  test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
+  test.beforeEach(({ page }) => holdClock(page));
+
+  const words = (page: Page, text: string) =>
+    page.locator(".bubble > [data-markdown]").filter({ hasText: text });
+
+  test("#3089: Copy text gives a message's Markdown as ever and its clean form beside it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=message-actions&${OTTO_DISK}&panel=closed`, "dark");
+    const unit = page.getByTestId("message").filter({ has: words(page, "now at 61%") });
+    await unit.locator(".msg > .bubble").hover();
+    await unit.getByTestId("message-actions").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Copy text" }).click();
+    await expect(page.getByTestId("announcer")).toHaveText("Copied text");
+    const copied = await clipboard(page);
+    expect(Object.keys(copied).sort()).toEqual(["text/html", "text/plain"]);
+    expect(copied["text/plain"]).toMatch(/^Done\. The disk is now at 61%\.\n\n\| What +\| Before/);
+    expect(html(copied)).toMatch(
+      /^<p>Done\. The disk is now at 61%\.<\/p><table><thead><tr><th>What<\/th><th>Before<\/th><th>After<\/th><\/tr><\/thead><tbody><tr><td>Disk used<\/td>/,
+    );
+    clean(html(copied));
+  });
+
+  test("#3089: a selection across messages gives each message's words and form, and none of the lines between them", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_DISK}&panel=closed`, "dark");
+    const first = words(page, "slow all evening");
+    const last = words(page, "94% full");
+    // From the context line above the first message to the end of the fifth: the times, a run's
+    // action, an event line and the context line all lie inside it.
+    await page.getByTestId("transcript").evaluate((transcript) => {
+      const from = transcript.querySelector(".task-context")!;
+      const to = [...transcript.querySelectorAll(".bubble > [data-markdown]")].find((md) =>
+        md.textContent!.includes("94% full"),
+      )!;
+      const range = document.createRange();
+      range.setStartBefore(from);
+      range.setEndAfter(to);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    expect(await page.evaluate(() => getSelection()!.toString())).toMatch(/Context:.*Today/s);
+    await page.keyboard.press("ControlOrMeta+C");
+    const copied = await clipboard(page);
+    const plain = copied["text/plain"]!;
+    expect(plain.startsWith(await first.innerText())).toBe(true);
+    expect(plain.endsWith(await last.innerText())).toBe(true);
+    expect(plain).toContain(
+      "\n\nKeep an eye on it and tell me if the disk fills up.\n\nWill do. I added a note so I check the disk each morning and tell you above 90%.\n\nThe media box says",
+    );
+    expect(plain).not.toMatch(/Context:|Yesterday|Today|action|Session resumed/);
+    expect(html(copied)).toMatch(
+      /^<p>The media box has been slow all evening\. Can you check whether something is wrong\?<\/p><p>Nothing alarming/,
+    );
+    expect(html(copied)).toMatch(
+      /<p>Will do\. I added a note so I check the disk each morning and tell you above 90%\.<\/p><p>The media box says the disk is 94% full\. What is eating the space\?<\/p>$/,
+    );
+    expect(html(copied)).not.toMatch(/Context:|Yesterday|Today|action|Session resumed/);
+    clean(html(copied));
+  });
+
+  test("#3089: a selection from inside one message into the next copies only what it holds of each, and stays as it was", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_DISK}&panel=closed`, "dark");
+    // Made from the end back to the start, as Shift and the arrow keys make it upward.
+    await page.getByTestId("transcript").evaluate((transcript) => {
+      const text = (said: string) =>
+        [...transcript.querySelectorAll(".bubble > [data-markdown] p")].find((p) =>
+          p.textContent!.includes(said),
+        )!.firstChild!;
+      getSelection()!.setBaseAndExtent(
+        text("94% full"),
+        "The media box says".length,
+        text("Will do."),
+        "Will do. ".length,
+      );
+    });
+    const where = () =>
+      page.evaluate(() => {
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!;
+        return [anchorNode!.textContent, anchorOffset, focusNode!.textContent, focusOffset];
+      });
+    const before = await where();
+    await page.keyboard.press("ControlOrMeta+C");
+    const copied = await clipboard(page);
+    expect(copied["text/plain"]).toBe(
+      "I added a note so I check the disk each morning and tell you above 90%.\n\nThe media box says",
+    );
+    expect(html(copied)).toBe(
+      "<p>I added a note so I check the disk each morning and tell you above 90%.</p><p>The media box says</p>",
+    );
+    // The selection is the person's again, its direction kept, so Shift and an arrow go on from it.
+    expect(await where()).toEqual(before);
+  });
+
+  test("#3089: a selection from a sent message's quote into its words copies the quoted text, and none of the quote's item", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await pressFileRow(page, opener(page, "disk-report.md"));
+    await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+    await page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".reader-preview p")!);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await page.getByTestId("ask-about-this").click();
+    // The field takes focus two frames after the passage is added: blurred before then, it takes it
+    // back over the selections below, and a copy in a focused field is the browser's own.
+    await expect(page.getByTestId("composer-input")).toBeFocused();
+    await page.getByTestId("composer-input").fill("What is taking the space?");
+    await page.keyboard.press("Enter");
+    const sent = page.getByTestId("outgoing").last();
+    await expect(sent.locator(".bubble")).toHaveText("What is taking the space?");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    // From the start of the quote's text, or of its item line, to the end of the words or to `end`
+    // characters into the quote's text.
+    const select = (from: "text" | "item", end: "words" | number) =>
+      sent.evaluate(
+        (unit, [from, end]) => {
+          const quote = unit.querySelector(
+            from === "item" ? ".sent-quote-from" : ".sent-quote-text",
+          )!;
+          const range = document.createRange();
+          range.setStart(quote, 0);
+          if (end === "words") {
+            const words = unit.querySelector(".bubble > [data-markdown]")!;
+            range.setEnd(words, words.childNodes.length);
+          } else range.setEnd(unit.querySelector(".sent-quote-text")!.firstChild!, end);
+          getSelection()!.removeAllRanges();
+          getSelection()!.addRange(range);
+        },
+        [from, end] as const,
+      );
+
+    await select("text", "words");
+    await page.keyboard.press("ControlOrMeta+C");
+    let copied = await clipboard(page);
+    expect(copied["text/plain"]).toBe(
+      "The volume is 82% full. The largest folders:\n\nWhat is taking the space?",
+    );
+    expect(html(copied)).toBe(
+      "<blockquote><p>The volume is 82% full. The largest folders:</p></blockquote><p>What is taking the space?</p>",
+    );
+    clean(html(copied));
+
+    // From the quote's item line to inside its text: only the selected part of the text.
+    await select("item", "The volume is 82% full.".length);
+    await page.keyboard.press("ControlOrMeta+C");
+    copied = await clipboard(page);
+    expect(copied["text/plain"]).toBe("The volume is 82% full.");
+    expect(html(copied)).toBe("<blockquote><p>The volume is 82% full.</p></blockquote>");
+  });
+});
+
 test.describe("the clean copy does nothing anywhere else", () => {
   test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
 

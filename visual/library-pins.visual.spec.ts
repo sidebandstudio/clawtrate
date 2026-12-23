@@ -22,7 +22,9 @@ const SCENE = `scene=artifact-earlier&${OTTO_DISK}&panel=open&tab=files&files=lo
 
 const open = async (page: Page, theme: Theme = "dark", query = SCENE) => {
   await openFixture(page, query, theme);
-  await expect(page.getByRole("searchbox", { name: "Search library" })).toBeVisible();
+  await expect(
+    page.getByRole("searchbox", { name: "Search file names and folders" }),
+  ).toBeVisible();
 };
 const library = (page: Page) => page.locator("#work-tabpanel-files");
 const pinned = (page: Page) => page.getByTestId("library-pinned");
@@ -253,19 +255,19 @@ test.describe("library pins behaviour", () => {
   }) => {
     await open(page);
     const fold = library(page).getByRole("button", { name: /^\d+ earlier files?$/ });
-    await expect(fold).toHaveText("6 earlier files");
+    await expect(fold).toHaveText("5 earlier files");
     await fold.click();
     const earlier = page.getByTestId("sent-earlier");
     const name = (await earlier.locator(".file-name").first().textContent())!;
     await pin(page, name).click();
     await expect(pinned(page).locator(".file-name")).toHaveText([name]);
-    await expect(fold).toHaveText("5 earlier files");
+    await expect(fold).toHaveText("4 earlier files");
     await expect(earlier.locator(".file-name")).not.toContainText([name]);
     // Unpinned, with the fold closed: it opens, so the row and its focused pin stay in view.
     await fold.click();
     await expect(earlier).toHaveCount(0);
     await unpin(page, name).click();
-    await expect(fold).toHaveText("6 earlier files");
+    await expect(fold).toHaveText("5 earlier files");
     await expect(fold).toHaveAttribute("aria-expanded", "true");
     await expect(earlier.locator(".file-name").first()).toHaveText(name);
     await expect(pin(page, name)).toBeFocused();
@@ -288,11 +290,13 @@ test.describe("library pins behaviour", () => {
     ]);
     await expect(library(page).getByRole("status")).toHaveText(/^2 of \d+ files$/);
     // With a kind's search: only the pinned among what it finds.
-    await library(page).getByRole("searchbox", { name: "Search library" }).fill("plan");
+    await library(page)
+      .getByRole("searchbox", { name: "Search file names and folders" })
+      .fill("plan");
     await expect(library(page).locator(".file-list:not(.files-workspace) .file-name")).toHaveText([
       "plan.json",
     ]);
-    await library(page).getByRole("searchbox", { name: "Search library" }).fill("");
+    await library(page).getByRole("searchbox", { name: "Search file names and folders" }).fill("");
     // Unpinned under the filter: the next pin takes the focus; with none left, the empty state.
     await unpin(page, "plan.json").click();
     await expect(unpin(page, "receipts.pdf")).toBeFocused();
@@ -311,7 +315,9 @@ test.describe("library pins behaviour", () => {
     await pin(page, "media-box.md").click();
     await pin(page, "plan.json").click();
     await page.reload();
-    await expect(page.getByRole("searchbox", { name: "Search library" })).toBeVisible();
+    await expect(
+      page.getByRole("searchbox", { name: "Search file names and folders" }),
+    ).toBeVisible();
     await expect(pinned(page).locator(".file-name")).toHaveText(["plan.json", "media-box.md"]);
     await expect(unpin(page, "plan.json")).toHaveAttribute("aria-pressed", "true");
   });
@@ -331,7 +337,7 @@ test.describe("library pins behaviour", () => {
   });
 
   test("a pin sends nothing to the gateway", async ({ page }) => {
-    await open(page);
+    await open(page, "dark", `gateway=on&${SCENE}`);
     await recordCommands(page);
     await pin(page, "media-box.md").click();
     await pin(page, "plan.json").click();

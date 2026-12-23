@@ -1,5 +1,5 @@
-// Unsaved instructions outlive a closed window and a reload (#2950, F-739): the Work pane's
-// Instructions tab is mounted, typed in, and mounted again from a fresh copy of its modules on the
+// Unsaved instructions outlive a closed window and a reload (#2950, F-739): the bot's Settings'
+// How it works page is mounted, typed in, and mounted again from a fresh copy of its modules on the
 // same storage, the way a reload starts over. Mounted through the real component on a stand-in
 // bridge. Every name is made up.
 import type { ClawtrateBridge, InstructionRead } from "@clawtrate/core";
@@ -19,8 +19,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const read = (name: InstructionRead["name"], text: string): InstructionRead => ({
   name,
   missing: false,
@@ -36,7 +34,7 @@ const connection = {
   gatewayId: "engine-a",
   target: 1,
   connectedAt: 1,
-  canAdmin: true,
+  canManage: true,
   engine: true,
   gatewayUrl: null,
   deviceId: null,
@@ -84,7 +82,7 @@ afterEach(async () => {
   tree = null;
 });
 
-/** The tab as a reload draws it: fresh modules, so nothing is left in their memory. */
+/** The page as a reload draws it: fresh modules, so nothing is left in their memory. */
 async function open() {
   if (tree) await act(async () => tree!.unmount());
   vi.resetModules();
@@ -95,8 +93,9 @@ async function open() {
       createElement(InstructionsTab, {
         botId: "pip",
         name: "Pip",
+        file: "AGENTS.md",
+        onBack: () => {},
         connection: connection as never,
-        info: { readOnly: false } as never,
         visible: true,
         announce: () => {},
       }),
@@ -125,6 +124,8 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(button("Save")!.props.disabled).toBe(false);
     expect(button("Cancel")!.props.disabled).toBe(false);
     expect(page.hasUnsaved("engine-a", "pip")).toBe(true);
+    expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md")).toBe(true);
+    expect(page.hasUnsaved("engine-a", "pip", "SOUL.md")).toBe(false);
 
     await press("Cancel");
     expect(field().props.value).toBe("Waters the beds.");

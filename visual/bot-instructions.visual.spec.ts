@@ -1,18 +1,20 @@
-// A bot's instructions in the Work pane's Instructions tab (bots.md section 25; F-040, F-772): its
-// AGENTS.md and, a press below it, SOUL.md, read from the gateway and edited apart from its memory,
+// A bot's instructions in its Settings' Instructions section (bots.md section 25; F-040, F-772): its
+// AGENTS.md (How it works) and SOUL.md (Personality), each a page of Settings, read from the
+// gateway and edited apart from its memory,
 // Clawtrate's own guide section kept out of the field; each file saved on its own, held to the
 // version read, and said from its own read-back; a file changed elsewhere shown, not overwritten;
 // text left unsaved kept; a file too long to edit only shown; below admin, text and the reason.
 // The pictures are dark at 1440 and phone width. The live checks, on the engine, are in
 // e2e-engine/bot-instructions.spec.ts.
 import { test, type Page } from "@playwright/test";
-import { onEngine } from "./bots-helpers.ts";
+import { onEngine, openInstructions } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const TAB = `scene=main&${OTTO_DISK}&panel=open&tab=instructions`;
-const ADMIN = `${TAB}&access=admin`;
+const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
+const TAB = `${SETTINGS}&access=read`;
+const ADMIN = `${SETTINGS}&access=admin`;
 type Fixture = {
   clawtrateFixture: {
     sent: Array<Record<string, unknown>>;
@@ -35,7 +37,7 @@ const staleList = (page: Page) =>
       },
     })),
   );
-/** A new socket whose bot list hasn't been read yet: the tab is drawn again with no read to edit on. */
+/** A new socket whose bot list hasn't been read yet: the page is drawn again with no read to edit on. */
 const unreadSocket = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
@@ -64,16 +66,16 @@ const newRead = (page: Page) =>
       };
     }),
   );
-const pane = (page: Page) => page.getByRole("tabpanel", { name: "Instructions" });
+const pane = (page: Page) => page.getByRole("region", { name: "Bot settings" });
+/** The fixture, on How it works. */
 const open = async (page: Page, query: string) => {
   await openFixture(page, query, "dark");
+  await openInstructions(page);
   await expect(page.getByTestId("instructions-AGENTS.md")).toBeVisible();
 };
-/** The tab's Personality: SOUL.md in its own sheet. */
+/** Settings' Personality: SOUL.md in its own sheet. */
 const openPersonality = async (page: Page) => {
-  await pane(page)
-    .getByRole("button", { name: /^Personality/ })
-    .click();
+  await openInstructions(page, "Personality");
   await expect(page.getByTestId("instructions-SOUL.md")).toBeVisible();
 };
 const agents = (page: Page) => page.getByRole("textbox", { name: "Edit AGENTS.md" });
@@ -87,14 +89,13 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`bot instructions ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("on admin, AGENTS.md is a field with Cancel and Save, and Personality and Memory are below it", async ({
+    test("on admin, AGENTS.md is a field with Cancel and Save, under Back to settings", async ({
       page,
     }) => {
       await open(page, ADMIN);
       await expect(agents(page)).toHaveValue(/^# How you work/);
       await expect(save(page)).toBeDisabled();
-      await expect(pane(page).getByRole("button", { name: /^Personality/ })).toBeVisible();
-      await expect(pane(page).getByRole("button", { name: /^Memory/ })).toBeVisible();
+      await expect(pane(page).getByRole("button", { name: "Back to settings" })).toBeVisible();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-instructions-tab-dark-${size.name}.png`);
@@ -103,7 +104,7 @@ for (const size of [WIDE, PHONE]) {
     test("a Personality changed elsewhere while it was edited is shown with the gateway's text", async ({
       page,
     }) => {
-      await open(page, `${ADMIN}&instructions=changed`);
+      await open(page, `gateway=on&${ADMIN}&instructions=changed`);
       await openPersonality(page);
       await soul(page).fill("Brisk and exact.\n");
       await save(page).click();
@@ -140,11 +141,12 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-instructions-tab-below-admin-dark-${size.name}.png`);
     });
 
-    test("F-040: the Work pane Instructions tab warns over the save limit with no byte count and disables Save", async ({
+    test("F-040: How it works warns over the save limit with no byte count and disables Save", async ({
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
       await onEngine(page);
+      await openInstructions(page);
       const field = page.getByRole("textbox", { name: "Edit AGENTS.md" });
       await expect(field).toBeVisible();
       const oversized = "Keep replies brief and check logs before making changes.\n".repeat(1350);
@@ -209,29 +211,36 @@ test.describe("bot instructions behaviour", () => {
     await expect(save(page)).toBeDisabled();
   });
 
-  test("F-040: text left unsaved stays: the tab and the Personality row say so, coming back shows it, and Cancel puts the file's text back", async ({
+  test("F-040: text left unsaved stays: the gear and the Personality row say so, coming back shows it, and Cancel puts the file's text back", async ({
     page,
   }) => {
     await open(page, ADMIN);
     await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
-    await pane(page).getByRole("button", { name: "Back to instructions" }).click();
+    await pane(page).getByRole("button", { name: "Back to settings" }).click();
     await expect(pane(page).getByRole("button", { name: /^Personality/ })).toContainText("Draft");
-    await page.getByRole("tab", { name: "Details" }).click();
-    await expect(page.getByRole("tab", { name: "Instructions, unsaved changes" })).toBeVisible();
-    await page.getByRole("tab", { name: "Instructions, unsaved changes" }).click();
+    await expect(pane(page).getByRole("button", { name: /^How it works/ })).not.toContainText(
+      "Draft",
+    );
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Bot settings, unsaved instructions" }),
+    ).toBeVisible();
     await openPersonality(page);
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
     await soulSheet(page).getByRole("button", { name: "Cancel" }).click();
     await expect(soul(page)).toHaveValue("Calm, plain and kind.\n");
-    await expect(page.getByRole("tab", { name: "Instructions", exact: true })).toBeVisible();
+    await pane(page).getByRole("button", { name: "Back to settings" }).click();
+    await expect(pane(page).getByRole("button", { name: /^Personality/ })).not.toContainText(
+      "Draft",
+    );
     expect(await writes(page)).toEqual([]);
   });
 
   test("F-040: a file changed elsewhere: Save mine over it writes, held to the version shown", async ({
     page,
   }) => {
-    await open(page, `${ADMIN}&instructions=changed`);
+    await open(page, `gateway=on&${ADMIN}&instructions=changed`);
     await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
     await save(page).click();
@@ -251,7 +260,7 @@ test.describe("bot instructions behaviour", () => {
   test("F-040: Use the gateway's replaces the person's text with the gateway's", async ({
     page,
   }) => {
-    await open(page, `${ADMIN}&instructions=changed`);
+    await open(page, `gateway=on&${ADMIN}&instructions=changed`);
     await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
     await save(page).click();
@@ -307,7 +316,7 @@ test.describe("bot instructions behaviour", () => {
     expect(await writes(page)).toEqual([]);
   });
 
-  test("F-040: a tab open when the bot list's read stops being the live one sends nothing, keeps the text and says the connection changed", async ({
+  test("F-040: a page open when the bot list's read stops being the live one sends nothing, keeps the text and says the connection changed", async ({
     page,
   }) => {
     await open(page, ADMIN);
@@ -322,7 +331,7 @@ test.describe("bot instructions behaviour", () => {
     expect(await writes(page)).toEqual([]);
   });
 
-  test("F-040: a tab with nothing typed takes a newer read of the bot list, and saves on it", async ({
+  test("F-040: a page with nothing typed takes a newer read of the bot list, and saves on it", async ({
     page,
   }) => {
     await open(page, ADMIN);

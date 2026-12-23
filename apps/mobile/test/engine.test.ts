@@ -1,6 +1,5 @@
 // The app's runtime on an engine instead of a gateway: the real engine in this process, its agent
-// scripted, reached over a socket as the phone reaches it. Out of tsconfig.node.json: the runtime
-// brings React Native's globals, which the engine's Node sources don't type-check under.
+// scripted, reached over a socket as the phone reaches it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -189,6 +188,49 @@ describe("the app on an engine", () => {
     await until((state) => state.transcripts[key]?.runs[1]?.state === "stopped");
   });
 
+  it("#4531: on iPhone an engine brief can be turned on and changed once under its own revision", async () => {
+    const made = await runtime.send({
+      type: "createBriefRoutine",
+      input: {
+        botId,
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: {
+          kind: "cron",
+          expr: "30 7 * * 1-5",
+          tz: "UTC",
+          everyMs: null,
+          at: null,
+          name: null,
+        },
+        target: "other",
+        reads: [{ kind: "overnight" }],
+        deliver: { chat: true, phone: false },
+      },
+      stamp: stamp(),
+    });
+    if (made.status !== "saved") throw new Error(made.status);
+    const { id, change } = made.routine;
+    expect(change).toBeTruthy();
+    const update = {
+      type: "updateBriefRoutine",
+      id,
+      ifChange: change!,
+      edit: { deliver: { chat: true, phone: true } },
+      stamp: stamp(),
+    } as const;
+    expect(await runtime.send(update)).toMatchObject({
+      status: "saved",
+      routine: { id, deliver: { chat: true, phone: true }, reads: [{ kind: "overnight" }] },
+    });
+    expect(
+      await runtime.send({ ...update, edit: { reads: [{ kind: "questions" }] } }),
+    ).toMatchObject({
+      status: "refused",
+      error: "the routine has changed since.",
+    });
+  });
+
   it("refuses what the engine doesn't answer as not available", async () => {
     const at = stamp();
     const refused = [
@@ -199,10 +241,11 @@ describe("the app on an engine", () => {
       runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
       runtime.client.readProfileSkillFile(botId, at, "skills/prune/SKILL.md"),
     ];
+    expect(runtime.client.state.connection.briefs).toBe(true);
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
     // "@" lists the engine's bots.
     expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
-      { kind: "bot", name: "Ada", description: null, insert: "@Ada" },
+      { kind: "bot", name: "Ada", description: null, insert: "@Ada", botId },
     ]);
     // The engine stays connected: a refusal is the command's alone.
     expect(runtime.client.state.connection.status).toBe("connected");
@@ -227,7 +270,7 @@ describe("the app on an engine", () => {
         account: null,
       }),
     ).toMatchObject({
-      name: "Codex's default",
+      name: "Codex picks",
       today: "Garden Large",
       levels: ["low", "medium", "high"],
       supportsFast: true,
@@ -352,6 +395,30 @@ describe("the app on an engine", () => {
     );
     expect(idle.client.linkTasks([key])).toEqual([]);
     idle.client.stop();
+  });
+
+  it("#4325: tells the engine it lists the files a bot asks to send another bot", async () => {
+    const sent: string[] = [];
+    const phone = engineClient(
+      (url) => {
+        const socket = new WebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data: string) => {
+          sent.push(data);
+          send(data);
+        };
+        return socket as never;
+      },
+      hint.url,
+      { credential: hint.credential },
+      new AttachmentStore({ newId: randomUUID }),
+    );
+    await phone.client.connect({ url: hint.url });
+    const said = () =>
+      sent.map((data) => JSON.parse(data)).find(({ kind }) => kind === "connection.understands");
+    await vi.waitFor(() => expect(said()).toBeDefined());
+    expect(said().payload).toMatchObject({ files: true });
+    phone.client.stop();
   });
 
   it("keeps drafts in memory", () => {

@@ -12,7 +12,10 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const ASSEMBLER = "apps/desktop/packaging/site-feed.ts";
-const WORKFLOW = readFileSync(join(ROOT, ".github/workflows/site.yml"), "utf8");
+const WORKFLOW = readFileSync(join(ROOT, ".github/workflows/site.yml"), "utf8").replaceAll(
+  "\r\n",
+  "\n",
+);
 const yaml = createRequire(import.meta.url)("js-yaml") as { load: (text: string) => unknown };
 
 interface Step {
@@ -52,6 +55,8 @@ function deploysWithoutRecheck(text: string): string[] {
     problems.push("the build job does not pass on the pinned tag");
   if (build.outputs?.engine !== `\${{ steps.${assemble?.id}.outputs.engine }}`)
     problems.push("the build job does not pass on the engine feed's tag");
+  if (build.outputs?.windows !== `\${{ steps.${assemble?.id}.outputs.windows }}`)
+    problems.push("the build job does not pass on the Windows feed's tag");
   const steps = flow.jobs.deploy!.steps ?? [];
   const deploy = steps.findIndex((step) => step.uses?.startsWith("actions/deploy-pages@"));
   const check = steps.findIndex(
@@ -59,7 +64,8 @@ function deploysWithoutRecheck(text: string): string[] {
       step.env?.TAG === "${{ needs.build.outputs.tag }}" &&
       step.env?.PINNED === "${{ needs.build.outputs.pinned }}" &&
       step.env?.ENGINE === "${{ needs.build.outputs.engine }}" &&
-      /^ *for TAG in \$TAG \$PINNED \$ENGINE; do$/m.test(step.run ?? "") &&
+      step.env?.WINDOWS === "${{ needs.build.outputs.windows }}" &&
+      /^ *for TAG in \$TAG \$PINNED \$ENGINE \$WINDOWS; do$/m.test(step.run ?? "") &&
       /gh api "repos\/\$GITHUB_REPOSITORY\/releases\/tags\/\$TAG"/.test(step.run ?? "") &&
       step.run!.includes('"false true"') &&
       step.run!.includes("exit 1"),
@@ -115,7 +121,7 @@ function runtimeImports(path: string): string[] {
 function loaded(entry: string) {
   const files = new Set<string>();
   const packages = new Set<string>();
-  const queue = [join(ROOT, entry)];
+  const queue = [resolve(ROOT, entry)];
   while (queue.length) {
     const file = queue.pop()!;
     if (files.has(file)) continue;
@@ -126,7 +132,10 @@ function loaded(entry: string) {
         packages.add(`${relative(ROOT, file)}: ${specifier}`);
     }
   }
-  return { files: [...files].map((file) => relative(ROOT, file)).sort(), packages: [...packages] };
+  return {
+    files: [...files].map((file) => relative(ROOT, file).replaceAll("\\", "/")).sort(),
+    packages: [...packages],
+  };
 }
 
 /** The workflow's `push` paths. */
@@ -150,7 +159,7 @@ describe("the Site workflow and the feed assembler", () => {
       );
       writeFileSync(join(dir, "a.ts"), 'export const a = await import("./b.ts");\n');
       writeFileSync(join(dir, "b.ts"), "export {};\n");
-      const found = loaded(relative(ROOT, entry));
+      const found = loaded(entry);
       expect(found.packages.map((each) => each.split(": ")[1])).toEqual([
         "pkg",
         "js-yaml",
@@ -175,6 +184,14 @@ describe("the Site workflow and the feed assembler", () => {
     const { files, packages } = loaded(ASSEMBLER);
     expect(files).toContain("apps/desktop/packaging/feed.ts");
     expect(packages).toEqual([]);
+  });
+
+  it.each([
+    "apps/desktop/packaging/windows-beta.ts",
+    "apps/desktop/packaging/windows-trial.ts",
+    "e2e-packaged/windows-beta/installed.ts",
+  ])("#4005: %s loads without installing workspace packages", (entry) => {
+    expect(loaded(entry).packages).toEqual([]);
   });
 
   it("deploys again when any file the assembler loads changes", () => {
@@ -222,7 +239,8 @@ describe("the Site workflow and the feed assembler", () => {
     ["no pinned tag from the build job", (text: string) => text.replace(/ {6}pinned: .*\n/, "")],
     [
       "a recheck of the newest beta alone",
-      (text: string) => text.replace("for TAG in $TAG $PINNED $ENGINE; do", "for TAG in $TAG; do"),
+      (text: string) =>
+        text.replace("for TAG in $TAG $PINNED $ENGINE $WINDOWS; do", "for TAG in $TAG; do"),
     ],
     [
       "a recheck that is not given the pinned tag",
@@ -235,7 +253,22 @@ describe("the Site workflow and the feed assembler", () => {
     [
       "a recheck that leaves out the engine feed's beta",
       (text: string) =>
-        text.replace("for TAG in $TAG $PINNED $ENGINE; do", "for TAG in $TAG $PINNED; do"),
+        text.replace(
+          "for TAG in $TAG $PINNED $ENGINE $WINDOWS; do",
+          "for TAG in $TAG $PINNED $WINDOWS; do",
+        ),
+    ],
+    [
+      "#4005: no Windows feed's tag from the build job",
+      (text: string) => text.replace(/ {6}windows: .*\n/, ""),
+    ],
+    [
+      "#4005: a recheck that leaves out the Windows feed's beta",
+      (text: string) =>
+        text.replace(
+          "for TAG in $TAG $PINNED $ENGINE $WINDOWS; do",
+          "for TAG in $TAG $PINNED $ENGINE; do",
+        ),
     ],
   ])("refuses a workflow with %s", (_name, change) => {
     const changed = change(WORKFLOW);

@@ -1,0 +1,14 @@
+- region "Send this email?":
+  - heading "Send this email?" [level=2]
+  - paragraph: Otto asks to send it from desk@example.com.
+  - article "The email":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com, harbour.office@example.com, night.watch@example.com, pier.four@example.com, lock.keeper@example.com, tide.tables@example.com, south.quay@example.com, boat.yard@example.com, signal.tower@example.com, cargo.desk@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - heading "Disk report for the week" [level=3]
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
+  - button "Send"
+  - button "Don’t send"

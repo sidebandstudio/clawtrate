@@ -7,12 +7,8 @@
 // paths of the gateway's own computer replaced.
 
 import { describe, expect, it } from "vitest";
-import { ClawtrateClient } from "../src/client.ts";
-import type { HttpFetch, HttpResponseLike } from "../src/host.ts";
 import { mapHistory } from "../src/mapping.ts";
-import { READ_SCOPES } from "../src/scopes.ts";
-import { FAST, grantingGateway, KEY, URL_A } from "./client-harness.ts";
-import { memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
+import { KEY } from "./client-harness.ts";
 
 const SUN = "artifact_managed_image_fbabd0fe-ab39-4db6-88ba-6bb4bb348ea3";
 const MAP = "artifact_managed_image_2d354dee-da5c-47a0-b77f-446b2752a304";
@@ -256,126 +252,5 @@ describe("F-535: a picture sent with the message tool, in history", () => {
     expect(refused.some((item) => item.pictures)).toBe(false);
     const call = refused.at(-1)!.blocks.find((block) => block.kind === "tool-call");
     expect(call?.kind === "tool-call" && call.result?.isError).toBe(true);
-  });
-});
-
-describe("F-535: a picture sent with the message tool, read", () => {
-  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-  const ISSUED = `${outgoing(MAP)}?mediaTicket=v1.eyJzY29wZSI6Im1hbmFnZWQifQ.wvFYVx-PH9Ic0Rq3n8dJt2LmWbYk5sAeUoCiGzXhT1v`;
-
-  function response(status: number, headers: Record<string, string>, body: Uint8Array) {
-    let done = false;
-    const reply: HttpResponseLike = {
-      status,
-      headers: { get: (name) => headers[name.toLowerCase()] ?? null },
-      body: {
-        getReader: () => ({
-          read: async () => (done ? { done: true } : ((done = true), { done: false, value: body })),
-          cancel: async () => {},
-        }),
-        cancel: async () => {},
-      },
-    };
-    return reply;
-  }
-
-  /** A task whose history holds the run above, on a connection with `scopes`. */
-  async function open(
-    fetch: HttpFetch,
-    download: () => unknown = () => ({
-      url: ISSUED,
-      expiresAt: new Date(Date.now() + 300_000).toISOString(),
-    }),
-    scopes: readonly string[] = READ_SCOPES,
-  ) {
-    const gateway = grantingGateway();
-    gateway.handlers["chat.history"] = () => ({
-      messages: run(
-        { action: "send", message: "Here is the trail map.", media: "pictures/trail-map.png" },
-        [{ type: "text", text: "Here is the trail map." }, map],
-      ),
-    });
-    gateway.handlers["artifacts.download"] = download;
-    const storage = memoryStorage({
-      connection: JSON.stringify({ url: URL_A, token: null }),
-      [tokenKey(URL_A)]: JSON.stringify({
-        token: "device-token",
-        grantedScopes: scopes,
-        heldScopes: scopes,
-      }),
-    });
-    const client = new ClawtrateClient({ ...testHost(gateway, storage), fetch }, FAST);
-    await client.start();
-    await until(() => client.state.discovery.status === "ready");
-    client.openSession(KEY);
-    await until(() => client.state.transcripts[KEY]?.status === "ready");
-    return { client, gateway };
-  }
-
-  it("F-535: on a read-only connection the picture is read through the download the gateway issues for its id, and nothing the message names", async () => {
-    const fetched: string[] = [];
-    const { client, gateway } = await open(async (url) => {
-      fetched.push(url);
-      return response(200, { "content-type": "image/png" }, PNG);
-    });
-    const picture = client.state.transcripts[KEY]!.items.at(-1)!.pictures![0]!;
-    const read = await client.readChatPicture(KEY, picture.artifactId);
-    expect(read).toMatchObject({ status: "content", mimeType: "image/png", bytes: PNG.length });
-    expect(gateway.calls("artifacts.download")).toEqual([{ sessionKey: KEY, artifactId: MAP }]);
-    expect(fetched).toEqual([`http://${new URL(URL_A).host}${ISSUED}`]);
-    client.stop();
-  });
-
-  it("F-535: a picture too large, of another type, or with no download says so in place of the picture", async () => {
-    const big = await open(async () =>
-      response(200, { "content-type": "image/jpeg", "content-length": "5242881" }, PNG),
-    );
-    expect(await big.client.readChatPicture(KEY, MAP)).toEqual({
-      status: "failed",
-      message: "This picture is larger than Clawtrate shows: pictures up to 5 MB.",
-    });
-    big.client.stop();
-    const other = await open(async () => response(200, { "content-type": "image/svg+xml" }, PNG));
-    expect(await other.client.readChatPicture(KEY, MAP)).toEqual({
-      status: "failed",
-      message: "The gateway sent something that isn't a picture this app shows.",
-    });
-    other.client.stop();
-    const none = await open(
-      async () => response(200, { "content-type": "image/png" }, PNG),
-      () => {
-        throw new Error("artifact not found");
-      },
-    );
-    expect(await none.client.readChatPicture(KEY, MAP)).toMatchObject({ status: "failed" });
-    none.client.stop();
-    const unissued = await open(
-      async () => response(200, { "content-type": "image/png" }, PNG),
-      () => ({ url: outgoing(MAP), expiresAt: new Date(Date.now() + 300_000).toISOString() }),
-    );
-    expect(await unissued.client.readChatPicture(KEY, MAP)).toEqual({
-      status: "failed",
-      message: "The gateway didn't give a download for this picture.",
-    });
-    unissued.client.stop();
-  });
-
-  it("F-535: a picture whose viewer left before it was read asks the gateway for nothing", async () => {
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const { client, gateway } = await open(async () => {
-      await held;
-      return response(200, { "content-type": "image/png" }, PNG);
-    });
-    // Four reads hold the file reads' places, so the viewer's picture waits.
-    const busy = Array.from({ length: 4 }, () => client.readChatPicture(KEY, MAP));
-    const viewer = {};
-    const waiting = client.readChatPicture(KEY, MAP, { owner: viewer });
-    client.withdraw(viewer);
-    release();
-    await Promise.all(busy);
-    await expect(waiting).rejects.toThrow();
-    expect(gateway.calls("artifacts.download")).toHaveLength(4);
-    client.stop();
   });
 });

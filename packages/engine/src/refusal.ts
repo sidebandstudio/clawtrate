@@ -18,6 +18,12 @@ export type RefusalReason =
   | "tunnel"
   /** `lan on` or `lan off`: the engine can't listen on the local network, or refused to. */
   | "lan"
+  /** `pair` run as root, and the engine couldn't confirm it was the computer's administrator. */
+  | "not-administrator"
+  /** The engine's own key is gone, and only a person here asks for a new one (`--new-key`). */
+  | "key-gone"
+  /** The engine's own key can't be read, or the file in its place can't be moved for a new one. */
+  | "key-unreadable"
   /** The tunnel took too long to answer; no code was made. */
   | "slow"
   /** The home's settings file can't be read or understood. */

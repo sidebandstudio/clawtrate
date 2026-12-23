@@ -8,7 +8,9 @@ import {
   gatewayStamp,
   listedBots,
   listedTasks,
+  openServiceWaits,
   sameStamp,
+  serviceWaitId,
   threadChip,
   tasksUnderBot,
   taskWithoutQuietLines,
@@ -18,6 +20,7 @@ import {
   type SidebarPrefs,
   type Task,
   type ThreadLink,
+  webAsk,
 } from "@clawtrate/core";
 import type { DraftPreview } from "./drafts.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
@@ -36,6 +39,18 @@ import {
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
 import { sortTasksPinnedFirst } from "../../../packages/ui/src/task-menu.ts";
 import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
+import { railTaskTitle } from "../../../packages/ui/src/rail-task-title.ts";
+import { foldNeedsYou } from "../../../packages/ui/src/needs-you/fold.ts";
+import { awayMachine, WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
+import {
+  macAsk,
+  needsYouWords,
+  ROW_CHARS,
+  type NeedsYouRow,
+} from "../../../packages/ui/src/needs-you/words.ts";
+import { macControlTitle } from "../../../packages/ui/src/cards/mac-control-words.ts";
+import { waitTitle } from "../../../packages/ui/src/cards/service-card-words.ts";
+import { allowedOn, engineMachine } from "../../../packages/ui/src/format.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -292,7 +307,8 @@ export type WorkRow = {
   task: Task | null;
   title: string;
   preview: string;
-  badge: "Working" | "Draft" | "Question" | "Approval" | null;
+  /** "Waiting": a run waits for a machine that isn't connected, said in neutral text. */
+  badge: "Working" | "Draft" | "Question" | "Approval" | typeof WORKS_ON_WORDS.waiting | null;
   unread: boolean;
   at: number;
   draft?: string;
@@ -300,6 +316,12 @@ export type WorkRow = {
   question?: string | null;
   /** A waiting approval's call, shown under its plain words. */
   call?: string;
+  /** What answering the request the engine says the task waits on changes. */
+  change?: string;
+  /** Its words hold an address or a search, already cut to fit: they show to their end. */
+  whole?: true;
+  /** The id of a request answered or closed since Home listed it: the row is quiet. */
+  settled?: string;
 };
 
 export function homeWork(
@@ -310,6 +332,7 @@ export function homeWork(
   const needs: WorkRow[] = [];
   const all: WorkRow[] = [];
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const on = allowedOn(state.connection);
   const marks = unreadSeenOnPhone(state, seen);
   for (const bot of state.bots) {
     const key = `new:${bot.id}`;
@@ -335,11 +358,32 @@ export function homeWork(
         title: task.isMain ? bot.name : task.title,
         ...(draft && { draft: draft.text }),
         preview: draft?.text ?? task.preview ?? "",
-        badge: draft ? "Draft" : current && task.status === "running" ? "Working" : null,
+        badge: draft
+          ? "Draft"
+          : current && task.status === "running"
+            ? "Working"
+            : current && task.status === "queued" && awayMachine(state.workMachines, task.waitsFor)
+              ? WORKS_ON_WORDS.waiting
+              : null,
         unread: isUnread(task, marks),
         at: Math.max(task.updatedAt ?? 0, draft?.at ?? 0),
       };
       all.push(row);
+      // What waits from Slack or Discord, whatever the task's own status (#4898). It is answered on
+      // the computer for now: the row names no card, so its tap only opens the chat.
+      if (current)
+        for (const wait of openServiceWaits(task))
+          needs.push({
+            bot,
+            key: task.key,
+            task,
+            title: row.title,
+            preview: waitTitle(wait),
+            badge: "Approval",
+            unread: row.unread,
+            at: wait.at,
+            card: serviceWaitId(wait.seq),
+          });
       const loaded = state.transcripts[task.key];
       const transcript = loaded?.status === "ready" ? loaded : null;
       if (current && task.status === "waiting" && task.waitingFor)
@@ -357,25 +401,35 @@ export function homeWork(
         ...(transcript?.approvals ?? [])
           .filter((card) => card.status === "pending")
           .map((card) => {
-            const prompt = card.plugin?.title ?? "";
-            const headline = card.action ? approvalHeadline(card.action, prompt) : null;
+            const title = card.plugin?.title ?? "";
+            const prompt = card.action?.computer === "consent" ? macAsk(title, on) : title;
+            const control = card.action?.macControl !== undefined;
+            const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
+            const web = webAsk(card.action, prompt);
             return {
               card: card.id,
               badge: "Approval" as const,
               at: card.createdAt ?? 0,
-              preview: headline?.words ?? prompt,
-              ...(headline && { call: headline.call }),
+              preview: control
+                ? macControlTitle(bot.name, engineMachine(state.connection))
+                : (headline?.words ?? prompt),
+              ...(headline && { call: web?.short(ROW_CHARS) ?? headline.call }),
+              ...(web && { whole: true as const }),
             };
           }),
       ].sort((a, b) => a.at - b.at);
       const first = cards[0];
       const request = { ...row };
       delete request.draft;
+      const { asking } = task;
+      const asked = asking && needsYouWords(askedRow(bot, task, asking), false, on);
       if (!first && (row.badge === "Question" || row.badge === "Approval")) {
         needs.push({
           ...request,
-          preview: task.preview ?? "",
-          at: task.waitingSince ?? task.updatedAt ?? 0,
+          preview: asked?.decision || (task.preview ?? ""),
+          at: asking?.createdAt ?? task.waitingSince ?? task.updatedAt ?? 0,
+          ...(asked?.change && { change: asked.change }),
+          ...(asked?.whole && { whole: true }),
         });
       } else if (first) {
         row.badge ??= first.badge;
@@ -384,6 +438,7 @@ export function homeWork(
             ...request,
             ...card,
             question: card.badge === "Question" ? card.card : null,
+            ...(asked?.change && card.card === asking?.requestId && { change: asked.change }),
           });
       }
     }
@@ -401,6 +456,54 @@ export function homeWork(
     )
     .slice(0, 3);
   return { needs, recent, all };
+}
+
+const askedRow = (bot: Bot, task: Task, asking: NonNullable<Task["asking"]>): NeedsYouRow => ({
+  asking,
+  botId: bot.id,
+  botName: bot.name,
+  taskKey: task.key,
+  taskTitle: railTaskTitle(task),
+});
+
+/**
+ * Home's Needs you: the open rows, then those no longer waiting whose task is still listed, folded
+ * as the Mac's rail folds them, open approvals first and never folded away.
+ */
+export function needsList(
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "connection">,
+  needs: readonly WorkRow[],
+  settled: readonly NeedsYouRow[],
+  unfolded: boolean,
+) {
+  const rows = [
+    ...needs.map((row) => ({
+      row,
+      settled: false,
+      asking: { kind: row.badge === "Approval" ? ("approval" as const) : ("question" as const) },
+    })),
+    ...settled.flatMap((each) => {
+      const bot = state.bots.find((one) => one.id === each.botId);
+      const task = state.tasksByBot[each.botId]?.find((one) => one.key === each.taskKey);
+      if (!bot || !task) return [];
+      const { decision, whole } = needsYouWords(each, true, allowedOn(state.connection));
+      const row: WorkRow = {
+        bot,
+        key: task.key,
+        task,
+        title: task.isMain ? bot.name : task.title,
+        preview: decision,
+        ...(whole && { whole }),
+        badge: null,
+        unread: false,
+        at: each.asking.createdAt,
+        settled: each.asking.requestId,
+      };
+      return [{ row, settled: true, asking: each.asking }];
+    }),
+  ];
+  const { shown, hidden, folds } = foldNeedsYou(rows, unfolded);
+  return { shown: shown.map((each) => each.row), hidden, folds };
 }
 
 export function newTaskBots(state: ClawtrateState, pins: Bot[], last: string | null) {

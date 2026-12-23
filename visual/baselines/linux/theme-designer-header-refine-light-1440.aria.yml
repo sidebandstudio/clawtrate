@@ -3,7 +3,7 @@
   - timer: 0:00
   - strong: Midnight Gold
   - heading "Studio" [level=4]
-  - button "Undo" [disabled]
+  - button "Undo new theme" [disabled]: Undo
   - group "Theme action":
     - button "Refine" [disabled] [pressed]
     - button "New" [disabled]
@@ -14,7 +14,7 @@
       - button "View in chat"
     - group: Sonnet · High effort
   - textbox "Describe a theme":
-    - /placeholder: Refine Midnight Gold colors…
+    - /placeholder: Refine Midnight Gold…
     - text: a warmer sidebar
   - button "Attach image" [disabled]: Add reference
   - 'button "Choose theme model: Claude Code, Sonnet" [disabled]': Claude Code Sonnet

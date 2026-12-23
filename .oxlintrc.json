@@ -124,6 +124,13 @@
         "react/jsx-key": "off",
         "react/no-danger-with-children": "off"
       }
+    },
+    {
+      "files": ["apps/mobile/src/**/*.{ts,tsx}", "apps/mobile/index.ts"],
+      "plugins": ["react"],
+      "rules": {
+        "react/exhaustive-deps": "error"
+      }
     }
   ]
 }

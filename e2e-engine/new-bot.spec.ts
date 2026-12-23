@@ -12,11 +12,11 @@ import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-// The web host doesn't tell its engine which computer it runs on.
-const CODEX = "Your ChatGPT plan, Through Codex on this computer";
-const CLAUDE = "Your Claude plan, Through Claude Code on this computer";
-const OPENCODE = "OpenCode, Through OpenCode on this computer";
-const KIRO = "Kiro, Through Kiro on this computer";
+// Each by its one name; its plan follows where its program reported one.
+const CODEX = /^Codex(,|$)/;
+const CLAUDE = /^Claude Code(,|$)/;
+const OPENCODE = /^OpenCode(,|$)/;
+const KIRO = /^Kiro(,|$)/;
 
 /** The ready bots the run's engine kept; null while the engine still holds its record. */
 function botsInRecord(run: string) {
@@ -50,7 +50,7 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
     await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
     const accounts = dialog.getByRole("radiogroup", { name: "Subscription" });
     for (const name of [CODEX, CLAUDE, OPENCODE, KIRO])
-      await expect(accounts.getByRole("radio", { name, exact: true })).toBeVisible();
+      await expect(accounts.getByRole("radio", { name })).toBeVisible();
     await expect(accounts.getByRole("radio")).toHaveCount(4);
     await expect(dialog.getByText("Let the gateway choose")).toHaveCount(0);
     await accounts.getByRole("radio", { name: CLAUDE }).click();
@@ -73,10 +73,10 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
     await dialog.getByRole("button", { name: "Next" }).click();
     const choices = dialog.getByRole("radiogroup", { name: "Subscriptions" });
     for (const name of [CODEX, CLAUDE, OPENCODE, KIRO])
-      await expect(choices.getByRole("radio", { name, exact: true })).toBeVisible();
+      await expect(choices.getByRole("radio", { name })).toBeVisible();
     await expect(choices.getByRole("radio")).toHaveCount(4);
     await choices.getByRole("radio", { name: CODEX }).click();
-    await expect(dialog.getByTestId("model-plain")).toHaveText("Codex's default");
+    await expect(dialog.getByTestId("model-plain")).toHaveText("Codex picks");
     await dialog.getByTestId("create").click();
     await expect(dialog).toHaveCount(0);
 

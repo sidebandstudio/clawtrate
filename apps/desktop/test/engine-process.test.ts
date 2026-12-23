@@ -16,9 +16,16 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { createHash, randomBytes } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
-import { FILE_NOT_REMOVED_LINE, startEngine } from "@clawtrate/engine";
+import {
+  FILE_NOT_REMOVED_LINE,
+  startEngine,
+  type ComputerActivity,
+  type ComputerHost,
+} from "@clawtrate/engine";
+import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { freePort } from "../../../packages/engine/test/socket.ts";
 import {
   EnginePortTakenError,
   KILL_WAIT_MS,
@@ -113,6 +120,7 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
 function supervised(
   portTaken?: (port: number) => boolean,
   held?: (held: { why: "failing" | "no-copy" }) => boolean,
+  computerHost?: ComputerHost,
 ) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
@@ -138,6 +146,7 @@ function supervised(
     down: () => (downs += 1),
     ...(portTaken === undefined ? {} : { portTaken }),
     ...(held === undefined ? {} : { held }),
+    ...(computerHost && { computerHost }),
     clock,
   });
   return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
@@ -170,6 +179,35 @@ describe("the engine's process, from the main process", () => {
     expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
     children[0]!.emit("exit", 0);
     await stopped;
+  });
+
+  it("#3348: quit drops local input before waiting for the engine process to exit", async () => {
+    const show = vi.fn<(actor: ComputerActivity | null) => void>();
+    const perform = vi.fn();
+    const close = vi.fn();
+    const host = windowlessComputer(() => ({ perform, close }), show);
+    const { engine, children, channels } = supervised(undefined, undefined, host);
+    const port = channels[0]!.port2;
+    children[0]!.listening(4100);
+    await engine.ready;
+    const actor = { kind: "bot", name: "Bo" };
+    port.postMessage({ type: "computer-show", session: 1, actor });
+    await settle();
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining(actor));
+    port.postMessage({
+      type: "computer",
+      session: 1,
+      id: 1,
+      action: { action: "key", key: "enter", modifiers: [] },
+    });
+    const closed = engine.stop();
+    expect(show).toHaveBeenLastCalledWith(null);
+    expect(close).toHaveBeenCalledOnce();
+    await settle();
+    expect(perform).not.toHaveBeenCalled();
+    children[0]!.emit("exit", 0);
+    await closed;
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("on quit asks the engine to stop, and ends only its process, only past the deadline", async () => {
@@ -487,6 +525,15 @@ describe("the engine's process, from the main process", () => {
     expect(engine.running()).toMatchObject({ port: 4100 });
   });
 
+  it("#3860: the stored file's line is the engine's own, in an entry with nothing else in it", async () => {
+    const line =
+      "A file no task needs any more could not be removed; the engine tries again later.";
+    expect({ ...(await import("@clawtrate/engine/file-not-removed")) }).toEqual({
+      FILE_NOT_REMOVED_LINE: line,
+    });
+    expect(FILE_NOT_REMOVED_LINE).toBe(line);
+  });
+
   it("goes on in a process of its own once the reader of its standard error has closed, however many sweeps say it", async () => {
     // The main process's side alone, in a Node process of its own: the test plays the engine's
     // process, saying on standard input what the engine says on its port. Each word is taken on a
@@ -753,7 +800,7 @@ describe("what the app says when its engine can't start", () => {
 
 // The desktop's whole path behind the fakes: the main process's side, the engine's process run in
 // this one on the port it is handed, and the runtime's client.
-function inProcessEngine(home: string) {
+function inProcessEngine(home: string, firstPort?: number) {
   /** Each start's end of the channel, which closes as a process's does when it ends. */
   const ports: FakePort[] = [];
   /** What each start was sent, its secret with it. */
@@ -764,7 +811,8 @@ function inProcessEngine(home: string) {
       postMessage(message: EngineStart, transfer: FakePort[]) {
         ports.push(transfer[0]!);
         starts.push(message);
-        parent.emit("message", { data: message, ports: transfer });
+        const data = message.port === undefined ? { ...message, port: firstPort } : message;
+        parent.emit("message", { data, ports: transfer });
       },
       kill: () => true,
     });
@@ -853,6 +901,43 @@ async function newBot(runtime: EngineHostRuntime) {
 }
 
 describe("the desktop app on its engine", () => {
+  it.each([false, true])(
+    "#3348: a local view uses only the Stop capability sent at engine startup (%s)",
+    async (enabled) => {
+      const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+      const show = vi.fn<(actor: ComputerActivity | null) => void>();
+      const preview = vi.fn(async () => ({ status: "frame" as const, jpeg: "example" }));
+      const host = { perform: vi.fn(), close: vi.fn(), preview };
+      const desktop = startDesktopEngine({
+        ...engine,
+        version: "0.2.0",
+        computerHost: enabled ? windowlessComputer(() => host, show) : host,
+      });
+      onTestFinished(() => desktop.stop());
+      const runtime = await desktop.started;
+      expect(engine.starts[0]!.useComputer).toBe(true);
+      expect(engine.starts[0]!.computerActivity).toBe(enabled || undefined);
+      const { window, botId } = await newBot(runtime);
+      const { key } = await window.apply({ type: "createTask", botId, text: "", label: null });
+      const { gatewayId, target, hello } = runtime.client.state.connection;
+      const read = () =>
+        window.apply({ type: "viewMac", key, full: true, stamp: { gatewayId, target, hello } });
+      await expect(read()).resolves.toMatchObject({ jpeg: "example", control: false });
+      if (enabled) {
+        const actor = show.mock.calls[0]![0]!;
+        expect(actor.kind).toBe("watching");
+        actor.stop();
+        expect(host.close).toHaveBeenCalledOnce();
+        expect(show).toHaveBeenLastCalledWith(null);
+        await expect(read()).resolves.toMatchObject({ status: "failed", control: false });
+        expect(preview).toHaveBeenCalledOnce();
+      } else {
+        await expect(read()).resolves.toMatchObject({ jpeg: "example" });
+        expect(show).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("connects once the engine listens, takes a window's commands, and refuses its connect elsewhere", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
     const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
@@ -903,7 +988,8 @@ describe("the desktop app on its engine", () => {
   });
 
   it("after the engine's process ends unasked, starts it again where it was and reconnects", async () => {
-    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    // One the system gives to nobody: another test's server could take its port in between.
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), await freePort());
     const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
     onTestFinished(() => desktop.stop());
     const runtime = await desktop.started;
@@ -1017,10 +1103,12 @@ function refuseRemoving(path: string): { end(): void } {
   };
 }
 
-describe("the desktop app on an engine whose kept port is taken", () => {
-  it("says so, and on Try again starts again in the same home with a new secret", async () => {
-    quietErrors();
-    // An engine that kept its port, as it does once a tunnel entry is on record.
+/**
+ * A home whose engine kept its port, as it does once a tunnel entry is on record, that port, and
+ * another program of the test's on it.
+ */
+async function homeWithHeldPort() {
+  for (let round = 1; ; round += 1) {
     const home = join(tempDir("engine-process-"), "home");
     mkdirSync(home, { recursive: true });
     const added = { httpsPort: 443, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 };
@@ -1033,8 +1121,30 @@ describe("the desktop app on an engine whose kept port is taken", () => {
     });
     const { port } = kept;
     await kept.close();
-    const holder: Server = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    const holder = await listenOn(port);
+    if (holder !== undefined) return { home, port, holder };
+    // A test running beside this one took the port as the engine let it go, and won't free it
+    // when told: start over on another port. Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
+  }
+}
+
+/** A server on `port`, or undefined when another program has it. */
+function listenOn(port: number) {
+  const server = createServer();
+  return new Promise<Server | undefined>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+describe("the desktop app on an engine whose kept port is taken", () => {
+  it("says so, and on Try again starts again in the same home with a new secret", async () => {
+    quietErrors();
+    const { home, port, holder } = await homeWithHeldPort();
     let freed: Promise<void> | undefined;
 
     const engine = inProcessEngine(home);

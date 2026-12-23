@@ -186,6 +186,49 @@ export function pagesNear(
   return from === -1 ? null : { from, to };
 }
 
+type PageWindow = {
+  current: number;
+  from: number;
+  to: number;
+  visibleFrom: number;
+  visibleTo: number;
+};
+
+/** The page indicator and pixel budget change only as pages cross these lines.
+ * A page just touching the viewport is near, but has no visible pixels yet. */
+export function pageWindow(
+  layout: Layout,
+  top: number,
+  height: number,
+  atEnd: boolean,
+  previous?: PageWindow,
+): PageWindow {
+  const current = atEnd ? layout.tops.length - 1 : top <= 0 ? 0 : pageAt(layout, top, height);
+  const near = height > 0 ? pagesNear(layout, top, height) : null;
+  const from = near?.from ?? -1;
+  const to = near?.to ?? -1;
+  let visibleFrom = -1;
+  let visibleTo = -1;
+  if (near) {
+    for (let i = from; i <= to; i++) {
+      const start = layout.tops[i]!;
+      if (start >= top + height) break;
+      if (start + layout.heights[i]! <= top) continue;
+      if (visibleFrom < 0) visibleFrom = i;
+      visibleTo = i;
+    }
+  }
+  if (
+    previous?.current === current &&
+    previous.from === from &&
+    previous.to === to &&
+    previous.visibleFrom === visibleFrom &&
+    previous.visibleTo === visibleTo
+  )
+    return previous;
+  return { current, from, to, visibleFrom, visibleTo };
+}
+
 /** Where the view scrolls to show a page from its top, from 0. */
 export const pageTop = (layout: Layout, index: number): number =>
   Math.max(0, (layout.tops[index] ?? 0) - layout.gap);

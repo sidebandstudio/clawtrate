@@ -2054,7 +2054,7 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
     },
   );
 
-  it("for an executable that cannot start, at the runner's exit, ends nothing by handle or PID though processes with its profile are listed, names them by PID alone, once, and the setup still rejects with Node's own error", async () => {
+  it("#2761: for an executable that cannot start, teardown waits for helpers but ends none and keeps the launch error", async () => {
     const printed = vi.spyOn(console, "error").mockImplementation(() => {});
     const exitCode = process.exitCode;
     let rows: WindowsProcess[] = [];
@@ -2064,8 +2064,6 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
           unstarted: true,
           port: realDriver.debuggingPort,
           listing: () => rows,
-          // The setup's own teardown waits 50 times 200 ms for the processes listed, in real time.
-          steps: 20_000,
         },
         async ({ setup, launched, exit }) => {
           // Spawned, with its error not yet reported, once this returns.
@@ -2076,11 +2074,14 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
           rows = claims(args[0]!.slice("--user-data-dir=".length));
           exit();
           expect(existsSync(place), "removed at the runner's exit").toBe(false);
-          const error = await failed.then(
-            () => undefined,
-            (caught: unknown) => caught,
-          );
-          expect(error).toMatchObject({ code: "ENOENT", path: child.spawnfile });
+          // The spawn error is real. Advance only the teardown's waits for the listed helpers.
+          const clock = helperClock();
+          try {
+            await expect(failed).rejects.toMatchObject({ code: "ENOENT", path: child.spawnfile });
+          } finally {
+            clock.restore();
+          }
+          expect(clock.steps).toEqual(Array(50).fill("wait 200"));
           expect(child.kill).not.toHaveBeenCalled();
           expect(forceEnd).not.toHaveBeenCalled();
           expect(printed.mock.calls).toEqual([
@@ -2093,7 +2094,7 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
     } finally {
       process.exitCode = exitCode;
     }
-  }, 40_000);
+  });
 
   it.each([
     ["its setup fails", false],

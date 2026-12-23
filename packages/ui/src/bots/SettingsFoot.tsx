@@ -8,7 +8,6 @@ import {
   restartingSentence,
   restartSentence,
   type ConnectionState,
-  type HostInfo,
   type ReadValue,
   type SettingsSave,
   type SettingValue,
@@ -122,16 +121,14 @@ function SinceRow({
  */
 export function useSettingsFoot({
   connection,
-  info,
   announce,
 }: {
   connection: ConnectionState;
-  info: HostInfo;
   announce: (text: string) => void;
 }): ReactNode {
   const bridge = useBridge();
   const settings = useClawtrateState().gatewaySettings;
-  const admin = connection.canAdmin && !info.readOnly;
+  const admin = connection.canManage;
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const line = useRef<HTMLDivElement>(null);

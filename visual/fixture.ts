@@ -293,6 +293,16 @@ export async function keepWidth(page: Page, key: "readingWidth" | "railWidth", w
 export async function openFixture(page: Page, query: string, theme: Theme = "dark"): Promise<void> {
   await page.clock.setFixedTime(NOW);
   await page.goto(`/?${query}&theme=${theme}`);
+  await waitForFixture(page);
+}
+
+/** The load event can precede the app mounting its keyboard shortcuts. */
+export async function reloadFixture(page: Page): Promise<void> {
+  await page.reload();
+  await waitForFixture(page);
+}
+
+async function waitForFixture(page: Page): Promise<void> {
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expect
@@ -320,6 +330,52 @@ export async function pressFileRow(page: Page, row: Locator): Promise<void> {
     )
     .toBe(true);
   await row.scrollIntoViewIfNeeded();
+  await row.click();
+}
+
+/** Every preview in the transcript's view has read its file, so the rows are where they stay. */
+const previewsRead = (page: Page) =>
+  expect
+    .poll(() =>
+      page.getByTestId("transcript").evaluate((transcript) => {
+        const view = transcript.getBoundingClientRect();
+        return [...transcript.querySelectorAll('[aria-busy="true"]')].filter((preview) => {
+          const box = preview.getBoundingClientRect();
+          return box.bottom > view.top && box.top < view.bottom;
+        }).length;
+      }),
+    )
+    .toBe(0);
+
+/**
+ * Bring a file's row to the middle of the transcript's view, or to its foot with `block` "end", and
+ * leave it there. A preview reads its file only while on screen, drops a read it leaves before the
+ * answer, and moves the rows under it when it reads. So a preview above the row that reads after
+ * the scroll would leave the row lower, and the end further off, than one that read before it
+ * (#4262): the row is placed again once the previews in view have read, until it stays. A row
+ * moved past the edge would be scrolled again by a press, and the transcript left somewhere else
+ * each time. A check that holds the fixture's answers settles the row first, since a held read
+ * never finishes.
+ */
+export async function settleRow(row: Locator, block: "center" | "end" = "center"): Promise<void> {
+  const page = row.page();
+  await expect
+    .poll(async () => {
+      await previewsRead(page);
+      return row.evaluate((element, to) => {
+        const top = element.getBoundingClientRect().top;
+        element.scrollIntoView({ block: to });
+        return Math.abs(element.getBoundingClientRect().top - top) < 1;
+      }, block);
+    })
+    .toBe(true);
+}
+
+export async function pressRowSettled(
+  row: Locator,
+  block: "center" | "end" = "center",
+): Promise<void> {
+  await settleRow(row, block);
   await row.click();
 }
 
@@ -367,6 +423,19 @@ export async function picture(target: Page | Locator, name: string): Promise<voi
   await expect(target).toHaveScreenshot(name);
 }
 
+/** Holds the page's `performance.now()` where it is, until `passes` moves it. */
+export const holdClock = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const held = performance.now();
+    const by = window as unknown as { heldFor: number };
+    by.heldFor = 0;
+    performance.now = () => held + by.heldFor;
+  });
+export const passes = (page: Page, ms: number): Promise<void> =>
+  page.evaluate((ms) => {
+    (window as unknown as { heldFor: number }).heldFor += ms;
+  }, ms);
+
 /**
  * Settings as shown: a page in the window, not a dialog. Its list of sections stands in the rail
  * where the bots were, and its section in the main pane where the chat was; this is both. Use
@@ -386,6 +455,21 @@ export async function escapeSettings(page: Page): Promise<void> {
     await settle(page);
   }
   await expect(settings).toHaveCount(0);
+}
+
+/**
+ * Opens every run's actions, with commands shown: they are one block under the run's line, or under
+ * the working line while it goes on (#4730).
+ */
+export async function openRunActions(page: Page): Promise<void> {
+  await page.getByTestId("transcript").waitFor();
+  await page.evaluate(() => {
+    for (const line of document.querySelectorAll<HTMLElement>(
+      '.run-line:not([open]):has(> .run-actions) > summary, .status-line[aria-expanded="false"]',
+    ))
+      line.click();
+  });
+  await expect(page.locator(".transcript .run-actions").filter({ visible: false })).toHaveCount(0);
 }
 
 /**
@@ -566,9 +650,7 @@ export const STATE_SCENES: StateScene[] = [
       await page.keyboard.press("Enter");
     },
   },
-  { name: "setup-connecting", query: "scene=connect-unreachable" },
   { name: "setup-loading-bots", query: "scene=discovering" },
-  { name: "pairing-ended", query: "scene=pairing-ended" },
   { name: "disconnected", query: `scene=disconnected&${OTTO_DISK}` },
   {
     name: "settings",

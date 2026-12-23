@@ -9,16 +9,45 @@ import {
   type RoutineRunNow,
   type RoutineRuns,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo,
-  Pressable,
-  ScrollView,
-  Switch,
-  useWindowDimensions,
-  View,
-} from "react-native";
+  Button as UIButton,
+  ContentUnavailableView,
+  ContextMenu,
+  HStack,
+  Host,
+  Image,
+  LabeledContent,
+  List,
+  Menu,
+  Section,
+  SwipeActions,
+  Text as UIText,
+  Toggle,
+  VStack,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityElement,
+  accessibilityLabel,
+  background,
+  buttonStyle,
+  contentShape,
+  disabled,
+  font,
+  foregroundStyle,
+  frame,
+  ignoreSafeArea,
+  labelsHidden,
+  listRowBackground,
+  listStyle,
+  scrollContentBackground,
+  shapes,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import * as Haptics from "expo-haptics";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { AccessibilityInfo, View } from "react-native";
 import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
@@ -30,6 +59,7 @@ import {
   type RunNote,
 } from "../../../../packages/ui/src/routines/refusals.ts";
 import {
+  ownerOf,
   runKey,
   runOutcome,
   viewerZone,
@@ -37,11 +67,13 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
+import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { barAction, barBack } from "../presentation/vertical-bar.ts";
-import { Button, EmptyPane, Name, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar, type NavBarItem } from "../components/NavBar.tsx";
+import { barAction, barBack, type BarAction } from "../presentation/vertical-bar.ts";
+import { Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
@@ -56,7 +88,7 @@ import {
 } from "../presentation/routines.ts";
 import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 function useRoutineRead<T>(
@@ -78,27 +110,37 @@ export function Routines({
   now,
   onBack,
   listBackLabel,
+  pane,
   onRoutine,
   onTask,
   backSwipe,
   covered = false,
+  barActions,
 }: {
   state: ClawtrateState;
-  bot: Bot;
+  bot: Bot | null;
+  pane?: "list" | "detail" | undefined;
   id: string | null;
   now: number;
   onBack: () => void;
   listBackLabel?: string;
   onRoutine: (id: string, botId?: string) => void;
-  onTask: (target: { botId: string; key: string }) => void;
+  onTask?: (target: { botId: string; key: string }) => void;
   backSwipe?: SwipeBackProps;
   covered?: boolean;
+  /** The open Duo's own items for the vertical bar while a routine's page holds it. */
+  barActions?: BarAction[];
 }) {
-  const { c } = useTheme();
-  const foldedBar = useFoldedVerticalBar(!covered);
+  const { c, scheme } = useTheme();
+  const navBar = useNavBar();
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const folded = useFoldedVerticalBar();
+  const foldedBar = useFoldedVerticalBar(!covered && !navBar);
+  const verticalBar = useVerticalBar(!covered && !navBar);
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection, routines } = state;
-  const scoped = routines.omitted > 0;
+  const scoped = bot !== null && routines.omitted > 0;
   const drawn = shownStamp(connection);
   // Core keeps its last list through a reconnect. The first list from the new hello
   // advances listedOn, even when the routines themselves are identical.
@@ -113,7 +155,7 @@ export function Routines({
       : hello.stale && routines.listedOn === hello.listedOn;
   if (connection.connectedAt !== hello.at || routines.listedOn !== hello.listedOn)
     setHello({ at: connection.connectedAt, listedOn: routines.listedOn, stale });
-  const listConnection = JSON.stringify([drawn, bot.id]);
+  const listConnection = JSON.stringify([drawn, bot?.id]);
   // The engine lists no routines by itself: the page asks, and a refusal is its one quiet line.
   const [engineList] = useKeyedRead(
     engine && routines.status === "idle" ? listConnection : null,
@@ -132,7 +174,7 @@ export function Routines({
             `The connection to ${engineMachine(client.store.get().connection) ?? "the gateway"} changed.`,
           ),
         );
-      return send({ type: "readBotRoutines", botId: bot.id });
+      return send({ type: "readBotRoutines", botId: bot!.id });
     },
     covered,
   );
@@ -142,7 +184,7 @@ export function Routines({
     setKeptList({ key: listConnection, value: botRead.value });
   const list = routineList(
     routines,
-    bot.id,
+    bot?.id ?? null,
     botRead,
     keptList?.key === listConnection ? keptList.value : undefined,
     engineMachine(connection),
@@ -162,9 +204,14 @@ export function Routines({
     (routines.removed?.id === id ||
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
-  const admin = connection.status === "connected" && connection.canAdmin;
+  const admin = connection.status === "connected" && connection.canManage;
   const canCreate =
-    admin && connection.gatewayId !== null && !stale && routines.status === "loaded" && !notYet;
+    bot !== null &&
+    admin &&
+    connection.gatewayId !== null &&
+    !stale &&
+    routines.status === "loaded" &&
+    !notYet;
   const [editor, setEditor] = useState<RoutineEditorTarget | null>(null);
   const [deleting, setDeleting] = useState<Routine | null>(null);
   const listKey = `${routines.listedOn}:${connection.target}`;
@@ -184,27 +231,60 @@ export function Routines({
     if (admin) setDeleting(item);
   };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
-  const backToList = listBackLabel ?? redact(`Back to ${bot.name}'s tasks`);
-  const page = (id: string | null, content: ReactNode) => (
+  const backToList =
+    listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
+  const barShown = foldedBar || (pane === "detail" && verticalBar);
+  const page = (
+    id: string | null,
+    content: ReactNode,
+    actions: PageActions = {},
+    preview = false,
+  ) => (
     <ScreenFrame
-      rail={foldedBar}
-      pane={backSwipe?.left ? "detail" : undefined}
+      top={!navBar}
+      rail={folded || !!pane}
+      pane={pane ?? (backSwipe?.left ? "detail" : undefined)}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
     >
+      {navBar && !preview && (
+        <NavBar
+          title={title}
+          large={id === null}
+          items={[
+            ...(id === null && canCreate
+              ? [{ id: "new-routine", label: "New routine", symbol: "plus", onPress: openNew }]
+              : []),
+            ...(actions.nav ?? []),
+          ]}
+        />
+      )}
+      {!preview && barShown && (
+        <VerticalBar
+          actions={[
+            ...(foldedBar ? [barBack(id === null ? backToList : ROUTINES_BACK, onBack)] : []),
+            ...(!foldedBar && barActions ? barActions : []),
+            ...(foldedBar && id === null && canCreate
+              ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
+              : []),
+            ...(actions.bar ?? []),
+          ]}
+        />
+      )}
       <ClockRow
         style={{
           flexDirection: "row",
           alignItems: "center",
           gap: S["space-3"],
           padding: S["space-4"],
+          ...(navBar && { paddingTop: 0 }),
         }}
       >
-        {!foldedBar && (
+        {!foldedBar && !navBar && pane !== "list" && (
           <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
-          {id === null ? (
+          {navBar ? null : id === null ? (
             <PageTitle size={TOUCH.bodyText} weight="medium" testID="routines-title">
               Routines
             </PageTitle>
@@ -219,95 +299,113 @@ export function Routines({
               {title}
             </Name>
           )}
-          <Name color="text-muted">{redact(bot.name)}</Name>
+          <Name color="text-muted">
+            {redact(
+              bot?.name ?? (id && detail ? ownerOf(state.bots, detail.botId).name : "All bots"),
+            )}
+          </Name>
         </View>
-        {!foldedBar && id === null && canCreate && (
+        {!foldedBar && !navBar && id === null && canCreate && (
           <RoundButton label="New routine" testID="new-routine" onPress={openNew}>
             <PlusIcon color={c.text} />
           </RoundButton>
         )}
+        {!barShown && !navBar && actions.header}
       </ClockRow>
-      <ScrollView
-        key={id ?? "list"}
-        contentContainerStyle={{
-          padding: S["space-4"],
-          gap: S["space-3"],
-          ...(id === null && list.empty && { flexGrow: 1 }),
-        }}
-      >
-        {routines.schedulerOn === false && (
-          <ClockRow>
-            <Txt color="text-muted">
-              The gateway's scheduler is off. Routines don't run on their schedule until it is
-              turned on.
-            </Txt>
-          </ClockRow>
-        )}
-        {list.omitted && <Txt color="text-muted">{list.omitted}</Txt>}
-        {list.error && (
-          <Retry
-            text={list.error.text}
-            reason={list.error.reason}
-            thing="Routines"
-            plural
-            onPress={list.error.scoped ? retryBot : refresh}
-          />
-        )}
-        {notYet ? (
-          <Txt color="text-muted" testID="routines-not-yet">
-            {notYet}
-          </Txt>
-        ) : (
-          content
-        )}
-      </ScrollView>
+      <Host key={id ?? "list"} style={{ flex: 1 }} colorScheme={scheme}>
+        <List
+          modifiers={[
+            listStyle("insetGrouped"),
+            scrollContentBackground("hidden"),
+            background(c.bg),
+            // A page on the rail already sits clear of the vertical bar; its inset would narrow the
+            // list again. Under the system navigation bar the folded Duo's bar is that inset.
+            ...(foldedBar || pane
+              ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })]
+              : []),
+          ]}
+        >
+          {(routines.schedulerOn === false || list.omitted || list.error) && (
+            <Section>
+              {routines.schedulerOn === false && (
+                <Words color="text-muted">
+                  The gateway's scheduler is off. Routines don't run on their schedule until it is
+                  turned on.
+                </Words>
+              )}
+              {list.omitted && <Words color="text-muted">{list.omitted}</Words>}
+              {list.error && (
+                <Retry
+                  text={list.error.text}
+                  reason={list.error.reason}
+                  thing="Routines"
+                  plural
+                  covered={covered}
+                  onPress={list.error.scoped ? retryBot : refresh}
+                />
+              )}
+            </Section>
+          )}
+          {notYet ? (
+            <Section>
+              <Words color="text-muted" testID="routines-not-yet">
+                {notYet}
+              </Words>
+            </Section>
+          ) : (
+            content
+          )}
+        </List>
+      </Host>
     </ScreenFrame>
   );
   const rows = () => (
     <>
-      {list.loading && <Txt>Loading routines…</Txt>}
-      {list.empty && (
-        <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY}>
-          {canCreate && (
-            <Button
-              testID="new-routine-empty"
-              label="New routine"
-              variant="primary"
-              onPress={openNew}
-              style={{ alignSelf: "center", minHeight: TOUCH.taskRow, marginTop: S["space-3"] }}
-            />
-          )}
-        </EmptyPane>
+      {list.loading && (
+        <Section>
+          <Words>Loading routines…</Words>
+        </Section>
       )}
-      {list.rows.map((row, index) => {
-        const words = routineRow(row, now, redact, redactExcerpt, engineMachine(connection));
-        const hasNextTime = words.status === null && row.nextRunAt !== null;
-        return (
-          <ClockRow key={row.id} clear={index === 0}>
-            <Row
-              testID={`routine-${redact(row.id)}`}
-              spoken={words.spoken}
-              onPress={() => onRoutine(row.id)}
-            >
-              <Name weight="strong">{words.title}</Name>
-              <Txt color="text-muted">{words.schedule}</Txt>
-              <Txt
-                size={hasNextTime ? S["text-xs"] : S["text-base"]}
-                color={words.status || hasNextTime ? "text-faint" : "text-muted"}
-              >
-                {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
-              </Txt>
-            </Row>
-          </ClockRow>
-        );
-      })}
+      {list.empty && (
+        <Section>
+          <ContentUnavailableView
+            testID="routines-empty"
+            title={ROUTINES_EMPTY.title}
+            description={ROUTINES_EMPTY.body}
+            actions={
+              canCreate && (
+                <UIButton
+                  testID="new-routine-empty"
+                  label="New routine"
+                  onPress={openNew}
+                  modifiers={[buttonStyle("borderedProminent"), tint(c.accent)]}
+                />
+              )
+            }
+            modifiers={[listRowBackground("transparent")]}
+          />
+        </Section>
+      )}
+      {list.rows.length > 0 && (
+        <Section>
+          {list.rows.map((row) => (
+            <RoutineRow
+              key={row.id}
+              routine={row}
+              words={routineRow(row, now, redact, redactExcerpt, engineMachine(connection))}
+              owner={bot ? null : redact(ownerOf(state.bots, row.botId).name)}
+              target={!bot && confirmed ? routineActionTarget(state, row) : null}
+              covered={covered}
+              onOpen={() => onRoutine(row.id)}
+              onDelete={admin && confirmed ? () => openDelete(row) : undefined}
+            />
+          ))}
+        </Section>
+      )}
     </>
   );
-  const current = page(
-    id,
-    id === null ? (
-      rows()
-    ) : detail ? (
+  const current =
+    id !== null && detail && onTask ? (
       <RoutineDetail
         key={detail.id}
         state={state}
@@ -321,18 +419,29 @@ export function Routines({
         onDelete={() => openDelete(detail)}
         rereadBot={scoped ? retryBot : undefined}
         covered={covered}
+        frame={(body, actions) => page(id, body, actions)}
       />
-    ) : list.loading ? (
-      <Txt>Loading routines…</Txt>
-    ) : !list.error ? (
-      <Txt>This routine is no longer listed.</Txt>
-    ) : null,
-  );
+    ) : (
+      page(
+        id,
+        id === null ? (
+          rows()
+        ) : (
+          <Section>
+            {list.loading ? (
+              <Words>Loading routines…</Words>
+            ) : (
+              !list.error && <Words>This routine is no longer listed.</Words>
+            )}
+          </Section>
+        ),
+      )
+    );
   const screen = backSwipe ? (
     <SwipeBack
       {...backSwipe}
       onBack={covered ? undefined : onBack}
-      preview={id === null ? backSwipe.preview : () => page(null, rows())}
+      preview={id === null ? backSwipe.preview : () => page(null, rows(), {}, true)}
     >
       {current}
     </SwipeBack>
@@ -356,7 +465,7 @@ export function Routines({
             );
             if (scoped) retryBot();
             if (created) {
-              if (saved.botId === bot.id) onRoutine(saved.id);
+              if (saved.botId === bot?.id) onRoutine(saved.id);
               else onRoutine(saved.id, saved.botId);
             }
           }}
@@ -383,23 +492,185 @@ export function Routines({
       )}
     </>
   );
-  return foldedBar ? (
-    <View style={{ flex: 1 }}>
-      <VerticalBar
-        actions={[
-          barBack(id === null ? backToList : ROUTINES_BACK, onBack),
-          ...(id === null && canCreate
-            ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
-            : []),
-        ]}
-      />
-      {screen}
-      {modals}
-    </View>
-  ) : (
+  return (
     <>
       {screen}
       {modals}
+    </>
+  );
+}
+
+type PageActions = { header?: ReactNode; bar?: BarAction[]; nav?: NavBarItem[] };
+
+function useRoutineToggle(
+  routine: Routine,
+  target: RoutineActionTarget | null,
+  covered: boolean,
+  rereadBot?: (() => void) | undefined,
+) {
+  const { client, send, redact } = useRuntime();
+  const drawn = target?.drawn;
+  const [change, setChange] = useState<{
+    enabled: boolean | null;
+    note: string | null;
+    drawn: NonNullable<typeof drawn>;
+  } | null>(null);
+  // Without a target the switch is gone, and what it last said goes with it.
+  if (!target && change) setChange(null);
+  const current =
+    !!change &&
+    !!drawn &&
+    change.drawn.target === drawn.target &&
+    change.drawn.gatewayId === drawn.gatewayId &&
+    change.drawn.connectedAt === drawn.connectedAt;
+  const asked = current ? change.enabled : null;
+  const enabled = asked ?? routine.enabled;
+  const saving = useRef(false);
+  // A save still unanswered after a reconnect keeps the switch busy, though its value is gone.
+  const [pending, setPending] = useState(false);
+  const toggle = (next: boolean) => {
+    if (!target || saving.current) return;
+    saving.current = true;
+    setPending(true);
+    void toggleRoutine(
+      target,
+      next,
+      client.store.get,
+      send,
+      (value, note) => {
+        // The hook outlives a reconnect: an answer from the connection before it is dropped.
+        if (!sameRoutineConnection(target.drawn, client.store.get())) return;
+        if (value !== null && value !== enabled) void Haptics.selectionAsync().catch(() => {});
+        setChange({ enabled: value, note, drawn: target.drawn });
+      },
+      rereadBot,
+      redact,
+    ).finally(() => {
+      saving.current = false;
+      setPending(false);
+    });
+  };
+  const shown = current ? change : null;
+  // SwiftUI text has no alert role, so the note is read out when it appears, or when its page
+  // comes back to the front.
+  useEffect(() => {
+    if (shown?.note && !covered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(shown.note, { queue: true });
+  }, [shown, covered]);
+  return { enabled, busy: asked !== null || pending, toggle, note: shown?.note ?? null };
+}
+
+function RoutineRow({
+  routine,
+  words,
+  owner,
+  target,
+  covered,
+  onOpen,
+  onDelete,
+}: {
+  routine: Routine;
+  words: ReturnType<typeof routineRow>;
+  owner: string | null;
+  target: RoutineActionTarget | null;
+  covered: boolean;
+  onOpen: () => void;
+  onDelete: (() => void) | undefined;
+}) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  const hasNextTime = words.status === null && routine.nextRunAt !== null;
+  const { enabled, busy, toggle, note } = useRoutineToggle(routine, target, covered);
+  const pauseLabel = enabled ? "Pause" : "Resume";
+  const actions = (
+    <>
+      {target && (
+        <UIButton
+          label={pauseLabel}
+          systemImage={enabled ? "pause" : "play"}
+          onPress={() => toggle(!enabled)}
+          modifiers={[disabled(busy)]}
+        />
+      )}
+      {onDelete && (
+        <UIButton label="Delete" systemImage="trash" role="destructive" onPress={onDelete} />
+      )}
+    </>
+  );
+  const open = (
+    <UIButton
+      testID={`routine-${redact(routine.id)}`}
+      onPress={onOpen}
+      modifiers={[
+        buttonStyle("plain"),
+        accessibilityLabel(owner ? `${owner}, ${words.spoken}` : words.spoken),
+      ]}
+    >
+      <VStack
+        alignment="leading"
+        spacing={2}
+        modifiers={[
+          frame({ maxWidth: Infinity, alignment: "leading" }),
+          contentShape(shapes.rectangle()),
+        ]}
+      >
+        <Words weight="semibold">{words.title}</Words>
+        {owner ? (
+          <Words style="subheadline" color="text-muted">
+            {owner}
+          </Words>
+        ) : null}
+        <Words style="subheadline" color="text-muted">
+          {words.schedule}
+        </Words>
+        <Words
+          style={hasNextTime ? "footnote" : "subheadline"}
+          color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+        >
+          {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
+        </Words>
+      </VStack>
+    </UIButton>
+  );
+  return (
+    <>
+      <SwipeActions modifiers={[listRowBackground(c["bg-bubble"])]}>
+        <ContextMenu>
+          <ContextMenu.Items>{actions}</ContextMenu.Items>
+          <ContextMenu.Trigger>
+            {target ? (
+              <HStack spacing={12}>
+                {open}
+                <Toggle
+                  testID={`routine-active-${redact(routine.id)}`}
+                  label={`${words.title}, ${owner}`}
+                  isOn={enabled}
+                  onIsOnChange={toggle}
+                  modifiers={[labelsHidden(), disabled(busy), tint(c.accent)]}
+                />
+              </HStack>
+            ) : (
+              open
+            )}
+          </ContextMenu.Trigger>
+        </ContextMenu>
+        {target && (
+          <SwipeActions.Actions edge="leading">
+            <UIButton
+              label={pauseLabel}
+              systemImage={enabled ? "pause" : "play"}
+              onPress={() => toggle(!enabled)}
+              modifiers={[disabled(busy), tint(c.accent)]}
+            />
+          </SwipeActions.Actions>
+        )}
+        {onDelete && (
+          <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
+            <UIButton label="Delete" systemImage="trash" role="destructive" onPress={onDelete} />
+          </SwipeActions.Actions>
+        )}
+      </SwipeActions>
+      {note && <Words color="text-muted">{note}</Words>}
     </>
   );
 }
@@ -416,6 +687,7 @@ function RoutineDetail({
   onDelete,
   rereadBot,
   covered,
+  frame: framePage,
 }: {
   state: ClawtrateState;
   routine: Routine;
@@ -428,39 +700,15 @@ function RoutineDetail({
   onDelete: () => void;
   rereadBot: (() => void) | undefined;
   covered: boolean;
+  frame: (body: ReactNode, actions: PageActions) => ReactNode;
 }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { id } = routine;
   const { connection } = state;
   const words = routineRow(routine, now, redact, redactExcerpt, engineMachine(connection));
   const target = listed && confirmed ? routineActionTarget(state, routine) : null;
   const drawn = shownStamp(connection);
-  const [change, setChange] = useState<{
-    enabled: boolean | null;
-    note: string | null;
-    drawn: typeof drawn;
-  } | null>(null);
-  const current =
-    change && change.drawn.target === drawn.target && change.drawn.gatewayId === drawn.gatewayId;
-  const asked = current ? change.enabled : null;
-  const enabled = asked ?? routine.enabled;
-  const saving = useRef(false);
-  const toggle = (next: boolean) => {
-    if (saving.current || target === null) return;
-    saving.current = true;
-    void toggleRoutine(
-      target,
-      next,
-      client.store.get,
-      send,
-      (enabled, note) => setChange({ enabled, note, drawn }),
-      rereadBot,
-      redact,
-    ).finally(() => {
-      saving.current = false;
-    });
-  };
   const historyConnection = JSON.stringify(drawn);
   const { removed } = state.routines;
   const [finished, setFinished] = useState<{
@@ -493,10 +741,21 @@ function RoutineDetail({
   );
   const [older, setOlder] = useState<{
     base: RoutineRuns;
+    /** The read the first page was for: another one starts the list over. */
+    key: string;
     value: RoutineRuns;
     reading: boolean;
     error: string | null;
   } | null>(null);
+  // The same read again (a run's task ended, `useRunRefresh`) keeps the older runs loaded below it.
+  if (
+    first.status === "ready" &&
+    older &&
+    older.base !== first.value &&
+    older.key === readKey &&
+    !older.reading
+  )
+    setOlder({ ...older, base: first.value, value: withOlderRuns(first.value, older.value) });
   const page = first.status === "ready" && older?.base === first.value ? older : null;
   const readHistory = page?.value ?? (first.status === "ready" ? first.value : null);
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
@@ -519,9 +778,9 @@ function RoutineDetail({
     )
       return;
     const base = first.value;
-    setOlder({ base, value: history, reading: true, error: null });
+    setOlder({ base, key: readKey, value: history, reading: true, error: null });
     const settle = (value: RoutineRuns, error: string | null) =>
-      setOlder((held) => (held?.base === base ? { base, value, reading: false, error } : held));
+      setOlder((held) => (held?.base === base ? { ...held, value, reading: false, error } : held));
     void send({ type: "readRoutineRuns", id, offset: history.nextOffset }).then(
       (result) => settle(withOlderRuns(history, result), null),
       (error: unknown) => settle(history, error instanceof Error ? error.message : String(error)),
@@ -533,173 +792,300 @@ function RoutineDetail({
     const task = runTask(latest, run);
     if (task) onTask(task);
   };
-  return (
+  const [helpOpen, setHelpOpen] = useState(false);
+  const toggle = useRoutineToggle(routine, target, covered, rereadBot);
+  const run = useRunNow(routine, gone ? null : target, covered, gone ? null : historyConnection);
+  const runLabel = run.starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now";
+  const actions: PageActions =
+    target && !gone
+      ? {
+          header: (
+            <Host matchContents colorScheme={scheme}>
+              {/* A tint on the menu, or around it, would colour its items' icons too. */}
+              <HStack spacing={8}>
+                <UIButton
+                  testID="routine-run-now"
+                  label={runLabel}
+                  onPress={() => void run.start()}
+                  modifiers={[buttonStyle("bordered"), disabled(run.starting), tint(c.accent)]}
+                />
+                <Menu
+                  testID="routine-more"
+                  label={
+                    <Image
+                      systemName="ellipsis.circle"
+                      color={c.accent}
+                      modifiers={[font({ textStyle: "body" })]}
+                    />
+                  }
+                  modifiers={[accessibilityLabel("More")]}
+                >
+                  <UIButton
+                    testID="routine-edit"
+                    label="Edit"
+                    systemImage="pencil"
+                    onPress={onEdit}
+                  />
+                  <UIButton
+                    testID="routine-delete"
+                    label="Delete"
+                    systemImage="trash"
+                    role="destructive"
+                    onPress={onDelete}
+                  />
+                </Menu>
+              </HStack>
+            </Host>
+          ),
+          bar: [
+            {
+              ...barAction("routine-run-now", "play", runLabel, "pinned", () => void run.start()),
+              enabled: !run.starting,
+            },
+            barAction("routine-edit", "pencil", "Edit", "pinned", onEdit),
+            barAction("routine-delete", "trash", "Delete", "pinned", onDelete),
+          ],
+          nav: [
+            {
+              id: "routine-run-now",
+              label: runLabel,
+              symbol: "play",
+              disabled: run.starting,
+              onPress: () => void run.start(),
+            },
+            {
+              id: "routine-more",
+              label: "More",
+              symbol: "ellipsis.circle",
+              menu: [
+                { id: "routine-edit", label: "Edit", symbol: "pencil", onPress: onEdit },
+                {
+                  id: "routine-delete",
+                  label: "Delete",
+                  symbol: "trash",
+                  destructive: true,
+                  onPress: onDelete,
+                },
+              ],
+            },
+          ],
+        }
+      : {};
+  const instruction = (routine.textCut ? redactExcerpt : redact)(routine.text);
+  const drawnPage = framePage(
     <>
-      {ranOnce ? (
-        <Txt>
-          This routine ran once, and the gateway removed it.
-          {ranOnce.runAt !== null &&
-            ` Its run succeeded ${when(ranOnce.runAt, now, viewerZone())}.`}
-        </Txt>
-      ) : (
-        gone && <Txt>This routine was deleted. It won't run again.</Txt>
-      )}
-      {!gone && (
-        <RunNow
-          key={historyConnection}
-          routine={routine}
-          target={target}
-          covered={covered}
-          onEdit={onEdit}
-          onDelete={onDelete}
-        />
-      )}
-      {target && (
-        <Pressable
-          accessible={false}
-          disabled={asked !== null}
-          onPress={() => toggle(!enabled)}
-          style={{
-            minHeight: TOUCH.taskRow,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: S["space-3"],
-            padding: S["space-3"],
-            backgroundColor: c["bg-bubble"],
-            borderRadius: S["radius-lg"],
-          }}
-        >
-          <Txt style={{ flex: 1 }} accessibilityElementsHidden>
-            Active
-          </Txt>
-          <Switch
-            testID="routine-active"
-            accessibilityLabel="Active"
-            accessibilityRole="switch"
-            value={enabled}
-            disabled={asked !== null}
-            onValueChange={toggle}
-            trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
-            ios_backgroundColor={c["border-strong"]}
-            thumbColor={enabled ? c["text-inverse"] : undefined}
-          />
-        </Pressable>
-      )}
-      {current && change.note && (
-        <Txt accessibilityRole="alert" color="text-muted">
-          {change.note}
-        </Txt>
-      )}
-      <Fact label="Schedule" text={words.schedule} />
-      <Fact label="Next run" text={words.next} note={words.nextZone ?? undefined} />
-      <Fact label="Instruction" text={(routine.textCut ? redactExcerpt : redact)(routine.text)} />
-      <Txt accessibilityRole="header" weight="medium">
-        Run history
-      </Txt>
-      {running && (
-        <Row spoken={`${running}, Running`}>
-          <Txt>{running}</Txt>
-          <Txt color="text-muted">Running…</Txt>
-        </Row>
-      )}
-      {first.status === "loading" && !gone && !refreshing && (
-        <Txt color="text-muted">
-          {connection.status === "connected" ? "Loading runs…" : "Couldn't load runs."}
-        </Txt>
-      )}
-      {first.status === "error" && (
-        <Retry
-          text="Couldn't load runs."
-          reason={first.error}
-          thing="Run history"
-          onPress={retry}
-        />
-      )}
-      {history && (
-        <>
-          {history.runs.length === 0 && !running && !gone && (
-            <Txt color="text-muted">No runs yet.</Txt>
+      {(ranOnce || gone || run.line || run.message) && (
+        <Section>
+          {ranOnce ? (
+            <Words>
+              {`This routine ran once, and the gateway removed it.${
+                ranOnce.runAt !== null
+                  ? ` Its run succeeded ${when(ranOnce.runAt, now, viewerZone())}.`
+                  : ""
+              }`}
+            </Words>
+          ) : (
+            gone && <Words>This routine was deleted. It won't run again.</Words>
           )}
-          {history.runs.map((run) => {
-            const at = runTime(run.runAt, now, viewerZone());
-            // On the engine a run that sent its message says it started, not how the turn went.
-            const outcome = runOutcome(run, engine === true);
-            const how = redactExcerpt(outcome.text);
-            const key = runKey(run.jobId, run.runId, run.runAt);
-            return (
-              <Row
-                key={key}
-                testID={`routine-run-${redact(key)}`}
-                spoken={`${at}${run.manual ? ", started by hand" : ""}, ${how}`}
-                onPress={runTask(state, run) ? () => open(run) : undefined}
-              >
-                <Txt>
-                  {at}
-                  {run.manual ? " · started by hand" : ""}
-                </Txt>
-                <Txt color={outcome.mark === "failed" ? "danger" : "text-muted"}>{how}</Txt>
-              </Row>
-            );
-          })}
-          {page?.error ? (
+          {run.line && <Words color="text-muted">{run.line}</Words>}
+          {run.message && <Words color={run.failed ? "danger" : "text-muted"}>{run.message}</Words>}
+        </Section>
+      )}
+      <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
+        {target && (
+          <Toggle
+            testID="routine-active"
+            label="Active"
+            isOn={toggle.enabled}
+            onIsOnChange={toggle.toggle}
+            modifiers={[disabled(toggle.busy), tint(c.accent)]}
+          />
+        )}
+        {target && toggle.note && <Words color="text-muted">{toggle.note}</Words>}
+        <LabeledContent
+          label="Schedule"
+          modifiers={[
+            accessibilityElement("ignore"),
+            accessibilityLabel(`Schedule, ${words.schedule}`),
+          ]}
+        >
+          <Words color="text-muted">{words.schedule}</Words>
+        </LabeledContent>
+        <LabeledContent
+          label="Next run"
+          modifiers={[
+            accessibilityElement("ignore"),
+            accessibilityLabel(
+              `Next run, ${words.next}${words.nextZone ? `, ${words.nextZone}` : ""}`,
+            ),
+          ]}
+        >
+          <VStack alignment="trailing">
+            <Words color="text-muted">{words.next}</Words>
+            {words.nextZone ? (
+              <Words style="footnote" color="text-muted">
+                {words.nextZone}
+              </Words>
+            ) : null}
+          </VStack>
+        </LabeledContent>
+      </Section>
+      <Section title="Instruction" modifiers={[listRowBackground(c["bg-bubble"])]}>
+        <Words color="text-muted">{instruction}</Words>
+      </Section>
+      <Section title="Run history" modifiers={[listRowBackground(c["bg-bubble"])]}>
+        {running && (
+          <VStack
+            alignment="leading"
+            spacing={2}
+            modifiers={[accessibilityElement("ignore"), accessibilityLabel(`${running}, Running`)]}
+          >
+            <Words>{running}</Words>
+            <Words color="text-muted">Running…</Words>
+          </VStack>
+        )}
+        {first.status === "loading" && !gone && !refreshing && (
+          <Words color="text-muted">
+            {connection.status === "connected" ? "Loading runs…" : "Couldn't load runs."}
+          </Words>
+        )}
+        {first.status === "error" && (
+          <Retry
+            text="Couldn't load runs."
+            reason={first.error}
+            thing="Run history"
+            covered={covered}
+            onPress={retry}
+          />
+        )}
+        {history && history.runs.length === 0 && !running && !gone && (
+          <Words color="text-muted">No runs yet.</Words>
+        )}
+        {history?.runs.map((each) => {
+          const at = runTime(each.runAt, now, viewerZone());
+          // On the engine a run that sent its message says it started, not how the turn went.
+          const outcome = runOutcome(each, engine === true);
+          const how = redactExcerpt(outcome.text);
+          const key = runKey(each.jobId, each.runId, each.runAt);
+          const spoken = `${at}${each.manual ? ", started by hand" : ""}, ${how}`;
+          const lines = (
+            <VStack
+              alignment="leading"
+              spacing={2}
+              modifiers={[
+                frame({ maxWidth: Infinity, alignment: "leading" }),
+                contentShape(shapes.rectangle()),
+              ]}
+            >
+              <Words>{`${at}${each.manual ? " · started by hand" : ""}`}</Words>
+              <Words color={outcome.mark === "failed" ? "danger" : "text-muted"}>{how}</Words>
+            </VStack>
+          );
+          const row = runTask(state, each) ? (
+            <UIButton
+              key={key}
+              testID={`routine-run-${redact(key)}`}
+              onPress={() => open(each)}
+              modifiers={[buttonStyle("plain"), accessibilityLabel(spoken)]}
+            >
+              {lines}
+            </UIButton>
+          ) : (
+            <VStack
+              key={key}
+              testID={`routine-run-${redact(key)}`}
+              alignment="leading"
+              modifiers={[accessibilityElement("ignore"), accessibilityLabel(spoken)]}
+            >
+              {lines}
+            </VStack>
+          );
+          // Any failed run on the engine offers Get help, about the routine's bot: the subject has no turn.
+          return engine && each.status === "error" ? (
+            <Fragment key={key}>
+              {row}
+              <UIButton
+                testID={`routine-run-help-${redact(key)}`}
+                label={HELP_WORDS.title}
+                onPress={() => setHelpOpen(true)}
+                modifiers={[accessibilityLabel(`${HELP_WORDS.title}, ${spoken}`), tint(c.accent)]}
+              />
+            </Fragment>
+          ) : (
+            row
+          );
+        })}
+        {history &&
+          (page?.error ? (
             <Retry
               text="Couldn't load older runs."
               reason={page.error}
               thing="Run history"
+              covered={covered}
               onPress={loadOlder}
             />
           ) : (
             !gone &&
             history.nextOffset !== null && (
-              <Button
+              <UIButton
                 label={page?.reading ? "Loading older runs…" : "Load older runs"}
-                disabled={page?.reading ?? false}
                 onPress={loadOlder}
-                style={{ minHeight: TOUCH.taskRow }}
+                modifiers={[disabled(page?.reading ?? false), tint(c.accent)]}
               />
             )
-          )}
-          {history.runs.length >= MAX_SHOWN_RUNS && (
-            <Txt color="text-muted">Clawtrate shows at most 1,000 of a routine's runs.</Txt>
-          )}
-        </>
+          ))}
+        {history && history.runs.length >= MAX_SHOWN_RUNS && (
+          <Words color="text-muted">Clawtrate shows at most 1,000 of a routine's runs.</Words>
+        )}
+      </Section>
+    </>,
+    actions,
+  );
+  return (
+    <>
+      {drawnPage}
+      {helpOpen && (
+        <HelpSheet
+          subject={{ botId: routine.botId, routine: id }}
+          onClose={() => setHelpOpen(false)}
+        />
       )}
     </>
   );
 }
 
-function RunNow({
-  routine,
-  target,
-  covered,
-  onEdit,
-  onDelete,
-}: {
-  routine: Routine;
-  target: RoutineActionTarget | null;
-  covered: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  const { fontScale } = useWindowDimensions();
-  const stack = stacked(fontScale);
+type Note = RunNote | { status: "queued"; lastRunAt: number | null };
+
+function useRunNow(
+  routine: Routine,
+  target: RoutineActionTarget | null,
+  covered: boolean,
+  /** The connection the page was drawn on, or null once the routine is gone. */
+  connection: string | null,
+) {
   const { client, send, redact } = useRuntime();
-  const [note, setNote] = useState<RunNote | { status: "queued"; lastRunAt: number | null } | null>(
-    null,
-  );
-  const sending = useRef(false);
+  // A note belongs to the connection it was asked on: a late answer from another one never shows.
+  const [kept, setKept] = useState<{ on: string; note: Note } | null>(null);
+  const note = kept && kept.on === connection ? kept.note : null;
+  const setNote = (value: Note | null) => {
+    if (connection !== null) setKept(value && { on: connection, note: value });
+  };
+  // The connection a start is in flight on: one from an earlier connection never holds Run now.
+  const sending = useRef<string | null>(null);
   const running = routine.runningAt !== null;
   // Events may reach the phone before the queue acknowledgement, even for a finished run.
   if (note?.status === "queued" && (running || routine.lastRunAt !== note.lastRunAt)) setNote(null);
   useEffect(() => {
     if (note?.status !== "already") return;
-    const timer = setTimeout(() => setNote(null), 4000);
+    const timer = setTimeout(() => setKept(null), 4000);
     return () => clearTimeout(timer);
   }, [note]);
 
   const start = async () => {
-    if (sending.current || !target || !canActOnRoutine(target, client.store.get())) return;
-    sending.current = true;
+    if (sending.current === connection || !target || !canActOnRoutine(target, client.store.get()))
+      return;
+    const on = connection;
+    sending.current = on;
     setNote({ status: "starting" });
     let result: RoutineRunNow;
     try {
@@ -712,7 +1098,9 @@ function RunNow({
     } catch (error) {
       result = { status: "unknown", error: error instanceof Error ? error.message : String(error) };
     }
-    sending.current = false;
+    // A start on a newer connection holds Run now and its note; this answer is no longer asked for.
+    if (sending.current !== on) return;
+    sending.current = null;
     switch (result.status) {
       case "started":
         setNote({ status: "queued", lastRunAt: routine.lastRunAt });
@@ -746,96 +1134,36 @@ function RunNow({
     if (spoken && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(spoken, { queue: true });
   }, [spoken, covered]);
-  return (
-    <>
-      {target && (
-        <View
-          style={{
-            flexDirection: stack ? "column" : "row",
-            flexWrap: "wrap",
-            gap: S["space-2"],
-          }}
-        >
-          <Button
-            testID="routine-run-now"
-            label={starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
-            busy={starting}
-            disabled={starting}
-            large={stack}
-            onPress={() => void start()}
-            style={{ minHeight: TOUCH.taskRow }}
-          />
-          <Button
-            testID="routine-edit"
-            label="Edit"
-            large={stack}
-            onPress={onEdit}
-            style={{ minHeight: TOUCH.taskRow }}
-          />
-          <Button
-            testID="routine-delete"
-            label="Delete"
-            labelColor="danger"
-            large={stack}
-            onPress={onDelete}
-            style={{ minHeight: TOUCH.taskRow }}
-          />
-        </View>
-      )}
-      {runLine && <Txt color="text-muted">{runLine}</Txt>}
-      {message && <Txt color={note?.status === "failed" ? "danger" : "text-muted"}>{message}</Txt>}
-    </>
-  );
+  return { start, starting, line: runLine, message, failed: note?.status === "failed" };
 }
 
-function Fact({ label, text, note }: { label: string; text: string; note?: string | undefined }) {
-  const { c } = useTheme();
-  return (
-    <View
-      style={{
-        padding: S["space-3"],
-        backgroundColor: c["bg-bubble"],
-        borderRadius: S["radius-lg"],
-      }}
-    >
-      <Txt accessibilityRole="header" weight="medium">
-        {label}
-      </Txt>
-      <Txt color="text-muted">{text}</Txt>
-      {note && <Txt color="text-muted">{note}</Txt>}
-    </View>
-  );
-}
+type Tone = "text" | "text-muted" | "text-faint" | "danger";
+type TextStyle = "body" | "subheadline" | "footnote";
 
-function Row({
-  spoken,
-  testID,
-  onPress,
+function Words({
   children,
+  color = "text",
+  style = "body",
+  weight,
+  testID,
 }: {
-  spoken: string;
+  children: string;
+  color?: Tone;
+  style?: TextStyle;
+  weight?: "semibold";
   testID?: string;
-  onPress?: (() => void) | undefined;
-  children: ReactNode;
 }) {
   const { c } = useTheme();
   return (
-    <Pressable
-      accessible
-      accessibilityRole={onPress ? "button" : "text"}
-      accessibilityLabel={spoken}
-      testID={testID}
-      onPress={onPress ? () => onPress() : undefined}
-      style={({ pressed }) => ({
-        minHeight: TOUCH.taskRow,
-        padding: S["space-3"],
-        gap: S["space-1"],
-        borderRadius: S["radius-lg"],
-        backgroundColor: c[pressed && onPress ? "bg-selected" : "bg-bubble"],
-      })}
+    <UIText
+      {...(testID ? { testID } : {})}
+      modifiers={[
+        font({ textStyle: style, ...(weight ? { weight } : {}) }),
+        foregroundStyle(c[color]),
+      ]}
     >
       {children}
-    </Pressable>
+    </UIText>
   );
 }
 
@@ -844,6 +1172,7 @@ function Retry({
   reason,
   thing,
   plural = false,
+  covered,
   onPress,
 }: {
   text: string;
@@ -851,15 +1180,24 @@ function Retry({
   /** What the page calls what failed, for the engine's refusal (`not-available.ts`). */
   thing: string;
   plural?: boolean;
+  covered: boolean;
   onPress: () => void;
 }) {
+  const { c } = useTheme();
   const { redact } = useRuntime();
   const quiet = notAvailable(thing, reason, plural);
-  if (quiet) return <Txt color="text-muted">{quiet}</Txt>;
+  const said = reason ? `${text} ${redact(reason)}` : text;
+  // SwiftUI text has no alert role, so the failure is read out when it appears, or when its page
+  // comes back to the front.
+  useEffect(() => {
+    if (!quiet && !covered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(said, { queue: true });
+  }, [quiet, said, covered]);
+  if (quiet) return <Words color="text-muted">{quiet}</Words>;
   return (
-    <View style={{ gap: S["space-2"] }}>
-      <Txt accessibilityRole="alert">{reason ? `${text} ${redact(reason)}` : text}</Txt>
-      <Button label="Try again" onPress={onPress} style={{ minHeight: TOUCH.taskRow }} />
-    </View>
+    <>
+      <Words>{said}</Words>
+      <UIButton label="Try again" onPress={onPress} modifiers={[tint(c.accent)]} />
+    </>
   );
 }

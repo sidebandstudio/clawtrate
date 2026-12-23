@@ -105,6 +105,56 @@ const listed = async (host: PairedDevicesHost) => {
 };
 
 describe("Paired devices on the host", () => {
+  it("#4146: the owner's app says a device is theirs, and that it isn't, read back from the engine; one on another computer can't", async () => {
+    const { box, host, client, own, phoneA, use } = await onBox();
+    const marks = async () =>
+      Object.fromEntries(
+        (await listed(host)).devices.map(({ id, mine, mayMark }) => [id, mine ?? mayMark]),
+      );
+    // This app is a paired device: it is told of no mark, and the engine takes none from it.
+    expect(new Set(Object.values(await marks()))).toEqual(new Set([undefined]));
+    const read = await listed(host);
+    expect(await host.mark(read.stamp, own.id, true, undefined, page)).toEqual({
+      kind: "failed",
+      reason: "not-allowed",
+    });
+    client.stop();
+    use({ client: box.owner, self: null });
+    const writes = counted(box.owner);
+    expect((await marks())[phoneA.id]).toBe("alone");
+    // The code that device shows, which only it is given.
+    const phone = await deviceClient(box, phoneA);
+    const { code } = (await phone.call("device.owner.ask", {})) as { code: string };
+    // Another's code, or none, marks nothing.
+    const wrong = code === "AAAAAAAA" ? "BBBBBBBB" : "AAAAAAAA";
+    for (const [given, reason] of [
+      [wrong, "code"],
+      [undefined, "other"],
+    ] as const)
+      expect(await host.mark((await listed(host)).stamp, phoneA.id, true, given, page)).toEqual({
+        kind: "failed",
+        reason,
+      });
+    expect((await marks())[phoneA.id]).toBe("alone");
+    writes.length = 0;
+    for (const mine of [true, false]) {
+      const given = mine ? code : undefined;
+      expect(await host.mark((await listed(host)).stamp, phoneA.id, mine, given, page)).toEqual({
+        kind: "done",
+      });
+      expect((await marks())[phoneA.id]).toBe(mine ? true : "alone");
+    }
+    expect(writes).toEqual(
+      [true, false].map((ownerDevice) => ({
+        kind: "device.owner.set",
+        payload: { deviceId: phoneA.id, ownerDevice, ...(ownerDevice && { code }) },
+      })),
+    );
+    // On a list read since, nothing is sent.
+    expect(await host.mark(read.stamp, phoneA.id, true, code, page)).toEqual({ kind: "stale" });
+    expect(writes).toHaveLength(2);
+  });
+
   it("lists every device with when it paired and whether it is connected, and marks only this app's own", async () => {
     const { host, own, phoneA, phoneB, client } = await onBox();
     const read = await listed(host);
@@ -250,7 +300,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
       target: 1,
       hello: 1,
       connectedAt: 100,
-      canAdmin: true,
+      canManage: true,
     };
     const client = {
       state: { connection },
@@ -283,7 +333,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
 
   it("manage lost after the list was read: checked again for the write, nothing sent", async () => {
     const { host, read, writes, connection } = await listedOnce();
-    connection.canAdmin = false;
+    connection.canManage = false;
     expect(await host.remove(read.stamp, device.id, page)).toEqual({
       kind: "failed",
       reason: "not-allowed",
@@ -300,7 +350,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
     const fake = fakeClient({
       read: () => (reads.push("devices.list"), Promise.resolve([device])),
     });
-    fake.connection.canAdmin = false;
+    fake.connection.canManage = false;
     const host = pairedDevicesHost(() => ({ client: fake.client, self: null }));
     expect(await host.list(page)).toEqual({ kind: "failed", notAllowed: true });
     expect(reads).toEqual([]);
@@ -373,7 +423,7 @@ describe("Paired devices on a client without manage, whose connection changes, o
       target: 1,
       hello: 1,
       connectedAt: 100,
-      canAdmin: true,
+      canManage: true,
     };
     const client = {
       state: { connection },
@@ -400,6 +450,7 @@ describe("Paired devices over IPC", () => {
       list: async () => (reached.push("list"), { kind: "failed" }),
       rename: async () => (reached.push("rename"), { kind: "done" }),
       remove: async () => (reached.push("remove"), { kind: "done" }),
+      mark: async (_stamp, _id, mine) => (reached.push(`mark ${mine}`), { kind: "done" }),
     };
     return { host, reached };
   }
@@ -432,7 +483,22 @@ describe("Paired devices over IPC", () => {
     expect(await answerPairedDeviceCommand(remove, throwing, page)).toEqual({ kind: "unknown" });
   });
 
-  it("routes just these three commands", () => {
+  it("#4146: a mark goes only for the app's own page", async () => {
+    const { host, reached } = countingHost();
+    const mark = { type: "pairedDeviceMark", stamp, deviceId: "device-1", mine: true } as const;
+    expect(await answerPairedDeviceCommand(mark, host, () => false)).toEqual({
+      kind: "failed",
+      reason: "other",
+    });
+    expect(reached).toEqual([]);
+    expect(await answerPairedDeviceCommand(mark, host, page)).toEqual({ kind: "done" });
+    expect(reached).toEqual(["mark true"]);
+  });
+
+  it("routes just these commands", () => {
+    expect(
+      isPairedDeviceCommand({ type: "pairedDeviceMark", stamp, deviceId: "d", mine: false }),
+    ).toBe(true);
     expect(isPairedDeviceCommand({ type: "pairedDevices" })).toBe(true);
     expect(isPairedDeviceCommand({ type: "pairedDeviceRemove", stamp, deviceId: "d" })).toBe(true);
     expect(isPairedDeviceCommand({ type: "machinePhoneRemove", deviceId: "d" })).toBe(false);
@@ -450,6 +516,12 @@ describe("Paired devices from a window: the bridge takes only a whole press", ()
       parseBridgeCommand({ type: "pairedDeviceRemove", stamp, deviceId: "d", extra: 1 }),
     ).toEqual({ type: "pairedDeviceRemove", stamp, deviceId: "d" });
     expect(parseBridgeCommand({ type: "pairedDevices", stamp })).toEqual({ type: "pairedDevices" });
+    const mark = { type: "pairedDeviceMark", stamp, deviceId: "d", mine: true };
+    expect(parseBridgeCommand({ ...mark, extra: 1 })).toEqual(mark);
+    expect(parseBridgeCommand({ ...mark, code: "ABCD2345" })).toEqual({
+      ...mark,
+      code: "ABCD2345",
+    });
   });
 
   it("refuses one without its list's engine or connection, an empty id, or a name the engine refuses", () => {
@@ -461,6 +533,11 @@ describe("Paired devices from a window: the bridge takes only a whole press", ()
       { type: "pairedDeviceRemove", stamp: { gatewayId: "engine-1", target: 1 }, deviceId: "d" },
       { type: "pairedDeviceRemove", stamp, deviceId: "" },
       { type: "pairedDeviceRemove", stamp, deviceId: 7 },
+      { type: "pairedDeviceMark", stamp, deviceId: "d" },
+      { type: "pairedDeviceMark", stamp, deviceId: "d", mine: "yes" },
+      { type: "pairedDeviceMark", stamp, deviceId: "d", mine: false, code: "ABCD2345" },
+      { type: "pairedDeviceMark", stamp, deviceId: "d", mine: true, code: "ABCD 2345" },
+      { type: "pairedDeviceMark", stamp, deviceId: "d", mine: true, code: 7 },
       { type: "pairedDeviceRename", stamp, deviceId: "d", name: "two\nlines" },
       { type: "pairedDeviceRename", stamp, deviceId: "d", name: "   " },
       { type: "pairedDeviceRename", stamp, deviceId: "d", name: "x".repeat(61) },

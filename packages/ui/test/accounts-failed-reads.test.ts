@@ -19,13 +19,13 @@ import { useAccountsSection } from "../src/bots/AccountsSection.tsx";
 import { useModelsSection } from "../src/bots/ModelsSection.tsx";
 import { failedReadsNote } from "../src/bots/words.ts";
 
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",
   scopes: ["operator.read", "operator.write", "operator.admin"],
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   serverVersion: "2026.11.12",
 };
 const NAMES = ["Juniper", "Chooser", "Maple", "Marlow", "Otto", "Pip", "Wren", "Second", "Rook"];

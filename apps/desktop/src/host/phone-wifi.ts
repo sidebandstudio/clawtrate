@@ -6,6 +6,7 @@
 // with a code made here.
 import type {
   ClawtrateState,
+  EngineKeyRenewal,
   PhoneAddressCode,
   PhoneRemoval,
   PhoneTailscaleCode,
@@ -15,7 +16,13 @@ import type {
   TailscaleProblem,
   WifiOn,
 } from "@clawtrate/core";
-import { EngineRefusal, engineLink, NotAvailable, parseEngineLink } from "@clawtrate/engine-client";
+import {
+  EngineRefusal,
+  engineLink,
+  keyMissing,
+  NotAvailable,
+  parseEngineLink,
+} from "@clawtrate/engine-client";
 import { lanPortTaken } from "@clawtrate/engine/wire";
 
 /** What is used of this computer's engine: a call as its owner. */
@@ -51,7 +58,7 @@ export async function wifiOn(engine: OwnerCalls, caller: () => boolean): Promise
     on = await engine.call("lan.on", {});
   } catch (error) {
     const port = takenPort(error);
-    return port === undefined ? failed : { kind: "port-taken", port };
+    return port === undefined ? (keyMissing(error) ?? failed) : { kind: "port-taken", port };
   }
   const { addresses } = (on ?? {}) as { addresses?: unknown };
   return Array.isArray(addresses) && addresses.length === 0
@@ -61,11 +68,13 @@ export async function wifiOn(engine: OwnerCalls, caller: () => boolean): Promise
 
 /** A code the engine made, as a link for `host`, or failed: only a link the phone reads back. */
 function madeCode(made: unknown, lan: boolean): PhoneWifiCode {
-  const { code, host, pin, expiresAt, codeId } = (made ?? {}) as Record<string, unknown>;
+  const { code, host, pin, key, expiresAt, codeId } = (made ?? {}) as Record<string, unknown>;
   if (typeof code !== "string" || typeof host !== "string" || typeof expiresAt !== "number")
     return { kind: "failed" };
   if (lan !== (typeof pin === "string")) return { kind: "failed" };
-  const link = lan ? engineLink(host, code, pin as string) : engineLink(host, code);
+  // An engine from before the key's name in codes gives none.
+  const named = typeof key === "string" ? key : undefined;
+  const link = engineLink(host, code, lan ? (pin as string) : undefined, named);
   const read = parseEngineLink(link);
   if (read === null || read.pin !== pin) return { kind: "failed" };
   const id = typeof codeId === "string" ? { codeId } : {};
@@ -85,9 +94,9 @@ export async function phoneWifiCode(
   if (!caller()) return { kind: "failed" };
   try {
     return madeCode(await engine.call("device.code.create", { lan: true }), true);
-  } catch {
-    // Nothing of the error: its words are the engine's.
-    return { kind: "failed" };
+  } catch (error) {
+    // Only as a kind: its words are the engine's.
+    return keyMissing(error) ?? { kind: "failed" };
   }
 }
 
@@ -121,6 +130,21 @@ export async function phoneAddressCode(
   try {
     const made = madeCode(await engine.call("device.code.create", { host }), false);
     return made.kind === "made" ? made : { kind: "failed" };
+  } catch (error) {
+    return keyMissing(error) ?? { kind: "failed" };
+  }
+}
+
+/** Has the engine make a new key, where the one devices check is gone or can't be read. */
+export async function renewKey(
+  engine: OwnerCalls,
+  caller: () => boolean,
+): Promise<EngineKeyRenewal> {
+  if (!caller()) return { kind: "failed" };
+  try {
+    const { key, byHand } = (await engine.call("key.renew", {})) as Record<string, unknown>;
+    if (typeof byHand === "string") return { kind: "by-hand", command: byHand };
+    return { kind: typeof key === "string" ? "made" : "failed" };
   } catch {
     return { kind: "failed" };
   }
@@ -232,7 +256,8 @@ export async function phoneTailscaleCode(
   try {
     made = madeCode(await engine.call("device.code.create", { host: on.host }), false);
   } catch (error) {
-    return { kind: "failed", reason: thrown(error) };
+    // The entry stays on; a new key, then Turn on again, makes the code.
+    return keyMissing(error) ?? { kind: "failed", reason: thrown(error) };
   }
   if (made.kind !== "made" || parseEngineLink(made.link)?.host !== on.host)
     return { kind: "failed", reason: "failed" };
@@ -272,6 +297,7 @@ export interface PhoneWifiHost {
    */
   tailscaleCode(engineId: string, caller: () => boolean): Promise<PhoneTailscaleCode>;
   tailscaleOff(engineId: string, caller: () => boolean): Promise<TailscaleOff>;
+  renewKey(caller: () => boolean): Promise<EngineKeyRenewal>;
   /** Stops following the engine's word that a code was redeemed. */
   stop(): void;
 }
@@ -356,6 +382,7 @@ export function phoneWifiHost(engine: OwnerEngine, shown?: ShownView): PhoneWifi
       oneAtATime({ kind: "failed", reason: "busy" }, () =>
         tailscaleOff(engine, phoneTarget(engine, local(caller), engineId)),
       ),
+    renewKey: (caller) => renewKey(engine, caller),
     stop() {
       unfollow();
       generation += 1;

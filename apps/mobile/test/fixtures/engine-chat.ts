@@ -16,22 +16,16 @@ import {
   type SendLimits,
   type Task,
 } from "@clawtrate/core";
-import {
-  createEngineClient,
-  createEngineSession,
-  type EngineSocket,
-} from "@clawtrate/engine-client";
+import { createEngineSession } from "@clawtrate/engine-client";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer, type TestRendererOptions } from "react-test-renderer";
+import { act, type ReactTestRenderer, type TestRendererOptions } from "react-test-renderer";
 import { onTestFinished } from "vitest";
-import { WebSocket } from "ws";
+import { mount } from "./render.ts";
 import {
   bot as makeBot,
   engine,
-  manualClock,
-  SECRET,
+  peer,
   until as reached,
-  type Hold,
   type Peer,
 } from "../../../../packages/engine-client/test/engine.ts";
 import { createAttached } from "../../src/attached.ts";
@@ -126,19 +120,10 @@ export interface EngineChat {
   sent(kind: string): unknown[];
 }
 
-/**
- * A client of the engine at `address`, connected as its owner, as the engine harness's `peer` makes
- * one, whose frames from the engine can be held (`Held`). Each frame is handed over on a turn of
- * the event loop of its own, as `peer` hands them.
- */
 async function heldPeer(
   address: string,
   fileLimits?: SendLimits,
 ): Promise<{ me: Peer; held: Held }> {
-  const sockets: Peer["sockets"] = [];
-  const cut: Peer["cut"] = { after: null };
-  // The harness's own hold, as `peer` keeps it: a frame `when` takes waits in `frames`.
-  const hold: Hold = { when: null, frames: [] };
   let waiting: Array<{ frame: Frame | null; go: () => void }> = [];
   /** What is held: everything, or the messages `which` picks; nothing when null. */
   let holding: { which: ((frame: Frame) => boolean) | null } | null = null;
@@ -173,93 +158,17 @@ async function heldPeer(
     drop: () => void (waiting = []),
     rewrite: null,
   };
-  const clock = manualClock();
-  const client = createEngineClient({
-    credential: SECRET,
-    clock,
+  const me = await peer(address, {
     ...(fileLimits === undefined ? {} : { fileLimits }),
-    open(url) {
-      const socket = new WebSocket(url);
-      const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-      const opened = { socket, sent: [] as Record<string, unknown>[], closed };
-      sockets.push(opened);
-      const send = socket.send.bind(socket);
-      socket.send = ((data: string) => {
-        const frame = JSON.parse(data) as Frame;
-        held.rewrite?.(frame);
-        opened.sent.push(frame);
-        send(JSON.stringify(frame));
-        if (cut.after?.(frame)) {
-          cut.after = null;
-          socket.terminate();
-        }
-      }) as typeof socket.send;
-      // While everything is held, a close waits behind the messages before it, as they came.
-      return handedOver(socket, (deliver, event, raw) => {
-        const frame =
-          event === "onmessage"
-            ? (JSON.parse(String((raw as { data: unknown }).data)) as Frame)
-            : null;
-        if (frame !== null && hold.when?.(frame)) {
-          return void hold.frames.push({ frame, deliver });
-        }
-        const waits =
-          holding !== null &&
-          (holding.which === null
-            ? event === "onmessage" || event === "onclose"
-            : frame !== null && holding.which(frame));
-        if (waits) waiting.push({ frame, go: deliver });
-        else setImmediate(deliver);
-      });
-    },
+    rewrite: (frame) => held.rewrite?.(frame),
+    holdsQueued: true,
   });
-  onTestFinished(() => client.stop());
-  const session = createEngineSession(client);
-  await client.connect({ url: address });
-  const me: Peer = {
-    client,
-    session,
-    clock,
-    sockets,
-    cut,
-    hold,
-    apply: (command) => session.apply(command),
+  me.hold.defer = (frame, go) => {
+    if (!holding || (holding.which && (!frame || !holding.which(frame)))) return false;
+    waiting.push({ frame, go });
+    return true;
   };
   return { me, held };
-}
-
-type Handler = ((event: unknown) => void) | null;
-const EVENTS = ["onopen", "onmessage", "onclose", "onerror"] as const;
-
-/** The socket as the client sees it, each event handed over when `schedule` says. */
-function handedOver(
-  socket: WebSocket,
-  schedule: (deliver: () => void, event: (typeof EVENTS)[number], raw: unknown) => void,
-): EngineSocket {
-  const handlers: Record<(typeof EVENTS)[number], Handler> = {
-    onopen: null,
-    onmessage: null,
-    onclose: null,
-    onerror: null,
-  };
-  for (const name of EVENTS) {
-    socket[name] = ((event: unknown) =>
-      schedule(() => handlers[name]?.(event), name, event)) as never;
-  }
-  const shown = {
-    get readyState() {
-      return socket.readyState;
-    },
-    send: (data: string) => socket.send(data),
-    close: (code?: number) => socket.close(code),
-  };
-  for (const name of EVENTS) {
-    Object.defineProperty(shown, name, {
-      get: () => handlers[name],
-      set: (handler: Handler) => (handlers[name] = handler),
-    });
-  }
-  return shown as unknown as EngineSocket;
 }
 
 /**
@@ -373,16 +282,10 @@ export async function drawAppearing(
       { value: runtime },
       createElement(ThemeContext.Provider, { value: themeFor(scheme) }, createElement(Live)),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      tree(options.dark ? "dark" : "light"),
-      options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined,
-    );
-  });
-  onTestFinished(async () => {
-    await act(async () => renderer.unmount());
-  });
+  const renderer = await mount(
+    tree(options.dark ? "dark" : "light"),
+    options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined,
+  );
   return {
     renderer,
     appearance: (scheme) => act(async () => renderer.update(tree(scheme))),

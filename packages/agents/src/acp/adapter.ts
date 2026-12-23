@@ -22,6 +22,14 @@ import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
 import { ASK_DEADLINE_MS, askPrompt } from "../ask.ts";
 import { runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import {
+  ASKS_HELD,
+  notAsked,
+  notHeldLine,
+  RULES_ENFORCED,
+  RulesNotHeldError,
+  unenforced,
+} from "../rules.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { ACP_ERRORS } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
@@ -89,6 +97,14 @@ export class AcpAdapter implements AgentAdapter {
     const { agent } = this.#options;
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const input: OpenSessionInput = { ...given, env: { ...given.env } };
+    // No hook here answers a call before it runs: never run with a rule the engine doesn't hold.
+    const cannot = [
+      ...(input.rules === undefined
+        ? []
+        : unenforced(input.rules, RULES_ENFORCED[agent.kind] ?? [])),
+      ...notAsked(input.askFirst ?? [], ASKS_HELD[agent.kind]),
+    ];
+    if (cannot.length > 0) throw new RulesNotHeldError(notHeldLine(agent.name, cannot));
     if (
       input.permissionMode !== undefined &&
       !(agent.permissionModes ?? []).includes(input.permissionMode)
@@ -136,6 +152,7 @@ export class AcpAdapter implements AgentAdapter {
     onStart?: () => void,
   ): Promise<AcpSession> {
     if (signal?.aborted) throw new Error(`${agent.name} was stopped`);
+    input.beforeActing?.();
     let process: CodexProcess;
     try {
       process = (this.#options.start ?? spawnStdio)(launch);
@@ -150,6 +167,7 @@ export class AcpAdapter implements AgentAdapter {
     // A retired process is replaced by the same program, started the same way, after the same
     // look for a setup of its own that could undo the binding.
     const restart = () => {
+      input.beforeActing?.();
       this.#override(input, host);
       return start(launch);
     };
@@ -456,7 +474,7 @@ export class AcpAdapter implements AgentAdapter {
     if (agent.bind === undefined) return {};
     this.#override(input, host);
     if (input.model === undefined) return {};
-    const binding = agent.bind(input.model, input.permissionMode);
+    const binding = agent.bind(input.model, input.permissionMode, input.engineAsks?.tools);
     if (binding === undefined) {
       // The id as text shows it, and without a secret the caller gave.
       const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);

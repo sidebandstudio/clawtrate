@@ -3,8 +3,8 @@
 // shows at once, in the raised fill until the gateway accepts it and in your colour then, with a
 // line under it while its delivery needs saying; once history holds it, core takes it out of the
 // outbox as the history row comes in, so it shows exactly once. Messages that wait (queued, held,
-// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Edit on
-// the engine, Send now (not while the run stops or a question is pending, nor on the engine while
+// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Sends when
+// it's done, Edit on the engine, Tell it now (not while the run stops or a question is pending, nor on the engine while
 // the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
 // sent, Send or Send again and Remove; Couldn't start, Try again and Delete. A new task's first
 // message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
@@ -22,16 +22,19 @@ import {
   type SentAttachment,
   type TaskCreation,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import {
   couldNotStart,
   heldByEngine,
   outgoingBubbles,
   questionPending,
+  sendName,
   shelfMessages,
   steersOutside,
 } from "../../../../packages/ui/src/live.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
+import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
 
@@ -82,13 +85,13 @@ export const OUTBOX_WORDS = {
   failed: "Failed to send",
   notStarted: "Couldn't start",
   notSent: "Not sent",
-  queued: "Queued",
+  queued: "Sends when it's done",
   held: "Held until you answer",
   /** Where a question this phone doesn't answer, or an approval, is answered. */
   answerElsewhere: "Answer it in Clawtrate on your computer.",
   /** A question this phone can answer is drawn above (`answersHere`). */
   answerAbove: "Answer the question above.",
-  steerAsked: "Steer requested",
+  steerAsked: "Telling it now…",
   checkingTask: "No answer from the gateway yet. Checking whether the task was created…",
   unknownTask: "Not known whether the task was created",
   started: "Started as a new task",
@@ -114,7 +117,7 @@ const RESEND: OutgoingAction[] = [
 /**
  * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
  * A held one says where to answer: above, when `answersHere`, else on the computer. A queued one
- * offers Send now only when `sendNow`: not while the run stops or a question is pending; on the
+ * offers Tell it now only when `sendNow`: not while the run stops or a question is pending; on the
  * engine (`on`), Edit too, when it has no files and replies to no message.
  */
 export function outgoingRow(
@@ -125,8 +128,9 @@ export function outgoingRow(
   sendNow = false,
   /** On the engine, its machine's name. */
   on?: string,
+  machines?: readonly WorkMachine[],
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere, sendNow, on);
+  const row = drawnRow(message, connected, answersHere, sendNow, on, machines);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -135,12 +139,14 @@ export function outgoingRow(
       : message.status === "held"
         ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
-    // On its way, the engine has never seen its id: Edit and Cancel would fail.
-    actions: message.onItsWay
-      ? []
-      : writes
-        ? row.actions
-        : row.actions.filter((a) => takesAway(a.command)),
+    // On its way, the engine has never seen its id: Edit and Cancel would fail. One still waiting
+    // here behind the last one (`queued`) is the engine client's to act on.
+    actions:
+      message.onItsWay && message.status !== "queued"
+        ? []
+        : writes
+          ? row.actions
+          : row.actions.filter((a) => takesAway(a.command)),
   };
 }
 
@@ -150,6 +156,7 @@ function drawnRow(
   answersHere: boolean,
   sendNow: boolean,
   on: string | undefined,
+  machines: readonly WorkMachine[] | undefined,
 ): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
@@ -207,20 +214,22 @@ function drawnRow(
         ],
       };
     }
-    case "queued":
+    case "queued": {
+      // A file can't join this phone's draft, and a reply needs the message it answers.
+      const canEdit = on !== undefined && message.attachments.length === 0 && !message.replyToId;
+      const wait = waitingComputer(machines, message.waitsFor, canEdit);
       return {
         ...row,
-        caption: W.queued,
+        caption: wait?.label ?? W.queued,
         actions: [
-          // The engine takes a queued message back; a file it keeps can't join this phone's draft,
-          // and a reply's words would come back without the message it answers.
-          ...(on !== undefined && message.attachments.length === 0 && !message.replyToId
-            ? [{ label: "Edit", command: "takeBackMessage" } as const]
+          ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
+          ...(sendNow && !wait?.removed
+            ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
             : []),
-          ...(sendNow ? [{ label: "Send now", command: "sendQueuedNow" } as const] : []),
           { label: "Cancel", command: "cancelQueued" },
         ],
       };
+    }
     case "held":
       return {
         ...row,
@@ -259,10 +268,12 @@ export function spokenState(
   historyRead: boolean,
   answersHere = false,
   on?: string,
+  machines?: readonly WorkMachine[],
 ): string | null {
   // Cancelled: it was never sent, and nothing more is said of it.
   if (message?.status === "cancelled") return null;
-  if (message) return outgoingRow(message, connected, true, answersHere, false, on).status;
+  if (message)
+    return outgoingRow(message, connected, true, answersHere, false, on, machines).status;
   const W = outboxWords(on);
   const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
   if (onItsWay && !historyRead) return said;
@@ -343,8 +354,10 @@ export function withOutgoing(
   bots?: readonly Pick<Bot, "id" | "name">[],
   /** On the engine, its machine's name (`endingRows`). */
   on?: string,
-  /** The engine takes a queued message's Send now: no turn runs, or the running one takes it. */
+  /** The engine takes a queued message's Tell it now: no turn runs, or the running one takes it. */
   sendsNow = true,
+  /** On the engine, the machines bots work on: a message waits for one that isn't connected. */
+  machines?: readonly WorkMachine[],
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -406,7 +419,7 @@ export function withOutgoing(
       else put(after, at, message);
     } else put(before, promptPlaces.get(message.id) ?? live.get(owner) ?? reply, message);
   }
-  // Send now steers into the run, so not while it stops or a question holds every message.
+  // Tell it now steers into the run, so not while it stops or a question holds every message.
   const sendNow = sendsNow && active?.state !== "stopping" && !questionPending(transcript, active);
   const shown: ShownRow[] = [
     ...rows
@@ -425,7 +438,7 @@ export function withOutgoing(
     ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots, on),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
-      outgoingRow(message, connected, writes, answersHere, sendNow, on),
+      outgoingRow(message, connected, writes, answersHere, sendNow, on, machines),
     ),
   ];
 }

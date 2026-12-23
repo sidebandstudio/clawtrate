@@ -14,7 +14,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Claude Code · Max.
+  - text: Marlow moves to Claude Code.
   - button "Remove…"
   - status: It was renamed to Garden in the meantime.
 - status

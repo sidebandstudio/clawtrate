@@ -18,9 +18,18 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { createSituation } from "../src/situation.ts";
-import { ALREADY_READ } from "../src/turns/commands.ts";
+import { ALREADY_READ, LEFT_ITS_MACHINE } from "../src/turns/commands.ts";
+import { recoverRunning } from "../src/effects.ts";
+import { KEPT_FILES_MIGRATION } from "../src/schema.ts";
 import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
-import { BEFORE_HANDED, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_HANDED,
+  BEFORE_KEPT_FILES,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 const NOT_WAITING = "That message is not waiting.";
@@ -259,6 +268,7 @@ describe("taking a queued message back", () => {
       committed: true,
       sequence: expect.any(Number),
       made: [],
+      at: expect.any(Number),
     });
     expect(e.message(queued)).toBeUndefined();
     expect(e.turnOf(queued)).toBeUndefined();
@@ -271,14 +281,14 @@ describe("taking a queued message back", () => {
       );
     }
     db.close();
-    // Put and not sent, kept from now as a file just put is.
+    // Put and not sent, kept from now.
     for (const id of [notes, plan]) {
       expect(e.record.view((state) => state.storedFile(id))).toMatchObject({
         messageId: null,
         createdAt: e.clock.now(),
       });
     }
-    expect(e.record.view((state) => state.unsentFileBytes())).toBe(30);
+    expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
     // A repeat answers as any repeated command does.
     peer.send(back);
     expect(await peer.next()).toEqual({ ...answer, committed: false });
@@ -292,26 +302,88 @@ describe("taking a queued message back", () => {
     expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
   });
 
-  it("refuses a message that is not waiting, and one whose files would be too many unsent", async () => {
+  it("refuses a message that is not waiting", async () => {
     const e = await engine();
     const running = e.send({ text: "First" });
     await vi.waitFor(() => expect(e.turnOf(running)).toBe("running"));
     expect(refusal(e.commit("queued.take-back", { messageId: running }))).toBe(NOT_WAITING);
     expect(refusal(e.commit("queued.take-back", { messageId: "no-such" }))).toBe(NOT_WAITING);
+  });
 
-    // Half of all that may wait unsent, in this task's message; the other half and a byte put in
-    // other tasks, as a task holds at most a half.
+  it("#4791: files of messages taken back never fill the room for files not sent, nor does it refuse an Edit", async () => {
+    const e = await engine();
+    e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).turns[0]?.status).toBe("running"));
+    const TOO_MANY = "Too many files are waiting to be sent. Send or remove some first.";
     const many = MAX_UNSENT_FILE_BYTES / 2 / MAX_SENT_FILE_BYTES;
     const half = Array.from({ length: many }, (_, n) => e.put(`${n}.bin`, MAX_SENT_FILE_BYTES));
     const queued = e.send({ text: "Big", files: half });
-    const other = e.task("Other");
-    for (let n = 0; n < many; n++) e.put(`${n}.bin`, MAX_SENT_FILE_BYTES, other);
-    e.put("one.bin", 1, e.task("Third"));
-    const before = e.record.snapshot(e.taskId);
-    expect(refusal(e.commit("queued.take-back", { messageId: queued }))).toBe(
-      "Too many files are waiting to be sent. Send or remove some first.",
+    // Every byte that may wait is taken by files only put, in other tasks.
+    for (const title of ["Second", "Third"]) {
+      const task = e.task(title);
+      for (let n = 0; n < many; n++) e.put(`${n}.bin`, MAX_SENT_FILE_BYTES, task);
+    }
+    const oneMore = (taskId: string) =>
+      refusal(
+        e.commit("file.put", { taskId, name: "a.txt", type: "text/plain", size: 1, hash: HASH }),
+      );
+    const last = e.task("Fourth");
+    expect(oneMore(last)).toBe(TOO_MANY);
+    expect(refusal(e.commit("queued.take-back", { messageId: queued }))).toBe("accepted");
+    // The files only put gone after their hour, the old ones lie there and block no one's upload.
+    const at = e.clock.now() + 1;
+    e.commit("files.expire", { before: at, keptBefore: 0 });
+    expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
+    expect(e.record.view((state) => half.every((id) => state.storedFile(id)))).toBe(true);
+    for (const title of ["Fifth", "Sixth"]) {
+      const task = e.task(title);
+      for (let n = 0; n < many; n++) e.put(`${n}.bin`, MAX_SENT_FILE_BYTES, task);
+    }
+    // Their own task's room is what bounds them.
+    expect(oneMore(e.taskId)).toBe("This task has no room for more files.");
+  });
+
+  it("#4791: taken back, sent and taken back again, a file is one file, kept from the last time", async () => {
+    const e = await engine();
+    e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).turns[0]?.status).toBe("running"));
+    const file = e.put("notes.txt", 10);
+    const keptAt = () => e.sql("SELECT kept_at FROM files WHERE id = ?", file)?.kept_at;
+    for (const text of ["Once", "Twice"]) {
+      const queued = e.send({ text, files: [file] });
+      expect(keptAt()).toBeNull();
+      e.clock.advance(60_000);
+      expect(refusal(e.commit("queued.take-back", { messageId: queued }))).toBe("accepted");
+      expect(keptAt()).toBe(e.clock.now());
+    }
+    expect(e.sql("SELECT COUNT(*) AS n FROM files")?.n).toBe(1);
+  });
+
+  it("#4791: a record from before keeps what was taken back then, and nothing only put", async () => {
+    const e = await engine();
+    e.send({ text: "First" });
+    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).turns[0]?.status).toBe("running"));
+    const back = e.put("back.txt", 10);
+    const queued = e.send({ text: "Then", files: [back] });
+    e.clock.advance(60_000);
+    e.commit("queued.take-back", { messageId: queued });
+    const waiting = e.put("waiting.txt", 10);
+    e.send({ text: "Later", files: [waiting] });
+    e.clock.advance(60_000);
+    const onlyPut = e.put("put.txt", 10);
+    const at = e.clock.now();
+    e.record.close();
+
+    const db = new DatabaseSync(e.path);
+    db.exec(
+      `${BEFORE_KEPT_FILES} UPDATE meta SET value = '${KEPT_FILES_MIGRATION - 1}' WHERE key = 'schema_version';`,
     );
-    expect(e.record.snapshot(e.taskId)).toEqual(before);
+    db.close();
+    const record = testRecord(e.path);
+    const ids = record.view((state) => state.unsentFiles(at + 1, 0).map((file) => file.id));
+    expect(ids).toEqual([onlyPut]);
+    const kept = record.view((state) => state.unsentFiles(0, at + 1).map((file) => file.id));
+    expect(kept).toEqual([back]);
   });
 
   it("takes back whole or refuses whole when its turn starts at the same moment, either order", async () => {
@@ -483,6 +555,132 @@ describe("a steered message", () => {
     expect(e.given[1]?.context).toContain(told);
   });
 
+  it("#2531: a steer to a turn on a machine that the process ended before giving it gets a turn of its own", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const taskId = taskIdOf(createTask(record, "create"));
+    const turnId = String(
+      commit("message.send", { taskId, text: "First" }).events[0]?.payload.startsTurn,
+    );
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE turns SET works_on = 'machine-1' WHERE id = ?").run(turnId);
+    commit("turn.begin", { turnId, canSteer: true });
+    const messageId = String(commit("message.send", { taskId, text: "Steered" }).receipt.made[0]);
+    expect(record.view((state) => state.message(messageId))?.status).toBe("steered");
+    // Its steer was running, never handed, when the process ended: cancelled, as the restart does.
+    db.prepare("UPDATE effects SET status = 'running' WHERE kind = 'turn.steer'").run();
+    recoverRunning(db, 2000);
+    db.close();
+    commit("turns.recover", {});
+    expect(record.view((state) => state.message(messageId))?.status).not.toBe("steered");
+    // A turn of its own; this bot is no longer on that machine, so it is written ended with why.
+    expect(record.view((state) => state.turnOfMessage(messageId))).toMatchObject({
+      status: "failed",
+      failureMessage: LEFT_ITS_MACHINE,
+    });
+  });
+
+  it("#2531: a steer or an answer given to a turn on a machine as the process ended is never given again", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const raw = (sql: string, ...values: string[]) => {
+      const db = new DatabaseSync(path);
+      try {
+        return db.prepare(sql).all(...values);
+      } finally {
+        db.close();
+      }
+    };
+    const working = (onMachine: boolean) => {
+      const taskId = taskIdOf(createTask(record, `create-${++n}`));
+      const turnId = String(
+        commit("message.send", { taskId, text: "First" }).events[0]?.payload.startsTurn,
+      );
+      if (onMachine) raw("UPDATE turns SET works_on = 'machine-1' WHERE id = ?", turnId);
+      commit("turn.begin", { turnId, canSteer: true });
+      commit("message.send", { taskId, text: "Steered" });
+      commit("turn.request", {
+        turnId,
+        requestId: "q1",
+        kind: "question",
+        prompt: "Which day?",
+        options: [],
+        status: "open",
+      });
+      commit("request.answer", { turnId, requestId: "q1", answer: { text: "Friday" } });
+      return turnId;
+    };
+    // By id: a cancelled effect keeps none of its payload.
+    const idsOf = (turnId: string) =>
+      raw(
+        `SELECT effect_id FROM effects WHERE kind IN ('turn.steer', 'request.respond')
+           AND json_extract(payload_json, '$.turnId') = ?`,
+        turnId,
+      ).map((row) => String(row.effect_id));
+    const given = (ids: string[]) =>
+      `SELECT kind, status FROM effects WHERE effect_id IN (${ids.map((id) => `'${id}'`).join(", ")})
+         ORDER BY kind`;
+    const there = idsOf(working(true));
+    const here = idsOf(working(false));
+    // Both were running when the process ended.
+    raw("UPDATE effects SET status = 'running' WHERE kind IN ('turn.steer', 'request.respond')");
+    const db = new DatabaseSync(path);
+    recoverRunning(db, 2000);
+    db.close();
+    expect(raw(given(there))).toEqual([
+      { kind: "request.respond", status: "cancelled" },
+      { kind: "turn.steer", status: "cancelled" },
+    ]);
+    // A turn here goes on as before: tried again, and falls back when it finds no turn.
+    expect(raw(given(here))).toEqual([
+      { kind: "request.respond", status: "pending" },
+      { kind: "turn.steer", status: "pending" },
+    ]);
+  });
+
+  it("#2531: meant for a turn on a machine the bot has left, is never run anywhere else, a steer or an answer", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const taskId = taskIdOf(createTask(record));
+    const first = commit("message.send", { taskId, text: "First" });
+    const turnId = String(first.events[0]?.payload.startsTurn);
+    // It ran on a machine; the bot works here now.
+    const db = new DatabaseSync(path);
+    db.prepare(
+      "UPDATE turns SET works_on = 'machine-1', subscription_id = 'codex' WHERE id = ?",
+    ).run(turnId);
+    db.close();
+    commit("turn.begin", { turnId, canSteer: true });
+    const steered = String(commit("message.send", { taskId, text: "Steered" }).receipt.made[0]);
+    commit("message.hand", { messageId: steered });
+    commit("turn.request", {
+      turnId,
+      requestId: "q1",
+      kind: "question",
+      prompt: "Which day?",
+      options: [],
+      status: "open",
+    });
+    commit("request.answer", { turnId, requestId: "q1", answer: { text: "Friday" } });
+    commit("turn.end", { turnId, status: "failed" });
+
+    commit("message.requeue", { messageId: steered });
+    const own = record.view((state) => state.turnOfMessage(steered));
+    expect(own).toMatchObject({ status: "failed", failureMessage: LEFT_ITS_MACHINE });
+    const before = record.snapshot(taskId).messages.length;
+    expect(commit("request.forward", { turnId, requestId: "q1" }).events).toEqual([]);
+    expect(record.snapshot(taskId).messages).toHaveLength(before);
+  });
+
   it("can't be unlinked before its steer is given, and stays given if it is requeued and fails", () => {
     const record = testRecord();
     let n = 0;
@@ -642,7 +840,11 @@ describe("whether a turn reached the agent's program", () => {
     commit("turn.begin", { turnId: given.turnId });
     commit("turn.hand", { turnId: given.turnId });
     commit("turns.recover", {});
-    expect(turnEvents("turn.ended")).toEqual([false, true]);
+    // The turn given ends as before; the one whose session was still opening is put back to go
+    // again, given nothing yet.
+    expect(turnEvents("turn.ended")).toEqual([true]);
+    expect(record.snapshot(taskId).turns).toMatchObject([{ status: "running", handed: false }]);
+    expect(turnEvents("turn.recovering")).toHaveLength(1);
     expect(handedAgrees(record, other, given.messageId)).toBe(true);
     expect(handedAgrees(record, taskId, opening.messageId)).toBe(false);
   });

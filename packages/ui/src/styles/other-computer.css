@@ -21,8 +21,14 @@
 /* A card outside Settings keeps Settings' inset. */
 .other-sheet .settings-card,
 .other-screen .settings-card,
-.empty-way-in .settings-card {
+.empty-way-in .settings-card,
+.fr-page > .settings-card {
   padding: 0 16px;
+}
+
+/* On the first run's page, as far from the welcome as that page's parts are. */
+.fr-page > .settings-card {
+  margin-top: 22px;
 }
 
 /* A row of a card's actions: the way back first, the other at the row's end. */
@@ -132,6 +138,26 @@
   overflow-wrap: anywhere;
 }
 
+.other-added {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.other-added:has(p:empty) {
+  margin: 0;
+}
+
+div.other-added p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
 .other-sheet .form-error {
   margin: 0 0 14px;
 }
@@ -207,6 +233,11 @@
 .other-screen-card {
   width: min(520px, 100%);
   animation: other-in 160ms ease-out;
+}
+
+/* Focus the cover gave its card's title shows no box, as on the sheets' titles. */
+.other-screen .settings-card-title:focus {
+  outline: none;
 }
 
 /* Loading the other machine's bots: three characters over a title and one line, centred. Each
@@ -312,14 +343,22 @@
   }
 }
 
-.rail:has(> .rail-cover) > .bot-list {
-  flex: 0 0 auto;
+/* In one pane the card is under the other computers' bots: whole, while a long list scrolls. A very
+   short window scrolls the whole rail instead (app.css). */
+@media (min-height: 551px) {
+  .rail:has(> .rail-cover) > .bot-list,
+  .rail:has(> .rail-cover) .rail-roster-view {
+    flex: 0 1 auto;
+  }
 }
 
 .rail-cover {
   display: grid;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
+}
+
+.rail:has(> .rail-settings) > .rail-cover {
+  display: none;
 }
 
 @keyframes other-in {
@@ -337,7 +376,7 @@
 }
 
 /* Settings › Machines: cards a step apart. A machine's row opens its page from anywhere on it;
-   Switch sits above. */
+   Retry sits above. */
 .mh-cards > .settings-card + .settings-card,
 .mh-cards > .settings-card + .settings-note + .settings-card {
   margin-top: 12px;
@@ -345,6 +384,24 @@
 
 .mh-row {
   position: relative;
+}
+
+.mh-iphone a {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-base);
+  line-height: 1.4;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.mh-iphone-code {
+  padding-bottom: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-align: center;
 }
 
 .mh-open {
@@ -394,6 +451,69 @@
   color: var(--text-faint);
 }
 
+/* A row's state: at its end, or at phone width after its grey line, so its name has the room. */
+.mh-end {
+  display: contents;
+}
+
+.mh-sub {
+  display: none;
+}
+
+/* The dot stays with its word when the line wraps. */
+.mh-sub-word {
+  white-space: nowrap;
+}
+
+.mh-sub-word > .settings-card-dot {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+
+@media (max-width: 520px) {
+  .mh-row > .mh-end {
+    display: none;
+  }
+
+  .mh-sub {
+    display: inline;
+  }
+
+  /* Under this Mac's background side's long line, the state starts a line of its own. */
+  .mh-sub.mh-sub-own {
+    display: block;
+  }
+
+  .mh-stop {
+    display: none;
+  }
+
+  /* Tighter between the mark, the name, Retry and the chevron: the name's two lines get the room. */
+  .cp-list .mh-row {
+    gap: 8px;
+  }
+
+  /* A name wraps before it is cut: up to two lines, cut only at the end of the second. */
+  .mh-row .settings-card-title,
+  .mh-row .sp-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    /* Lines filled to the end, so a long name's last characters, which tell it apart, still fit. */
+    word-break: break-all;
+  }
+
+  /* This computer's name is words, as "This Mac, while Clawtrate is open": broken between them. */
+  .mh-row[data-machine="here"] .settings-card-title,
+  .mh-row[data-machine="here"] .sp-title {
+    word-break: normal;
+  }
+}
+
 .mh-tag {
   margin-left: 6px;
   padding: 2px 7px;
@@ -431,6 +551,40 @@
   margin-left: 0;
 }
 
+/* Another computer's page: its state and button at the row's end or, where all three don't fit,
+   together under how it is reached, so no word is cut. */
+.mh-away-end {
+  display: contents;
+}
+
+.mh-away-end > .button {
+  flex: none;
+}
+
+@container (max-width: 520px) {
+  .settings-card-row.mh-away {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .mh-away > .settings-card-text {
+    flex: 999 1 auto;
+  }
+
+  .mh-away .settings-card-title {
+    white-space: normal;
+  }
+
+  .mh-away-end {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+  }
+}
+
 /* Remove, at the end and set apart, as Delete bot… is. */
 .mh-remove {
   margin: 16px 2px 0;
@@ -450,6 +604,12 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  /* The gap a sheet has under its title, also where Close is taller than the title. */
+  margin-bottom: 8px;
+}
+
+.b-confirm .mh-remove-head h2 {
+  margin: 0;
 }
 
 .mh-remove-head .icon-button {
@@ -547,10 +707,85 @@
   padding: 0 14px;
 }
 
+.pd-rename > small {
+  flex: 1 0 100%;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .pd-section > .pd-note {
   margin: 0 0 10px;
 }
 
 .mh-cards > .pd-section + .settings-card {
   margin-top: 12px;
+}
+
+/* A work code, then where to use it, one under the other. */
+.settings-card > .settings-card-row.mh-work-code {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.mh-work-code > .fr-code {
+  margin: 0;
+}
+
+/* Remove's bots, apart from its buttons. */
+.mh-work-bots {
+  margin-bottom: var(--space-5);
+}
+
+/* A wait for a yes on another device: the title, then the command that lets it in without one. */
+.join-wait {
+  padding: 12px 0;
+}
+
+/* Its lines one under the other, in a card whose rows lay theirs side by side. */
+.facts > div.join-wait {
+  display: block;
+}
+
+.facts > div.join-wait + div.other-actions {
+  border-top: 0;
+}
+
+.other-sheet .join-wait,
+.fr-step .join-wait {
+  padding: 0;
+}
+
+.fr-step .join-wait {
+  margin-top: 8px;
+}
+
+.join-wait p.join-wait-title {
+  margin: 0;
+  color: var(--text);
+  outline: none;
+}
+
+.join-wait p.join-wait-line {
+  margin: 4px 0 10px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.join-wait .command {
+  margin: 0;
+}
+
+.join-wait .command ~ p.join-wait-line {
+  margin: 10px 0 0;
+}
+
+.join-wait-option {
+  white-space: nowrap;
+}
+
+.join-wait .copy-status:empty {
+  display: none;
 }

@@ -10,6 +10,7 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  paintedFinal,
   settle,
   showList,
   SIZES,
@@ -479,6 +480,85 @@ const wordsEnd = (bubble: Locator) =>
     return range.getBoundingClientRect().right;
   });
 
+/**
+ * Otto's answer given these replies, as history marks them: yours by the message they answer, and
+ * Otto's by its bubble's own row. Called again, it replaces the ones it set before.
+ */
+const setReplies = (page: Page, replies: Array<{ role: "user" | "assistant"; text: string }>) =>
+  page.evaluate((replies) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      const task = "agent:otto:disk-space";
+      const transcript = state.transcripts[task]!;
+      const kept = transcript.items.filter((item) => !item.id.startsWith("long-thread-"));
+      const at = kept.at(-1)!.timestamp ?? 0;
+      const items = replies.map(({ role, text }, index) => ({
+        id: `long-thread-${index}:1`,
+        role,
+        timestamp: at + 60_000 * (index + 1),
+        blocks: [
+          {
+            kind: "text" as const,
+            text,
+            ...(role === "assistant"
+              ? { messageId: `long-thread-${index}`, replyToId: "row-2" }
+              : {}),
+          },
+        ],
+        model: null,
+        messageId: `long-thread-${index}`,
+        ...(role === "user"
+          ? { replyTo: { id: "row-2", text: "Earlier words.", sender: "Otto" } }
+          : {}),
+      }));
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [task]: { ...transcript, items: [...kept, ...items] },
+        },
+      };
+    });
+  }, replies);
+
+/** Twelve replies, more than the thread shows at once, each a few lines long. */
+const LONG_THREAD = Array.from({ length: 12 }, (_, index) => ({
+  role: index % 2 ? ("assistant" as const) : ("user" as const),
+  text: `Reply ${index + 1}. ${"The disk filled again overnight, so the logs need a look. ".repeat(3)}`,
+}));
+
+/** The thread open on Otto's answer, with the long thread's replies under it. */
+async function openLongThread(page: Page): Promise<{ thread: Locator; body: Locator }> {
+  await open(page);
+  await setReplies(page, LONG_THREAD);
+  await answer(page).locator(".msg > .bubble").last().hover();
+  await answer(page).getByRole("button", { name: "Reply in a thread" }).click();
+  const thread = page.getByRole("dialog", { name: "Thread" });
+  await expect(thread.getByTestId("thread-count")).toHaveText("13 replies");
+  await settle(page);
+  return { thread, body: thread.getByRole("region", { name: "Messages in the thread" }) };
+}
+
+/** How far an element reaches past the bottom of the thread's scrolling box, in pixels. */
+async function pastBottom(body: Locator, element: Locator): Promise<number> {
+  const box = (await body.boundingBox())!;
+  const shown = (await element.boundingBox())!;
+  return shown.y + shown.height - (box.y + box.height);
+}
+
+/** Where an element's top is drawn, in the page's coordinates. */
+const topOf = async (element: Locator) => (await element.boundingBox())!.y;
+
+/** The thread at its end, as a reader scrolling to the latest reply leaves it. */
+async function toThreadEnd(page: Page, body: Locator): Promise<void> {
+  await body.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await settle(page);
+}
+
 test.describe("message actions", () => {
   test.use(contextFor(WIDE, "light"));
 
@@ -655,7 +735,7 @@ test.describe("message actions", () => {
       ).clawtrateFixture;
       fixture.setState((state) => ({
         ...state,
-        connection: { ...(state.connection as object), canWrite: false },
+        connection: { ...(state.connection as object), canOperate: false },
       }));
     });
     await expect(actions.getByRole("button")).toHaveCount(1);
@@ -825,7 +905,7 @@ test.describe("message actions", () => {
     const row = thread.getByTestId("shelf-row");
     await expect(row).toContainText("Held until you answer");
     await expect(row).toContainText("And the backups?");
-    await expect(row.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
     await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
     await expect(page.getByTestId("replies-link")).toHaveText("1 reply");
     await expect(page.getByTestId("announcer")).not.toHaveText("Reply sent");
@@ -957,7 +1037,7 @@ test.describe("message actions", () => {
       ).clawtrateFixture;
       fixture.setState((state) => ({
         ...state,
-        connection: { ...(state.connection as object), canWrite: false },
+        connection: { ...(state.connection as object), canOperate: false },
       }));
     });
     const quote = page.getByTestId("reply-quote");
@@ -989,7 +1069,7 @@ test.describe("message actions", () => {
       ).clawtrateFixture;
       fixture.setState((state) => ({
         ...state,
-        connection: { ...(state.connection as object), canWrite: false },
+        connection: { ...(state.connection as object), canOperate: false },
       }));
     });
     await expect(thread.getByTestId("thread-input")).toHaveCount(0);
@@ -1113,6 +1193,129 @@ test.describe("message actions", () => {
     await expect(turn.getByRole("button", { name: /reaction/ })).toHaveCount(0);
     await expect(turn.getByRole("img", { name: "👍 2 reactions" })).toBeVisible();
     expect(await names(turn.getByTestId("message-actions"))).toEqual(["More for Otto's message"]);
+  });
+});
+
+test.describe("a long reply thread", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  test("#3403: a reply sent at the end of a long thread shows whole in the thread", async ({
+    page,
+  }) => {
+    const { thread, body } = await openLongThread(page);
+    await toThreadEnd(page, body);
+    await thread
+      .getByTestId("thread-input")
+      .fill(`My reply. ${"Clear the old logs first, then watch tonight's run. ".repeat(4)}`);
+    await page.keyboard.press("Enter");
+    const mine = thread.getByTestId("outgoing");
+    await expect(mine).toHaveAttribute("data-status", "sent");
+    await settle(page);
+    expect(await pastBottom(body, mine)).toBeLessThanOrEqual(0);
+  });
+
+  test("#3403: a bot's reply growing at the end of a thread stays in view", async ({ page }) => {
+    const { thread, body } = await openLongThread(page);
+    await toThreadEnd(page, body);
+    const last = thread.getByTestId("thread-message").last();
+    for (const lines of [4, 8, 12]) {
+      await setReplies(page, [
+        ...LONG_THREAD.slice(0, -1),
+        { role: "assistant", text: "The journal says why. ".repeat(lines * 4) },
+      ]);
+      await settle(page);
+      expect(await pastBottom(body, last)).toBeLessThanOrEqual(0);
+    }
+  });
+
+  test("#3489: a scroll up of a pixel or more stops a thread following its reply, however near the end", async ({
+    page,
+  }) => {
+    const { thread, body } = await openLongThread(page);
+    let lines = 4;
+    const grow = async () => {
+      lines += 4;
+      await setReplies(page, [
+        ...LONG_THREAD.slice(0, -1),
+        { role: "assistant", text: "The journal says why. ".repeat(lines * 4) },
+      ]);
+      await settle(page);
+    };
+    for (const px of [1, 12, 48, 97]) {
+      await toThreadEnd(page, body);
+      const top = await body.evaluate((el, px) => {
+        el.scrollTop -= px;
+        return el.scrollTop;
+      }, px);
+      await settle(page);
+      await grow();
+      expect(await body.evaluate((el) => el.scrollTop), `scrolled up ${px} px`).toBe(top);
+    }
+    // Back at the end, the thread follows its reply again, and rounding there is not the reader's.
+    await toThreadEnd(page, body);
+    await body.evaluate((el) => (el.scrollTop -= 0.4));
+    await settle(page);
+    await grow();
+    expect(await pastBottom(body, thread.getByTestId("thread-message").last())).toBeLessThanOrEqual(
+      0,
+    );
+  });
+
+  test("#3403: scrolled up in a thread, a reply added below and words changing above keep the reader's place", async ({
+    page,
+  }) => {
+    const { thread } = await openLongThread(page);
+    const read = thread.getByTestId("thread-message").nth(6);
+    await read.evaluate((el) => {
+      const box = el.closest(".thread-body")!;
+      box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 40;
+    });
+    await settle(page);
+    const before = await topOf(read);
+    await setReplies(page, [...LONG_THREAD, { role: "assistant", text: "One more thing." }]);
+    await expect(thread.getByTestId("thread-count")).toHaveText("14 replies");
+    await settle(page);
+    expect(Math.abs((await topOf(read)) - before)).toBeLessThanOrEqual(1);
+    await setReplies(page, [
+      LONG_THREAD[0]!,
+      { role: "assistant", text: "Longer now. ".repeat(60) },
+      ...LONG_THREAD.slice(2),
+      { role: "assistant", text: "One more thing." },
+    ]);
+    await expect(thread.getByTestId("thread-message").nth(3)).toContainText("Longer now.");
+    await settle(page);
+    expect(Math.abs((await topOf(read)) - before)).toBeLessThanOrEqual(1);
+  });
+
+  test("#3403: wheeling past a thread's top and bottom leaves the chat under it where it was, and so does closing it", async ({
+    page,
+  }) => {
+    const { thread, body } = await openLongThread(page);
+    const transcript = page.getByTestId("transcript");
+    // The chat partway, so it could move either way.
+    await transcript.evaluate((el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) / 2));
+    await settle(page);
+    const chatAt = () => transcript.evaluate((el) => el.scrollTop);
+    const before = await chatAt();
+    await body.hover();
+    await page.mouse.wheel(0, -2000);
+    await settle(page);
+    await page.mouse.wheel(0, -600);
+    await settle(page);
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+    expect(await chatAt()).toBe(before);
+    await page.mouse.wheel(0, 4000);
+    await settle(page);
+    await page.mouse.wheel(0, 600);
+    await settle(page);
+    expect(
+      await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
+    ).toBeLessThanOrEqual(1);
+    expect(await chatAt()).toBe(before);
+    await thread.getByRole("button", { name: "Close the thread" }).click();
+    await expect(thread).toHaveCount(0);
+    await settle(page);
+    expect(await chatAt()).toBe(before);
   });
 });
 
@@ -1461,7 +1664,7 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
       await expect(sheet.locator("dialog:modal")).toBeVisible();
     });
 
-    test(`F-066: at ${size.name}, a bot message's actions never cover its words, and with no room beside a reply sit below it, beside its actions line`, async ({
+    test(`F-066: at ${size.name}, a bot message's actions never cover its words, and with no room beside a reply's end sit below it or beside its first line`, async ({
       page,
     }) => {
       await open(page, "message-actions", "dark");
@@ -1489,10 +1692,13 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
         expect(await barCovers(message)).toEqual([]);
         const bar = (await message.getByTestId("message-actions").boundingBox())!;
         const reply = (await message.locator(".msg > .bubble").last().boundingBox())!;
-        const line = (await message.locator("xpath=following-sibling::*[1]").boundingBox())!;
-        expect(bar.y).toBeGreaterThan(reply.y + reply.height);
-        expect(bar.y + bar.height).toBeGreaterThan(line.y);
-        expect(bar.y).toBeLessThan(line.y + line.height);
+        // No run line follows a reply now (#3888). At phone width the next message sits right under
+        // "Done.", and a tall reply doesn't move it down (#3123): the bar sits beside the reply's
+        // short first line. Elsewhere it sits under the reply.
+        if (size === PHONE && words.startsWith("Done")) {
+          expect(bar.y).toBeGreaterThanOrEqual(reply.y - 1);
+          expect(bar.y + bar.height).toBeLessThan(reply.y + reply.height / 2);
+        } else expect(bar.y).toBeGreaterThan(reply.y + reply.height);
         expect(bar.x + bar.width).toBeLessThanOrEqual(reply.x + reply.width + 1);
         expect(bar.x).toBeGreaterThan(reply.x + reply.width / 2);
         // The mouse moving straight down from the reply to the bar keeps it shown.
@@ -1501,6 +1707,64 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
         await page.mouse.move(x, bar.y + bar.height / 2, { steps: 12 });
         expect(await shown(message.getByTestId("message-actions"))).toBe(true);
       }
+    });
+
+    test(`#3123: at ${size.name}, a bot message's actions keep off the next message, which moves down only under a short reply with no room for them`, async ({
+      page,
+    }) => {
+      await open(page, "message-actions", "dark");
+      const bots = page
+        .getByTestId("message")
+        .filter({ has: page.locator('[data-role="assistant"]') });
+      // The next message's bubble, and how far below this message's top it starts, which a
+      // scroll leaves as it is.
+      const nextOf = (message: Locator) =>
+        message.evaluate((unit) => {
+          const all = [...unit.closest(".transcript")!.querySelectorAll(".msg-unit")];
+          const box = all[all.indexOf(unit) + 1]!.querySelector(".msg > .bubble")!;
+          const { top, bottom, left, right } = box.getBoundingClientRect();
+          return { top, bottom, left, right, gap: top - unit.getBoundingClientRect().top };
+        });
+      const moved: string[] = [];
+      for (const message of (await bots.all()).slice(0, -1)) {
+        await showBelow(message);
+        const before = await nextOf(message);
+        const bubble = message.locator(".msg > .bubble").last();
+        // Near its foot, under the header, and not with hover(), which can scroll the transcript.
+        const box = (await bubble.boundingBox())!;
+        await page.mouse.move(box.x + 24, box.y + box.height - 8);
+        await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
+        const bar = (await message.getByTestId("message-actions").boundingBox())!;
+        const next = await nextOf(message);
+        expect(
+          bar.y + bar.height <= next.top + 0.5 ||
+            bar.y >= next.bottom ||
+            bar.x + bar.width <= next.left ||
+            bar.x >= next.right,
+        ).toBe(true);
+        expect((await barCovers(message)).filter((each) => !each.startsWith("centre"))).toEqual([]);
+        // On the message or flush with it, where the mouse reaches it without leaving the message.
+        const unit = (await message.boundingBox())!;
+        expect(bar.y).toBeLessThanOrEqual(unit.y + unit.height + 0.5);
+        expect(bar.y + bar.height).toBeGreaterThanOrEqual(unit.y);
+        if (next.gap !== before.gap) {
+          moved.push((await bubble.textContent())!);
+          // Only as far as the bar needs, and back once it hides.
+          expect(next.gap - before.gap).toBeLessThanOrEqual(bar.height);
+          await page.mouse.move(1, 1);
+          await expect.poll(async () => (await nextOf(message)).gap).toBe(before.gap);
+        }
+      }
+      expect(moved).toEqual(size.phone ? ["I'll write that down so I don't forget."] : []);
+      // A finger's bar, under the same short reply, keeps off the next message too.
+      const message = progress(page);
+      await showBelow(message);
+      await holdOn(message);
+      await expect.poll(() => shown(message.getByTestId("message-actions"))).toBe(true);
+      const bar = (await message.getByTestId("message-actions").boundingBox())!;
+      const next = await nextOf(message);
+      expect(bar.y + bar.height).toBeLessThanOrEqual(next.top + 0.5);
+      expect(await barCovers(message)).toEqual([]);
     });
   });
 }
@@ -1626,7 +1890,7 @@ for (const width of [320, 390]) {
         ).clawtrateFixture;
         fixture.setState((state) => ({
           ...state,
-          connection: { ...state.connection, canWrite: true },
+          connection: { ...state.connection, canOperate: true },
         }));
       });
       const buttons = actions.getByRole("button");
@@ -1759,6 +2023,8 @@ for (const width of [320, 390]) {
         const message = page.locator(`[data-message="${row}"]`);
         const pills = message.getByTestId("reaction");
         await expect(pills).toHaveCount(4);
+        // Let the new reactions finish moving the transcript before positioning it by hand.
+        await paintedFinal(page);
         const header = (await page.locator(".conversation-header").boundingBox())!;
         await topAt(message.locator(".msg > .bubble"), header.y + header.height + 10);
         await settle(page);
@@ -1798,8 +2064,8 @@ for (const width of [320, 390]) {
         await settle(page);
 
         const links = [
-          message.getByRole("link"),
-          page.locator('[data-message="row-next"]').getByRole("link"),
+          message.locator(".bubble").getByRole("link"),
+          page.locator('[data-message="row-next"] .bubble').getByRole("link"),
         ];
         const points = await Promise.all(links.map(ownedLinkPoints));
         for (const owned of points) expect(owned.length).toBeGreaterThan(0);
@@ -1819,7 +2085,7 @@ for (const width of [320, 390]) {
       test(`F-066: a short held message ${whose} just under the status strip keeps its actions where the transcript shows, off Retry, each button and Retry with its 44 px hit area`, async ({
         page,
       }) => {
-        await open(page);
+        await open(page, "message-actions&gateway=on");
         await shortThenLong(page);
         await loseConnection(page);
         const strip = page.getByTestId("status-strip");
@@ -1848,7 +2114,7 @@ for (const width of [320, 390]) {
       test(`F-066: when the connection drops while a short held message ${whose} just under the header shows its actions, they move past the status strip's fade and off Retry, each button and Retry with its 44 px hit area`, async ({
         page,
       }) => {
-        await open(page);
+        await open(page, "message-actions&gateway=on");
         await shortThenLong(page);
         const message = page.locator('[data-message="row-short"]');
         const header = (await page.locator(".conversation-header").boundingBox())!;
@@ -2101,7 +2367,7 @@ for (const width of [320, 390]) {
           message,
           actions,
           buttons,
-          link: page.locator('[data-message="row-next"]').getByRole("link"),
+          link: page.locator('[data-message="row-next"] .bubble').getByRole("link"),
         };
       };
       /** The reply's next words: a link on its first line, then a paragraph. */
@@ -2189,7 +2455,7 @@ for (const size of [WIDE, PHONE]) {
     test("F-073 F-067: a reply survives switching tasks until it is sent or cleared", async ({
       page,
     }) => {
-      await open(page, "message-actions&gatewayName=Studio", "dark");
+      await open(page, "message-actions&gateway=on&gatewayName=Studio", "dark");
       const quote = page.getByTestId("reply-quote").first();
       const input = page.getByTestId("thread-input");
       const close = page.getByRole("button", { name: "Close the thread" });

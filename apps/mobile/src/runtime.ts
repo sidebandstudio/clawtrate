@@ -1,7 +1,5 @@
-// The app's client runs in its own JavaScript runtime: the engine's client when the app runs on an
-// engine (`engine.ts`), else an idle one until a code joins it to one, and one bridge session, the
-// app being its one viewer. Screens read the client's state, coalesced to one snapshot per 16 ms
-// as the desktop's hosts do, and act only through the session's validated commands.
+// Every paired machine has its own client, bridge session and unsent work. A screen only
+// ever acts through the session that supplied its state.
 
 import {
   AttachmentStore,
@@ -29,15 +27,19 @@ import {
   ENGINE_ATTACHMENTS,
   type EngineClient,
 } from "@clawtrate/engine-client";
+import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
-import type { EngineSession } from "./host/engine-session.ts";
+import { sessionScope, type EngineSession } from "./host/engine-session.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createPush, type Push } from "./push.ts";
+import type { MarkEngine } from "./own-mark.ts";
+import { answerApproval } from "./approval-answers.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
 import type { Pickers } from "./host/pickers.ts";
+import type { NoticeAnswer } from "./host/push.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
@@ -73,7 +75,15 @@ export type Runtime = {
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
    */
-  engineSession?: { computer: string; host: string; name: string; forget(): Promise<void> };
+  engineSession?: {
+    computer: string;
+    named: boolean;
+    host: string;
+    name: string;
+    engineId?: string;
+    forget(replacement?: EngineSession): Promise<void>;
+  };
+  machines?: Store<readonly Runtime[]>;
   send: <C extends BridgeCommand>(
     command: C,
     current?: () => boolean,
@@ -99,6 +109,13 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
+  answers?: IosHost["answers"];
+  /**
+   * Answers an approval on this engine from its notification (`approval-answers.ts`), with a socket
+   * let go of in the background opened again for it: the words of a note when it couldn't.
+   */
+  answer?: (notice: NoticeAnswer) => Promise<string | null>;
   /** Joining an engine by its code (`engine-join.ts`). */
   setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
@@ -118,6 +135,8 @@ export type Runtime = {
   away?: (background: boolean) => void;
   /** Notifications while the app is closed, on an engine in a build that names their sender. */
   push?: Push;
+  /** This iPhone marked as the owner's own there, on an engine it joined (`own-mark.ts`). */
+  ownMark?: MarkEngine;
 };
 
 /**
@@ -128,6 +147,9 @@ export const AWAY_MS = 5_000;
 
 let runtime: Runtime | null = null;
 let generation = 0;
+const machines = createStore<readonly Runtime[]>([]);
+let arrangements: Arrangements;
+const phoneReads = createReadsForget(READS_STORE);
 const shownListeners = new Set<() => void>();
 
 /** The runtime the app shows: the one it started with, until joining or forgetting an engine. */
@@ -150,19 +172,35 @@ const NOTHING_KEPT: KeyValueStore = {
   delete: async () => {},
 };
 
-/**
- * The app's one client: on the engine the Simulator's environment names, else on the engine
- * session this phone joined, else an idle one until a code joins it to an engine.
- */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
   removeLegacyConversationSettings();
   const ios = createIosHost();
-  const saved = ios.devEngine ? null : ios.engineSessions.read();
-  // A saved engine is dialled only at a host a link could give it now.
-  const joined = saved && savedEngineUrl(saved.host, ios.simulator) !== null ? saved : null;
-  runtime = createRuntime(ios, ios.devEngine ?? (joined && { joined }));
-  return runtime;
+  arrangements = createArrangements(READS_STORE);
+  if (ios.devEngine) return (runtime = createRuntime(ios, ios.devEngine));
+  const saved = ios.engineSessions
+    .read()
+    .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null)
+    .map((joined) => createRuntime(ios, { joined }));
+  machines.set(saved);
+  return (runtime = saved[0] ?? createRuntime(ios, null));
+}
+
+function addMachine(ios: IosHost, joined: EngineSession, replaced?: Runtime) {
+  const next = createRuntime(ios, { joined });
+  const saved = machines.get();
+  machines.set(
+    replaced && saved.includes(replaced)
+      ? saved.map((each) => (each === replaced ? next : each))
+      : [...saved, next],
+  );
+  show(next);
+}
+
+function removeMachine(ios: IosHost, removed: Runtime) {
+  const left = machines.get().filter((each) => each !== removed);
+  machines.set(left);
+  if (runtime === removed) show(left[0] ?? createRuntime(ios, null));
 }
 
 function createRuntime(
@@ -172,26 +210,26 @@ function createRuntime(
   const devEngine = on && "credential" in on ? on : null;
   const joined = on && "joined" in on ? on.joined : null;
   const engineAt = devEngine?.url ?? (joined && engineUrl(joined.host));
-  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps } = ios;
+  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, answers } = ios;
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
   const { client, session, engine, dials } = engineAt
     ? engineClient(
-        ios.createWebSocket,
+        (url) => ios.createWebSocket(url, joined?.pin),
         engineAt,
         devEngine
           ? { credential: devEngine.credential }
-          : { device: { id: joined!.id, token: joined!.token } },
+          : { device: { id: joined!.id, token: joined!.token }, engineId: joined!.engineId },
         attachments,
       )
     : { ...noEngine(), engine: null, dials: null };
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
   // its own item; the Simulator's engine and the app before any engine keep them while it runs.
-  const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, joined?.id);
+  const scope = joined ? sessionScope(joined) : undefined;
+  const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
-  const phoneReads = createReadsForget(READS_STORE);
   // What the phone read, and the bots it folded or unfolded, are kept by the engine's id. They go
   // only after the session itself, and a saved value too damaged to read never holds that up.
   const forgetReads = (engineId: string | null) => {
@@ -231,37 +269,51 @@ function createRuntime(
       if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
       ended = true;
       dials(0);
-      keepMachine(READS_STORE, joined.id, null);
-      void ios.engineSessions.forget().catch(() => {});
+      keepMachine(READS_STORE, scope!, null);
+      void ios.engineSessions.forget(joined).catch(() => {});
       void drafts.forget().catch(() => {});
-      forgetReads(client.state.connection.gatewayId);
+      forgetReads(client.state.connection.gatewayId ?? joined.engineId ?? null);
+      if (machines.get().length > 1) removeMachine(ios, shown);
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
-  let keptName = joined && keptMachine(READS_STORE, joined.id);
+  let keptName = joined && keptMachine(READS_STORE, scope!);
   if (engine && joined)
     client.store.subscribe(() => {
-      const { status, computer } = client.state.connection;
-      if (ended || status !== "connected" || !computer || computer === "this computer") return;
-      if (computer === keptName) return;
-      keptName = computer;
-      keepMachine(READS_STORE, joined.id, computer);
+      const { status, gatewayName } = client.state.connection;
+      if (ended || status !== "connected" || !gatewayName || gatewayName === keptName) return;
+      keptName = gatewayName;
+      keepMachine(READS_STORE, scope!, gatewayName);
     });
-  // A code read on either moves the app onto the engine session it is redeemed for.
+  // A fresh code for the same engine replaces just its old session.
   const join: EngineJoin = {
     open: ios.createWebSocket,
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name) => {
-      const next = { host: at, ...device, name };
-      // The session this one replaces is revoked as Forget revokes it; the new one is kept.
-      await letGo(() => ios.engineSessions.save(next));
-      show(createRuntime(ios, { joined: next }));
+    joined: async (at, device, name, engineId, pin) => {
+      const next = {
+        host: at,
+        id: device.id,
+        token: device.token,
+        name,
+        engineId,
+        ...(pin !== undefined && { pin }),
+      };
+      const previous = machines
+        .get()
+        .find(
+          (each) =>
+            (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
+        );
+      if (previous) return previous.engineSession!.forget(next);
+      await ios.engineSessions.save(next);
+      addMachine(ios, next, ended ? shown : undefined);
     },
   };
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
-  const push = engine && ios.push ? createPush(ios.push, engine, READS_STORE) : null;
+  const push =
+    engine && ios.push ? createPush(ios.push, engine, READS_STORE, joined?.engineId) : null;
   if (push) {
     let connectedAt = client.state.connection.connectedAt;
     client.store.subscribe(() => {
@@ -288,7 +340,7 @@ function createRuntime(
   };
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
-  const arrangements = createArrangements(READS_STORE);
+
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   const inlinePictures = createInlinePictures();
   let previous = client.store.get().connection;
@@ -345,23 +397,45 @@ function createRuntime(
     client,
     session,
     ...(simulator && { simulator: true as const }),
-    ...(engine && { engine: true as const, work: engine, away }),
+    ...(engine && {
+      engine: true as const,
+      work: engine,
+      away,
+      answer: (notice: NoticeAnswer) => {
+        if (suspended) {
+          suspended = false;
+          engine.retry();
+        }
+        return answerApproval({ client, work: engine, send }, notice);
+      },
+    }),
     ...(push && { push }),
     ...(engine &&
       joined && {
+        ownMark: engine,
+        machines,
         engineSession: {
-          computer: keptName ?? machineOf(joined.host),
+          ...(joined.engineId && { engineId: joined.engineId }),
+          get computer() {
+            return keptName ? shownComputer(keptName) : machineOf(joined.host);
+          },
+          get named() {
+            return keptName !== null;
+          },
           host: joined.host,
           name: joined.name,
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
-          forget: async () => {
-            const engineId = client.state.connection.gatewayId;
-            await letGo(async () => {
-              await ios.engineSessions.forget();
-              keepMachine(READS_STORE, joined.id, null);
-            });
+          forget: async (replacement) => {
+            const engineId = joined.engineId ?? client.state.connection.gatewayId;
+            await letGo(() =>
+              replacement
+                ? ios.engineSessions.save(replacement, joined)
+                : ios.engineSessions.forget(joined),
+            );
+            keepMachine(READS_STORE, scope!, null);
+            if (replacement) return addMachine(ios, replacement, shown);
             forgetReads(engineId);
-            show(createRuntime(ios, null));
+            removeMachine(ios, shown);
           },
         },
       }),
@@ -377,6 +451,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
     // takes none.
     ...(!devEngine && { setupCodes: engineCodes(join) }),
@@ -386,6 +461,15 @@ function createRuntime(
     arrangements,
     reads: phoneReads,
   };
+  if (joined) {
+    let before = client.state.connection;
+    client.store.subscribe(() => {
+      const after = client.state.connection;
+      if (after === before || ended) return;
+      before = after;
+      if (machines.get().includes(shown)) machines.set([...machines.get()]);
+    });
+  }
   if (engineAt) void client.connect({ url: engineAt });
   return shown;
 }
@@ -420,7 +504,12 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
       throw new Error(SAMPLE_READ_ONLY);
     },
   });
-  const { setupCodes: _setupCodes, engineSession: _engineSession, ...shell } = base;
+  const {
+    setupCodes: _setupCodes,
+    engineSession: _engineSession,
+    ownMark: _ownMark,
+    ...shell
+  } = base;
   return {
     ...shell,
     sample: {

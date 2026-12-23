@@ -15,13 +15,12 @@ import {
   agentName,
   limitLine,
   openLabel,
-  shortName,
-  planWord,
+  providerName,
+  providerPlan,
   RUNS_ON_WORDS as W,
   signedOut,
   signedOutLine,
   subscriptionGroups,
-  subscriptionName,
 } from "./runs-on-words.ts";
 import { firstModel, stateWord } from "./words.ts";
 
@@ -65,7 +64,7 @@ export function SubscriptionRow({
   const line =
     account && lineOf(account, bindings.filter((each) => each.account === account.id).length);
   const logo = account ? engineAgentLogo(account.provider) : null;
-  const name = account ? subscriptionName(account, siblings) : null;
+  const name = account ? providerName(account, siblings) : null;
   return (
     <div>
       <button
@@ -108,6 +107,7 @@ export function RunsOnSheet({
   admin,
   announce,
   onClose,
+  chosen = true,
 }: {
   botId: string;
   botName: string;
@@ -117,6 +117,11 @@ export function RunsOnSheet({
   admin: boolean;
   announce: (text: string) => void;
   onClose: () => void;
+  /**
+   * False for a bot back from a machine with none chosen here: what it was left on is no choice,
+   * so nothing shows chosen, and pressing that one chooses it too.
+   */
+  chosen?: boolean;
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
@@ -125,7 +130,7 @@ export function RunsOnSheet({
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   const move = async (account: GatewayAccount) => {
-    if (moving !== null || account.id === binding.account) return;
+    if (moving !== null || (chosen && account.id === binding.account)) return;
     setMoving(account.id);
     setError(null);
     // The same agent keeps the bot's model; another starts on that agent's own default.
@@ -140,7 +145,7 @@ export function RunsOnSheet({
         effort: same ? binding.effort : null,
         stamp: await screenStamp(bridge, shownOn),
       });
-      announce(`${botName} now runs on ${subscriptionName(account, accounts.accounts)}`);
+      announce(`${botName} now runs on ${providerName(account, accounts.accounts)}`);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -173,15 +178,14 @@ export function RunsOnSheet({
               </h4>
               <ul className="b-choices">
                 {group.accounts.map((account) => {
-                  const own = shortName(account, accounts.accounts);
-                  const plan = planWord(account);
+                  const plan = providerPlan(account);
                   const bots = accounts.bindings.filter((each) => each.account === account.id);
                   const line = lineOf(account, bots.length);
-                  // Its plan, unless that is already its name, then what is left.
-                  const parts = [plan !== own ? plan : null, line?.text ?? null];
+                  // Its plan, then what is left.
+                  const parts = [plan, line?.text ?? null];
                   const shown = parts.filter(Boolean).join(" · ");
                   const logo = engineAgentLogo(account.provider);
-                  const current = account.id === binding.account;
+                  const current = chosen && account.id === binding.account;
                   return (
                     <li key={account.id}>
                       <button
@@ -199,13 +203,15 @@ export function RunsOnSheet({
                         {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
                         <span className="b-choice-text">
                           <span className="b-choice-title">
-                            <span className="b-choice-name">{own ?? agentName(account)}</span>
+                            <span className="b-choice-name">
+                              {providerName(account, accounts.accounts)}
+                            </span>
                           </span>
                           {shown && (
                             <span className="b-choice-sub">
                               {line?.warn ? (
                                 <>
-                                  {plan !== own && plan ? `${plan} · ` : ""}
+                                  {plan ? `${plan} · ` : ""}
                                   <span data-tone="warn">{line.text}</span>
                                 </>
                               ) : (

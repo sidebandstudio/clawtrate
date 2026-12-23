@@ -4,12 +4,7 @@
 // name is asked of it (`AgentAdapter.askOnce`, beside `nameTask`), with no tools and no access.
 import { randomUUID } from "node:crypto";
 import { crc32 } from "node:zlib";
-import {
-  ASK_DEADLINE_MS,
-  cleanText,
-  type AgentAdapter,
-  type AskOnceAnswer,
-} from "@clawtrate/agents";
+import { ASK_DEADLINE_MS, type AgentAdapter, type AskOnceAnswer } from "@clawtrate/agents";
 import { z } from "zod";
 import { entryFor, isId, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
@@ -17,12 +12,11 @@ import type { DirectCall } from "../server.ts";
 import {
   checkHome,
   homeChangedLine,
-  SUBSCRIPTION_NAME_MAX_CHARS,
+  subscriptionName,
   type Subscription,
 } from "../subscriptions/record.ts";
 import type { Payload } from "../types.ts";
 import {
-  AGENT_NAMES,
   MODEL_TEXT_MAX_CHARS,
   isOffered,
   type AgentAskAnswer,
@@ -125,9 +119,9 @@ function duration(ms: number): string {
 /** The plain line for each way a subscription can't answer, naming it as a person knows it. */
 export const askLines = {
   cannotAnswer: (who: string) => `${who} can't answer a question here yet.`,
-  signedOut: (who: string) => `${who} is signed out. Sign in under Providers.`,
+  signedOut: (who: string) => `${who} is signed out. Sign in to it in Settings.`,
   usedUp: (who: string) => `${who} has reached its usage limit. Try again once it resets.`,
-  noModels: (who: string) => `${who} has no models listed yet. Look again under Providers.`,
+  noModels: (who: string) => `${who} has no models listed yet. Look again in Settings.`,
   notOffered: (who: string) => `${who} doesn't offer that model.`,
   late: (who: string) => `${who} didn't answer in time.`,
   lateStart: (who: string, ms: number) => `${who} didn't start a reply within ${duration(ms)}.`,
@@ -177,12 +171,6 @@ export interface Asker {
 type Refusal = { refused: string; kind: AskEndKind };
 
 type Answered = { value: AgentAskAnswer | AgentAskStop | AgentAskSubscriptions } | Refusal;
-
-/** A subscription as a line names it: its agent for a default one, else its own name. */
-function whoOf(subscription: Subscription): string {
-  if (subscription.isDefault) return AGENT_NAMES[subscription.agent];
-  return cleanText(subscription.name, SUBSCRIPTION_NAME_MAX_CHARS);
-}
 
 /** An ISO 8601 time that names its zone, in milliseconds; null for one that does not. */
 function zonedTime(text: string | undefined): number | null {
@@ -263,17 +251,18 @@ export function createAsker(options: AskerOptions): Asker {
     }
   };
 
+  /** A subscription as Settings names it, at a sentence's start. */
   /** Why `subscription` can't answer on `model` now, from what the record keeps; or none. */
   const whyNot = (
     subscription: Subscription,
     model: string,
     effort: string | undefined,
   ): Refusal | undefined => {
-    const who = whoOf(subscription);
+    const who = subscriptionName(subscription);
     if (answererOf(subscription) === undefined)
       return { refused: askLines.cannotAnswer(who), kind: "cannot-answer" };
     if (subscription.homeChanged)
-      return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
+      return { refused: homeChangedLine(subscriptionName(subscription)), kind: "home-changed" };
     const { id, agent } = subscription;
     return record.view((state) => {
       const own = state.subscriptionState(id);
@@ -299,7 +288,7 @@ export function createAsker(options: AskerOptions): Asker {
     ended: AskOnceAnswer,
     shape: z.ZodType | undefined,
   ): Answered => {
-    const who = whoOf(subscription);
+    const who = subscriptionName(subscription);
     const subscriptionId = subscription.id;
     // A result with text cleared a past usage limit even if the answer failed its checks.
     if (
@@ -417,7 +406,7 @@ export function createAsker(options: AskerOptions): Asker {
     if (why !== undefined) return why;
     // Never on a folder that moved or changed, as for a turn or a name.
     if (!checkHome(subscription, (report) => commit("subscription.home", report))) {
-      return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
+      return { refused: homeChangedLine(subscriptionName(subscription)), kind: "home-changed" };
     }
     const adapter = answererOf(subscription)!;
     if (
@@ -441,7 +430,7 @@ export function createAsker(options: AskerOptions): Asker {
     // finally releases both, including when the folder or the program could not be started.
     asking.set(gone, stop);
     const limits = waitFor(adapter, wait, options);
-    const who = whoOf(subscription);
+    const who = subscriptionName(subscription);
     let late: Refusal | undefined;
     const expire = (refusal: Refusal) => {
       if (stop.signal.aborted) return;

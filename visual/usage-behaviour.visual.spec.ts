@@ -6,7 +6,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle } from "./fixture.ts";
 
-const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write`;
+const USAGE = `gateway=on&scene=main&${OTTO_DISK}&access=write`;
+const PANE = `${USAGE}&panel=open&tab=settings`;
 const PAGE = `${PANE}&uview=usage`;
 
 test.use(contextFor({ name: "1440", width: 1440, height: 900 }, "light"));
@@ -248,7 +249,7 @@ test("S17 Escape cancels the budget form, and the period choice is one radio gro
 test("S17 Raise budget above the composer opens the bot's budget form; Back returns to the Usage row", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&budget=reached`, "light");
+  await openFixture(page, `${USAGE}&budget=reached`, "light");
   await page.getByTestId("raise-from-composer").click();
   await expect(page.getByTestId("budget-form")).toBeVisible();
   await expect(page.getByTestId("budget-tokens")).toBeFocused();
@@ -265,7 +266,7 @@ test("S17 Raise budget above the composer opens the bot's budget form; Back retu
 test("S17 each Raise budget above the composer opens the form, also after the form was cancelled", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&budget=reached`, "light");
+  await openFixture(page, `${USAGE}&budget=reached`, "light");
   await page.getByTestId("raise-from-composer").click();
   await expect(page.getByTestId("budget-form")).toBeVisible();
   await page.getByTestId("budget-form").getByRole("button", { name: "Cancel" }).click();
@@ -275,33 +276,10 @@ test("S17 each Raise budget above the composer opens the form, also after the fo
   await expect(page.getByTestId("budget-tokens")).toBeFocused();
 });
 
-test("a read-only connection sees every figure and budget, and is offered no budget change", async ({
-  page,
-}) => {
-  await openFixture(
-    page,
-    `scene=access-pinned&${OTTO_DISK}&panel=open&tab=settings&uview=usage&budget=reached`,
-    "light",
-  );
-  await expect(page.getByTestId("budget-meter")).toBeVisible();
-  await expect(page.getByTestId("usage-total")).toHaveText("1,640,000 tokens");
-  await expect(page.getByTestId("budget-edit")).toHaveCount(0);
-  await expect(page.getByTestId("budget-reached-note")).toContainText(
-    "Otto has reached its weekly warning budget.",
-  );
-  await expect(page.getByTestId("raise-from-composer")).toHaveCount(0);
-  const settings = await settingsUsage(page);
-  // Read-only, a row is a value, heard as it reads.
-  await expect(settings.locator('[data-budget="bot:otto"]')).toContainText(
-    /^Otto.*1,640,000 of 1,600,000 tokens this week/,
-  );
-  await expect(settings.getByTestId("budget-add")).toHaveCount(0);
-});
-
 test("S17 a saved budget's row in Settings opens its own form; Escape returns to the row", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+  await openFixture(page, USAGE, "light");
   const settings = await settingsUsage(page);
   const row = settings.locator('[data-budget="bot:otto"] button');
   await expect(row).toHaveAccessibleName(
@@ -333,7 +311,7 @@ test("S17 a saved budget's row in Settings opens its own form; Escape returns to
 test("F-234: a saved routine budget whose routine now shares a task says its count is unavailable, can't be saved again, and can be removed (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=retargeted`, "light");
+  await openFixture(page, `${USAGE}&usage=retargeted`, "light");
   const settings = await settingsUsage(page);
   const row = settings.locator('[data-budget="routine:weekly-cleanup"]');
   await expect(row.getByRole("button")).toHaveAccessibleName(
@@ -350,7 +328,7 @@ test("F-234: a saved routine budget whose routine now shares a task says its cou
 test("F-237: each settled bar names its own time, and each saved budget its own time zone (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=ages`, "light");
+  await openFixture(page, `${USAGE}&usage=ages`, "light");
   const settings = await settingsUsage(page);
   const bots = settings.getByTestId("usage-bots");
   await expect(
@@ -371,7 +349,7 @@ test("F-237: each settled bar names its own time, and each saved budget its own 
 test("F-234: a failed read of the routines is said and can be tried again, never shown as no routines (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=routinesfail`, "light");
+  await openFixture(page, `${USAGE}&usage=routinesfail`, "light");
   const settings = await settingsUsage(page);
   await settings.getByTestId("budget-add").click();
   const error = settings.getByTestId("routines-error");
@@ -388,7 +366,7 @@ test("F-234: a failed read of the routines is said and can be tried again, never
 test("S17 a save that ends after another budget's form was opened leaves that form open (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+  await openFixture(page, USAGE, "light");
   const settings = await settingsUsage(page);
   // The host answers budget changes only when the test says.
   await page.evaluate(() => {
@@ -421,7 +399,7 @@ test("S17 a save that ends after another budget's form was opened leaves that fo
 test("F-235: provider limits carry their window, reset, the gateway's time and no account (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+  await openFixture(page, USAGE, "light");
   const settings = await settingsUsage(page);
   const limit = settings.getByTestId("limit");
   await expect(limit).toHaveCount(1);
@@ -445,7 +423,7 @@ test("F-235: provider limits carry their window, reset, the gateway's time and n
 test("Usage is cards in the design's order: the limits, the period's totals, By bot, By source, then Budgets, with no filled button (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+  await openFixture(page, USAGE, "light");
   const settings = await settingsUsage(page);
   const section = settings.getByTestId("usage-section");
   const labels = await section.locator("h4.b-group").allInnerTexts();
@@ -472,7 +450,7 @@ for (const [name, size] of [
     page,
   }) => {
     await page.setViewportSize(size);
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+    await openFixture(page, USAGE, "light");
     const settings = await settingsUsage(page);
     const limit = settings.getByTestId("limit");
     const px = (selector: string, property: string) =>
@@ -549,7 +527,7 @@ const tokenColor = (page: Page, token: string) =>
 test("F-235: a provider limit's meter carries the reported share as its value and fill, and turns to the warning colour at 80% (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+  await openFixture(page, USAGE, "light");
   const settings = await settingsUsage(page);
   const muted = await tokenColor(page, "--text-muted");
   const warn = await tokenColor(page, "--warn");
@@ -591,7 +569,7 @@ test.describe("on a phone", () => {
   test("F-235: each window reads in the app's words, a long provider name wraps, and nothing overflows (fixture)", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+    await openFixture(page, USAGE, "light");
     const settings = await settingsUsage(page);
     const name = "Northwind Regional Language Models Cooperative";
     const day = (date: string) => new Date(`${date}T12:00:00-05:00`).getTime();
@@ -610,9 +588,10 @@ test.describe("on a phone", () => {
     ]);
     const rows = settings.getByTestId("limit");
     await expect(rows).toHaveCount(4);
-    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit.
+    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit. A
+    // reset within a day is said as a time, a later one as a date.
     const expected = [
-      ["5-hour", "5-hour ", "41% used", "Resets Nov 17."],
+      ["5-hour", "5-hour ", "41% used", "Resets tomorrow at 12:00 PM."],
       ["Weekly", "weekly ", "78% used", "Resets Nov 23."],
       ["37-hour", "37-hour ", "12% used", "Resets Nov 18."],
       ["Limit", "", "55% used", null],
@@ -659,7 +638,7 @@ test.describe("on a phone", () => {
 test("F-235: a gateway whose providers report no limits says so, with its time (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=nolimits`, "light");
+  await openFixture(page, `${USAGE}&usage=nolimits`, "light");
   const settings = await settingsUsage(page);
   const none = settings.getByTestId("limits-none");
   // Said whole, and drawn as a row: the state, and its time at the right.
@@ -670,10 +649,7 @@ test("F-235: a gateway whose providers report no limits says so, with its time (
 
 test("F-745: closing a usage notice keeps it closed in the bot's next task", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 450 });
-  await openFixture(
-    page,
-    `scene=main&${OTTO_DISK}&access=write&budget=reached&plimit=near&panel=closed`,
-  );
+  await openFixture(page, `${USAGE}&budget=reached&plimit=near&panel=closed`);
   await page.getByRole("button", { name: "1 more notice" }).click();
   const note = page.getByTestId("limit-note");
   await note.getByRole("button", { name: "Close" }).click();
@@ -697,14 +673,14 @@ test("F-745: closing a usage notice keeps it closed in the bot's next task", asy
 test("F-236: near a provider's limit the note names no account, closes, and at the limit says when it resets (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&plimit=near`, "light");
+  await openFixture(page, `${USAGE}&plimit=near`, "light");
   const note = page.getByTestId("limit-note");
   await expect(note).toHaveText(
     "OpenAI reports 92% of its weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.",
   );
   await note.getByRole("button", { name: "Close" }).click();
   await expect(page.getByTestId("limit-note")).toHaveCount(0);
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&plimit=reached`, "light");
+  await openFixture(page, `${USAGE}&plimit=reached`, "light");
   await expect(page.getByTestId("limit-note")).toHaveText(
     "OpenAI reports its weekly limit reached, as of 5:38 PM. It resets Nov 17.",
   );
@@ -745,7 +721,11 @@ test("F-236: near a provider's limit the note names no account, closes, and at t
     "OpenAI reports its weekly limit reached, as of 5:38 PM. It resets Nov 24.",
   );
   // A bot on another provider gets no note.
-  await openFixture(page, `scene=main&bot=quartermaster&access=write&plimit=near`, "light");
+  await openFixture(
+    page,
+    `gateway=on&scene=main&bot=quartermaster&access=write&plimit=near`,
+    "light",
+  );
   await expect(page.getByTestId("limit-note")).toHaveCount(0);
 });
 
@@ -774,7 +754,7 @@ test("F-131 F-237: usage by source keeps Messages from other bots apart and char
 test("F-237: a bot whose own figure couldn't be read is Unavailable on its bar and to a screen reader, never a zero (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=botfail`, "light");
+  await openFixture(page, `${USAGE}&usage=botfail`, "light");
   const settings = await settingsUsage(page);
   const bots = settings.getByTestId("usage-bots");
   await expect(bots.getByRole("listitem", { name: "Otto: Unavailable" })).toHaveCount(1);
@@ -903,10 +883,10 @@ test("F-234: a budget saved in another time zone names that zone on its meter; o
   );
 });
 
-test("F-234: in Settings › Usage a budget saved in another time zone names it in its row's value, read-only or not, in the words a screen reader hears (fixture)", async ({
+test("F-234: in Settings › Usage a budget saved in another time zone names it in its row's value, in the words a screen reader hears (fixture)", async ({
   page,
 }) => {
-  for (const scene of [`scene=main&${OTTO_DISK}`, "scene=access-pinned"]) {
+  for (const scene of [`gateway=on&scene=main&${OTTO_DISK}`]) {
     await openFixture(page, `${scene}&budget=elsewhere`, "light");
     const zone = await page.evaluate(() =>
       Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Tokyo"
@@ -967,7 +947,7 @@ test("F-234: a Usage page kept out of view asks for no recount, and asks once sh
 test("F-237: through a switch of host, Settings drops the old gateway's figures and reads again once connected (fixture)", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+  await openFixture(page, USAGE, "light");
   const settings = await settingsUsage(page);
   await expect(settings.getByTestId("usage-all-tokens")).toHaveText(/^[\d,]+$/);
   const before = await usageReads(page);
@@ -1078,7 +1058,7 @@ test.describe("Settings, Usage on a phone", () => {
     page,
   }) => {
     await page.clock.install({ time: NOW });
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=busy`, "light");
+    await openFixture(page, `${USAGE}&usage=busy`, "light");
     // Paused, so only the check moves the clock: the busy host's retry every few seconds.
     await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
     const settings = await settingsUsageWaiting(page);
@@ -1112,7 +1092,7 @@ for (const answer of ["busy", "fail"] as const)
   test(`F-237: with the report ${answer === "busy" ? "still loading" : "failed"}, By bot's "i" still says how many bots aren't listed (fixture)`, async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+    await openFixture(page, USAGE, "light");
     await page.evaluate(() =>
       (
         window as unknown as {

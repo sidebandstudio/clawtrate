@@ -1,4 +1,4 @@
-// Settings on the engine: General's Show thinking and Show commands, this device's own, bring a
+// Settings on the engine: Advanced's Show thinking and Show commands, this device's own, bring a
 // running turn's reasoning and its actions into the conversation at once and stay on after a
 // reload, and the turn keeps them in place once it has ended; the
 // Turn time limit is the engine's, read back by another page and kept across a restart; the
@@ -15,21 +15,25 @@ import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
 import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { startModelEngine, THOUGHT, THOUGHT_REPLY } from "./model-engine.ts";
+import { openRunActions } from "./run-actions.ts";
 import { seedBot } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const ROOT = join(import.meta.dirname, "..");
 
-/** Settings, open on General. */
-async function general(page: Page) {
+/** Settings, open on a section. */
+async function section(page: Page, name: "General" | "Advanced") {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name, exact: true }).click();
   return settings;
 }
+const general = (page: Page) => section(page, "General");
+/** Settings, open on Advanced, where Show thinking and Show commands are (#3888). */
+const advanced = (page: Page) => section(page, "Advanced");
 
-test("F-551: by default a running turn shows no thinking and no action card; Show thinking and Show commands in General bring them in at once, stay on after a reload, and an ended turn keeps them in place", async ({
+test("F-551: by default a running turn shows no thinking and no action card; Show thinking and Show commands in Advanced bring them in at once, stay on after a reload, and an ended turn keeps them in place", async ({
   page,
 }) => {
   // An engine of this check's own, whose agent reasons and runs a command, then waits.
@@ -51,14 +55,12 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await expect(page.getByTestId("status-line")).toBeVisible();
 
     const thoughts = transcript.locator("details.thought");
-    const cards = transcript.locator(
-      'details.card.action[data-call="command-1"]:not(.run-line details)',
-    );
+    const cards = transcript.locator('details.card.action[data-call="command-1"]');
     await expect(thoughts).toHaveCount(0);
     await expect(cards).toHaveCount(0);
 
     // Show thinking brings the reasoning in at once, as a Thought line.
-    let settings = await general(page);
+    let settings = await advanced(page);
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
     const commands = settings.getByRole("switch", { name: "Show commands" });
     await expect(thinking).toHaveAttribute("aria-checked", "false");
@@ -71,19 +73,22 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await expect(transcript.getByText(THOUGHT, { exact: true })).toHaveCount(1);
     await expect(cards).toHaveCount(0);
 
-    // Show commands brings the action in as its own card, and the reasoning before it goes inside.
+    // Show commands brings the action in as its own card, in the turn's line (#4730), and the
+    // reasoning before it goes inside.
     const withThought = async () => {
+      await openRunActions(page);
       await expect(cards).toHaveCount(1);
       if ((await cards.getAttribute("open")) === null)
         await cards.locator(":scope > summary").click();
       await expect(cards.locator('details.thought[data-place="card"]')).toHaveCount(1);
       await expect(thoughts).toHaveCount(1);
     };
-    settings = await general(page);
+    settings = await advanced(page);
     await commands.click();
     await expect(commands).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
+    await openRunActions(page);
     await expect(cards.locator(":scope > summary")).toHaveAccessibleName(/^Ran ls beds\b/);
     await withThought();
 
@@ -91,7 +96,7 @@ test("F-551: by default a running turn shows no thinking and no action card; Sho
     await page.reload();
     await open();
     await withThought();
-    settings = await general(page);
+    settings = await advanced(page);
     await expect(settings.getByRole("switch", { name: "Show thinking" })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -146,7 +151,7 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
     await page.goto(host.url);
     await expect(page.getByTestId("plus")).toBeVisible();
     let settings = await general(page);
-    const field = settings.getByRole("spinbutton", { name: "Turn time limit" });
+    const field = settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" });
     await expect(field).toHaveValue("50");
     await field.fill("7");
     await field.press("Enter");
@@ -157,7 +162,9 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
       await other.goto(host.url);
       await expect(other.getByTestId("plus")).toBeVisible();
       const theirs = await general(other);
-      await expect(theirs.getByRole("spinbutton", { name: "Turn time limit" })).toHaveValue("7");
+      await expect(
+        theirs.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+      ).toHaveValue("7");
     } finally {
       await other.close();
     }
@@ -172,7 +179,9 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
     await page.goto(host.url);
     await expect(page.getByTestId("plus")).toBeVisible();
     settings = await general(page);
-    await expect(settings.getByRole("spinbutton", { name: "Turn time limit" })).toHaveValue("7");
+    await expect(
+      settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+    ).toHaveValue("7");
   } finally {
     if (child) await stopChild(child);
     cleanUpEngine(record);
@@ -192,7 +201,7 @@ test("light or dark chosen in Settings › Appearance is kept on this device acr
   await expect(trigger).toBeVisible();
   expect(await scheme()).toBe("dark");
   // The rail's menu opens from the keyboard, with no theme in it.
-  const menu = page.getByRole("menu", { name: "Machine and settings" });
+  const menu = page.getByRole("menu", { name: "Computer and settings" });
   for (const key of ["ArrowUp", "ArrowDown"]) {
     await trigger.focus();
     await page.keyboard.press(key);
@@ -226,7 +235,7 @@ test("light or dark chosen in Settings › Appearance is kept on this device acr
   }
 });
 
-test("a theme chosen in Settings › Appearance repaints the whole window at once and is still chosen after a reload", async ({
+test("a theme chosen in Settings › Appearance repaints the whole window and is still chosen after a reload", async ({
   page,
 }) => {
   await page.goto(URL);
@@ -239,6 +248,8 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
       rail: getComputedStyle(document.querySelector(".rail-footer")!.closest(".rail")!)
         .backgroundColor,
     }));
+  // A switch fades the colours for a moment; each is read once the fade's class is gone.
+  const settled = () => expect(html).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   const before = await colours();
   expect(before.ground).toBe("#101112");
 
@@ -256,6 +267,7 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
     "true",
   );
   // The page and the rail behind Settings both took the theme's colours.
+  await settled();
   const chosen = await colours();
   expect(chosen.ground).not.toBe(before.ground);
   expect(chosen.rail).not.toBe(before.rail);
@@ -275,6 +287,7 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
     .getByRole("radio", { name: "Light" })
     .click();
   await expect(html).toHaveAttribute("data-theme", "light");
+  await settled();
   const light = await colours();
   expect(light.ground).not.toBe(chosen.ground);
   await page.reload();
@@ -330,9 +343,8 @@ test("F-774: a theme made in Add theme is kept across a reload, exports and impo
   expect(file.suggestedFilename()).toBe("harbour.json");
   const text = readFileSync((await file.path())!, "utf8");
   expect(JSON.parse(text)).toMatchObject({ version: 1, name: "Harbour", appearance: "dark" });
-  await settings.getByRole("button", { name: "Add theme" }).click();
-  dialog = page.getByRole("dialog", { name: "Add theme" });
-  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  await settings.getByRole("button", { name: "Import theme" }).click();
+  dialog = page.getByRole("dialog", { name: "Import theme" });
   await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(text);
   await dialog.getByRole("button", { name: "Import and apply" }).click();
   await expect(

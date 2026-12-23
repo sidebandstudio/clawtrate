@@ -45,6 +45,7 @@ import {
 import { Avatar } from "./Avatar.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
+import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
 import { Txt } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
@@ -161,17 +162,22 @@ function rawContent(
   );
 }
 
+export type FoundCard = { query: string; dismiss: () => void };
+
 export function MessagedCard({
   view,
+  found,
   viewKey,
   taskKey,
   cards,
   held,
   column,
+  files,
   onDisclosureChange,
   onOpen,
 }: {
   view: MessagedView;
+  found?: FoundCard | undefined;
   /** What its open state is kept under: the call's id, as its action card's (`viewKeys.call`). */
   viewKey: string;
   taskKey: string;
@@ -180,6 +186,8 @@ export function MessagedCard({
   /** What the chat's messages are held in: the sheet and the conversation's scrolls. */
   held: MessageEnv | null | undefined;
   column: Column;
+  /** What opens the message's files. */
+  files?: FileOpening | undefined;
   /** The card or its Raw opened or closed. */
   onDisclosureChange: (open: boolean) => void;
   /** Open another task, from "Open in <bot>". */
@@ -189,7 +197,11 @@ export function MessagedCard({
   const { redact, engine } = useRuntime();
   const on = useMachine();
   const { fontScale } = useWindowDimensions();
-  const [open, setOpen] = useView<boolean>(taskKey, viewKey, false);
+  const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, false);
+  const [clipped, setClipped] = useState<FoundCard | null>(null);
+  const matches = (text: string) =>
+    found?.query && text.toLowerCase().includes(found.query.toLowerCase());
+  const open = keptOpen || !!(found && (clipped === found || !matches(view.first)));
   const [rawOpen, setRawOpen] = useView<boolean>(taskKey, `raw:${viewKey}`, false);
   // This card's Raw, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<Panel>(() => ({ asked: null }));
@@ -239,6 +251,7 @@ export function MessagedCard({
   };
   const toggle = () => {
     onDisclosureChange(!open);
+    found?.dismiss();
     setOpen(!open);
   };
 
@@ -318,8 +331,9 @@ export function MessagedCard({
             {view.who && (
               <>
                 <Avatar bot={view.who} size={20} />
+                {/* A no-break space keeps the avatar on the line with the start of the name. */}
                 <Txt size={TOUCH.bodyText} weight="medium">
-                  {` ${view.who.name}`}
+                  {`\u00a0${view.who.name}`}
                 </Txt>
               </>
             )}
@@ -329,7 +343,24 @@ export function MessagedCard({
         </View>
         {stack && state}
         {view.first !== "" && (
-          <Txt testID="messaged-first" size={S["text-md"]} color="text-muted" numberOfLines={2}>
+          <Txt
+            testID="messaged-first"
+            size={S["text-md"]}
+            color="text-muted"
+            // iOS includes the truncated tail in the last line's text. Measure one line beyond the preview.
+            numberOfLines={found && !open ? 3 : 2}
+            onTextLayout={
+              found && !open
+                ? ({ nativeEvent: { lines } }) => {
+                    const preview = lines
+                      .slice(0, 2)
+                      .map((line) => line.text)
+                      .join("");
+                    if (!matches(preview)) setClipped(found);
+                  }
+                : undefined
+            }
+          >
             {view.first}
           </Txt>
         )}
@@ -373,6 +404,7 @@ export function MessagedCard({
                   {engine ? W.noTextHere : W.noText}
                 </Txt>
               )}
+              <MessageFiles files={view.sent.files} taskKey={taskKey} opening={files} />
             </Item>
           )}
           {view.only === undefined && back?.kind === "live" && (
@@ -403,6 +435,8 @@ export function MessagedCard({
               </Txt>
               {back.error !== null && (
                 <CodeBlock
+                  taskKey={taskKey}
+                  viewKey={viewKey}
                   testID="messaged-error"
                   label={RAW_WORDS.error}
                   text={back.error}
@@ -447,7 +481,7 @@ export function MessagedCard({
               </Txt>
             </Pressable>
           </View>
-          {shown && <RawPanel raw={shown} />}
+          {shown && <RawPanel taskKey={taskKey} viewKey={viewKey} raw={shown} />}
         </View>
       )}
     </View>

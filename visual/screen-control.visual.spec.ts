@@ -7,13 +7,12 @@ import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
-const SCENE = `scene=actions-no-desktop&${OTTO_DISK}`;
+const SCENE = `gateway=on&scene=actions-no-desktop&${OTTO_DISK}`;
 const LINE = "This gateway can't control its computer's screen yet";
 
-/** The refused call's card, opened from its run's line: commands aren't shown by default. */
+/** The refused call's card, with Show commands on: only then is it drawn (#3888). */
 async function openCard(page: Page, theme: (typeof THEMES)[number]) {
-  await openFixture(page, `${SCENE}&panel=closed`, theme);
-  await page.getByTestId("run-line").locator("summary").first().click();
+  await openFixture(page, `${SCENE}&panel=closed&commands=show`, theme);
   const card = page.locator("[data-testid=tool-call][data-kind=computer]");
   await expect(card.locator(":scope > summary")).toContainText(LINE);
   await card.locator(":scope > summary").click();

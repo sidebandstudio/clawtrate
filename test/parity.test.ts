@@ -1,32 +1,9 @@
-import { readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { skipProblems, testFiles, titleProblems } from "./parity.ts";
+import { checkTitles, skipProblems, titleProblems } from "./parity.ts";
 
-const ROOT = join(import.meta.dirname, "..");
-
-/** Directories scanned by the title/skip guards (e2e-packaged uses OS-conditional skips). */
-const SCANNED_DIRS = ["e2e-engine", "e2e-updates", "visual", "test", "packages", "apps", "tools"];
-
-const scannedFiles = () =>
-  SCANNED_DIRS.flatMap((dir) => testFiles(join(ROOT, dir))).filter(
-    (file) => relative(ROOT, file) !== "test/parity.test.ts",
-  );
-
-describe("behaviour-titled tests", () => {
-  it("never skip, fixme, todo or only checks in a file with F-NNN or #NNN titles", () => {
-    const problems = scannedFiles().flatMap((file) =>
-      skipProblems(relative(ROOT, file), readFileSync(file, "utf8")),
-    );
-    expect(problems).toEqual([]);
-  });
-
-  it("use valid, non-repeating ids and a description in every titled check", () => {
-    const problems = scannedFiles().flatMap((file) =>
-      titleProblems(relative(ROOT, file), readFileSync(file, "utf8")),
-    );
-    expect(problems).toEqual([]);
-  });
+it("behaviour-titled checks use valid, non-repeating ids and descriptions and never skip", () => {
+  expect(checkTitles(join(import.meta.dirname, ".."))).toEqual([]);
 });
 
 describe("the behaviour-title guards", () => {

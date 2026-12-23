@@ -12,7 +12,13 @@ import {
   type FeedEntry,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { markRepeats, quietFeed, viewGroups, type FeedRef } from "../src/actions/feed.tsx";
+import {
+  blockFeed,
+  markRepeats,
+  quietFeed,
+  viewGroups,
+  type FeedRef,
+} from "../src/actions/feed.tsx";
 
 const QUIET = { quiet: true };
 let n = 0;
@@ -303,5 +309,112 @@ describe("F-532: a message repeats a reply only when the text is the same", () =
     expect(marked("Booked for Tuesday.", "  Booked for Tuesday.\n")).toBe(true);
     expect(marked("Line one\nline two", "Line one line two")).toBe(false);
     expect(marked("- a\n  - b", "- a\n- b")).toBe(false);
+  });
+});
+
+describe("#4730: what a bot says on the way stays where it was said", () => {
+  it("#4730: whatever is shown, and live or after the run, its words keep their place and only actions go to the run's list", () => {
+    const groups = groupFeed<FeedRef>(
+      [
+        bubble("n1", "Checking the notes."),
+        action(call("read", { path: "notes.md" })),
+        bubble("n2", "Now the list."),
+        action(call("read", { path: "list.md" })),
+        bubble("a1", "Here it is."),
+      ],
+      QUIET,
+    );
+    for (const thinking of [true, false])
+      for (const live of [true, false]) {
+        const { shown, hidden } = viewGroups(groups, { commands: false, thinking, live });
+        expect(shown).toMatchObject([
+          { type: "bubble", ref: { text: "Checking the notes." } },
+          { type: "bubble", ref: { text: "Now the list." } },
+          { type: "bubble", ref: { text: "Here it is." } },
+        ]);
+        expect(keys(hidden)).toEqual(["read", "read"]);
+      }
+  });
+});
+
+describe("#4730: with commands shown, a run's actions are one block", () => {
+  const segment = (id: string): FeedEntry<FeedRef> => ({
+    type: "reasoning",
+    segment: { id, text: id, startedAt: null, endedAt: null },
+  });
+  const read = (path: string) => action(call("read", { path }));
+  const gap: FeedEntry<FeedRef> = { type: "break", id: "gap", ref: { t: "gap", count: 2 } };
+  const card: FeedEntry<FeedRef> = {
+    type: "card",
+    id: "messaged",
+    ref: { t: "card", ref: { kind: "bot-message", id: "messaged" } },
+  };
+  /** Each group by what it is, an action or a card with the thinking inside it. */
+  const names = (groups: ReturnType<typeof groupFeed<FeedRef>>) =>
+    groups.map((g) =>
+      g.type === "thought"
+        ? `thought:${g.thought.segments.map((s) => s.id).join("+")}`
+        : g.type === "fold"
+          ? `fold:${g.members.length}`
+          : g.type === "action" || g.type === "card"
+            ? [g.type === "action" ? g.call.name : "card", g.thought?.id].filter(Boolean).join("<")
+            : g.type,
+    );
+  const LIVE = { thinking: true, live: true };
+  const ENDED = { thinking: true, live: false };
+
+  it("#4730: actions from every record of a run, its thinking and its missing actions are one list in time order; words and cards stay", () => {
+    const { shown, block } = blockFeed(
+      [
+        [segment("r1"), bubble("b1", "First."), read("a.md"), gap, card],
+        [segment("r2"), bubble("b2", "Then."), action(call("exec", { command: "ls" }))],
+      ],
+      ENDED,
+    );
+    expect(shown.map(names)).toEqual([["bubble", "card"], ["bubble"]]);
+    expect(names(block)).toEqual(["read<r1", "break", "exec<r2"]);
+  });
+
+  it("#4730: actions of one kind the bot's words stood between are one group in the block", () => {
+    const { block } = blockFeed([[read("a.md"), bubble("b", "And."), read("b.md")]], ENDED);
+    expect(names(block)).toEqual(["fold:2"]);
+  });
+
+  it("#4730: an action that waits for the person stays in the chat with the thinking that led to it", () => {
+    const waiting = call("exec", { command: "rm x" }, { status: "waiting", text: null });
+    const { shown, block } = blockFeed(
+      [[segment("r1"), read("a.md"), segment("r2"), action(waiting)]],
+      LIVE,
+    );
+    expect(shown.map(names)).toEqual([["exec<r2"]]);
+    expect(names(block)).toEqual(["read<r1"]);
+  });
+
+  it("#4730: the action a run failed on stays in the chat, and an earlier failure is in the block", () => {
+    const failing = () => call("exec", { command: "mv a b" }, { isError: true, text: "No file" });
+    const [earlier, last] = [failing(), failing()];
+    const { shown, block } = blockFeed(
+      [[action(earlier), action(last)]],
+      ENDED,
+      {},
+      (each) => each.id === last.id,
+    );
+    expect(callsOf(shown[0]!).map((c) => c.id)).toEqual([last.id]);
+    expect(callsOf(block).map((c) => c.id)).toEqual([earlier.id]);
+  });
+
+  it("#4730: while the run goes on, thinking with nothing after it is the status line's, and once it ends it is in the block", () => {
+    const lists = [[read("a.md"), bubble("b", "Now this."), segment("r1")]];
+    expect(names(blockFeed(lists, LIVE).block)).toEqual(["read"]);
+    expect(names(blockFeed(lists, ENDED).block)).toEqual(["read", "thought:r1"]);
+  });
+
+  it("#4730: with Show thinking off, the block holds no thinking", () => {
+    const { shown, block } = blockFeed([[segment("r1"), read("a.md"), segment("r2")]], {
+      thinking: false,
+      live: false,
+    });
+    expect(shown.map(names)).toEqual([[]]);
+    expect(names(block)).toEqual(["read"]);
   });
 });

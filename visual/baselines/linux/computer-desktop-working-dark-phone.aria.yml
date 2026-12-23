@@ -23,12 +23,14 @@
         - text: ", then choose"
         - code: Add a library
         - text: if it asks twice.
+    - link "example.org":
+      - /url: https://example.org/library/help
     - 'group "Juniper, working: Using the computer."': Using the computer · 1 action
     - status
   - button "Attach files"
   - textbox "Message Juniper"
   - button "Stop Juniper"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
@@ -39,7 +41,6 @@
   - paragraph: research
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":

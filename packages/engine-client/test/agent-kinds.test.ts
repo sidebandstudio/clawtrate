@@ -238,6 +238,34 @@ describe("a turn the agent refused for one model choice", () => {
     });
   });
 
+  it("#4332: keeps the program's own words beside the engine's line for a conversation too long", () => {
+    const line = "This conversation is too long for Codex to go on.";
+    const said = "Codex ran out of room in the model's context window.";
+    expect(ended({ failureKind: "other", failureMessage: line, failureDetail: said })).toEqual({
+      message: line,
+      kind: "other",
+      detail: said,
+      subscription: "codex",
+    });
+  });
+
+  it("#4320: marks a run a rule of its bot's stopped, and no other failure", () => {
+    const line =
+      "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.";
+    const stopped = { failureMessage: line, failureDetail: line, failureChoice: "rules" };
+    expect(ended({ failureKind: "other", ...stopped })).toEqual({
+      message: line,
+      kind: "other",
+      rules: true,
+      detail: line,
+      subscription: "codex",
+    });
+    expect(ended({ failureKind: "busy", ...stopped })).not.toHaveProperty("rules");
+    expect(
+      ended({ failureKind: "other", ...stopped, failureChoice: "bravo/small" }),
+    ).not.toHaveProperty("rules");
+  });
+
   it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {
     expect(
       ended({

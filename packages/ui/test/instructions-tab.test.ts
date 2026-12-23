@@ -1,4 +1,4 @@
-// The Work pane's Instructions tab: AGENTS.md typed in and saved through the bot's file write, a
+// A bot's instructions, a page of its Settings: AGENTS.md typed in and saved through the bot's file write, a
 // save that fails keeping what was typed, and what isn't the person's to edit drawn as text, never
 // as a field. A file's preview is parsed in the background (held here until a test answers it), for
 // anyone who can read the file. Mounted through the real component on a stand-in bridge. Every
@@ -23,8 +23,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const GUIDE = "<!-- clawtrate:guides -->\nKeep keys out of files.\n<!-- /clawtrate:guides -->\n\n";
 const read = (name: InstructionRead["name"], text: string, guide = ""): InstructionRead => ({
   name,
@@ -41,27 +39,39 @@ const connection = {
   gatewayId: "engine-a",
   target: 1,
   connectedAt: 1,
-  canAdmin: true,
+  canManage: true,
   engine: true,
   gatewayUrl: null,
   deviceId: null,
 };
 const state = {
   connection,
-  bots: [{ id: "pip", name: "Pip" }],
+  bots: [{ id: "pip", name: "Pip", instructionsRev: 0 }],
   discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
   accounts: { bindings: [] },
 };
 let guide = "";
+let instructions = "Waters the beds.";
 let soul = "Calm.";
 let failWrite: string | null = null;
+/** While set, a write waits for it before it answers. */
+let held: Promise<void> | null = null;
+/** While set, a read waits for it before it answers with what the files held when it began. */
+let heldRead: Promise<void> | null = null;
+/** The file as another writer left it, answered to a write as "changed". */
+let changedTo: InstructionRead | null = null;
 const writes: { name: string; content: string }[] = [];
 const bridge = {
   invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
-    if (command.type === "readBotInstructions")
-      return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", soul)];
+    if (command.type === "readBotInstructions") {
+      const files = [read("AGENTS.md", instructions, guide), read("SOUL.md", soul)];
+      if (heldRead !== null) await heldRead;
+      return files;
+    }
     if (command.type === "writeBotInstruction") {
+      await held;
       if (failWrite !== null) throw new Error(failWrite);
+      if (changedTo !== null) return { outcome: "changed", file: changedTo };
       writes.push({ name: command.name!, content: command.content! });
       return { outcome: "written", file: read(command.name!, command.content!), at: 1 };
     }
@@ -97,42 +107,46 @@ beforeEach(() => {
   storage.clear();
   writes.length = 0;
   failWrite = null;
+  changedTo = null;
   guide = "";
+  instructions = "Waters the beds.";
   soul = "Calm.";
   parses.length = 0;
-  connection.canAdmin = true;
+  connection.canManage = true;
   connection.engine = true;
+  backs = 0;
+  held = null;
+  heldRead = null;
+  state.bots[0]!.instructionsRev = 0;
 });
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
 });
 
-async function open(personality = 0) {
+/** Back to settings, pressed. */
+let backs = 0;
+/** The page on `file`, opened from its row or, with `preview`, from "View personality". */
+async function open(file: InstructionRead["name"] = "AGENTS.md", preview = false) {
   if (tree) await act(async () => tree!.unmount());
   vi.resetModules();
   const tab = await import("../src/work/InstructionsTab.tsx");
-  const draw = (presses: number) =>
-    createElement(tab.InstructionsTab, {
-      botId: "pip",
-      name: "Pip",
-      connection: connection as never,
-      info: { readOnly: false } as never,
-      visible: true,
-      announce: () => {},
-      personality: presses,
-    });
   await act(async () => {
-    tree = create(draw(personality), {
-      createNodeMock: () => ({ focus() {}, querySelector: () => null }),
-    });
+    tree = create(
+      createElement(tab.InstructionsTab, {
+        botId: "pip",
+        name: "Pip",
+        file,
+        connection: connection as never,
+        visible: true,
+        announce: () => {},
+        onBack: () => void backs++,
+        preview,
+      }),
+      { createNodeMock: () => ({ focus() {}, querySelector: () => null }) },
+    );
   });
-  return {
-    ...tab,
-    /** "View personality" pressed `presses` times in all. */
-    pressed: (presses: number) =>
-      act(async () => (tree as unknown as { update(e: unknown): void }).update(draw(presses))),
-  };
+  return tab;
 }
 const all = (test: (node: Instance) => boolean) => tree!.root.findAll(test);
 const fields = () => all((node) => node.type === "textarea");
@@ -198,7 +212,7 @@ describe("F-772: the Instructions tab", () => {
   });
 
   it("without admin access the file is text, read only, with no field and no Save", async () => {
-    connection.canAdmin = false;
+    connection.canManage = false;
     await open();
     expect(fields()).toHaveLength(0);
     expect(button("Save")).toBeUndefined();
@@ -256,20 +270,59 @@ describe("F-772: the Instructions tab", () => {
     expect(all((node) => node.props["data-testid"] === "instructions-guidance")).toHaveLength(0);
   });
 
-  it("Personality opens SOUL.md in its own sheet, and Back returns", async () => {
-    await open();
-    await act(async () =>
-      (all((node) => node.props["data-open"] === "SOUL.md")[0]!.props.onClick as () => void)(),
-    );
+  it("Personality is SOUL.md in its own sheet, with Back to settings", async () => {
+    await open("SOUL.md");
     expect(field().props["aria-label"]).toBe("Edit SOUL.md");
     expect(field().props.value).toBe("Calm.");
+    expect(all((node) => node.props["data-testid"] === "instructions-guidance")).toHaveLength(0);
     await act(async () =>
       (
-        all((node) => node.props["aria-label"] === "Back to instructions")[0]!.props
+        all((node) => node.props["aria-label"] === "Back to settings")[0]!.props
           .onClick as () => void
       )(),
     );
-    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
+    expect(backs).toBe(1);
+  });
+
+  it("#3599: Back to settings waits for a save still out, so its answer settles the draft", async () => {
+    await open();
+    await type("Plans my week.");
+    let release = () => {};
+    held = new Promise((done) => (release = done));
+    await press("Save");
+    const back = () => all((node) => node.props["aria-label"] === "Back to settings")[0]!;
+    expect(back().props.disabled).toBe(true);
+    await act(async () => release());
+    expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
+    expect(back().props.disabled).toBe(false);
+  });
+
+  it("#4202: a read that began before a save is ignored when it arrives, and the files are read again", async () => {
+    await open();
+    // The bot changes its instructions from a chat: the page reads them again, and that read waits.
+    let release = () => {};
+    heldRead = new Promise((done) => (release = done));
+    state.bots[0]!.instructionsRev = 1;
+    await type("Plans my week.");
+    heldRead = null;
+    await press("Save");
+    expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
+    expect(field().props.value).toBe("Plans my week.");
+    // The bot adds to what was saved, and the older read arrives with the text the save replaced.
+    instructions = "Plans my week and the garden.";
+    await act(async () => release());
+    expect(field().props.value).toBe("Plans my week and the garden.");
+    expect(button("Save")!.props.disabled).toBe(true);
+  });
+
+  it("#4202: Cancel after a save puts the saved text back, not the text before it", async () => {
+    await open();
+    await type("Plans my week.");
+    await press("Save");
+    await type("Plans my month.");
+    await press("Cancel");
+    expect(field().props.value).toBe("Plans my week.");
+    expect(button("Save")!.props.disabled).toBe(true);
   });
 
   it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
@@ -286,6 +339,23 @@ describe("F-772: the Instructions tab", () => {
     await type("Short enough.");
     expect(all((node) => node.props.role === "alert")).toEqual([]);
     expect(button("Save")!.props.disabled).toBe(false);
+  });
+
+  it("#3160: a conflict measures the draft against the file as it is now, so a disabled Save mine over it says why", async () => {
+    await open();
+    // Fits the file as it was opened, with no section of Clawtrate's; not the one written since.
+    const draft = "a".repeat(64 * 1024 - 10);
+    await type(draft);
+    changedTo = { ...read("AGENTS.md", "Waters the beds.", GUIDE), hash: "1".repeat(64) };
+    await press("Save");
+    expect(writes).toEqual([]);
+    expect(button("Save mine over it")!.props.disabled).toBe(true);
+    const alerts = () =>
+      all((node) => node.props.role === "alert").map((node) => node.props.children);
+    expect(alerts()).toEqual(["These instructions are too long to save. Shorten them a little."]);
+    await type("Short enough.");
+    expect(alerts()).toEqual([]);
+    expect(button("Save mine over it")!.props.disabled).toBe(false);
   });
 });
 
@@ -309,10 +379,6 @@ describe("F-040: a file's preview", () => {
           .onClick as () => void
       )(),
     );
-  const openPersonality = () =>
-    act(async () =>
-      (all((node) => node.props["data-open"] === "SOUL.md")[0]!.props.onClick as () => void)(),
-    );
   beforeEach(() => {
     // Markdown listens for copies on the page; these tests have no page.
     vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
@@ -321,8 +387,7 @@ describe("F-040: a file's preview", () => {
 
   it("a structured Personality on the engine opens on its preview, prepared in the background; a plain one opens on its field", async () => {
     soul = PERSONALITY;
-    await open();
-    await openPersonality();
+    await open("SOUL.md");
     expect(fields()).toHaveLength(0);
     expect(statusWords()).toEqual(["Preparing preview…"]);
     expect(parses.map((each) => each.text)).toEqual([PERSONALITY]);
@@ -334,14 +399,12 @@ describe("F-040: a file's preview", () => {
     expect(field().props.value).toBe(PERSONALITY);
 
     soul = "Calm.";
-    await open();
-    await openPersonality();
+    await open("SOUL.md");
     expect(field().props.value).toBe("Calm.");
     // Away from the engine a structured file opens on its field too, as Settings showed it.
     soul = PERSONALITY;
     connection.engine = false;
-    await open();
-    await openPersonality();
+    await open("SOUL.md");
     expect(field().props.value).toBe(PERSONALITY);
   });
 
@@ -358,7 +421,7 @@ describe("F-040: a file's preview", () => {
   });
 
   it("without admin the preview still shows, from a pressed toggle, and one that can't be drawn is the file's text", async () => {
-    connection.canAdmin = false;
+    connection.canManage = false;
     await open();
     const eye = () => named("Preview formatting")!;
     expect(eye().props["aria-pressed"]).toBe(false);
@@ -373,8 +436,7 @@ describe("F-040: a file's preview", () => {
 
     // A structured Personality opens on its preview without admin as well.
     soul = PERSONALITY;
-    await open();
-    await openPersonality();
+    await open("SOUL.md");
     expect(statusWords()).toEqual(["Preparing preview…"]);
     await answer({ why: "too-deep" });
     expect(statusWords()).toEqual([]);
@@ -382,10 +444,8 @@ describe("F-040: a file's preview", () => {
     expect(fields()).toHaveLength(0);
   });
 
-  it("View personality opens Personality on its preview, and Back goes to the Instructions list", async () => {
-    const tab = await open();
-    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
-    await tab.pressed(1);
+  it("View personality opens Personality on its preview, and Back goes to Settings", async () => {
+    await open("SOUL.md", true);
     expect(words(all((node) => node.type === "h3")[0]!)).toBe("Personality");
     // Even a plain Personality opens on its preview when it was asked for.
     expect(fields()).toHaveLength(0);
@@ -393,21 +453,11 @@ describe("F-040: a file's preview", () => {
     await answer({ tree: parseMarkdownTree("Calm.") });
     await edit();
     await type("Calm and brief.");
-    // A second press while Personality is open shows its preview again, the draft kept.
-    await tab.pressed(2);
-    expect(fields()).toHaveLength(0);
-    expect(parses.at(-1)!.text).toBe("Calm and brief.");
-    await act(async () => (named("Back to instructions")!.props.onClick as () => void)());
-    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
-    // Opened from its row afterwards, a plain Personality is its field again.
-    await openPersonality();
+    await act(async () => (named("Back to settings")!.props.onClick as () => void)());
+    expect(backs).toBe(1);
+    // Opened from its row afterwards, a plain Personality is its field again, the draft kept.
+    await open("SOUL.md");
     expect(field().props.value).toBe("Calm and brief.");
-  });
-
-  it("a tab drawn after View personality was pressed opens on its list", async () => {
-    await open(3);
-    expect(field().props["aria-label"]).toBe("Edit AGENTS.md");
-    expect(parses).toHaveLength(0);
   });
 
   it("F-739: a Personality draft kept on this device before opens in the tab, unsaved", async () => {
@@ -415,9 +465,8 @@ describe("F-040: a file's preview", () => {
       "clawtrate.instructions-draft.engine-a\npip",
       JSON.stringify({ "SOUL.md": { text: "Brisk and exact.", base: read("SOUL.md", "Calm.") } }),
     );
-    await open();
-    expect(all((node) => node.props.className === "ins-link-tail").map(text)).toContain("Draft");
-    await openPersonality();
+    const page = await open("SOUL.md");
+    expect(page.FILE_ABOUT["SOUL.md"]).toBe("Tone and style");
     expect(field().props.value).toBe("Brisk and exact.");
     expect(button("Save")!.props.disabled).toBe(false);
   });
@@ -432,8 +481,9 @@ describe("F-772: the editor's width", () => {
       createElement(tab.InstructionsTab, {
         botId: "pip",
         name: "Pip",
+        file: "AGENTS.md",
+        onBack: () => {},
         connection: connection as never,
-        info: { readOnly: false } as never,
         visible: true,
         announce: () => {},
         wide,
@@ -475,35 +525,23 @@ describe("F-772: the sheet's status line", () => {
   });
 });
 
-describe("the Instructions tab's pictures", () => {
+describe("the instructions pages' pictures", () => {
   const pictures = () => all((node) => node.type === "img");
 
-  it("a clipboard beside AGENTS.md, masks beside Personality and a book beside Memory, none spoken", async () => {
+  it("a clipboard beside AGENTS.md, not spoken", async () => {
     await open();
     const sheet = all((node) => node.props["data-testid"] === "instructions-AGENTS.md")[0]!;
     const header = sheet.findAll((node) => node.type === "header")[0]!;
     expect(header.findAll((node) => node.type === "img").map((node) => node.props.src)).toEqual([
       PART_ART["AGENTS.md"],
     ]);
-    for (const part of ["SOUL.md", "memory"] as const) {
-      const link = all((node) => node.props["data-open"] === part)[0]!;
-      const img = link.findAll((node) => node.type === "img");
-      expect(img.map((node) => node.props.src)).toEqual([PART_ART[part]]);
-    }
-    expect(new Set(pictures().map((node) => node.props.src)).size).toBe(3);
-    for (const img of pictures()) expect(img.props.alt).toBe("");
-    expect(pictures().map((node) => [node.props.width, node.props.height])).toEqual([
-      [33, 33],
-      [31, 31],
-      [31, 31],
-    ]);
+    expect(pictures().map((node) => [node.props.alt, node.props.width, node.props.height])).toEqual(
+      [["", 33, 33]],
+    );
   });
 
   it("Personality's own sheet carries the masks beside SOUL.md", async () => {
-    await open();
-    await act(async () =>
-      (all((node) => node.props["data-open"] === "SOUL.md")[0]!.props.onClick as () => void)(),
-    );
+    await open("SOUL.md");
     expect(pictures().map((node) => [node.props.src, node.props.alt])).toEqual([
       [PART_ART["SOUL.md"], ""],
     ]);

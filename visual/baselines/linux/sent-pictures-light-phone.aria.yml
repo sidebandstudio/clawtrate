@@ -7,41 +7,55 @@
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
     - text: Today 5:20 PM
-    - group "You":
-      - paragraph: can u add this to my calendar?
     - figure:
       - 'button "Your picture: calendar.png"':
         - 'img "Your picture: calendar.png"'
       - button "More"
       - status
+    - group "You":
+      - paragraph: can u add this to my calendar?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Added: Thursday, 4 pm, dentist."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group "You":
-      - paragraph: here are my notes
+    - paragraph: recording.mp4 4.5 MB
+    - paragraph: report.pdf 86 KB
     - paragraph: notes.txt 2 KB
     - paragraph: scan.png 3 KB
+    - group "You":
+      - paragraph: here are my notes, with the recording and the report
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Got them. Milk, eggs and bread are on the list.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
+    - paragraph: receipt.jpg 47 KB This connection can't load the picture back from the gateway.
     - group "You":
       - paragraph: and this one, from my phone
-    - paragraph: receipt.jpg 47 KB This connection can't load the picture back from the gateway.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: I can see you sent a picture.
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

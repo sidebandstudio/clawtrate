@@ -13,11 +13,24 @@ import {
   type ConnectStage,
   type ConnectionState,
   type HelpCheck,
+  type HelpFix,
   type HelpRepair,
   type HelpState,
   type HostInfo,
   type SetupState,
 } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
+import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
+
+/** Get help's own words, on the Mac's panel and the iPhone's sheet alike. */
+export const HELP_WORDS = {
+  title: "Get help",
+  checkAgain: "Check again",
+  checking: "Checking…",
+  engineLead:
+    "These checks read what your bots' engine recorded and last saw of their programs. They ask no model anything, and send nothing anywhere else.",
+  from: (source: string) => `From: ${source}`,
+} as const;
 
 /** How each outcome is said, before its line: to a screen reader, and in the prompt. */
 export const OUTCOME_WORDS: Record<HelpCheck["outcome"], string> = {
@@ -27,6 +40,25 @@ export const OUTCOME_WORDS: Record<HelpCheck["outcome"], string> = {
   waiting: "In progress",
   unknown: "Not known",
 };
+
+/** The agent a repair's subscription (`<agent>:<subscription>`) runs on. */
+export const agentOf = (account: string): string => account.slice(0, account.indexOf(":"));
+
+/** Each repair's button, as the app's own pickers are named. */
+export function fixLabel(check: HelpCheck, fix: HelpFix): string {
+  if (fix === "model") return "Change model";
+  if (fix === "account") return "Change account";
+  if (fix === "connect") return check.id === "sign-in" ? "Sign in again" : "Connect an account";
+  if (fix === "sign-in") return "Sign in";
+  if (fix === "install") {
+    const agent = agentOf(check.account ?? "");
+    return `Install ${ENGINE_AGENT_NAMES[agent] ?? agent}`;
+  }
+  if (fix === "subscription") return "Change subscription";
+  if (fix === "confirm-folder") return "Confirm folder";
+  if (fix === "reconnect") return "Reconnect";
+  return "Read again";
+}
 
 export const REPAIR_WORDS: Record<HelpRepair, string> = {
   restored: "Your gateway answers again.",
@@ -120,7 +152,7 @@ const hostOf = (url: string | null | undefined) =>
 
 /** What the address is, never the address: its kind of WebSocket and whether it is loopback. */
 function arrangement(facts: HelpPromptFacts): string[] {
-  const { connection, setup, info } = facts;
+  const { connection, setup } = facts;
   const lines: string[] = [];
   const url = parsed(connection.gatewayUrl);
   if (connection.gatewayUrl === null) lines.push("No gateway is chosen on this device yet.");
@@ -142,7 +174,6 @@ function arrangement(facts: HelpPromptFacts): string[] {
     );
   }
   if (setup?.code) lines.push("This device is connecting with a pasted setup code.");
-  if (info.devGateway) lines.push("The app was started against a development gateway.");
   lines.push(
     "This build of Clawtrate keeps no SSH route of its own, so none is recorded for this connection.",
   );
@@ -197,11 +228,11 @@ export function helpPrompt(facts: HelpPromptFacts): string {
   const known = [
     host,
     connection.gatewayName,
+    connection.engine && connection.gatewayName ? shownComputer(connection.gatewayName) : null,
     connection.gatewayId,
     help.origin.gatewayId,
     connection.deviceId,
     setup?.code?.host,
-    hostOf(info.devGateway?.url),
     info.deviceName,
     help.subject?.botId,
     help.subject?.run?.key,

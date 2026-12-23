@@ -1,0 +1,14 @@
+- region "Otto wants to run a command. Needs approval.":
+  - heading "Otto wants to run a command" [level=2]
+  - paragraph:
+    - code: df -h /srv
+  - paragraph: To see how full the disks are.
+  - group:
+    - text: Hide details
+    - code: df -h /srv
+    - button "Copy command"
+    - term: Asked by
+    - definition: Otto
+  - button "Allow once"
+  - button "Always allow"
+  - button "Don't allow"

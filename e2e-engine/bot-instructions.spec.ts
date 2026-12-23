@@ -1,4 +1,4 @@
-// A bot's instructions in the Work pane's Instructions tab, on the engine (bots.md section 25):
+// A bot's instructions in its Settings' Instructions section, on the engine (bots.md section 25):
 // SOUL.md (Personality) changed from another window while its field is open, shown and not
 // overwritten until the person saves theirs over it, and AGENTS.md over the save limit, kept and
 // saved once shortened. The engine keeps no guide section of Clawtrate's in the file: what is
@@ -7,11 +7,16 @@
 import { expect, test, type Page } from "@playwright/test";
 import { botFile } from "./bot-folder.ts";
 import { seedBot } from "./seed.ts";
+import { openInstructions as openFile } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
-/** The bot's Instructions tab, in its Work pane. */
-async function openInstructions(page: Page, name: string) {
+/** The bot's How it works or Personality, in its Work pane's Settings. */
+async function openInstructions(
+  page: Page,
+  name: string,
+  row: "How it works" | "Personality" = "How it works",
+) {
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
@@ -19,19 +24,13 @@ async function openInstructions(page: Page, name: string) {
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: /^Instructions/ }).click();
-  const instructions = pane.getByRole("tabpanel", { name: /^Instructions/ });
-  await expect(instructions.getByTestId("instructions-AGENTS.md")).toBeVisible();
+  const instructions = await openFile(page, row);
+  const file = row === "How it works" ? "AGENTS.md" : "SOUL.md";
+  await expect(instructions.getByTestId(`instructions-${file}`)).toBeVisible();
   return instructions;
 }
 
-/** The tab's Personality: SOUL.md in its own sheet. */
-async function openPersonality(page: Page, name: string) {
-  const instructions = await openInstructions(page, name);
-  await instructions.getByRole("button", { name: /^Personality/ }).click();
-  await expect(instructions.getByTestId("instructions-SOUL.md")).toBeVisible();
-  return instructions;
-}
+const openPersonality = (page: Page, name: string) => openInstructions(page, name, "Personality");
 
 test("F-040: SOUL.md changed elsewhere while its field is open is shown, not overwritten, until the person saves theirs over it", async ({
   page,

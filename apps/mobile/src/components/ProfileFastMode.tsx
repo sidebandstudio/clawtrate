@@ -1,5 +1,6 @@
 import {
   botFastWords,
+  FAST_MODE_LABEL,
   fastModeFailure,
   fastModeStateWords,
   isFast,
@@ -11,12 +12,11 @@ import {
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo } from "react-native";
-import { Txt } from "./ui.tsx";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
-import { FastModeRow } from "./FastModeRow.tsx";
+import { FormSwitch, useFormAlert, Words } from "./FormWords.tsx";
 
 type Setting = { fast: FastMode | null; gatewayFast: FastMode | null };
 
@@ -56,7 +56,7 @@ export function ProfileFastMode({
   }, []);
 
   const change = async (on: boolean) => {
-    if (!shown || pressing.current || !client.store.get().connection.canAdmin) return;
+    if (!shown || pressing.current || !client.store.get().connection.canManage) return;
     pressing.current = true;
     setPending(on);
     setFailure(undefined);
@@ -85,21 +85,25 @@ export function ProfileFastMode({
   };
 
   // The phone has no model menu: a bot's model is chosen on the computer (#2264).
-  if (refused)
+  const refusal = refused
+    ? noFastModeWords(modelName ?? "This model", "In Clawtrate on your computer")
+    : undefined;
+  useFormAlert(refusal ?? failure);
+  if (refusal)
     return (
-      <Txt testID="bot-fast-mode-refused" accessibilityRole="alert" color="text-muted">
-        {noFastModeWords(modelName ?? "This model", "In Clawtrate on your computer")}
-      </Txt>
+      <Words testID="bot-fast-mode-refused" color="text-muted">
+        {refusal}
+      </Words>
     );
   if (!offersFastMode(model)) return null;
   return (
-    <FastModeRow
+    <FormSwitch
+      label={FAST_MODE_LABEL}
       id="bot-fast-mode"
       on={value}
-      line={botFastWords(current.fast, current.gatewayFast)}
-      failure={failure}
-      disabled={!shown || pending !== null}
-      onSwitch={(on) => void change(on)}
+      line={failure ?? botFastWords(current.fast, current.gatewayFast)}
+      held={!shown || pending !== null}
+      onSwitch={change}
     />
   );
 }

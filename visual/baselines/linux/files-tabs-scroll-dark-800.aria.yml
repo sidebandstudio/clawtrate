@@ -54,7 +54,6 @@
       - paragraph: The media box has been slow all evening. Can you check whether something is wrong?
     - group "Otto":
       - paragraph: Nothing alarming that I can see from here. The system log is outside my workspace, so I could not read it. The inventory says the media box has a 500 GB disk, and the last note about it is from March.
-    - group: 2 actions · 1 failed
     - group "You":
       - paragraph: Keep an eye on it and tell me if the disk fills up.
     - group "Otto":
@@ -112,8 +111,6 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
-    - group: Worked 1 action
-    - group: Worked 5 actions 1 unknown
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
@@ -128,13 +125,12 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer"
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search library"
+    - searchbox "Search file names and folders"
     - button "Filter and sort"
     - heading "Changed in this task" [level=3]
     - list "Changed in this task":

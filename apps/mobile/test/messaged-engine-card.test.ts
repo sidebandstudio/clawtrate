@@ -16,6 +16,7 @@ import { viewKeys, writeView } from "../../../packages/ui/src/actions/view-state
 import { callRaw, NOT_LISTED_LINE } from "../../../packages/ui/src/cards/model.ts";
 import { stepRawState } from "../../../packages/ui/src/cards/raw-reads.ts";
 import { MessagedCard } from "../src/components/MessagedCard.tsx";
+import type { FileOpening } from "../src/components/MessageFiles.tsx";
 import { messagedView, type MessagedEnv } from "../src/presentation/messaged.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -61,8 +62,6 @@ vi.mock("../src/runtime.ts", async (load) => ({
   ...(await load<typeof MobileRuntime>()),
   useRuntime: runtime,
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const TASK: Task = {
   id: "t1",
   botId: "ada",
@@ -115,8 +114,11 @@ const event = (kind: string, payload: Record<string, unknown>): StoredEvent => (
   payload,
 });
 
-/** Ada's task in which its agent's `message_bot` started Marlow's task m2, as the fold reads it. */
-function engineCard() {
+/**
+ * Ada's task in which its agent's `message_bot` started Marlow's task m2, as the fold reads it,
+ * with `more` of the call.
+ */
+function engineCard(more: Record<string, unknown> = {}) {
   sequence = 0;
   const empty = fromSnapshot({
     t: "task.snapshot",
@@ -146,6 +148,7 @@ function engineCard() {
       title: "clawtrate: message_bot",
       detail: "Started a task of Marlow's.",
       startedTaskId: "m2",
+      ...more,
     }),
   ]);
   const transcript = transcriptOf("t1", record, 5, undefined, BOTS, TASKS);
@@ -208,7 +211,11 @@ afterEach(async () => {
 });
 
 /** The card for `view`, drawn open on the engine: each element by its test id, and all its words. */
-async function drawnOpen(view: ReturnType<typeof messagedView>, stepId: string) {
+async function drawnOpen(
+  view: ReturnType<typeof messagedView>,
+  stepId: string,
+  files?: FileOpening,
+) {
   const store = { subscribe: () => () => {}, get: () => initialState };
   runtime.mockReturnValue({ client: { store }, redact: (text: string) => text, engine: true });
   writeView("t1", viewKeys.call(stepId), true);
@@ -224,6 +231,7 @@ async function drawnOpen(view: ReturnType<typeof messagedView>, stepId: string) 
           cards: null,
           held: null,
           column: { above: false, below: false },
+          files,
           onDisclosureChange: () => {},
           onOpen: () => {},
         }),
@@ -249,6 +257,46 @@ describe("the engine's Messaged card, opened on iPhone (#2473)", () => {
     expect(byId("messaged-open")).toHaveLength(1);
     expect(all).not.toContain("This call's record has no message text.");
     expect(all).toContain("Open in Marlow");
+  });
+
+  it("#4325: lists the files that went with the message, each to open, and only names those that didn't go, with the one that stopped them and why", async () => {
+    const file = (name: string) => ({ id: `id-${name}`, name, type: "text/plain", size: 12 });
+    const files = [file("notes.txt"), file("plan.txt")];
+    const asked = { asked: "Check these.", engineTool: "message_bot" };
+    const went = engineCard({ ...asked, askedFiles: files });
+    const hiding = { ...ENV, redact: (text: string) => text.replace("notes", "[hidden]") };
+    const sent = await drawnOpen(
+      messagedView(went.card, went.step, went.run, hiding),
+      went.card.stepId,
+      { drawnOn: { target: 1, connectedAt: 1, gatewayId: "engine-1" }, canLoad: true },
+    );
+    expect(sent.byId("bot-file")).toHaveLength(2);
+    expect(sent.byId("bot-file-info").every((row) => row.props.disabled !== true)).toBe(true);
+    expect(sent.all).toContain("[hidden].txt");
+    expect(sent.all).not.toContain("notes.txt");
+    await act(async () => drawn?.unmount());
+
+    const stopped = engineCard({
+      ...asked,
+      status: "failed",
+      startedTaskId: undefined,
+      engineRefused: true,
+      askedBot: "Marlow",
+      askedFiles: files.map(({ name }) => ({ name })),
+      refusedFiles: { name: "plan.txt", why: "not-there" },
+    });
+    const refused = await drawnOpen(
+      messagedView(stopped.card, stopped.step, stopped.run, ENV),
+      stopped.card.stepId,
+    );
+    expect(refused.byId("bot-file")).toHaveLength(0);
+    expect(refused.byId("file-name").map((row) => row.props.accessibilityLabel)).toEqual([
+      "notes.txt",
+      "plan.txt",
+    ]);
+    expect(refused.byId("messaged-note").map(refused.words)).toEqual([
+      "plan.txt isn't in Ada's folder, so nothing was sent.",
+    ]);
   });
 
   it("says only that the task isn't listed here once this phone no longer lists it: no line that points to it, no Open in, no empty bubble", async () => {

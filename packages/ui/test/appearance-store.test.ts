@@ -2,7 +2,13 @@
 // follows the computer, an unknown saved theme falls back to the default, and importing the module
 // touches nothing.
 import { describe, expect, it, vi } from "vitest";
-import { createAppearanceStore, type AppearanceHost } from "../src/appearance/store.ts";
+import { contrastOf, mix } from "../src/appearance/colour.ts";
+import {
+  createAppearanceStore,
+  SWITCHING_CLASS,
+  SWITCHING_MS,
+  type AppearanceHost,
+} from "../src/appearance/store.ts";
 import { savedRecord, themeFileText } from "../src/appearance/theme-file.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
@@ -131,14 +137,31 @@ describe("the appearance store", () => {
     expect(store.get().extended).toBe(true);
   });
 
-  it("checks a new Studio theme before selecting it from plain Clawtrate", () => {
+  it("checks a new Studio theme with a picture before selecting it from plain Clawtrate", () => {
+    const here = device();
+    const { host } = here.host();
+    const store = createAppearanceStore(host);
+    host.checkScene = vi.fn(() => "Unreadable");
+    const kept = store.saveTheme(
+      { ...THEMES[0]!, id: "", name: "Hill", scene: "pines" },
+      "dark",
+      "studio",
+    );
+    expect(kept).toEqual({ refused: "Unreadable" });
+    expect(store.get().saved).toEqual([]);
+    expect(here.storage.has("extended")).toBe(false);
+  });
+
+  it("#3557: keeps a colors-only Studio theme from plain Clawtrate with no picture to check", () => {
     const here = device();
     const { host } = here.host();
     const store = createAppearanceStore(host);
     host.checkScene = vi.fn(() => "Unreadable");
     const kept = store.saveTheme({ ...THEMES[0]!, id: "", name: "Hill" }, "dark", "studio");
-    expect(kept).toEqual({ refused: "Unreadable" });
-    expect(store.get().saved).toEqual([]);
+    expect(kept).toMatchObject({ theme: { name: "Hill" } });
+    expect(host.checkScene).not.toHaveBeenCalled();
+    expect(store.shownTheme().name).toBe("Hill");
+    expect(store.get().extended).toBe(false);
     expect(here.storage.has("extended")).toBe(false);
   });
 
@@ -294,6 +317,66 @@ describe("the appearance store", () => {
     expect(heard[1]).toBe(page.style.get("--bg"));
   });
 
+  it("fades a visible switch for a moment, restarted by another, and never at launch", () => {
+    vi.useFakeTimers();
+    try {
+      const page = device().host();
+      const classes = new Set<string>();
+      let still = false;
+      const root = page.host.root()!;
+      const store = createAppearanceStore({
+        ...page.host,
+        stillMotion: () => still,
+        root: () => ({
+          ...root,
+          classList: {
+            add: (name) => void classes.add(name),
+            remove: (name) => classes.delete(name),
+          },
+        }),
+      });
+      const switching = () => classes.has(SWITCHING_CLASS);
+      store.start();
+      expect(switching()).toBe(false);
+      store.chooseTheme("clawtrate");
+      store.chooseSidebarPictures("small");
+      store.previewTheme(THEMES.find((theme) => theme.id === "ocean")!);
+      store.previewTheme(null);
+      expect(switching()).toBe(false);
+
+      // A theme, then a mode inside its window: the window starts again, and so does the header's
+      // fade, under the other mark.
+      const header = () => page.dataset.themeSwitch;
+      store.chooseTheme("downtown");
+      expect(switching()).toBe(true);
+      expect(header()).toBe("a");
+      vi.advanceTimersByTime(SWITCHING_MS - 1);
+      store.chooseMode("light");
+      expect(header()).toBe("b");
+      vi.advanceTimersByTime(SWITCHING_MS - 1);
+      expect(switching()).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(switching()).toBe(false);
+      expect(header()).toBeUndefined();
+
+      // Your messages' colour fades the colours only; a copy of the theme in use, its header only.
+      store.chooseBubbles("neutral");
+      expect([switching(), header()]).toEqual([true, undefined]);
+      vi.advanceTimersByTime(SWITCHING_MS);
+      expect(store.duplicateTheme("downtown")).toMatchObject({ name: "Downtown copy" });
+      expect(store.shownTheme().name).toBe("Downtown copy");
+      expect([switching(), header()]).toEqual([false, "a"]);
+      vi.advanceTimersByTime(SWITCHING_MS);
+      expect([switching(), header()]).toEqual([false, undefined]);
+
+      still = true;
+      store.chooseTheme("iris");
+      expect(switching()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does nothing when its module is imported", async () => {
     const touched: string[] = [];
     const watch = (name: string) =>
@@ -428,6 +511,123 @@ describe("F-774: themes made on this device", () => {
     const edited = store.saveTheme({ ...kept.theme, name: "Harbour night" });
     expect(edited).toMatchObject({ theme: { id: kept.theme.id } });
     expect(store.get().saved.map((theme) => theme.name)).toEqual(["Harbour night"]);
+  });
+
+  it("#3438: Delete and Undo retain unreadable overrides on the device but leave them out of exports", () => {
+    const id = "custom-abc123456789abcd";
+    const base = savedRecord({ ...THEMES.find((item) => item.id === "iris")!, id });
+    const record = {
+      ...base,
+      dark: { ...base.dark, tokens: { "--future": "#abcdef", "--border": "#123456" } },
+      light: { ...base.light, tokens: { "--text": "damaged" } },
+    };
+    const here = device({
+      "saved-themes": JSON.stringify([record]),
+      themes: JSON.stringify({ dark: id, light: id }),
+    });
+    const page = here.host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    const undo = store.deleteTheme(id)!;
+    expect(here.storage.has("saved-themes")).toBe(false);
+    expect(store.restoreTheme(undo)).toBe(true);
+    expect.soft(JSON.parse(here.storage.get("saved-themes")!)).toEqual([record]);
+    expect(page.style.has("--future")).toBe(false);
+    const exported = JSON.parse(themeFileText(store.shownTheme(), "dark"));
+    expect(exported.colors.tokens).toEqual({ "--border": "#123456" });
+    expect(exported.variants.light.tokens).toBeUndefined();
+  });
+
+  for (const [problem, field] of [
+    ["unknown key", { "--future": "#abc123" }],
+    ["damaged value", { "--text": "damaged" }],
+  ] as const) {
+    it(`#3438: a stored ${problem} survives a preference, rename and another save without being painted or exported`, () => {
+      // Without Iris's own stars: a picture never keeps a gallery theme's light or weather.
+      const { alive: _alive, ...iris } = THEMES.find((t) => t.id === "iris")!;
+      const theme = {
+        ...iris,
+        name: "Harbour",
+        id: "custom-abc123456789abcd",
+        wallpaper: "a".repeat(64),
+        wallpaperMotion: "b".repeat(64),
+      };
+      const tokens = { "--border": "#11223344", ...field };
+      const record = savedRecord(theme);
+      const bad = { ...record, dark: { ...record.dark, tokens } };
+      const here = device({
+        "saved-themes": JSON.stringify([bad]),
+        themes: JSON.stringify({ dark: theme.id, light: theme.id }),
+      });
+      const page = here.host();
+      const store = createAppearanceStore(page.host);
+      store.start();
+      const loaded = store.shownTheme();
+      expect(loaded).toMatchObject(theme);
+      expect(store.get().saved).toEqual([loaded]);
+      expect(store.get()).toMatchObject({ light: theme.id, dark: theme.id });
+      expect(page.style.get("--border")).toBe("#11223344");
+      expect(page.style.has("--future")).toBe(false);
+      expect(page.style.get("--text")).toMatch(/^#[0-9a-f]{6}$/);
+      expect(JSON.parse(themeFileText(loaded, "dark")).colors.tokens).toEqual({
+        "--border": "#11223344",
+      });
+      const raw = () =>
+        JSON.parse(here.storage.get("saved-themes") ?? "[]").find(
+          (item: { id: string }) => item.id === theme.id,
+        );
+      store.chooseBubbles("neutral");
+      expect(raw()).toEqual(bad);
+      store.saveTheme({ ...loaded, name: "Harbour night" });
+      const renamed = { ...bad, name: "Harbour night" };
+      expect(raw()).toEqual(renamed);
+      store.saveTheme({ ...theme, id: "", name: "Day" });
+      expect(raw()).toEqual(renamed);
+      const previous = here.storage.get("saved-themes");
+      expect(
+        store.importTheme(JSON.stringify({ version: 1, appearance: "dark", colors: bad.dark })),
+      ).toMatchObject({ ok: false });
+      expect(here.storage.get("saved-themes")).toEqual(previous);
+    });
+  }
+
+  it("#3438 #3447: edited and imported themes keep disabled labels readable without changing untouched built-in themes", () => {
+    const page = device().host();
+    const store = createAppearanceStore(page.host);
+    store.start();
+    const key = "--button-disabled-label";
+    for (const theme of THEMES) {
+      store.chooseTheme(theme.id, "dark");
+      expect(page.style.has(key), theme.id).toBe(false);
+    }
+    const clawtrate = THEMES.find((theme) => theme.id === "clawtrate")!;
+    for (const token of ["--border", "--button-line", "--bg-raised"] as const) {
+      store.previewTheme(
+        {
+          id: "",
+          name: "Clawtrate 2",
+          light: clawtrate.light,
+          dark: { ...clawtrate.dark, tokens: { [token]: "#12345678" } },
+        },
+        "dark",
+      );
+      expect(page.style.has(key), `unrelated pick ${token}`).toBe(false);
+    }
+    store.previewTheme(null);
+    for (const token of ["--bg-bubble", "--bg", "--bg-rail", "--text", "--text-muted", undefined]) {
+      const colors = {
+        background: "#101112",
+        accent: "#00cd99",
+        ...(token && { tokens: { [token]: "#ffffff" } }),
+      };
+      const file = JSON.stringify({ version: 1, name: "Harbour", appearance: "dark", colors });
+      expect(store.importTheme(file)).toMatchObject({ ok: true });
+      const label = page.style.get(key) ?? page.style.get("--text-muted")!;
+      const fill = mix(page.style.get("--bg-bubble")!, page.style.get("--text")!, 0.1);
+      expect(contrastOf(label, fill), token).toBeGreaterThanOrEqual(4.5);
+      // Muted text #ffffff already clears 4.5:1, so it needs no separate disabled label.
+      expect(page.style.has(key), token).toBe(token !== "--text-muted");
+    }
   });
 
   it("imports a file as a new theme every time, and refuses one that isn't", () => {
@@ -643,7 +843,7 @@ describe("checking wallpaper before a change", () => {
       expect(studio.keep(draft)).toEqual({ refused: line });
       expect(studio.refine(draft)).toEqual({ refused: line });
       expect(store.get()).toBe(before);
-      expect(store.backTo()).toBe("Clawtrate");
+      expect(store.undoes()).toBe("theme switch");
       studio.chooseExtended?.(false);
       check.mockClear();
       expect(studio.keep(draft)).toMatchObject({ name: "Sky" });
@@ -671,7 +871,7 @@ it("keeps Colors only and the Undo step when a wallpaper cannot be brought back"
   host.checkScene = () => line;
   expect(studio.undoPick?.()).toEqual({ line });
   expect(store.get().extended).toBe(false);
-  expect(studio.backTo?.()).toBe("colors only");
+  expect(studio.undoes?.()).toBe("colors only");
   host.checkScene = () => undefined;
   expect(studio.undoPick?.()).toBeUndefined();
   expect(store.get().extended).toBe(true);

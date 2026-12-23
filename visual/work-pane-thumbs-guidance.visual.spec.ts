@@ -4,6 +4,7 @@
 // notice the file carries.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { openInstructions } from "./bots-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=loaded`;
@@ -94,7 +95,7 @@ test("F-771: on a gateway connection a PDF row keeps its icon and nothing is rea
   page,
 }) => {
   await page.addInitScript(() => ((globalThis as { fileReadsSeen?: string[] }).fileReadsSeen = []));
-  await openFixture(page, COVERS.replace("&wifi=off", ""));
+  await openFixture(page, `gateway=on&${COVERS.replace("&wifi=off", "")}`);
   // The picture's row is read and drawn, so reads are being seen.
   await expect(pdfRow(page, "usage.png").locator("img.file-thumb")).toBeVisible();
   await expect(pdfRow(page, "quarterly.pdf").locator(".file-icon svg")).toBeVisible();
@@ -111,7 +112,7 @@ test("F-772: Clawtrate's guidance reads as formatted text, without its markers",
   page,
 }) => {
   await openFixture(page, PANE);
-  await page.getByRole("tab", { name: "Instructions" }).click();
+  await openInstructions(page);
   await page.getByRole("button", { name: /^Clawtrate guidance/ }).click();
   const guidance = page.locator("#instructions-guidance-text");
   await expect(guidance).toContainText(

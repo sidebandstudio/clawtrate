@@ -20,7 +20,6 @@ const METHOD = "openai/device-code";
 const info: HostInfo = {
   kind: "desktop",
   version: "test",
-  devGateway: null,
   setup: { look: true, pair: true, platform: "darwin" },
 };
 const bots = [
@@ -79,7 +78,7 @@ function words(sign: SignInState): string {
       },
     ],
   };
-  const connection = { ...initialState.connection, status: "connected" as const, canAdmin: true };
+  const connection = { ...initialState.connection, status: "connected" as const, canManage: true };
   const markup = renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: { info } as ClawtrateBridge,

@@ -671,6 +671,17 @@ describe("assembling the site", () => {
     return new Response("", { status: 404 });
   };
 
+  it("#4005: assembling a Mac-only release removes the Windows offer from the install guide", async () => {
+    fixture();
+    mkdirSync(join(source, "docs"));
+    writeFileSync(
+      join(source, "docs/index.html"),
+      "Guide<!-- windows-installer -->Windows<!-- /windows-installer -->",
+    );
+    await assembleSite(source, output, oneBeta, undefined, null);
+    expect(readFileSync(join(output, "docs/index.html"), "utf8")).toBe("Guide");
+  });
+
   it("refuses, deploying nothing, when there is no site source", async () => {
     await expect(assembleSite(source, output, none, undefined, null)).rejects.toThrow(
       "index.html does not exist: there is no site to deploy.",
@@ -802,13 +813,38 @@ describe("assembling the site", () => {
     expect(JSON.parse(text)).toEqual({
       format: 1,
       builds: [
-        { version, items: ["Settings shows what an update adds (#457)"] },
-        { version: "0.1.1-beta.20261120.1", items: ["A change in between (#2)"] },
-        { version: "0.1.1-beta.20261118.1", items: ["An older change (#1)"] },
+        { version, items: ["Settings shows what an update adds"] },
+        { version: "0.1.1-beta.20261120.1", items: ["A change in between"] },
+        { version: "0.1.1-beta.20261118.1", items: ["An older change"] },
       ],
     });
     // The app reads it as the site wrote it.
     expect(parseWhatsNew(text)).toEqual(JSON.parse(text).builds);
+  });
+
+  it("#4751: the app leaves out a closing pull request number and the download page keeps its link", async () => {
+    fixture();
+    await assembleSite(
+      source,
+      output,
+      withBodies({
+        [version]:
+          "What's new:\n\n- Open a task (#12) from search (#457)\n- Keep 3 days\n- Zoom (125%)\n",
+        "0.1.1-beta.20261118.1": "What's new:\n\n- (#7)\n",
+      }),
+      undefined,
+      null,
+    );
+    for (const folder of [BETA_FOLDER, LEGACY_BETA_FOLDER]) {
+      const file = readFileSync(join(output, folder, "whats-new.json"), "utf8");
+      expect(parseWhatsNew(file)).toEqual([
+        { version, items: ["Open a task (#12) from search", "Keep 3 days", "Zoom (125%)"] },
+      ]);
+      expect(file).not.toContain("(#457)");
+      expect(file).not.toContain("(#7)");
+    }
+    const page = readFileSync(join(output, "download/mac/index.html"), "utf8");
+    expect(page).toContain('href="https://github.com/sidebandstudio/clawtrate/pull/457">#457</a>');
   });
 
   it("F-554: writes whats-new.json with no builds when no page lists anything, and the feed's files exactly as before", async () => {
@@ -864,7 +900,7 @@ describe("assembling the site", () => {
     const text = readFileSync(join(output, "updates/beta/whats-new.json"), "utf8");
     expect(text).not.toMatch(/__CLAWTRATE_/);
     expect(parseWhatsNew(text)).toEqual([
-      { version, items: ["Document __CLAWTRATE_BETA_VERSION__ (#3)"] },
+      { version, items: ["Document __CLAWTRATE_BETA_VERSION__"] },
     ]);
   });
 
@@ -947,7 +983,9 @@ describe("assembling the site", () => {
     const outputs = join(root, "github-output");
     writeFileSync(outputs, "earlier=1\n");
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, oneBeta, null)).toBe(0);
-    expect(readFileSync(outputs, "utf8")).toBe(`earlier=1\ntag=${tag}\npinned=\nengine=\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(
+      `earlier=1\ntag=${tag}\npinned=\nengine=\nwindows=\n`,
+    );
   });
 
   it("leaves the output as it was when it refuses, so a rerun into it works", async () => {
@@ -1145,7 +1183,9 @@ describe("F-559: the two Beta feed folders", () => {
     const outputs = join(root, "github-output");
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, github(), PINNED)).toBe(0);
     // The deploy job rechecks both betas.
-    expect(readFileSync(outputs, "utf8")).toBe(`tag=v${NEWEST}\npinned=v${PINNED}\nengine=\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(
+      `tag=v${NEWEST}\npinned=v${PINNED}\nengine=\nwindows=\n`,
+    );
     expect(read(LEGACY_BETA_FOLDER, "feed.json")).toBe(files(PINNED, BETA_FEED_URL).feed);
     expect(read(LEGACY_BETA_FOLDER, "latest-mac.json")).toBe(files(PINNED).latest);
     expect(read(BETA_FOLDER, "feed.json")).toBe(files(NEWEST).feed);
@@ -1196,7 +1236,7 @@ describe("F-559: the two Beta feed folders", () => {
     const outputs = join(root, "github-output");
     // No pin passed: the one beta-files.ts sets.
     expect(await main([source, output], { GITHUB_OUTPUT: outputs }, get)).toBe(0);
-    expect(readFileSync(outputs, "utf8")).toBe(`tag=v0.2.10\npinned=v${pin}\nengine=\n`);
+    expect(readFileSync(outputs, "utf8")).toBe(`tag=v0.2.10\npinned=v${pin}\nengine=\nwindows=\n`);
     expect(read(LEGACY_BETA_FOLDER, "feed.json")).toBe(own(pin).feed);
     expect(read(LEGACY_BETA_FOLDER, "latest-mac.json")).toBe(own(pin).latest);
     // The new folder, the download page and the install script's latest-mac.json: 0.2.10.
@@ -1678,6 +1718,7 @@ describe("the engine's update feed", () => {
       expect(await assembleSite(source, output, get, undefined, null, [KEY])).toEqual({
         tag: TAG,
         engine: TAG,
+        windows: null,
       });
       expect(readFileSync(join(output, "updates/engine/feed.json")).equals(feed)).toBe(true);
       expect(readFileSync(join(output, "updates/engine/feed.json.sig")).equals(sig)).toBe(true);

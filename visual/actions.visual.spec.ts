@@ -1,11 +1,25 @@
 // The action cards (docs/design/conversation.md, sections 7 to 9): each
 // scene matches its approved baseline at 1440, 1100, 800 and 390 px in both
 // themes, and the cards behave as the design says. The scenes are written in
-// the gateway's own shapes and go through the engine
+// the gateway's own shapes and go through the engine, but for actions-thought
+// and actions-question, which are the engine's own record folded by its client
 // (apps/desktop/src/fixture/actions.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import type { WorkItem } from "../packages/engine/src/wire/frames.ts";
+import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  openRunActions,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
+import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 import {
   markReadingLine,
   readingLineSamples,
@@ -17,12 +31,23 @@ import {
 
 // These checks are the cards themselves and the reasoning that led to them: they open with
 // "Show commands" and "Show thinking" on (conversation.md, 7.11).
-const open = (page: Page, scene: string, theme: "light" | "dark" = "light", extra = "") =>
+const onScene = (page: Page, scene: string, theme: "light" | "dark" = "light", extra = "") =>
   openFixture(
     page,
     `scene=${scene}&${OTTO_DISK}&panel=closed&commands=show&thinking=show${extra}`,
     theme,
   );
+
+/** A scene with each run's actions opened: they are one block under its line (#4730). */
+async function open(
+  page: Page,
+  scene: string,
+  theme: "light" | "dark" = "light",
+  extra = "",
+): Promise<void> {
+  await onScene(page, scene, theme, extra);
+  await openRunActions(page);
+}
 
 // Deliver the scene's second read after the test has observed the single card.
 const releaseSecondRead = (page: Page) =>
@@ -55,6 +80,59 @@ async function setState(page: Page, change: string, arg?: unknown) {
       fixture.setState((state) => apply(state, value));
     },
     [change, arg] as const,
+  );
+}
+
+/**
+ * The scene's thought with its Raw answered as the engine client reads it
+ * (packages/engine-client/src/commands/extras.ts), from the record the fixture folded.
+ */
+async function thoughtRawAsTheEngineReads(page: Page) {
+  const key = "agent:otto:disk-space";
+  const step = await page.evaluate(
+    (key) =>
+      (window as unknown as { clawtrateFixture: { getState(): ClawtrateState } }).clawtrateFixture
+        .getState()
+        .transcripts[key]!.runs[0]!.steps.find((each) => each.kind === "reasoning")!,
+    key,
+  );
+  const item: WorkItem = {
+    id: step.id.replace(/^reasoning:/, ""),
+    turnId: "run-1",
+    taskId: key,
+    kind: "thinking",
+    status: "completed",
+    title: step.title,
+    detail: step.output?.text ?? null,
+    ordinal: 1,
+  };
+  const client = {
+    record: () => ({ items: [item] }),
+    hideOwn: (text: string) => text,
+    read: async () => ({ item, cut: false }),
+  };
+  const read = await EXTRA_COMMANDS.readStepRaw({ type: "readStepRaw", key, stepId: step.id }, {
+    client,
+    mine: (each: string) => each,
+  } as never);
+  await page.evaluate(
+    ({ key, read }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: {
+          invoke: (command: { type: string }) => Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = async (command) =>
+        command.type === "readStepRaw" ? read : invoke(command);
+      // The conversation takes the bridge's invoke as it draws: draw it again to take this one.
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [key]: { ...state.transcripts[key]! } },
+      }));
+    },
+    { key, read },
   );
 }
 
@@ -155,13 +233,24 @@ for (const size of SIZES) {
     test.describe(`opened actions ${size.name} dark`, () => {
       test.use(contextFor(size));
 
-      test("F-090: the run id has the card's round copy button", async ({ page }) => {
-        await open(page, "actions-long", "dark");
-        await line(page.getByTestId("run-line")).click();
-        const copy = page.getByRole("button", { name: "Copy run id" });
-        await expect(copy).toHaveCSS("border-radius", "50%");
+      test("F-090: the run record offers Copy run id in quiet words, and the id isn't drawn", async ({
+        page,
+      }) => {
+        await onScene(page, "actions-long", "dark");
+        const run = page.getByTestId("run-line");
+        await line(run).click();
+        const record = run.locator(".run-record");
+        const copy = record.getByRole("button", { name: "Copy run id" });
+        // At rest, away from the pointer: the opened fold can move the line under it.
+        await page.mouse.move(0, 0);
+        await expect(copy).toHaveText("Copy run id");
+        await expect(copy).toHaveAttribute("data-variant", "quiet");
         await expect(copy).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-        await expect(copy).toHaveCSS("width", size.phone ? "32px" : "24px");
+        await expect(copy).toHaveCSS("height", size.phone ? "32px" : "24px");
+        // The model, then the words; the id is on the line for what reads it, never in its text.
+        await expect(record).toHaveText(/^scripted\/dev-1\s·Copy run id$/);
+        await expect(record).toHaveAttribute("data-run-id", "run-1");
+        await expect(record.locator(".mono")).toHaveCount(0);
         await settle(page);
         await expect(page).toHaveScreenshot(`actions-run-record-dark-${size.name}.png`);
       });
@@ -208,7 +297,7 @@ test.describe("action cards", () => {
   test("a question takes its own ask_user call's place, found by the gateway's question id; an ask_user that failed first stays a failed action", async ({
     page,
   }) => {
-    await open(page, "actions-question");
+    await open(page, "actions-question", "light", "&gateway=on");
     const question = page.getByTestId("question-card");
     await expect(question).toHaveCount(1);
     // The failed call is an ordinary failed action, in its place among the reads.
@@ -261,40 +350,39 @@ test.describe("action cards", () => {
       // Its result has no field the design reads: the call is made, nothing more (7.3).
       "Call to skills search",
     ]);
-    // Nothing is open, and no reasoning text, argument or raw payload is on screen.
-    await expect(page.locator(".transcript details[open]")).toHaveCount(0);
+    // No action is open, and no reasoning text, argument or raw payload is on screen.
+    await expect(page.locator(".run-actions details[open]")).toHaveCount(0);
     await expect(page.locator(".step-thought:visible")).toHaveCount(0);
     await expect(page.locator(".raw-panel")).toHaveCount(0);
   });
 
-  test("F-090: a run that kept 128 of 400 actions says so on its run line and in line where the gap is; text keeps its call", async ({
+  test("F-090: a run that kept 128 of 400 actions says so on its run line and in its block where the gap is; the bot's words stay in the chat", async ({
     page,
   }) => {
     await open(page, "actions-retained");
-    const runLine = page.getByTestId("run-line").locator("summary");
+    const runLine = line(page.getByTestId("run-line"));
     await expect(runLine).toHaveAccessibleName(/^Worked for 6m 41s · 400 actions · 128 shown$/);
     const gap = page.getByTestId("actions-not-kept");
     await expect(gap).toHaveCount(1);
     await expect(gap).toHaveText(
       "272 actions not kept here; the gateway's transcript still has them",
     );
-    // The note is in line, before the first action kept.
+    // The note is in the block, before the first action kept.
     const order = await page
       .locator('.transcript :is([data-testid="actions-not-kept"], details.card.action)')
       .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-testid") ?? "card"));
     expect(order[0]).toBe("actions-not-kept");
-    // The text written before call 390 is directly before the card that holds it.
+    // The text written before call 390 is in the chat, above the run's line.
     const text = page.locator(".bubble", { hasText: "The last eleven logs are this week's." });
     await expect(text).toHaveCount(1);
-    const next = text.locator(
-      "xpath=following::details[contains(concat(' ', @class, ' '), ' action ')][1]",
-    );
-    // A fold of the last eleven, whose first member is call 390.
-    await expect(next).toHaveAttribute("data-first", "call_r390");
-    await expect(next).toHaveAttribute("data-fold", "11");
+    await expect(page.locator(".run-line .bubble")).toHaveCount(0);
+    expect((await text.boundingBox())!.y).toBeLessThan((await runLine.boundingBox())!.y);
+    // The reads on both sides of it are one group: every one kept.
+    await expect(cards(page)).toHaveCount(1);
+    await expect(cards(page)).toHaveAttribute("data-fold", "128");
   });
 
-  test("F-090: the run line counts the run's actions as its cards are drawn: a failure history alone holds is counted", async ({
+  test("F-090 #3888: the run line counts the run's actions as its cards are drawn: a failure history alone holds is counted, with no failed count", async ({
     page,
   }) => {
     await open(page, "actions-retained-history");
@@ -309,9 +397,7 @@ test.describe("action cards", () => {
     );
     const fold = cards(page).first();
     await expect(line(fold)).toHaveAccessibleName(/, 1 failed$/);
-    await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
-      "Worked · 150 actions · 1 failed",
-    );
+    await expect(line(page.getByTestId("run-line"))).toHaveAccessibleName("Worked · 150 actions");
   });
 
   test("F-093: Raw for a call history alone holds shows its arguments as received: none says they weren't kept, an explicit null stays null", async ({
@@ -335,7 +421,7 @@ test.describe("action cards", () => {
       const card = page.locator(`[data-call="${id}"]`);
       await line(card).click();
       await card.getByRole("tab", { name: "Raw" }).click();
-      return card.getByRole("region", { name: "What the gateway sent" });
+      return card.getByRole("region", { name: "What this Mac sent" });
     };
     const absent = await raw("old-absent");
     await expect(absent.getByTestId("raw-missing")).toHaveText("ArgumentsArguments weren't kept.");
@@ -353,7 +439,7 @@ test.describe("action cards", () => {
   }) => {
     // One call of a reloaded run: the engine's step holds the call's start as history sent it,
     // and no result.
-    await open(page, "actions-short");
+    await open(page, "actions-short", "light", "&gateway=on");
     await setState(
       page,
       `const key = "agent:otto:disk-space"; const t = state.transcripts[key]; const base = t.runs[0];
@@ -409,9 +495,7 @@ test.describe("action cards", () => {
       );
     expect(drawn).toBe(150);
     await expect(page.getByTestId("actions-not-kept")).toHaveCount(0);
-    await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
-      "Worked · 150 actions",
-    );
+    await expect(line(page.getByTestId("run-line"))).toHaveAccessibleName("Worked · 150 actions");
   });
 
   test("F-093: Raw never builds a result: a call history kept no result for is unavailable, and kept text names where it came from", async ({
@@ -484,24 +568,24 @@ test.describe("action cards", () => {
     await expect(page.locator(".thought")).toHaveCount(0);
   });
 
-  test("F-090: each run with actions ends with one run line: worked, failed count; a run with no action has none", async ({
+  test("F-090 #3888: each run with actions ends with one run line: worked, never a failed count; a run with no action has none", async ({
     page,
   }) => {
-    await open(page, "actions-short");
+    await onScene(page, "actions-short");
     const run = page.getByTestId("run-line");
     await expect(run).toHaveCount(1);
     // A run read from history reports no duration: its rows' times are not the run's own.
-    await expect(run.locator("summary")).toHaveAccessibleName("Worked · 2 actions");
-    await open(page, "actions-failed");
-    await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
-      /^Worked · 6 actions · 2 failed · 1 unavailable$/,
+    await expect(line(run)).toHaveAccessibleName("Worked · 2 actions");
+    await onScene(page, "actions-failed");
+    await expect(line(page.getByTestId("run-line"))).toHaveAccessibleName(
+      /^Worked · 6 actions · 1 unavailable$/,
     );
-    await expect(page.getByTestId("run-line").locator(".run-failed")).toHaveText("2 failed");
-    await open(page, "actions-thought");
+    await expect(line(page.getByTestId("run-line"))).not.toContainText("failed");
+    await onScene(page, "actions-thought");
     await expect(page.getByTestId("run-line")).toHaveCount(0);
     // Opened, the run line is the run's record, only what the gateway reported, with its id to copy.
-    await open(page, "actions-short");
-    await page.getByTestId("run-line").locator("summary").click();
+    await onScene(page, "actions-short");
+    await line(page.getByTestId("run-line")).click();
     await expect(page.getByTestId("run-line")).toContainText("scripted/dev-1");
     await expect(page.getByTestId("run-line")).not.toContainText("not reported");
     await expect(page.getByRole("button", { name: "Copy run id" })).toBeVisible();
@@ -516,9 +600,189 @@ test.describe("action cards", () => {
     await expect(page.getByTestId("run-line")).not.toContainText("effort");
   });
 
+  test("#4560: a second copy is said again, however late the page is drawn", async ({ page }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await onScene(page, "actions-short", "dark");
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    await watchLiveRegions(page);
+    for (const times of [1, 2]) {
+      if (times === 2) await framesAtOnce(page);
+      await run.getByRole("button", { name: "Copy run id" }).click();
+      await expect.poll(() => timesSaid(page, "Copied run id")).toBe(times);
+    }
+  });
+
+  test("#3582: Copy run id copies the whole id and shows a check, by pointer or key; refused, it says so", async ({
+    page,
+  }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    // The check's time runs on the page's clock, held from before the page loads. The clock
+    // starts a minute early: it runs until held, and holding at a time it has passed throws.
+    await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
+    await page.clock.pauseAt(NOW);
+    await onScene(page, "actions-short", "dark");
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    const copy = run.getByRole("button", { name: "Copy run id" });
+    await copy.click();
+    // The announcer speaks on the next frame, which the held clock lets through.
+    await page.clock.runFor(50);
+    await expect(page.getByTestId("card-announcer")).toHaveText("Copied run id");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
+    await expect(copy).toHaveAttribute("data-copied", "true");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    // The check keeps the words' room, so the line doesn't move, and the name stays.
+    await expect(copy).toHaveAccessibleName("Copy run id");
+    await page.clock.runFor(1_350);
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    await page.clock.runFor(200);
+    await expect(copy.locator(".copy-face-check")).toHaveCount(0);
+    await expect(copy).toHaveText("Copy run id");
+    // By key, from the fold's line: Tab reaches it, Enter and Space copy.
+    await page.evaluate(() => navigator.clipboard.writeText("before the key"));
+    await copy.focus();
+    await page.keyboard.press("Enter");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    // The focus ring leaves the dot after the model visible.
+    const gap = await copy.evaluate((button) => {
+      const style = getComputedStyle(button);
+      const edge = button.getBoundingClientRect().left;
+      const dot = button.previousElementSibling!.getBoundingClientRect().right;
+      return edge - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset) - dot;
+    });
+    expect(gap).toBeGreaterThan(0);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
+    await page.clock.runFor(1_600);
+    await page.evaluate(() => navigator.clipboard.writeText("before Space"));
+    await page.keyboard.press("Space");
+    await expect(copy.locator(".copy-face-check")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
+    await page.clock.runFor(1_600);
+    // The clipboard refuses: a visible warning in the same space, and what every Copy says.
+    const size = await copy.boundingBox();
+    await page.evaluate(() => {
+      Clipboard.prototype.writeText = () =>
+        Promise.reject(new DOMException("Denied", "NotAllowedError"));
+      const exec = document.execCommand.bind(document);
+      document.execCommand = (command, showUI, value) =>
+        command !== "copy" && exec(command, showUI, value);
+    });
+    await copy.click();
+    await page.clock.runFor(50);
+    await expect(page.getByTestId("card-announcer")).toHaveText("Couldn't copy.");
+    const warning = run.getByRole("button", { name: "Couldn't copy", exact: true });
+    await expect(warning).toHaveAttribute("data-copied", "failed");
+    await expect(warning).toHaveAttribute("title", "Couldn't copy");
+    await expect(warning.locator(".copy-face-check")).toHaveCount(0);
+    await expect(warning.locator("svg")).toBeVisible();
+    expect(await warning.boundingBox()).toEqual(size);
+    await page.clock.runFor(1_350);
+    await expect(warning).toBeVisible();
+    await page.clock.runFor(200);
+    await expect(warning).toHaveCount(0);
+    await expect(copy).toHaveAttribute("title", "Copy run id");
+    await expect(copy.locator("svg")).toHaveCount(0);
+    await expect(copy).toHaveText("Copy run id");
+  });
+
+  test("#3582: Copy run id has a 44 px touch target", async ({ page }) => {
+    await onScene(page, "actions-short");
+    await line(page.getByTestId("run-line")).click();
+    await page.evaluate(() => (document.documentElement.dataset.input = "touch"));
+    const copy = page.getByRole("button", { name: "Copy run id" });
+    await copy.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await settle(page);
+    expect(
+      await copy.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return [-21, 21].map((offset) =>
+          button.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset)),
+        );
+      }),
+    ).toEqual([true, true]);
+  });
+
+  test("#3582: the recorded effort appears with a model and leaves only Copy run id without one", async ({
+    page,
+  }) => {
+    await onScene(page, "actions-short");
+    await setState(
+      page,
+      `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const tasksByBot = Object.fromEntries(Object.entries(state.tasksByBot).map(([bot, list]) =>
+         [bot, list.map((task) => task.key === key ? { ...task, effort: "high" } : task)]));
+       const runs = t.runs.map(run => ({ ...run, state: "running" }));
+       return { ...state, tasksByBot, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+    );
+    await settle(page);
+    const finish = (model: string | null) =>
+      setState(
+        page,
+        `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const runs = t.runs.map(run => ({ ...run, state: "completed", model: value }));
+       return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+        model,
+      );
+    await finish("scripted/dev-1");
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    const record = run.locator(".run-record");
+    await expect(record).toContainText("requested effort high");
+    await finish(null);
+    await expect(record).toHaveText("Copy run id");
+  });
+
+  test("#3582: a run with no model is only Copy run id, and two open folds each copy their own id", async ({
+    page,
+  }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await onScene(page, "actions-short", "dark");
+    await setState(
+      page,
+      `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const runs = t.runs.map((run) => ({ ...run, model: null }));
+       return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+    );
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    const record = run.locator(".run-record");
+    await expect(record).toHaveText("Copy run id");
+    // Alone, the words start where the record's would.
+    const [words, list] = await Promise.all([
+      record.getByRole("button", { name: "Copy run id" }).evaluate((button) => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        return range.getBoundingClientRect().left;
+      }),
+      record.evaluate(
+        (p) => p.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(p).paddingLeft),
+      ),
+    ]);
+    expect(Math.abs(words - list)).toBeLessThanOrEqual(1);
+    // Yesterday's run and today's, both open: each line copies its own run's id, whole.
+    await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed&commands=show`);
+    const runs = page.getByTestId("run-line");
+    await expect(runs).toHaveCount(2);
+    for (const each of await runs.all()) await line(each).click();
+    const ids = await runs.evaluateAll((all) => all.map((each) => each.getAttribute("data-run")));
+    expect(new Set(ids).size).toBe(2);
+    for (const [index, id] of ids.entries()) {
+      const copy = runs.nth(index).getByRole("button", { name: "Copy run id" });
+      await expect(runs.nth(index).locator(".run-record")).toHaveAttribute("data-run-id", id!);
+      await expect(runs.nth(index).locator(".run-record")).not.toContainText(id!);
+      await copy.click();
+      await expect(copy.locator(".copy-face-check")).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+    }
+  });
+
   test("F-090: a stopped run's line reads Stopped after, under the stop note", async ({ page }) => {
     await open(page, "run-stopped");
-    await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
+    await expect(line(page.getByTestId("run-line"))).toHaveAccessibleName(
       /^Stopped after 40s · 1 action/,
     );
     const note = await page.getByTestId("stop-note").boundingBox();
@@ -569,17 +833,22 @@ test.describe("action cards", () => {
     const timedOut = commands.locator(".fold-rows .step").nth(1);
     await timedOut.locator(":scope > summary").click();
     await timedOut.getByRole("tab", { name: "Raw" }).click();
-    await expect(timedOut.getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(timedOut.getByRole("region", { name: "What this Mac sent" })).toContainText(
       "Command timed out after 120 seconds.",
     );
-    // A mixed fold: the first problem in row order, its count, and a waiting member waits.
+    // A mixed fold: the first problem in row order, and its count.
     await open(page, "actions-mixed");
-    await expect(line(cards(page).nth(0))).toHaveAccessibleName(
+    const block = page.locator(".run-actions details.card.action");
+    await expect(line(block.nth(0))).toHaveAccessibleName(
       'Searched memory 1 time, couldn\'t search memory for "loft insulation", 1 unavailable, 1 partial',
     );
-    await expect(line(cards(page).nth(2))).toHaveAccessibleName(
-      "Commands · 3 calls, 1 failed: couldn't run mv, waiting for you",
+    await expect(line(block.nth(2))).toHaveAccessibleName(
+      "Ran 1 command, couldn't run mv, 1 failed",
     );
+    // The command that waits for the person is in the chat, out of the run's block (#4730).
+    const waiting = page.locator(".transcript details.card.action:not(.run-actions details)");
+    await expect(waiting).toHaveCount(1);
+    await expect(line(waiting)).toHaveAccessibleName(/^Wants to run rm -rf .*, waiting for you$/);
   });
 
   test("F-294: a denial, a stop and an external effect left unknown each read as what the gateway established", async ({
@@ -649,7 +918,7 @@ test.describe("action cards", () => {
       "ENOENT: no such file or directory",
     );
     await rows.nth(1).getByRole("tab", { name: "Raw" }).click();
-    await expect(rows.nth(1).getByRole("region", { name: "What the gateway sent" })).toContainText(
+    await expect(rows.nth(1).getByRole("region", { name: "What this Mac sent" })).toContainText(
       "read",
     );
   });
@@ -678,7 +947,7 @@ test.describe("action cards", () => {
     const raw = command.getByRole("tab", { name: "Raw" });
     await expect(raw).toBeFocused();
     await expect(raw).toHaveAttribute("aria-selected", "true");
-    const panel = command.getByRole("region", { name: "What the gateway sent" });
+    const panel = command.getByRole("region", { name: "What this Mac sent" });
     await expect(panel).toContainText("exec");
     await expect(panel).toContainText("tail -n 2 logs/backup-2026-11-15.log");
     await expect(panel).toContainText("03:25:03 backup: finished ok");
@@ -699,9 +968,10 @@ test.describe("action cards", () => {
     page,
   }) => {
     await open(page, "actions-thought");
+    await thoughtRawAsTheEngineReads(page);
     const thought = page.locator(".thought");
     await expect(thought).toHaveCount(1);
-    // History keeps no times for a reasoning block: the line says "Thought", never a zero.
+    // The engine keeps no start for a thought first reported done: the line says "Thought", never a zero.
     await expect(thought.locator("summary")).toHaveText("Thought");
     await expect(thought).toHaveAttribute("data-place", "reply");
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeHidden();
@@ -712,8 +982,8 @@ test.describe("action cards", () => {
     await thought.locator("summary").click();
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeVisible();
     await thought.getByRole("button", { name: "Raw" }).click();
-    await expect(thought.getByRole("region", { name: "What the gateway sent" })).toContainText(
-      '"type": "thinking"',
+    await expect(thought.getByRole("region", { name: "What this Mac sent" })).toContainText(
+      '"kind": "thinking"',
     );
   });
 
@@ -775,21 +1045,22 @@ test.describe("action cards", () => {
     await expect(live.locator(".action-state")).toHaveText("2.0s");
   });
 
-  test("F-082 F-087: with commands shown a running shell command's status line says Running commands, its tooltip is the whole phrase, and it brings that card into view and focuses its line without opening it", async ({
+  test("F-082 F-087: with commands shown a running shell command's status line says Running commands, its tooltip is the whole phrase, and it opens to the run's actions, that one among them", async ({
     page,
   }) => {
-    await open(page, "actions-running");
+    await onScene(page, "actions-running");
     const status = page.getByTestId("status-line");
     const running = cards(page).last();
-    await expect(line(running)).toHaveAccessibleName(/^Running du -sh \/srv\/media\/\*, running$/);
     await expect(status.getByTestId("status-phrase")).toHaveText("Running commands");
     await expect(status).toHaveAttribute("title", "Running commands");
-    await expect(status).toHaveAccessibleName("Otto, working: Running commands. Show the action.");
-    await transcript(page).evaluate((element) => (element.scrollTop = 0));
+    await expect(status).toHaveAccessibleName("Otto, working: Running commands.");
+    await expect(status).toHaveAttribute("aria-expanded", "false");
+    await expect(line(running)).toBeHidden();
     await status.click();
-    await expect(line(running)).toBeFocused();
+    await expect(status).toHaveAttribute("aria-expanded", "true");
+    await expect(line(running)).toBeVisible();
+    await expect(line(running)).toHaveAccessibleName(/^Running du -sh \/srv\/media\/\*, running$/);
     await expect(running).not.toHaveAttribute("open", "");
-    await expect(line(running)).toBeInViewport();
   });
 
   test("F-082 F-087: while a Messaged or T3 Code card's call runs, the status line says that card's words and brings the card into view", async ({
@@ -797,7 +1068,7 @@ test.describe("action cards", () => {
   }) => {
     for (const [scene, testId, words, name] of [
       ["messaged-started", "messaged-card", "Messaging Marlow", /^Messaging Marlow: /],
-      ["t3-started", "t3-card", "Messaging T3 Code", /^Messaged T3 Code: /],
+      ["t3-sending", "t3-card", "Messaging T3 Code", /^Messaged T3 Code: /],
     ] as const) {
       await openFixture(page, `scene=${scene}&commands=show`, "light");
       const status = page.getByTestId("status-line");
@@ -815,7 +1086,11 @@ test.describe("action cards", () => {
   test("F-423: the Thought line of reasoning that led to a Messaged card's call is inside that card, not left in the conversation", async ({
     page,
   }) => {
-    await openFixture(page, "scene=messaged-started&commands=show&thinking=show", "light");
+    await openFixture(
+      page,
+      "gateway=on&scene=messaged-started&commands=show&thinking=show",
+      "light",
+    );
     const card = page.getByTestId("messaged-card");
     await expect(card).toHaveCount(1);
     // Reasoning before the send, as the engine records it: a reasoning step before the call.
@@ -847,17 +1122,20 @@ test.describe("action cards", () => {
     await expect(card.locator(".thought")).toContainText("Thought for 2s");
   });
 
-  test("text written beside a tool call is one bubble before its card, never repeated as the streaming reply", async ({
+  test("text written beside a tool call is one bubble in the chat, its card in the run's block, never repeated as the streaming reply", async ({
     page,
   }) => {
     await open(page, "actions-running");
     const text = "Both logs are fine. Checking how full the disk is.";
     const bubble = page.getByText(text, { exact: true });
     await expect(bubble).toHaveCount(1);
-    // It sits directly before the card of the call it came with.
-    await expect(
-      page.locator(".msg", { hasText: text }).locator("xpath=following-sibling::*[1]"),
-    ).toHaveAttribute("data-call", "call_l3");
+    // It sits directly above the working line, which holds the call it came with.
+    const block = page.getByTestId("status-panel");
+    await expect(block.locator('[data-call="call_l3"]')).toHaveCount(1);
+    await expect(block.getByText(text, { exact: true })).toHaveCount(0);
+    expect((await bubble.boundingBox())!.y).toBeLessThan(
+      (await page.getByTestId("status-line").boundingBox())!.y,
+    );
     // The run's text is still that message's item, as its stream left it part way: still one bubble.
     await setState(
       page,
@@ -1020,7 +1298,8 @@ test.describe("action cards", () => {
       page,
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
-      await open(page, "actions-becoming-fold", "light", "&hold");
+      // On a gateway a card stands among the bot's words, above the end the reader is at.
+      await onScene(page, "actions-becoming-fold", "light", "&hold&gateway=on");
       const opened = cards(page).filter({
         has: page.locator(':scope > summary[aria-label^="Read AGENTS.md"]'),
       });
@@ -1095,8 +1374,9 @@ test.describe("action cards", () => {
     page,
   }) => {
     // Short enough that the reading line can sit mid-transcript, with the reader not at the end.
+    // On a gateway, where the bot's words stand between a run's cards and split a fold.
     await page.setViewportSize({ width: 1440, height: 520 });
-    await open(page, "actions-long");
+    await onScene(page, "actions-long", "light", "&gateway=on");
     const reads = cards(page).filter({
       has: page.locator(':scope > summary[aria-label^="Read 3 files"]'),
     });

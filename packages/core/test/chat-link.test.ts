@@ -3,6 +3,7 @@ import {
   deliverChatLink,
   MAX_CHAT_LINK_BYTES,
   MAX_CHAT_LINK_TEXT,
+  OPEN_LINK,
   parseChatLink,
 } from "../src/chat-link.ts";
 
@@ -31,6 +32,37 @@ describe("Clawtrate links", () => {
       "a 64-character bot id",
     ).toBe("b".repeat(64));
     expect(parseChatLink(`clawtrate://chat?bot=7&gateway=${GATEWAY}&text=x`)?.bot).toBe("7");
+  });
+
+  it("F-248: reads an engine's id and a task's id, the ids the engine gives", () => {
+    const engine = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    const task = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+    expect(
+      parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&task=${task}&text=Hi`),
+    ).toEqual({ bot: "pip", gateway: engine, task, text: "Hi" });
+    expect(parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&text=Hi`)).toEqual({
+      bot: "pip",
+      gateway: engine,
+      text: "Hi",
+    });
+    for (const wrong of [
+      engine.toUpperCase(),
+      engine.replaceAll("-", ""),
+      `${engine}0`,
+      `{${engine}}`,
+      "",
+      "%30f1e2d3c-4b5a-4968-8776-655443322110x",
+    ]) {
+      expect(parseChatLink(`clawtrate://chat?bot=pip&gateway=${wrong}&text=Hi`), wrong).toBeNull();
+      expect(
+        parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&task=${wrong}&text=Hi`),
+        wrong,
+      ).toBeNull();
+    }
+    expect(
+      parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&task=${task}&task=${task}&text=x`),
+      "a task given twice",
+    ).toBeNull();
   });
 
   it("F-248: decodes each value once, as UTF-8, with a plus kept only when it is escaped", () => {
@@ -187,6 +219,50 @@ describe("Clawtrate links", () => {
       link: { bot: "marlow", gateway: GATEWAY, text: "Hi" },
     });
     expect(deliverChatLink(4, link("Hi", "&send=1"))).toEqual({ id: 4, status: "invalid" });
+  });
+
+  it("#4187: opens Slack's or Discord's page in Settings for exactly its address, and takes nothing else from it", () => {
+    for (const service of ["slack", "discord"] as const)
+      expect(deliverChatLink(5, `clawtrate://connections/${service}`)).toEqual({
+        id: 5,
+        status: "connections",
+        service,
+      });
+    for (const raw of [
+      "clawtrate://connections",
+      "clawtrate://connections/",
+      "clawtrate://connections/google",
+      "clawtrate://connections/slack/",
+      "clawtrate://connections/slack?bot=marlow",
+      "clawtrate://connections/slack#link",
+      "clawtrate://connections/slack/link-1",
+      "clawtrate://connections/Slack",
+      "CLAWTRATE://connections/slack",
+      "clawtrate://connections/%73lack",
+      " clawtrate://connections/slack",
+      "https://connections/slack",
+    ])
+      expect(deliverChatLink(6, raw), raw).toEqual({ id: 6, status: "invalid" });
+  });
+
+  it("#4187: asks for what waits for exactly its address, and takes nothing from it", () => {
+    expect(deliverChatLink(9, OPEN_LINK)).toEqual({ id: 9, status: "waiting" });
+    for (const more of ["/", "?task=1", "#card", "/marlow"])
+      expect(deliverChatLink(9, OPEN_LINK + more)).toEqual({ id: 9, status: "invalid" });
+  });
+
+  it("#4187: a way back from linking that nobody waits for is late, with nothing of what it held", () => {
+    expect(deliverChatLink(7, "clawtrate://chat-link?request=engine.one&code=c0de")).toEqual({
+      id: 7,
+      status: "connections",
+      service: null,
+    });
+    for (const raw of [
+      "clawtrate://chat-link",
+      "clawtrate://chat-link?request=engine.one",
+      "clawtrate://chat-link?request=engine.one&code=c0de&send=1",
+    ])
+      expect(deliverChatLink(8, raw), raw).toEqual({ id: 8, status: "invalid" });
   });
 
   it("F-248: refuses a link without logging it or its text", () => {

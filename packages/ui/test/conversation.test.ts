@@ -144,7 +144,7 @@ describe("the status strip (visual-language.md, section 11)", () => {
         expect(stripFor(engine(status, { wait: gaveUp }), "dropped", null, "unreached")).toEqual({
           tone: "danger",
           text: "Can't reach homelab",
-          more: "Check that the machine is online.",
+          more: "Check that the computer is online.",
           action: "tryAgain",
           countdown: false,
         });
@@ -167,6 +167,29 @@ describe("the status strip (visual-language.md, section 11)", () => {
       });
       expect(stripFor(engine("connected"), "dropped", null, "opening")?.scene).toBeUndefined();
     });
+  });
+
+  it("#4281: another computer in use that ended its session has no strip: never Can't reach, and nothing to retry", () => {
+    const base = state("error");
+    const ended = (name: string): ClawtrateState => ({
+      ...base,
+      connection: {
+        ...base.connection,
+        engine: true,
+        computer: name,
+        // As the host shows one that ended: no address.
+        gatewayUrl: null,
+        error: { code: "DEVICE_SESSION_ENDED", message: "Pair it again.", hint: null },
+        otherComputer: { name, host: name, current: true, here: "this Mac" },
+      },
+    });
+    for (const phase of ["dropped", "none"] as const)
+      expect(stripFor(ended("homelab"), phase, null)).toBeNull();
+    // Any other failure there says what stopped it, and tries again.
+    const other = ended("homelab");
+    expect(
+      stripFor({ ...other, connection: { ...other.connection, error: null } }, "dropped", null),
+    ).toMatchObject({ text: "Couldn't connect to homelab", action: "tryAgain" });
   });
 
   it("names the gateway it cannot reach", () => {

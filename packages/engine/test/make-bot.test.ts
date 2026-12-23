@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
@@ -7,10 +7,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { listMemory } from "../src/memory/index.ts";
 import {
   botCallers,
   botEffectHandlers,
   botReaders,
+  checkBots,
   createBotResolver,
   createToolEndpoint,
   createTurnRunner,
@@ -24,7 +26,7 @@ import {
   type StoredEvent,
   type ToolEndpoint,
 } from "../src/index.ts";
-import { BEFORE_BOT_MAKES, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_BOT_MAKES, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -95,12 +97,27 @@ async function engine(bots: Frame[] = [{ name: "Ada" }], again?: { path: string;
     tools,
   });
   onTestFinished(() => runner.close());
-  // A bot's change waits while `control.changing` holds; a removal fails while `failRemove`.
-  const control: { changing?: Promise<void>; failRemove: boolean } = { failRemove: false };
+  // A bot's change waits while `control.changing` holds, and a new bot's folder while `creating`
+  // does; a removal fails while `failRemove`, and a new bot's report says it failed, its folder
+  // made, while `failCreate`.
+  const control: {
+    changing?: Promise<void>;
+    creating?: Promise<void>;
+    failRemove: boolean;
+    failCreate: boolean;
+  } = { failRemove: false, failCreate: false };
   const work = botEffectHandlers(record, root, (botId) => runner.closeBot(botId));
-  const { "bot.change": change, "bot.remove": remove } = work;
-  if (change === undefined || remove === undefined) throw new Error("no bot handlers");
+  const { "bot.change": change, "bot.remove": remove, "bot.create": create } = work;
+  if (change === undefined || remove === undefined || create === undefined)
+    throw new Error("no bot handlers");
   work["bot.change"] = async (effect) => (await control.changing, change(effect));
+  work["bot.create"] = async (effect) => {
+    await control.creating;
+    const made = await create(effect);
+    if (!control.failCreate) return made;
+    const { botId } = effect.payload;
+    return { kind: "bot.settle", payload: { botId, work: "create", ok: false, failure: "busy" } };
+  };
   work["bot.remove"] = (effect) =>
     control.failRemove
       ? Promise.resolve({
@@ -276,7 +293,10 @@ describe("make_bot", () => {
     const other = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
     await e.say(other);
     expect(await e.call(other, "make_bot", ask)).toEqual(refused(NOT_MAIN));
-    const started = await e.call(other, "start_task", { message: "Make me a bot." });
+    const started = await e.call(other, "start_task", {
+      handoff: "background",
+      message: "Make me a bot.",
+    });
     const own = await e.runningTask(started.text);
     expect(await e.call(own, "make_bot", ask)).toEqual(refused(NOT_MAIN));
     await e.finish();
@@ -330,6 +350,94 @@ describe("make_bot", () => {
     expect(await e.call(main, "make_bot", { ...ask, name: "Other" })).toEqual(refused(ONE_A_TURN));
     await e.finish();
     expect(botIds(e.record)).toEqual(["bot-1", "ada", "scout"]);
+  });
+
+  it("says it made a bot only once the bot is made, and that it couldn't when making it fails", async () => {
+    const e = await engine();
+    const main = e.mainOf("ada");
+    const seen: string[] = [];
+    e.record.subscribe((event) => {
+      if (event.kind === "bot.settled" && typeof event.payload.status === "string")
+        seen.push(`${String(event.payload.botId)} ${event.payload.status}`);
+      if (event.kind === "message.sent" && event.payload.role === "system")
+        seen.push(String(event.payload.text));
+    });
+    e.control.failCreate = true;
+    await e.say(main);
+    expect(await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).toEqual(
+      refused("The bot scout could not be made."),
+    );
+    expect(e.bot("scout")).toMatchObject({ status: "failed", failure: "busy" });
+    expect(e.record.snapshot(main).messages.at(-1)).toMatchObject({
+      role: "system",
+      text: "Ada couldn't make Scout.",
+      line: null,
+    });
+    await e.finish();
+
+    e.control.failCreate = false;
+    await e.say(main);
+    expect((await e.call(main, "make_bot", { name: "Finder", job: "Finds." })).error).toBe(false);
+    expect(lineIn(e.record, main)).toMatchObject({ botId: "finder", undone: false });
+    await e.finish();
+    expect(seen).toEqual([
+      "scout failed",
+      "Ada couldn't make Scout.",
+      "finder ready",
+      "Ada made Finder.",
+    ]);
+  });
+
+  it("#1473: says it made a bot, with Undo, once the start check finds a failed make's folder whole", async () => {
+    const e = await engine();
+    const main = e.mainOf("ada");
+    e.control.failCreate = true;
+    await e.say(main);
+    expect((await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).error).toBe(
+      true,
+    );
+    await e.finish();
+    expect(e.bot("scout")?.status).toBe("failed");
+
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(e.bot("scout")?.status).toBe("ready");
+    const texts = e.record.snapshot(main).messages.map((each) => each.text);
+    expect(texts.filter((text) => text.includes("Scout"))).toEqual([
+      "Ada couldn't make Scout.",
+      "Ada made Scout.",
+    ]);
+    const line = lineIn(e.record, main);
+    expect(line).toMatchObject({ botId: "scout", undone: false });
+    expect(e.undo(line.makeId)).toMatchObject({ status: "accepted" });
+    await e.finish();
+    expect(e.bot("scout")?.status).toBe("removed");
+    expect(lineIn(e.record, main).undone).toBe(true);
+  });
+
+  it("says at start that a bot it was making when its work was lost couldn't be made", async () => {
+    const e = await engine();
+    const main = e.mainOf("ada");
+    let release = () => {};
+    e.control.creating = new Promise((resolve) => (release = resolve));
+    await e.say(main);
+    const made = until(e.record, (event) => event.kind === "bot.made");
+    const called = e.call(main, "make_bot", { name: "Scout", job: "Finds flights." });
+    await made;
+    expect(e.bot("scout")?.status).toBe("creating");
+    // Its creation's attempts all ended with the engine, so no work waits on the bot.
+    const db = new DatabaseSync(e.path);
+    db.exec(
+      `UPDATE effects SET status = 'failed', payload_json = '{}'
+       WHERE kind = 'bot.create' AND status IN ('pending', 'running')`,
+    );
+    db.close();
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(await called).toEqual(refused("The bot scout could not be made."));
+    expect(e.bot("scout")).toMatchObject({ status: "failed", failure: "interrupted" });
+    const texts = e.record.snapshot(main).messages.map((each) => each.text);
+    expect(texts.filter((text) => text.includes("Scout"))).toEqual(["Ada couldn't make Scout."]);
+    release();
+    await e.finish();
   });
 
   it(`stops a chain of bots made by bots at ${MAX_MADE_CHAIN} deep`, async () => {
@@ -410,6 +518,36 @@ describe("make_bot", () => {
       expect((await e.call(main, "make_bot", ask)).error).toBe(false);
       expect(e.bot("ada")).toMatchObject({ [field]: value });
       expect(e.bot("scout")).toMatchObject({ [field]: value });
+      await e.finish();
+    },
+  );
+
+  it("gives the new bot no profile when the person turned its maker's off", async () => {
+    const e = await engine();
+    e.commit("bot.update", { botId: "ada", usesProfile: false });
+    await e.finish();
+    const main = e.mainOf("ada");
+    await e.say(main);
+    expect((await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).error).toBe(
+      false,
+    );
+    expect(e.bot("scout")?.usesProfile).toBe(false);
+    await e.finish();
+  });
+
+  it.each(["view", "control"] as const)(
+    "#4657: gives the new bot its maker's level for this Mac: %s",
+    async (level) => {
+      const e = await engine();
+      e.commit("computer.level", { botId: "ada", level: "view" });
+      if (level === "control") e.commit("computer.level", { botId: "ada", level });
+      await e.finish();
+      const main = e.mainOf("ada");
+      await e.say(main);
+      expect((await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).error).toBe(
+        false,
+      );
+      expect(e.record.view((state) => state.bot("scout")?.macViewOnly)).toBe(level === "view");
       await e.finish();
     },
   );
@@ -503,9 +641,10 @@ describe("a made bot's model choice", () => {
 });
 
 describe("bot.make.undo", () => {
-  it("removes exactly that bot into the removed bots' place and marks its line, once", async () => {
+  it("#3616: Undo removes a granted bot once, marks its line and leaves it off on restore", async () => {
     const e = await engine();
     const { id, makeId } = await e.make("ada", "Scout");
+    testConnection(e.record, id);
     const main = e.mainOf("ada");
     const peer = await owner(e.server.port);
     peer.send({ t: "command", id: "undo-1", kind: "bot.make.undo", payload: { makeId } });
@@ -525,6 +664,10 @@ describe("bot.make.undo", () => {
     const before = e.record.shell();
     expect(e.undo(makeId)).toMatchObject({ status: "refused", error: NOTHING_TO_UNDO });
     expect(e.record.shell()).toEqual(before);
+    e.commit("bot.restore", { botId: id });
+    await e.finish();
+    expect(e.bot(id)?.status).toBe("ready");
+    expect(e.record.shell().connections?.[0]?.grants).toEqual([]);
     expect(e.undo("no-such-make")).toMatchObject({ status: "refused", error: NOTHING_TO_UNDO });
   });
 
@@ -574,6 +717,16 @@ describe("bot.make.undo", () => {
       const write = botCallers({ record: e.record, botsRoot: e.root })["bot.file.write"];
       const wrote = write?.({ botId: id, name: "SOUL.md", text: "Other.", hash });
       expect(wrote).toMatchObject({ value: { hash: expect.any(String) } });
+    });
+    // A client's change to one of its memory items.
+    await used("Remembered", (id) => {
+      writeFileSync(join(e.root, id, "MEMORY.md"), "- Likes tea.\n");
+      const place = { record: e.record, botsRoot: e.root };
+      const [item] = listMemory(place, id).items;
+      const change = botCallers(place)["bot.memory.item"];
+      expect(change?.({ botId: id, id: item!.id, text: "Likes green tea." })).toMatchObject({
+        value: {},
+      });
     });
     // A check-in or a task a client makes for it, and a client's change to one of its tasks.
     await used("Checked", (id) =>

@@ -14,7 +14,9 @@
 // engine for the same version, all four targets, signed (engine-package.ts),
 // and the app is built to carry that package. The build runs with a short list of ordinary variables plus
 // the keychain's path, the identity's hash and the profile's name, so neither
-// it nor anything it starts holds a secret. Then it checks a private copy of
+// it nor anything it starts holds one of them. An early Google client the vault
+// holds is read there too (EARLY_SECRETS), and goes only to the two steps that
+// compile connections.node. Then it checks a private copy of
 // each zip, app inside: signature, Gatekeeper, stapled ticket, bundle id,
 // version, architecture and the engine package it carries. From those verified
 // copies it writes the zips, the Beta feed, latest-mac.json, the engine's files,
@@ -34,14 +36,19 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -50,6 +57,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseFeed } from "../src/main/update/feed.ts";
 import { isNewer, parseVersion } from "../src/main/update/version.ts";
@@ -73,6 +81,14 @@ import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
 import {
+  connectionsProblem,
+  connectionVariableProblem,
+  namedGroups,
+  RELEASE_CONNECTION_VARIABLES,
+  releaseConnections,
+  takeConnections,
+} from "./connections.ts";
+import {
   DEPS as ENGINE_DEPS,
   FEED_FILE as ENGINE_FEED_FILE,
   packageEngine,
@@ -83,7 +99,8 @@ import {
   type EngineSession,
 } from "./engine-package.ts";
 import { Stopping } from "./engine-stop.ts";
-import { ENGINE_TARGETS } from "./engine-pins.ts";
+import { ENGINE_TARGETS, isLinuxTarget } from "./engine-pins.ts";
+import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
@@ -103,6 +120,19 @@ export const SECRET_NAMES = [
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type Secrets = Record<SecretName, string>;
+
+/**
+ * The vault's names for the early Google client, each with the setting it is (connections.ts). Read
+ * beside SECRET_NAMES only for a release that is given the early groups without a client.
+ */
+export const EARLY_SECRETS = {
+  GOOGLE_CLAWTRATE_EARLY_CLIENT_ID: "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID",
+  GOOGLE_CLAWTRATE_EARLY_CLIENT_SECRET: "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET",
+} as const;
+type EarlyName = keyof typeof EARLY_SECRETS;
+const EARLY_NAMES = Object.keys(EARLY_SECRETS) as EarlyName[];
+const EARLY_CLIENT_ID = EARLY_SECRETS.GOOGLE_CLAWTRATE_EARLY_CLIENT_ID;
+const EARLY_GROUPS = "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS";
 
 export interface RunResult {
   status: number | null;
@@ -155,13 +185,19 @@ function ended(result: RunResult): string {
   return `exited ${result.status}`;
 }
 
-/** Each secret from the vault, or the names it does not have. Values are never printed. */
+/**
+ * Each secret from the vault, and each of `more`, or all the names it does not have. Values are
+ * never printed.
+ */
 export function readSecrets(
   runner: Run,
-): { ok: true; secrets: Secrets } | { ok: false; missing: SecretName[] } {
-  const secrets: Partial<Secrets> = {};
-  const missing: SecretName[] = [];
-  for (const name of SECRET_NAMES) {
+  more: readonly EarlyName[] = [],
+):
+  | { ok: true; secrets: Secrets & Partial<Record<EarlyName, string>> }
+  | { ok: false; missing: Array<SecretName | EarlyName> } {
+  const secrets: Partial<Record<SecretName | EarlyName, string>> = {};
+  const missing: Array<SecretName | EarlyName> = [];
+  for (const name of [...SECRET_NAMES, ...more]) {
     const result = runner("fleet", ["secret", "get", name, "--scope", "personal"]);
     // What `$(...)` would keep: the output without its final newlines.
     const value = result.stdout.replace(/[\r\n]+$/, "");
@@ -215,9 +251,12 @@ const KEPT_VARIABLES = [
   "ELECTRON_BUILDER_CACHE",
 ];
 
-function kept(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function kept(
+  base: NodeJS.ProcessEnv,
+  names: readonly string[] = KEPT_VARIABLES,
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const name of KEPT_VARIABLES) if (base[name] !== undefined) env[name] = base[name];
+  for (const name of names) if (base[name] !== undefined) env[name] = base[name];
   return env;
 }
 
@@ -472,9 +511,12 @@ export function searchListForBuild(
 }
 
 /**
- * The build's environment: the ordinary variables of `base` and nothing else,
- * plus the release keychain, the identity's hash, the notary profile's name,
- * the Beta feed and the build date. None of them is a secret.
+ * The build's environment: the ordinary variables of `base` and its sign-in
+ * settings, an early client from the vault included, and nothing else, plus the
+ * release keychain, the identity's hash, the notary profile's name, the Beta
+ * feed and the build date. None of them is a signing secret, and what Google
+ * calls a desktop client's secret is in every copy of the app. This build is
+ * the only program a release gives them in an environment.
  */
 export function buildEnvironment(
   base: NodeJS.ProcessEnv,
@@ -486,6 +528,8 @@ export function buildEnvironment(
 ): NodeJS.ProcessEnv {
   return {
     ...kept(base),
+    // The same sign-in settings the engine's connections.node is built with (connections.ts).
+    ...kept(base, RELEASE_CONNECTION_VARIABLES),
     CSC_KEYCHAIN: signing.keychain,
     CSC_NAME: signing.identity,
     APPLE_KEYCHAIN: signing.keychain,
@@ -607,6 +651,44 @@ export function requireCompiledFeed(app: string): void {
 export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
   if (!carriesPackage(mainBundle(app), pkg))
     stop(`${app} is not built with this release's engine package.`);
+}
+
+/**
+ * Each Mac engine's `lib/connections.node`, in its tarball in `engineDir`, must carry exactly
+ * `expected` in every slice.
+ */
+export function requireEngineConnections(
+  engineDir: string,
+  version: string,
+  expected: string,
+): void {
+  for (const target of ENGINE_TARGETS.filter((each) => !isLinuxTarget(each))) {
+    const name = tarballName(version, target);
+    const path = `${name.replace(/\.tar\.gz$/, "")}/lib/connections.node`;
+    let entry: ReadEntry | undefined;
+    try {
+      entry = readTar(gunzipSync(readFileSync(join(engineDir, name)))).find(
+        (each) => each.path === path,
+      );
+    } catch {
+      stop(`${name} could not be read for its Google sign-in settings.`);
+    }
+    if (!entry) stop(`${name} has no lib/connections.node.`);
+    const problem = connectionsProblem(entry.data, expected);
+    if (problem) stop(`${name}: its lib/connections.node ${problem}.`);
+  }
+}
+
+/** The app's connections.node must carry exactly `expected` in every slice. */
+export function requireAppConnections(app: string, expected: string): void {
+  let module: Buffer;
+  try {
+    module = readFileSync(join(app, "Contents/Helpers/connections.node"));
+  } catch {
+    stop(`${app}: its connections.node could not be read.`);
+  }
+  const problem = connectionsProblem(module, expected);
+  if (problem) stop(`${app}: its connections.node ${problem}.`);
 }
 
 /** Whether a main bundle's text holds the Beta feed address as a whole literal, and no legacy one. */
@@ -750,19 +832,21 @@ export function engineFiles(version: string): string[] {
  * Packages the engine for `version`, all four targets, signed, into `out`, with the lock and the
  * keychain `session` the caller holds, and gives the team it was built for. The real one is
  * `pnpm engine:package`'s run (engine-package.ts) through `runner`; the tests pass their own.
+ * `given`: the environment as it was with the sign-in settings, for the step that compiles them.
  */
 export type PackEngine = (
   runner: Run,
   version: string,
   out: string,
   session: EngineSession,
+  given: NodeJS.ProcessEnv,
 ) => Promise<{ team: string }>;
 
 /** The push sender a released engine notifies a closed phone through (docs/development/push-sender.md). */
 export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
 
-export const packEngine: PackEngine = async (runner, version, out, session) => {
-  const base = ENGINE_DEPS();
+export const packEngine: PackEngine = async (runner, version, out, session, given) => {
+  const base = ENGINE_DEPS(given);
   const deps = {
     ...base,
     runner,
@@ -1117,19 +1201,26 @@ export function buildLog(stderr: string): string | undefined {
     .at(-1);
 }
 
+/**
+ * Prepares the next beta. `given`: the environment as it was with the sign-in settings, which only
+ * the engine's compile step, the app's build and the checks of what both carry get. With the early
+ * groups and no early client in it, those get the client the vault holds too. `given` itself stays
+ * as it is.
+ */
 export async function prepare(
   runner: Run,
   now: Date,
   places: Places = PLACES(),
   startBuilding: StartBuild = blockingBuild(runner),
   packing: PackEngine = packEngine,
+  given = takeConnections(process.env),
 ): Promise<void> {
   // One release at a time owns the keychain search list, from any checkout.
   // Kept only while a search list awaits restoring: the next run takes it
   // over once this run has ended, and restores the list first.
   const lock = { release: takeReleaseLock(places.state), keep: false };
   try {
-    await prepareLocked(runner, now, places, startBuilding, packing, lock);
+    await prepareLocked(runner, now, places, startBuilding, packing, given, lock);
   } finally {
     if (!lock.keep) lock.release();
   }
@@ -1146,18 +1237,40 @@ async function prepareLocked(
   places: Places,
   startBuilding: StartBuild,
   packing: PackEngine,
+  given: NodeJS.ProcessEnv,
   lock: { release: () => void; keep: boolean },
 ): Promise<void> {
   const { staging, appDir } = places;
   // First, so a retry after any refusal clears what a killed run left.
   clearLeftovers(runner, places.state);
-  const read = readSecrets(runner);
+  const problem = connectionVariableProblem(given);
+  if (problem) stop(`${problem} Nothing was built.`);
+  // Both are set, or neither: one alone is a problem above.
+  const early = !!given[EARLY_GROUPS]?.trim() && !given[EARLY_CLIENT_ID]?.trim();
+  if (early) {
+    // Each one named has to be known: a mistyped one would otherwise only be missing from the beta.
+    const named = given[EARLY_GROUPS]!.split(",").filter((group) => group.trim());
+    if (!named.length || namedGroups(given[EARLY_GROUPS]).length !== named.length)
+      stop(
+        `${EARLY_GROUPS} has to name mail, calendar or both, and nothing else. Nothing was built.`,
+      );
+  }
+  const read = readSecrets(runner, early ? EARLY_NAMES : []);
   if (!read.ok) {
     stop(
       `The vault has no value for ${read.missing.join(", ")}. Add ${read.missing.length > 1 ? "them" : "it"} and run again. Nothing was built.`,
     );
   }
   const { secrets } = read;
+  // On a copy: neither the environment nor the caller's object gets them.
+  if (early) {
+    given = { ...given };
+    for (const name of EARLY_NAMES) {
+      const value = secrets[name]!.trim();
+      if (/[\s\p{Cc}]/u.test(value)) stop(`${name} has a space or line break. Nothing was built.`);
+      given[EARLY_SECRETS[name]] = value;
+    }
+  }
   if (runner("git", ["status", "--porcelain"]).stdout.trim())
     stop("Commit or remove local changes first: a release is built from a clean checkout.");
   const commit = runner("git", ["rev-parse", "HEAD"]).stdout.trim();
@@ -1289,13 +1402,14 @@ async function prepareLocked(
     // The engine for this version, signed with this keychain under this lock. It is made in the
     // signing folder: the build starts only from a version folder that holds nothing yet.
     const engineDir = join(temp, "engine");
-    const engine = await packing(runner, version, engineDir, {
+    const session: EngineSession = {
       signing,
       folder: temp,
       // Both signal handlers must leave the release in charge of waiting for notarytool.
       stopping: new Stopping(interrupted),
       submit: (args, timeout) => runBuild(XCRUN, args, { env: process.env, timeout }),
-    });
+    };
+    const engine = await packing(runner, version, engineDir, session, given);
     // Interrupted while packaging: the handler exits once the folder is removed.
     if (interrupting) await new Promise(() => undefined);
     const engineFeed = join(engineDir, ENGINE_FEED_FILE);
@@ -1305,11 +1419,15 @@ async function prepareLocked(
     } catch (error) {
       stop(`The engine's feed is not this release's: ${(error as Error).message}`);
     }
+    // What both Mac builds compile (connections.ts): the engine's in this process, the app's in
+    // its own, through buildEnvironment. Every slice of both must carry it.
+    const signIn = releaseConnections(given);
+    requireEngineConnections(engineDir, version, signIn);
     const build = await runBuild(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
       {
-        env: buildEnvironment(process.env, signing, epoch, owner, output, {
+        env: buildEnvironment(given, signing, epoch, owner, output, {
           version,
           team: engine.team,
           feed: engineFeed,
@@ -1373,6 +1491,7 @@ async function prepareLocked(
       checkZip(zip);
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
+      requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);
       teamId = checked.teamId;
@@ -1571,23 +1690,27 @@ export interface Net {
   /** How long to wait for the site, and how often to ask. */
   waitMs: number;
   pollMs: number;
+  /** How long after a failed read of a new draft to read it again. */
+  rereadMs: number;
 }
 const NET: Net = {
   get: (url, signal, follow) => fetch(url, { redirect: follow ? "follow" : "manual", signal }),
   requestMs: 60_000,
   waitMs: 15 * 60_000,
   pollMs: 20_000,
+  rereadMs: 5_000,
 };
+/** How many times a new draft is read before its publishing stops. */
+const DRAFT_READS = 4;
 
-/** A file's bytes through its public address, following GitHub's redirect unless told not to, or why not. */
-async function download(
+/** Read the feed address itself. A 404 at the other end of a redirect proves nothing. */
+async function downloadFeed(
   net: Net,
   url: string,
   ms: number,
-  follow = true,
 ): Promise<{ ok: true; body: Buffer } | { ok: false; status: number | null; reason: string }> {
   try {
-    const response = await net.get(url, AbortSignal.timeout(ms), follow);
+    const response = await net.get(url, AbortSignal.timeout(ms), false);
     if (response.status >= 300 && response.status < 400)
       return { ok: false, status: response.status, reason: `a redirect (HTTP ${response.status})` };
     if (!response.ok)
@@ -1610,8 +1733,7 @@ export async function readSite(
   ms = net.requestMs,
   url = BETA_FEED_URL,
 ): Promise<SiteReading> {
-  // The configured address itself, with no redirect followed: a 404 elsewhere proves nothing.
-  const got = await download(net, url, ms, false);
+  const got = await downloadFeed(net, url, ms);
   if (!got.ok)
     return got.status === 404 ? { kind: "absent" } : { kind: "inconclusive", reason: got.reason };
   const text = got.body.toString("utf8");
@@ -1656,17 +1778,105 @@ function isBetaTag(tag: string): boolean {
   }
 }
 
+/** The file in the release state folder where publishing remembers earlier betas' signers. */
+export const SIGNERS_FILE = "beta-signers.json";
+
+/** A latest-mac.json GitHub listed by this id and digest, and the team it named when read. */
+interface Signer {
+  id: number;
+  digest: string;
+  team: string;
+}
+
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * The signers remembered in `file`, by asset id, or why none can be used: only a plain file
+ * of this user's that only they can read, holding well-formed entries and nothing else.
+ */
+function rememberedSigners(file: string): Map<number, Signer> | string {
+  let text: string;
+  let fd: number;
+  try {
+    // Not through a link, and without waiting on anything that is not a plain file.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? "there are none yet"
+      : "it could not be opened";
+  }
+  try {
+    const found = fstatSync(fd);
+    const uid = process.getuid?.();
+    if (!found.isFile() || (uid !== undefined && found.uid !== uid) || (found.mode & 0o077) !== 0)
+      return "it is not a plain file of yours that only you can read";
+    text = readFileSync(fd, "utf8");
+  } catch {
+    return "it could not be read";
+  } finally {
+    closeSync(fd);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return "it is not JSON";
+  }
+  const entries = (parsed as { signers?: unknown } | null)?.signers;
+  if (!Array.isArray(entries)) return "it holds no list of signers";
+  const signers = new Map<number, Signer>();
+  for (const entry of entries) {
+    const { id, digest, team } = (entry ?? {}) as Partial<Signer>;
+    if (
+      !Number.isSafeInteger(id) ||
+      id! <= 0 ||
+      signers.has(id!) ||
+      typeof digest !== "string" ||
+      !DIGEST.test(digest) ||
+      typeof team !== "string" ||
+      !TEAM_ID.test(team)
+    )
+      return "one of its entries is not an asset id, a digest and a team";
+    signers.set(id!, { id: id!, digest, team });
+  }
+  return signers;
+}
+
+/** Writes `signers` to `file` whole or not at all, readable by this user only, or says why not. */
+function rememberSigners(file: string, signers: readonly Signer[]): void {
+  const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, `${JSON.stringify({ signers })}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(temporary, file);
+  } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // The folder itself can't be used, so there is nothing of this run's in it.
+    }
+    console.log(
+      `Could not remember the earlier betas' signers in ${file} (${(error as Error).message}): the next release reads them all again.`,
+    );
+  }
+}
+
 /**
  * Every earlier beta on GitHub, published or withdrawn, must carry exactly one
  * uploaded latest-mac.json naming `teamId`. Reads them through the API, so an
  * outage, a missing or unreadable file stops the release; only a listing with
- * no earlier beta is a first release.
+ * no earlier beta is a first release. A file GitHub lists by the id and digest
+ * remembered in the `state` folder, with this beta's own team, is not read
+ * again. A file read must match GitHub's digest before it is remembered,
+ * and one without a digest is read every time. The memory is written anew once
+ * every earlier beta has passed; one that cannot be used only means reading them all.
  */
 function requireSameSigner(
   runner: Run,
   releases: readonly ReleaseRow[],
   tag: string,
   teamId: string,
+  state: string,
 ) {
   // A beta is made a prerelease and stays one when it is withdrawn, which only makes it a draft
   // again: a three-number release that isn't a prerelease is a Stable one, a draft one too, whose
@@ -1678,6 +1888,14 @@ function requireSameSigner(
     console.log("GitHub has no earlier beta: this is the first, so there is no signer to match.");
     return;
   }
+  const file = join(state, SIGNERS_FILE);
+  const remembered = rememberedSigners(file);
+  if (typeof remembered === "string")
+    console.log(
+      `Reading every earlier beta's ${LATEST_MAC_NAME} from GitHub: no signer remembered in ${file} can be used (${remembered}).`,
+    );
+  const signers: Signer[] = [];
+  let read = 0;
   for (const row of earlier) {
     const metadata = row.assets.filter((each) => each.name === LATEST_MAC_NAME);
     const asset = metadata[0];
@@ -1690,17 +1908,35 @@ function requireSameSigner(
       stop(
         `${row.tag_name} has no single uploaded ${LATEST_MAC_NAME}, so its signer is unknown. Nothing was published.`,
       );
-    const got = runner("gh", [
-      "api",
-      "-H",
-      "Accept: application/octet-stream",
-      `repos/${REPOSITORY}/releases/assets/${asset!.id}`,
-    ]);
+    const id = asset!.id!;
+    const digest =
+      typeof asset!.digest === "string" && DIGEST.test(asset!.digest) ? asset!.digest : null;
+    const known =
+      digest === null || typeof remembered === "string" ? undefined : remembered.get(id);
     let team: unknown;
-    try {
-      team = got.status === 0 ? (JSON.parse(got.stdout) as LatestMac).teamIdentifier : undefined;
-    } catch {
-      team = undefined;
+    // Remembered only under the id and the digest GitHub lists now, both together, and only as
+    // this beta's own team: another is read again, so the memory alone never stops a release.
+    if (known !== undefined && known.digest === digest && known.team === teamId) team = known.team;
+    else {
+      read += 1;
+      const got = runner("gh", [
+        "api",
+        "-H",
+        "Accept: application/octet-stream",
+        `repos/${REPOSITORY}/releases/assets/${id}`,
+      ]);
+      // gh writes the file as it came, and the runner reads it as UTF-8: the text parsed is
+      // the file GitHub lists only when its bytes hash to GitHub's digest.
+      const listed =
+        digest === null || `sha256:${sha("sha256", Buffer.from(got.stdout), "hex")}` === digest;
+      try {
+        team =
+          got.status === 0 && listed
+            ? (JSON.parse(got.stdout) as LatestMac).teamIdentifier
+            : undefined;
+      } catch {
+        team = undefined;
+      }
     }
     if (typeof team !== "string" || !TEAM_ID.test(team))
       stop(`Could not read the team of ${row.tag_name} from GitHub. Nothing was published.`);
@@ -1708,7 +1944,12 @@ function requireSameSigner(
       stop(
         `${row.tag_name} is signed by team ${team}, this beta by ${teamId}. Nothing was published.`,
       );
+    if (digest !== null) signers.push({ id, digest, team });
   }
+  rememberSigners(file, signers);
+  console.log(
+    `Read ${LATEST_MAC_NAME} from GitHub this time for ${read} of the ${earlier.length} earlier betas.`,
+  );
   console.log(`Signed by team ${teamId}, as every earlier beta (${earlier.length}).`);
 }
 
@@ -1730,10 +1971,11 @@ export async function publish(
   runner: Run,
   version: string,
   recordSha256: string,
-  net: Net = NET,
-  staging = STAGING,
+  net: Net,
+  places: Pick<Places, "staging" | "state">,
   pin: string | null = LEGACY_BETA_PIN,
 ): Promise<void> {
+  const { staging, state } = places;
   const { plan, notes } = stagedRelease(staging, version, recordSha256);
   const dir = join(staging, version);
   // Again before any upload: the folder may have been staged before this check existed.
@@ -1766,7 +2008,7 @@ export async function publish(
   const tags = githubTags(runner, releases);
   if (tags.includes(plan.tag)) stop(`${plan.tag} already exists on GitHub.`);
   requireNewest(version, tags);
-  requireSameSigner(runner, releases, plan.tag, plan.teamId);
+  requireSameSigner(runner, releases, plan.tag, plan.teamId, state);
   await requireSiteReady(net, releases, pin);
 
   const created = runner(
@@ -1797,7 +2039,13 @@ export async function publish(
 
   // The draft must hold exactly the prepared files, by GitHub's own digest of each.
   const leftDraft = `It was left a draft: delete it and publish again.`;
-  const draft = githubReleases(runner).find((row) => row.tag_name === plan.tag);
+  // Only a read that fails is made again: what GitHub lists is judged the first time.
+  let draft = readBack(runner, plan.tag);
+  for (let reads = 1; draft === null && reads < DRAFT_READS; reads++) {
+    await new Promise((resolve) => setTimeout(resolve, net.rereadMs));
+    draft = readBack(runner, plan.tag);
+  }
+  if (draft === null) stop(`Could not read the draft ${plan.tag} back from GitHub. ${leftDraft}`);
   if (!draft?.draft || !draft.prerelease)
     stop(`GitHub does not list ${plan.tag} as a draft prerelease.`);
   if (draft.target_commitish !== plan.commit)
@@ -1851,19 +2099,14 @@ export async function publish(
   console.log(`Published https://github.com/${REPOSITORY}/releases/tag/${plan.tag}`);
 
   for (const file of plan.files) {
-    const got = await download(net, `${releaseFolder(plan.tag)}${file.name}`, 10 * 60_000);
-    if (
-      !got.ok ||
-      got.body.length !== file.size ||
-      createHash("sha512").update(got.body).digest("base64") !== file.sha512
-    )
+    if (!(await checkPublicFile(net, plan.tag, file)))
       stop(
         `The public ${file.name} is not the prepared file. Withdraw ${version} and investigate.`,
       );
     console.log(`  ${file.name}: the public file matches.`);
   }
   // Only now, with GitHub listing it public and every file as prepared.
-  dispatchSite(runner);
+  await dispatchSite(runner, net);
   // The feed as recorded and published, not the staging file read again.
   const feed = plan.files.find((file) => file.name === FEED_NAME)!;
   console.log(`Waiting for ${BETA_FEED_URL} to offer ${version}…`);
@@ -1878,6 +2121,51 @@ export async function publish(
     );
   console.log(`The Beta feed offers ${version}.`);
   await watchLegacy(runner, net, pin, isPrepared);
+}
+
+/** Count bytes as they arrive so a broken connection still leaves a useful record. */
+async function checkPublicFile(net: Net, tag: string, file: PlannedFile): Promise<boolean> {
+  const url = `${releaseFolder(tag)}${file.name}`;
+  const read = async (ms: number) => {
+    const hash = createHash("sha512");
+    let status = "no HTTP response";
+    let bytes = 0;
+    let reason: string;
+    try {
+      const response = await net.get(url, AbortSignal.timeout(ms), true);
+      status = `HTTP ${response.status}`;
+      if (response.body) {
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          hash.update(value);
+        }
+      }
+      if (!response.ok) reason = "request failed";
+      else if (bytes !== file.size) reason = "size differs";
+      else if (hash.digest("base64") !== file.sha512) reason = "SHA-512 differs";
+      else return true;
+    } catch {
+      // A network error can include a signed redirect URL. Keep only the measurements.
+      reason = "download interrupted";
+    }
+    console.log(`  ${file.name}: ${status}, ${bytes} of ${file.size} bytes, ${reason}.`);
+    return false;
+  };
+
+  if (await read(10 * 60_000)) return true;
+  // Only the failed download is repeated. The two minutes include time spent downloading.
+  const deadline = Date.now() + 120_000;
+  for (const delay of [15_000, 30_000, 60_000]) {
+    if (Date.now() + delay >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    if (await read(remaining)) return true;
+  }
+  return false;
 }
 
 /**
@@ -1963,22 +2251,51 @@ async function watchLegacy(
   );
 }
 
+/** GitHub's request limit starts again within the hour. A later time than this is not believed. */
+const LIMIT_MS = 65 * 60_000;
+/** How many times starting the site waits for the limit before it stops. */
+const LIMIT_WAITS = 3;
+
+/**
+ * When GitHub takes this account's requests again, in milliseconds, by the headers of its answer to
+ * one more: now, when it takes that one. Undefined when it doesn't say, or not within the hour.
+ */
+function limitEnds(runner: Run): number | undefined {
+  const { status, stdout } = runner("gh", [
+    "api",
+    "-i",
+    `repos/${REPOSITORY}/actions/workflows/site.yml`,
+  ]);
+  const now = Date.now();
+  if (status === 0) return now;
+  const header = (name: string) => new RegExp(`^${name}: *(\\d+)\\s*$`, "im").exec(stdout)?.[1];
+  const [after, reset] = [header("retry-after"), header("x-ratelimit-reset")];
+  const ends = after ? now + Number(after) * 1000 : reset ? Number(reset) * 1000 : undefined;
+  return ends === undefined || ends > now + LIMIT_MS ? undefined : ends;
+}
+
 /**
  * Starts the Site workflow on main, the only ref its github-pages environment
  * deploys from (.github/workflows/site.yml says why). Release events do not
  * start it, so the commands that change a release do, once GitHub lists the
- * release's new state.
+ * release's new state. Nothing before it is left to do again then, so a start
+ * refused for the account's request limit waits until GitHub takes requests again.
  */
-export function dispatchSite(runner: Run): void {
-  const started = runner("gh", [
-    "workflow",
-    "run",
-    "site.yml",
-    "--repo",
-    REPOSITORY,
-    "--ref",
-    "main",
-  ]);
+export async function dispatchSite(runner: Run, net: Net = NET): Promise<void> {
+  const start = () =>
+    runner("gh", ["workflow", "run", "site.yml", "--repo", REPOSITORY, "--ref", "main"]);
+  let started = start();
+  for (let waits = 0; waits < LIMIT_WAITS; waits += 1) {
+    if (started.status === 0 || !/rate limit/i.test(started.stderr)) break;
+    const ends = limitEnds(runner);
+    if (ends === undefined) break;
+    console.log(
+      `GitHub takes no more requests from this account until ${new Date(ends).toISOString()}. Waiting, then starting the Site workflow again.`,
+    );
+    const ms = Math.max(ends - Date.now(), 0) + net.rereadMs;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    started = start();
+  }
   if (started.status !== 0)
     stop(
       `Could not start the Site workflow. Start it on main (gh workflow run site.yml --repo ${REPOSITORY} --ref main) signed in with Actions write access, which starting a workflow needs, then check ${BETA_FEED_URL}.`,
@@ -2031,7 +2348,7 @@ export async function withdraw(
   console.log(
     `GitHub lists ${tag} as a draft. Its download addresses can still answer from caches for a while.`,
   );
-  dispatchSite(runner);
+  await dispatchSite(runner, net);
   // A run that checked the tag before the edit can still deploy the withdrawn feed.
   // A rerun keeps its original run id, so check every page for unfinished main runs.
   const deadline = Date.now() + net.waitMs;
@@ -2121,8 +2438,10 @@ export async function main(
   places: Places = PLACES(),
   packing: PackEngine = packEngine,
 ): Promise<number> {
+  const given = takeConnections(process.env);
   const [flag, version, record, extra] = argv;
   try {
+    requireOrdinaryBuild(process.env);
     if (flag === undefined) {
       if (platform !== "darwin") stop("A Mac beta is built on macOS.");
       // The real build only with the real tools: stand-ins run their own.
@@ -2132,12 +2451,13 @@ export async function main(
         places,
         runner === run ? startBuild : blockingBuild(runner),
         packing,
+        given,
       );
     } else if (flag === "--publish" && version && record && !extra) {
       if (!parseVersion(version)) stop(`${version} is not a version.`);
       if (!/^[0-9a-f]{64}$/.test(record))
         stop(`${record} is not the release.json SHA-256 that preparation printed.`);
-      await publish(runner, version, record);
+      await publish(runner, version, record, NET, places);
     } else if (flag === "--withdraw" && version && !record) {
       if (!parseVersion(version)) stop(`${version} is not a version.`);
       await withdraw(runner, version);

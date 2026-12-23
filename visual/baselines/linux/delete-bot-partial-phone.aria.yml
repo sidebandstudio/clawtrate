@@ -20,19 +20,27 @@
     - button "Juniper. Rename": Juniper
   - button "Change Juniper's label, research": research
   - region "Bot settings":
-    - heading "About" [level=3]
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Helps me find things out and keeps the other bots on track.. Change"': Helps me find things out and keeps the other bots on track.
-    - heading "Model" [level=3]
-    - button "Runs on. Open.": Runs on
-    - 'button "Model: gpt-5.5"': gpt-5.5
-    - 'button "Effort: Medium"': Effort Medium
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Juniper asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Helps me find things out and keeps the other bots on track. Change"': Helps me find things out and keeps the other bots on track.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Juniper asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on. Open.": Runs on
+      - 'button "Model: gpt-5.5"': gpt-5.5
+      - 'button "How hard it thinks: Medium"': How hard it thinks Medium
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
     - 'button "Usage: 2.24M tokens this week. Open."': Usage 2.24M tokens this week
     - heading "Manage" [level=3]
     - button "Duplicate…"

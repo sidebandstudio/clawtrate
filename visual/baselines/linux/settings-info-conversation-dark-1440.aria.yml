@@ -1,37 +1,36 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Accounts"
+      - button "Usage"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Gateway"
+      - button "Updates"
+      - button "Advanced"
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
 - region "General":
   - heading "General" [level=3]
-  - heading "Conversation" [level=4]
-  - text: Show thinking
-  - button "About Show thinking"
-  - text: A bot's reasoning, when its model shares it.
-  - switch "Show thinking"
-  - text: Show commands
-  - button "About Show commands"
-  - text: Each action a bot takes, as its own card.
-  - switch "Show commands"
-  - text: Turn time limit
-  - button "About Turn time limit" [expanded]
-  - text: Stops a turn started on this device when it runs this long.
-  - spinbutton "Turn time limit minutes": "50"
-  - note: At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts.
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply" [expanded]
+    - text: For replies started on this device.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
+    - note: At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts.
   - status
 - status

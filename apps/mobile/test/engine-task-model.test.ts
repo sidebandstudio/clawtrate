@@ -66,7 +66,7 @@ describe("F-045 on the engine: the phone changes one chat's settings", () => {
       stamp: stamp(me.client),
     });
     expect(listed.status === "ready" && listed.models.map((each) => each.name)).toEqual([
-      "Codex's default",
+      "Codex picks",
       "Loam",
       "Clay",
     ]);

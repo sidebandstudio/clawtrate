@@ -12,15 +12,25 @@ import {
   type LateChoice,
   type LateQuestion,
 } from "@clawtrate/core";
+import { severalSentences } from "@clawtrate/engine/question-words";
 import { useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { draftScopeOf } from "../legacy-drafts.ts";
+import { QuestionText } from "../Markdown.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useCardEnv } from "./context.tsx";
 import { LETTERS } from "./model.ts";
 import { ArrowUpIcon, CloseIcon, focusField, Glyph } from "./parts.tsx";
-import { QUESTION_WORDS } from "./question-draft.ts";
+import { QUESTION_WORDS, wordsShown } from "./question-draft.ts";
 
 type Given = { option: number } | { text: string };
+type Answers = { given: Record<number, Given>; own: Record<number, string> };
+
+/**
+ * A late question's unsent answers, by connection, task and question, kept while its card is away,
+ * as a question's own are (`QuestionCard.tsx`). In memory only; they go once one is sent from here.
+ */
+const keptAnswers = new Map<string, Answers>();
 
 export function LateQuestionCard({
   card,
@@ -36,11 +46,17 @@ export function LateQuestionCard({
   const bridge = useBridge();
   const name = env.bot?.name ?? "The bot";
   const [shown] = useState(() => shownStamp(env.connection));
-  const [given, setGiven] = useState<Record<number, Given>>({});
-  const [own, setOwn] = useState<Record<number, string>>({});
+  const answersKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
+  const [{ given, own }, setAnswers] = useState<Answers>(
+    () => keptAnswers.get(answersKey) ?? { given: {}, own: {} },
+  );
+  const keep = (next: Answers) => {
+    keptAnswers.set(answersKey, next);
+    setAnswers(next);
+  };
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const writable = env.connected && env.connection.canWrite && sessionId !== null;
+  const writable = env.connected && env.connection.canOperate && sessionId !== null;
   const several = card.questions.length > 1;
 
   if (card.state === "closed") {
@@ -49,7 +65,7 @@ export function LateQuestionCard({
       <p className="late-closed" id={domId} data-testid="late-question-card" data-late="closed">
         <b>{who}</b>
         <span aria-hidden="true">·</span>
-        <span>{question}</span>
+        <span>{wordsShown(question)}</span>
       </p>
     );
   }
@@ -69,6 +85,7 @@ export function LateQuestionCard({
           choice,
           stamp: await screenStamp(bridge, shown),
         });
+        keptAnswers.delete(answersKey);
       } catch (error) {
         setFailure(error instanceof Error ? error.message : String(error));
       } finally {
@@ -80,7 +97,7 @@ export function LateQuestionCard({
   // One question goes at once; several go together, with Send, once each has an answer.
   const give = (number: number, answer: Given) => {
     if (!several) return send({ answers: [answer] });
-    setGiven((current) => ({ ...current, [number]: answer }));
+    keep({ own, given: { ...given, [number]: answer } });
   };
   const complete = card.questions.every((_, number) => given[number] !== undefined);
   const line = lateQuestionLine(card, name);
@@ -95,16 +112,19 @@ export function LateQuestionCard({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${name} asks: ${card.questions[0]!.question}`}
+      aria-label={`${name} asks: ${wordsShown(card.questions[0]!.question)}`}
       aria-busy={sending || undefined}
       data-testid="late-question-card"
     >
       {card.questions.map((item, number) => {
         const chosen = given[number];
+        const title = wordsShown(item.question);
         return (
           <div className="question" key={number}>
             <header className="request-head">
-              <h2 className="request-title">{item.question}</h2>
+              <h2 className="request-title" data-prose={severalSentences(title) || undefined}>
+                <QuestionText text={item.question} />
+              </h2>
               {number === 0 && writable && (
                 <button
                   type="button"
@@ -119,7 +139,7 @@ export function LateQuestionCard({
                 </button>
               )}
             </header>
-            <ul className="options" role="radiogroup" aria-label={item.question}>
+            <ul className="options" role="radiogroup" aria-label={title}>
               {item.options.map((label, index) => {
                 const checked =
                   chosen !== undefined && "option" in chosen && chosen.option === index;
@@ -144,7 +164,7 @@ export function LateQuestionCard({
               })}
             </ul>
             {writable && (
-              <div className="own-answer" onMouseDown={focusField}>
+              <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
                   rows={1}
                   aria-label={QUESTION_WORDS.ownAnswer}
@@ -153,14 +173,10 @@ export function LateQuestionCard({
                   readOnly={sending}
                   onChange={(event) => {
                     const text = event.target.value;
-                    setOwn((current) => ({ ...current, [number]: text }));
-                    if (several)
-                      setGiven((current) => {
-                        const next = { ...current };
-                        if (text.trim()) next[number] = { text };
-                        else delete next[number];
-                        return next;
-                      });
+                    const next = { ...given };
+                    if (several && text.trim()) next[number] = { text };
+                    else if (several) delete next[number];
+                    keep({ own: { ...own, [number]: text }, given: next });
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !several && (own[number] ?? "").trim() !== "") {

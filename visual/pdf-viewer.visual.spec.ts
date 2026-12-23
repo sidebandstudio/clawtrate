@@ -15,8 +15,8 @@ const reader = (page: Page) => page.getByTestId("artifact-reader");
 const viewer = (page: Page) => reader(page).getByTestId("pdf-viewer");
 const indicator = (page: Page) => reader(page).getByTestId("pdf-page-input");
 
-async function openGuide(page: Page) {
-  await openFixture(page, `scene=artifact-guide&${OTTO_DISK}&panel=closed`, "dark");
+async function openGuide(page: Page, host: "mac" | "web" = "web") {
+  await openFixture(page, `scene=artifact-guide&${OTTO_DISK}&panel=closed&host=${host}`, "dark");
   const opener = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(GUIDE, { exact: true }) })
@@ -129,6 +129,29 @@ for (const size of [WIDE, PHONE]) {
       // The facts take nothing from the viewer: the page field is still on the screen.
       await expect(indicator(page)).toBeInViewport();
       await expect(page).toHaveScreenshot(`pdf-facts-dark-${size.name}.png`);
+    });
+
+    test("#4050: the PDF facts close when the click moves focus to the page field", async ({
+      page,
+    }) => {
+      await openGuide(page);
+      const about = reader(page).getByRole("button", { name: `About ${GUIDE}` });
+      const facts = reader(page).locator(".info-tip-card");
+      await about.hover();
+      await expect(facts).toBeVisible();
+      // Move focus after pointerup, in the same click. No second press should be needed.
+      await indicator(page).evaluate((field) => {
+        document.addEventListener("click", () => field.focus(), { once: true });
+      });
+      await about.click();
+      await expect(indicator(page)).toBeFocused();
+      await page.mouse.move(0, 0);
+      await expect(facts).toBeHidden();
+      await expect(reader(page).locator(".files-head")).toHaveScreenshot(
+        `pdf-facts-closed-dark-${size.name}.png`,
+      );
+      await about.click();
+      await expect(facts).toBeVisible();
     });
 
     test("F-307: Find open with its count and its matches marked matches its baseline", async ({
@@ -468,6 +491,12 @@ test.describe("pdf viewer behaviour", () => {
     }
     await expect(indicator(page)).toHaveValue("40");
     await rest(page);
+    // The canvas may be ready first. The last page must get its selectable
+    // text even when the reader never pauses on the way there.
+    await expect(reader(page).locator(".pdf-page").last().locator(".pdf-text")).toContainText(
+      "Lake and Ridge Loops",
+      { timeout: 20_000 },
+    );
     const live = await reader(page)
       .locator(".pdf-page")
       .evaluateAll((items) =>
@@ -513,7 +542,7 @@ test.describe("pdf viewer behaviour", () => {
   test("F-307: Find reaches a word that is only on a far page: it is read, found, jumped to and marked", async ({
     page,
   }) => {
-    await openGuide(page);
+    await openGuide(page, "mac");
     await reader(page).getByRole("button", { name: "Find in this file" }).click();
     const field = reader(page).getByRole("textbox", { name: "Find in this file" });
     await expect(field).toBeFocused();
@@ -534,6 +563,14 @@ test.describe("pdf viewer behaviour", () => {
     await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
     await expect(indicator(page)).toHaveValue("33");
     await expect.poll(current, { timeout: 20_000 }).toBe("lantern");
+    const word = reader(page).locator(".pdf-text span", { hasText: "lantern" });
+    const marks = await word.evaluate((element) => {
+      const current = getComputedStyle(element, "::highlight(clawtrate-reader-find-current)");
+      const selection = getComputedStyle(element, "::selection");
+      return [current.backgroundColor, selection.backgroundColor];
+    });
+    expect(marks).not.toContain("rgba(0, 0, 0, 0)");
+    expect(marks[0]).not.toBe(marks[1]);
     // Read back at the first page, Enter goes on, wrapping round to the one match, and takes the
     // view to it again; Escape closes and gives focus back.
     await indicator(page).fill("1");

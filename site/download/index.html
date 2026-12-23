@@ -1,14 +1,20 @@
 <!doctype html>
-<!-- /download/ has one page so far, the Mac one: this sends a visitor there. -->
+<!-- /download/ sends a visitor on Windows to the Windows page and everyone else to the Mac one. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Download Clawtrate</title>
-    <meta http-equiv="refresh" content="0; url=mac/" />
     <link rel="canonical" href="https://clawtrate.dev/download/mac/" />
+    <script>
+      location.replace(/\bWindows\b/.test(navigator.userAgent) ? "windows/" : "mac/");
+    </script>
+    <noscript><meta http-equiv="refresh" content="0; url=mac/" /></noscript>
   </head>
   <body>
-    <p><a href="mac/">Download Clawtrate for Mac</a></p>
+    <p>
+      <a href="mac/">Download Clawtrate for Mac</a> ·
+      <a href="windows/">Download the Windows beta</a>
+    </p>
   </body>
 </html>

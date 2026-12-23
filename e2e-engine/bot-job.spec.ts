@@ -1,20 +1,19 @@
 // A bot made with a job (#1444, F-627), on the engine, where a bot's job is its own SOUL.md: New
-// bot asks what the bot is for, keeps the job as that file, and the first conversation opens with
-// the ask to set up sent and the scripted reply. The ask doesn't repeat the job, which the bot
-// already has as its instructions. A job changed in Settings is that file, and sends nothing. A
-// cleared Personality is no job, and a job saved over a Personality changed since is refused.
+// bot asks what the bot is for, keeps the job as that file, and its Create opens the first
+// conversation with nothing sent (#3734): the job is the bot's own instructions, not a message. A
+// job changed in Settings is that file, and sends nothing. A cleared Personality is no job, and a
+// job saved over a Personality changed since is refused.
 
 import { expect, test, type Page } from "@playwright/test";
 import { JOB_CHANGED, type InstructionRead } from "../packages/core/src/index.ts";
 import { botFile, botNamed } from "./bot-folder.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { command, seedBot } from "./seed.ts";
-import { openBotSettings } from "./bot-settings-page.ts";
+import { openBotSettings, openInstructions } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const JOB = "Keeps my reading list and tells me what to read next.";
 const HELLO = "Hello from the scripted bot.";
-/** The ask to set up a bot made on the engine: its job is already its own instructions. */
-const SET_UP = "Set yourself up for the job you were made for.";
 
 const botRow = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
@@ -58,7 +57,7 @@ async function setJob(page: Page, name: string) {
   return jobRow;
 }
 
-test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first conversation sets it up", async ({
+test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first conversation opens with nothing sent", async ({
   page,
 }) => {
   // Not the first bot of the engine: New bot, not the first bot's own dialog.
@@ -78,14 +77,17 @@ test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first con
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog
     .getByRole("radiogroup", { name: "Subscriptions" })
-    .getByRole("radio", { name: /^Your ChatGPT plan/ })
+    .getByRole("radio", { name: /^Codex/ })
     .click();
-  await dialog.getByRole("button", { name: "Create and set up" }).click();
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 
   await expect(botRow(page, "Maple")).toHaveAttribute("aria-current", "true");
-  await expect(mine(page)).toHaveText([SET_UP]);
-  await expect(replies(page)).toHaveCount(1);
+  await expect(
+    page.getByTestId("transcript").getByRole("heading", { name: "Nothing here yet" }),
+  ).toBeVisible();
+  await expect(mine(page)).toHaveCount(0);
+  await expect(replies(page)).toHaveCount(0);
   // The job, as the bot's own SOUL.md.
   const botId = botNamed("Maple");
   expect(botId).not.toBeNull();
@@ -116,12 +118,10 @@ test("F-627: a bot whose Personality was cleared has no job, and its Settings ro
   const botId = await seedBot(URL, "Medlar");
   await page.goto(URL);
   await botRow(page, "Medlar").click();
-  // Personality, in the Work pane's Instructions tab, emptied and saved.
+  // Personality, in the bot's Settings, emptied and saved.
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: /^Instructions/ }).click();
-  const instructions = pane.getByRole("tabpanel", { name: /^Instructions/ });
-  await instructions.getByRole("button", { name: /^Personality/ }).click();
+  const instructions = await openInstructions(page, "Personality");
   const soul = instructions.getByRole("textbox", { name: "Edit SOUL.md" });
   await expect(soul).toHaveValue("Looks after the garden.\n");
   await soul.fill("");
@@ -180,7 +180,7 @@ test("F-627: a job saved over a Personality changed since the field opened keeps
 
   // Opened again, the field holds the other edit, and saves over it.
   await field.press("Escape");
-  await jobRow.getByRole("button", { name: "What it's for: Brisk and exact.. Change" }).click();
+  await jobRow.getByRole("button", { name: "What it's for: Brisk and exact. Change" }).click();
   await expect(field).toHaveValue("Brisk and exact.");
   await field.fill(JOB);
   await field.press("Enter");
@@ -207,6 +207,73 @@ test("F-627: a job field left open on one bot stays with that bot", async ({ pag
   await botRow(page, "Rampion").click();
   await expect(jobRow.getByRole("textbox")).toHaveCount(0);
   await expect(
-    jobRow.getByRole("button", { name: "What it's for: Waters the herbs.. Change" }),
+    jobRow.getByRole("button", { name: "What it's for: Waters the herbs. Change" }),
   ).toBeVisible();
+});
+
+test("#3631: a ready-made job can be edited and is saved only when I create the bot", async ({
+  page,
+}) => {
+  await seedBot(URL, "Bay");
+  await page.goto(URL);
+  await expect(page.getByTestId("plus")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = page.getByTestId("new-bot");
+  const picker = dialog.getByRole("combobox", { name: "Choose a job" });
+  const job = dialog.getByRole("textbox", { name: "What is it for?" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Tamarack");
+  await job.fill("Organize notes");
+  await picker.selectOption("Inbox triage");
+  await expect(job).toHaveValue(/Leave every message unchanged/);
+  await job.fill("Draft replies to yesterday’s invitations in chat.");
+  await picker.selectOption("Meeting prep");
+  await expect(job).toHaveValue(/agenda/);
+  await picker.selectOption("");
+  await expect(job).toHaveValue("Organize notes");
+  await picker.selectOption("Inbox triage");
+  await expect(job).toHaveValue("Draft replies to yesterday’s invitations in chat.");
+  expect(botNamed("Tamarack")).toBeNull();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("radio", { name: /^Codex/ }).click();
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(botRow(page, "Tamarack")).toHaveAttribute("aria-current", "true");
+  await expect(
+    page.getByTestId("transcript").getByRole("heading", { name: "Nothing here yet" }),
+  ).toBeVisible();
+  await expect(mine(page)).toHaveCount(0);
+  expect(botFile(botNamed("Tamarack")!, "SOUL.md")).toBe(
+    "Draft replies to yesterday’s invitations in chat.\n",
+  );
+});
+
+test("#3631: a bot without a typed name takes the selected job’s name", async ({ page }) => {
+  // The shared engine may already have a bot imported with this name.
+  const record = engineRecord();
+  try {
+    const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
+    await seedBot(host.url, "Oak");
+    await page.goto(host.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+n");
+    const dialog = page.getByTestId("new-bot");
+    const picker = dialog.getByRole("combobox", { name: "Choose a job" });
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await picker.selectOption("Meeting prep");
+    await expect(name).toHaveAttribute("placeholder", "Meeting prep");
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByRole("radio", { name: /^Codex/ }).click();
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(botRow(page, "Meeting prep")).toHaveAttribute("aria-current", "true");
+    const id = botNamed("Meeting prep", record.run)!;
+    expect(botFile(id, "SOUL.md", record.run)).toContain("agenda");
+
+    // The same job stays available, but its name is now taken.
+    await page.keyboard.press("ControlOrMeta+n");
+    await picker.selectOption("Meeting prep");
+    await expect(name).toHaveAttribute("placeholder", "Name");
+    await expect(name).toHaveValue("");
+    await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(/agenda/);
+  } finally {
+    cleanUpEngine(record);
+  }
 });

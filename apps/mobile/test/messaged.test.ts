@@ -36,15 +36,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import {
-  afterGone,
-  backFrom,
-  dropped,
-  opened as openedFrom,
-  panesFor,
-  settledUnder,
-  type Route,
-} from "../src/navigation.ts";
+
 import { rawShown } from "../src/presentation/action-details.ts";
 import {
   createSameView,
@@ -54,6 +46,7 @@ import {
   rawToCopy,
   receivedView,
   type MessagedEnv,
+  routineView,
 } from "../src/presentation/messaged.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -111,7 +104,16 @@ vi.mock("expo-clipboard", () => ({
     return true;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
@@ -131,8 +133,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** A credential the gateway echoes back: never shown, spoken nor copied. */
 const SECRET = "device-token-5d1e8a3c";
@@ -552,79 +552,36 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     );
   });
 
-  it("F-124 F-437: Open in pushes that task over this chat, which Back goes to with the card still open; from the card that came from there it is Back, and one chat is kept", () => {
-    const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
-    const marlow = { botId: "marlow", key: MARLOW_KEY };
-    const there = openedFrom(sender, null, marlow);
-    expect(there).toEqual({
-      route: { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" },
-      under: sender,
-    });
-    expect(backFrom(there.route, there.under)).toEqual(sender);
-    // "Open in Otto" on the card Marlow's task opened at goes back, as Back does.
-    expect(openedFrom(there.route, there.under, { botId: "otto", key: sender.key })).toEqual({
-      route: sender,
-      under: null,
-    });
-    // On to Pip: Marlow's chat is kept under it, and Otto's lets go.
-    const on = openedFrom(there.route, there.under, { botId: "pip", key: PIP_KEY });
-    expect(on.under).toEqual({ name: "task", botId: "marlow", key: MARLOW_KEY });
-    expect(backFrom(on.route, on.under)).toEqual(on.under);
-    // A chat Search opened keeps going back to Search.
-    const found: Route = { ...sender, from: "search" };
-    expect(backFrom(...(Object.values(openedFrom(found, null, marlow)) as [Route, Route]))).toEqual(
-      found,
-    );
-    // With nothing kept, Back goes to the bot's tasks; on iPhone Duo they are beside it.
-    expect(backFrom(there.route, null)).toEqual({ name: "bot", botId: "marlow" });
-    expect(panesFor(there.route, true)).toEqual({ list: "bot", chat: "task" });
-  });
-
-  it("F-124: Open in from a task just created here, its chat drawn before the list has it, opens over that chat, which Back goes to", () => {
-    const made: Route = { name: "new", botId: "otto", key: "agent:otto:fresh" };
-    const there = openedFrom(made, null, { botId: "marlow", key: MARLOW_KEY });
-    expect(there).toEqual({
-      route: { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" },
-      under: made,
-    });
-    expect(backFrom(there.route, there.under)).toEqual(made);
-    // A new task with no message yet has no chat to open from.
-    const empty: Route = { name: "new", botId: "otto", key: null };
-    expect(openedFrom(empty, null, { botId: "marlow", key: MARLOW_KEY }).route).toBe(empty);
-  });
-
-  it("F-124: a new chat kept under another is settled once listed, then stays gone after removal", () => {
-    const newChat: Route = { name: "new", botId: "marlow", key: MARLOW_KEY };
-    const state = {
-      bots: BOTS,
-      discovery: { status: "ready" },
-      tasksByBot: { marlow: [MARLOW_TASK] },
-    } as unknown as ClawtrateState;
-    const underneath = settledUnder(newChat, state);
-    expect(underneath).toEqual({ name: "task", botId: "marlow", key: MARLOW_KEY });
-    const backTo = settledUnder(underneath, { ...state, tasksByBot: {} });
-    expect(backTo).toEqual({ name: "bot", botId: "marlow" });
-    expect(settledUnder(backTo, state)).toBe(backTo);
-  });
-
-  it("F-124: a task opened over another chat that goes, from the list or archived here, goes back to that chat and lets its own route go", () => {
-    const sender: Route = { name: "task", botId: "otto", key: "agent:otto:plans" };
-    const there: Route = { name: "task", botId: "marlow", key: MARLOW_KEY, from: "message" };
-    const state = (marlow: Task[]) =>
-      ({
-        bots: BOTS,
-        tasksByBot: { otto: [task("otto", "agent:otto:plans", "Plans")], marlow },
-        discovery: { status: "ready" },
-      }) as unknown as ClawtrateState;
-    expect(dropped(there, sender, state([MARLOW_TASK]))).toBeNull();
-    expect(dropped(there, sender, state([]))).toEqual(sender);
-    const { marlow: _marlow, ...otherBots } = state([]).tasksByBot;
-    expect(dropped(there, sender, { ...state([]), tasksByBot: otherBots })).toEqual(sender);
-    // Opened any other way, a gone task's chat isn't this rule's: its bot's tasks show, as before.
-    expect(dropped({ ...there, from: "search" }, sender, state([]))).toBeNull();
-    expect(afterGone(there, sender)).toEqual(sender);
-    expect(afterGone(there, null)).toEqual({ name: "bot", botId: "marlow" });
-    expect(afterGone(sender, null)).toEqual({ name: "bot", botId: "otto" });
+  it("#4853: a credential written with marks inside it is scrubbed from the folded line and what VoiceOver says, for a message sent, one received and a routine's", () => {
+    const run = {
+      id: "run-x",
+      state: "completed",
+      outcomeKnown: true,
+      error: null,
+    } as unknown as Run;
+    for (const marked of [SECRET.replaceAll("-", "\\-"), `dev**ice**${SECRET.slice(6)}`]) {
+      const text = `Use ${marked} today`;
+      const message: InterSessionMessage = {
+        ...{ itemId: "i1:0", text, sourceSessionKey: "agent:otto:plans", timestamp: AT },
+        ...{ sourceTool: "sessions_send", senderLabel: null, senderAgentId: null },
+      };
+      const blocks = [{ kind: "text", text }];
+      const routine = {
+        id: "r1",
+        role: "user",
+        blocks,
+        timestamp: AT,
+      } as unknown as TranscriptItem;
+      for (const view of [
+        viewOf(sent({ status: "ok", runId: "run-r", sessionKey: MARLOW_KEY }, { message: text })),
+        receivedView(message, run, { ...ENV, bot: MARLOW }),
+        routineView(routine, run, { ...ENV, bot: MARLOW }),
+      ]) {
+        expect(view.first).toBe(`Use ${REDACTED} today`);
+        expect(view.spoken).toContain(`Use ${REDACTED} today`);
+        expect(view.spoken).not.toContain(SECRET);
+      }
+    }
   });
 });
 
@@ -829,6 +786,7 @@ type Screen = {
   backLabel?: string;
   covered?: boolean;
   arrive?: { runId: string } | null;
+  at?: { messageId: string; said: string; query: string } | null;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -868,7 +826,14 @@ async function draw(
     for (const each of listed) tasksByBot[each.botId] = [...(tasksByBot[each.botId] ?? []), each];
     return { ...state, bots: BOTS, tasksByBot };
   };
-  function Live({ listed = [], covered = false, arrive = null, onTasks, backLabel }: Screen) {
+  function Live({
+    listed = [],
+    covered = false,
+    arrive = null,
+    at = null,
+    onTasks,
+    backLabel,
+  }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape(live, listed),
@@ -880,6 +845,7 @@ async function draw(
       onOpenTask: (target: OpenTarget) => void drawn.opens.push(target),
       covered,
       arrive,
+      at,
       onTasks,
       ...(backLabel ? { backLabel } : {}),
     });
@@ -1080,9 +1046,10 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(said.join(" ")).not.toContain(SECRET);
     const more = one(drawn, "chat-more");
     expect(more.props.accessibilityLabel).toBe("More chat actions");
-    scroll.scrollToEnd.mockClear();
-    await grows(drawn, 1500);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    expect(one(drawn, "transcript").props).toMatchObject({
+      initialScrollAtEnd: true,
+      maintainScrollAtEnd: true,
+    });
     client.stop();
   });
 
@@ -1105,13 +1072,12 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO);
     await settle(() => all(drawn, "messaged-card").length === 2);
-    await scrolled(drawn, 300, 1000);
-    await grows(drawn, 1100);
-    expect(scroll.scrollToEnd).toHaveBeenCalled();
     await scrolled(drawn, 400, 1100);
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(true);
     scroll.scrollToEnd.mockClear();
     scroll.scrollTo.mockClear();
     await press(card(drawn, "Messaged Marlow"));
+    expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     expect(scroll.scrollTo).not.toHaveBeenCalled();
@@ -1213,12 +1179,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     },
   );
 
-  it("F-124: opened from a Messaged card, the chat brings the Message from card of that run into view, open, and VoiceOver hears its line", async () => {
-    const { client, task: shown } = await chatOn(RECEIVED, "marlow");
-    const drawn = await draw(client, shown, MARLOW, { arrive: { runId: "run-x" } });
-    await settle(() => all(drawn, "messaged-card").length === 1);
-    const from = card(drawn, "Message from Otto");
-    expect(isOpen(from)).toBe(false);
+  async function measureCard(drawn: Drawn, from: ReactTestInstance) {
     let row = shell(from).parent!;
     while (typeof row.props.onLayout !== "function") row = row.parent!;
     const layout = (y: number, height: number) => ({
@@ -1230,6 +1191,57 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
       row.props.onLayout(layout(1_560, 60));
       await sleep(5);
     });
+    return row;
+  }
+
+  it.each([
+    { messageId: "i1", sender: "Otto", query: "ROUTE", open: false },
+    { messageId: "i1", sender: "Otto", query: "harbor", open: true },
+    { messageId: "p1", sender: "Pip", query: "map", open: true },
+  ])(
+    "#4585: Search lands on the card from $sender for $query",
+    async ({ messageId, sender, query, open }) => {
+      const history = receivedHistory("Please check the route.\nStart at the harbor.");
+      const { client, task: shown } = await chatOn(history, "marlow");
+      const at = { messageId, query, said: "Opened the message" };
+      const drawn = await draw(client, shown, MARLOW, { at });
+      try {
+        await settle(() => all(drawn, "messaged-line").length === 1);
+        const from = () => card(drawn, `Message from ${sender}`);
+        const row = await measureCard(drawn, from());
+        expect(scroll.scrollTo).toHaveBeenCalled();
+        expect(native.announced).toContain(at.said);
+        expect(all(drawn, "message-ring", row)).toHaveLength(1);
+        expect(isOpen(from())).toBe(open);
+        if (!open) {
+          const preview = one(drawn, "messaged-first", shell(from()));
+          const lines = ["Please ", "check the ", "route."].map((text) => ({ text }));
+          await act(async () => preview.props.onTextLayout({ nativeEvent: { lines } }));
+          expect(isOpen(from())).toBe(true);
+        }
+        expect(textOf(one(drawn, "messaged-sent", shell(from()))).toLowerCase()).toContain(
+          query.toLowerCase(),
+        );
+        if (sender === "Pip") {
+          await press(from());
+          await measureCard(drawn, from());
+          expect(isOpen(from())).toBe(false);
+        }
+        await drawn.update({});
+        expect(isOpen(from())).toBe(false);
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("F-124: opened from a Messaged card, the chat brings the Message from card of that run into view, open, and VoiceOver hears its line", async () => {
+    const { client, task: shown } = await chatOn(RECEIVED, "marlow");
+    const drawn = await draw(client, shown, MARLOW, { arrive: { runId: "run-x" } });
+    await settle(() => all(drawn, "messaged-card").length === 1);
+    const from = card(drawn, "Message from Otto");
+    expect(isOpen(from)).toBe(false);
+    await measureCard(drawn, from);
     expect(isOpen(card(drawn, "Message from Otto"))).toBe(true);
     expect(scroll.scrollTo).toHaveBeenCalled();
     expect(native.announced).toContain("Message from Otto: Please check the route Completed.");
@@ -1246,7 +1258,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     client.stop();
   });
 
-  it("in dark and at the largest text size: the dark palette, the name whole, the state on a line of its own, 44-point targets", async () => {
+  it("in dark and at the largest text size: the dark palette, the name whole and on the avatar's line, the state on a line of its own, 44-point targets", async () => {
     native.window = { width: 390, height: 844, fontScale: 3.1, scale: 3 };
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO, { dark: true });
@@ -1257,6 +1269,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(styleOf(line).minHeight).toBeGreaterThanOrEqual(44);
     const who = one(drawn, "messaged-who", line);
     expect(who.props.numberOfLines).toBeUndefined();
+    expect(textOf(who)).toContain("\u00a0Marlow");
     expect(all(drawn, "messaged-state", who.parent!)).toHaveLength(0);
     expect(all(drawn, "messaged-state", line)).toHaveLength(1);
     await press(line);

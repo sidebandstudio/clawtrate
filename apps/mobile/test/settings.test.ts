@@ -17,12 +17,24 @@ import {
   type AccountsState,
   type Bot,
   type BotBinding,
+  type EngineAgent,
   type GatewayAccount,
+  type ProviderLimits,
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
-import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
-import { createElement, useSyncExternalStore, type ReactNode } from "react";
+import { asOf, LIMITS_ERROR, readWhen } from "../../../packages/ui/src/usage/words.ts";
+import { NavigationStack } from "@expo/ui/swift-ui";
+import {
+  Children,
+  createElement,
+  Fragment,
+  isValidElement,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -31,8 +43,12 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { UNCONFIRMED } from "../src/screens/Providers.tsx";
+import { PROVIDERS_TITLE, SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
+import { USAGE_TITLE } from "../src/screens/Usage.tsx";
+import { USAGE_PLAN } from "../simulator/usage-plan.ts";
+import { PLAN_SECTION } from "../../../packages/ui/src/usage/words.ts";
+import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
@@ -41,14 +57,15 @@ import { themeFor, ThemeContext, useAppearance } from "../src/theme/index.ts";
 import { removeLegacyConversationSettings } from "../src/reads-store.ts";
 import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
-import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
+import { modifierOf, type Modifier } from "./expo-ui-modifiers.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
+  announce: vi.fn((_words: string, _options?: object) => {}),
   copy: vi.fn(),
   settings: { get: vi.fn(), set: vi.fn() },
   sheet:
@@ -72,7 +89,7 @@ vi.mock("react-native", async () => {
     Image: "Image",
     Keyboard: { dismiss: () => {} },
     Settings: native.settings,
-    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -82,6 +99,7 @@ vi.mock("react-native", async () => {
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => true,
       sendAccessibilityEvent: native.focus,
+      announceForAccessibilityWithOptions: native.announce,
     },
     AppState: native.app,
     Linking: { openURL: native.openURL },
@@ -116,7 +134,13 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
-vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("react-native-svg", () => ({
+  default: "Svg",
+  Circle: "Circle",
+  Path: "Path",
+  SvgAst: "SvgAst",
+  parse: (xml: string) => ({ xml }),
+}));
 // The address screens' parts Settings shows for a plain address and Use another gateway.
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
@@ -148,8 +172,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const FLOW: Record<DeviceSwitch["id"], string> = {
   "channel-chats": "F-519",
   "gateway-bot": "F-562",
@@ -168,16 +190,20 @@ function settings(
   engine = false,
   more: Partial<Runtime> = {},
   extra: Partial<ClawtrateState> = {},
-  onOpenBot: (botId: string) => void = () => {},
+  onOpen: ComponentProps<typeof Settings>["onOpen"] = () => {},
+  onAddMachine?: () => void,
+  layout?: Panes,
 ) {
   const redact = (text: string) => text;
-  const runtime = {
-    ...(engine && { engine: true }),
-    ...more,
-    send,
-    redact,
-    saves: createSwitchSaves(send, redact),
-  } as unknown as Runtime;
+  const runtime = more.machines
+    ? (more as Runtime)
+    : ({
+        ...(engine && { engine: true }),
+        ...more,
+        send,
+        redact,
+        saves: createSwitchSaves(send, redact),
+      } as unknown as Runtime);
   function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
     const appearance = useAppearance(store);
     return createElement(
@@ -193,7 +219,9 @@ function settings(
           visible,
           fullScreen: shape?.hasHinge === true,
           onClose,
-          onOpenBot,
+          onOpen,
+          onAddMachine,
+          ...(layout && { layout }),
         }),
       ),
     );
@@ -264,6 +292,13 @@ function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
 }
 
+/** The text VoiceOver can reach: none from a page under the one in front. */
+function shownText(node: ReactTestInstance | string): string {
+  if (typeof node === "string") return node;
+  if (node.props.accessibilityElementsHidden === true) return "";
+  return node.children.map(shownText).join("");
+}
+
 /** Out of VoiceOver's reach: inside an element hidden from accessibility. */
 function hidden(node: ReactTestInstance): boolean {
   for (let at: ReactTestInstance | null = node; at; at = at.parent)
@@ -275,13 +310,42 @@ function hidden(node: ReactTestInstance): boolean {
   return false;
 }
 
+const SWIFT_ROLES: Record<string, string> = {
+  Toggle: "switch",
+  Button: "button",
+  NavigationLink: "button",
+};
+
+/** A SwiftUI view's accessibility traits, from its modifiers. */
+function traits(node: ReactTestInstance): string[] {
+  return ((node.props.modifiers ?? []) as Modifier[])
+    .filter((each) => each.modifier === "accessibilityAddTraits")
+    .flatMap((each) => each.args[0] as string[]);
+}
+
+function roleOf(node: ReactTestInstance): string | undefined {
+  return (
+    (node.props.accessibilityRole as string | undefined) ??
+    (traits(node).includes("isHeader") ? "header" : SWIFT_ROLES[node.type as string])
+  );
+}
+
+function nameOf(node: ReactTestInstance): string {
+  return (
+    (node.props.accessibilityLabel as string | undefined) ??
+    (modifierOf(node.props, "accessibilityLabel") as string | undefined) ??
+    (node.props.label as string | undefined) ??
+    textOf(node)
+  );
+}
+
 /** The elements VoiceOver reads with this role and name: its label, or else its text. */
 function byRole(renderer: ReactTestRenderer, role: string, name: string): ReactTestInstance[] {
   return renderer.root.findAll(
     (node) =>
       typeof node.type === "string" &&
-      node.props.accessibilityRole === role &&
-      ((node.props.accessibilityLabel as string | undefined) ?? textOf(node)) === name &&
+      roleOf(node) === role &&
+      nameOf(node) === name &&
       !hidden(node),
   );
 }
@@ -292,24 +356,57 @@ function theSwitch(renderer: ReactTestRenderer, name: string): ReactTestInstance
   return found[0]!;
 }
 
+/** A system switch as VoiceOver reads it: on or off, and whether it takes a tap. */
+const switchState = (node: ReactTestInstance) => ({
+  value: node.props.isOn as boolean,
+  disabled: modifierOf(node.props, "disabled") === true,
+});
+
 async function flip(renderer: ReactTestRenderer, name: string, on: boolean) {
   const control = theSwitch(renderer, name);
-  await act(async () => control.props.onChange({ nativeEvent: { value: on } }));
-}
-
-/** The row around a switch, which takes a tap anywhere on it. */
-function rowOf(control: ReactTestInstance): ReactTestInstance {
-  let at = control.parent;
-  while (at && (at.type as string) !== "Pressable") at = at.parent;
-  return at!;
+  await act(async () => control.props.onIsOnChange(on));
 }
 
 function press(renderer: ReactTestRenderer, testID: string) {
   const button = renderer.root.find(
-    (node) => (node.type as string) === "Pressable" && node.props.testID === testID,
+    (node) =>
+      typeof node.type === "string" &&
+      node.props.testID === testID &&
+      typeof node.props.onPress === "function" &&
+      !hidden(node),
   );
   act(() => button.props.onPress({ nativeEvent: {} }));
 }
+
+function searchSettings(renderer: ReactTestRenderer, query: string) {
+  const field = renderer.root.findByProps({ testID: "settings-search" });
+  act(() => field.props.onTextChange(query));
+}
+
+/** The system's Back on the stack of Settings' own pages: its path, less the page in front. */
+function back(renderer: ReactTestRenderer, stack = 0) {
+  const shown = renderer.root.findAll((node) => (node.type as string) === "NavigationStack")[
+    stack
+  ]!;
+  act(() => shown.props.onPathChange((shown.props.path as string[]).slice(0, -1)));
+}
+
+/** The navigation bar's title over the page in front. */
+function titles(renderer: ReactTestRenderer): string[] {
+  return renderer.root
+    .findAll((node) => (node.type as string) === "Toolbar" && !hidden(node))
+    .map((node) => modifierOf(node.props, "navigationTitle") as string);
+}
+
+/** The headers of the groups on the page in front. */
+function sectionTitles(renderer: ReactTestRenderer): string[] {
+  return renderer.root
+    .findAll((node) => (node.type as string) === "Section" && !hidden(node))
+    .flatMap((node) => (node.props.title ? [node.props.title as string] : []));
+}
+
+/** Read out by VoiceOver, as SwiftUI text has no alert role. */
+const said = (words: string) => native.announce.mock.calls.some(([spoken]) => spoken === words);
 
 it("F-064: Appearance reads and saves the choice on this iPhone, with Accent selected for an existing install", () => {
   const values = new Map<string, string>();
@@ -321,10 +418,11 @@ it("F-064: Appearance reads and saves the choice on this iPhone, with Accent sel
   const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
   let renderer = open();
   press(renderer, "bubbles-open");
-  const radio = (name: string) => byRole(renderer, "radio", name)[0]!;
+  const selected = (name: string) =>
+    traits(byRole(renderer, "button", name)[0]!).includes("isSelected");
   const checked = (neutral: boolean) => {
-    expect(radio("Accent").props.accessibilityState.checked).toBe(!neutral);
-    expect(radio("Neutral").props.accessibilityState.checked).toBe(neutral);
+    expect(selected("Accent")).toBe(!neutral);
+    expect(selected("Neutral")).toBe(neutral);
   };
   checked(false);
   press(renderer, "bubbles-neutral");
@@ -353,8 +451,9 @@ it("F-064: if the device cannot read or save the choice, Appearance keeps Accent
   });
   press(renderer, "bubbles-open");
   press(renderer, "bubbles-neutral");
-  expect(byRole(renderer, "radio", "Accent")[0]!.props.accessibilityState.checked).toBe(true);
-  expect(byRole(renderer, "alert", "This iPhone couldn't save the message color.")).toHaveLength(1);
+  expect(traits(byRole(renderer, "button", "Accent")[0]!)).toContain("isSelected");
+  expect(textOf(renderer.root)).toContain("This iPhone couldn't save the message color.");
+  expect(said("This iPhone couldn't save the message color.")).toBe(true);
   act(() => renderer.unmount());
 });
 
@@ -367,16 +466,16 @@ it("#3216: Recent on Home is a switch in Appearance, off by default, kept on thi
   const send = vi.fn();
   const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
   let renderer = open();
-  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  expect(theSwitch(renderer, "Recent on Home").props.isOn).toBe(false);
   await flip(renderer, "Recent on Home", true);
-  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(true);
+  expect(theSwitch(renderer, "Recent on Home").props.isOn).toBe(true);
   act(() => renderer.unmount());
   renderer = open();
-  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(true);
+  expect(theSwitch(renderer, "Recent on Home").props.isOn).toBe(true);
   await flip(renderer, "Recent on Home", false);
   act(() => renderer.unmount());
   renderer = open();
-  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
+  expect(theSwitch(renderer, "Recent on Home").props.isOn).toBe(false);
   expect(send).not.toHaveBeenCalled();
   act(() => renderer.unmount());
 });
@@ -390,8 +489,9 @@ it("#3216: if the device cannot save Recent on Home, the switch stays off and sa
     set: unavailable,
   });
   await flip(renderer, "Recent on Home", true);
-  expect(theSwitch(renderer, "Recent on Home").props.value).toBe(false);
-  expect(byRole(renderer, "alert", "This iPhone couldn't save this choice.")).toHaveLength(1);
+  expect(theSwitch(renderer, "Recent on Home").props.isOn).toBe(false);
+  expect(textOf(renderer.root)).toContain("This iPhone couldn't save this choice.");
+  expect(said("This iPhone couldn't save this choice.")).toBe(true);
   act(() => renderer.unmount());
 });
 
@@ -413,7 +513,9 @@ it("#3216: Message color opens its page in sample mode too, titled by its name",
   expect(
     renderer.root.findAll((node) => node.props.testID === "messages-settings"),
   ).not.toHaveLength(0);
-  expect(byRole(renderer, "radiogroup", "Message color")).toHaveLength(1);
+  expect(titles(renderer)).toEqual(["Message color"]);
+  expect(byRole(renderer, "button", "Accent")).toHaveLength(1);
+  expect(byRole(renderer, "button", "Neutral")).toHaveLength(1);
   act(() => renderer.unmount());
 });
 
@@ -422,22 +524,22 @@ describe("Settings' device switches on iPhone", () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
     const { renderer, show } = settings(send);
     press(renderer, "conversation-open");
-    expect(byRole(renderer, "header", SETTINGS_WORDS.conversation)).toHaveLength(1);
-    expect(theSwitch(renderer, SETTINGS_WORDS.gatewayBot).props).toMatchObject({
+    expect(titles(renderer)).toEqual([SETTINGS_WORDS.conversation]);
+    expect(switchState(theSwitch(renderer, SETTINGS_WORDS.gatewayBot))).toEqual({
       value: false,
       disabled: false,
     });
 
     await flip(renderer, SETTINGS_WORDS.gatewayBot, true);
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: "setShowGatewayBot", on: true });
-    expect(theSwitch(renderer, SETTINGS_WORDS.gatewayBot).props.value).toBe(true);
+    expect(theSwitch(renderer, SETTINGS_WORDS.gatewayBot).props.isOn).toBe(true);
     // Core reports the choice kept: the switch shows it, and takes the next tap.
     show(true, { ...OFF, showGatewayBot: true });
-    expect(theSwitch(renderer, SETTINGS_WORDS.gatewayBot).props).toMatchObject({
+    expect(switchState(theSwitch(renderer, SETTINGS_WORDS.gatewayBot))).toEqual({
       value: true,
       disabled: false,
     });
-    expect(byRole(renderer, "switch", SETTINGS_WORDS.channelChats)[0]!.props.value).toBe(false);
+    expect(byRole(renderer, "switch", SETTINGS_WORDS.channelChats)[0]!.props.isOn).toBe(false);
   });
 
   type View = ReturnType<typeof settings>;
@@ -453,11 +555,11 @@ describe("Settings' device switches on iPhone", () => {
     {
       way: "opening Licenses and going Back",
       leave: ({ renderer }: View) => {
-        press(renderer, "conversation-settings-back");
+        back(renderer);
         press(renderer, "licenses-open");
       },
       back: ({ renderer }: View) => {
-        press(renderer, "licenses-back");
+        back(renderer);
         press(renderer, "conversation-open");
       },
     },
@@ -477,21 +579,18 @@ describe("Settings' device switches on iPhone", () => {
         expect(byRole(renderer, "switch", setting.label)).toHaveLength(0);
         back(view);
         const reopened = theSwitch(renderer, setting.label);
-        expect(reopened.props).toMatchObject({ value: true, disabled: true });
-        expect(rowOf(reopened).props.disabled).toBe(true);
-        // A tap on the switch or its row sends nothing while the first save is on its way.
-        act(() => reopened.props.onChange({ nativeEvent: { value: false } }));
-        act(() => rowOf(reopened).props.onPress({ nativeEvent: {} }));
+        expect(switchState(reopened)).toEqual({ value: true, disabled: true });
+        // A change that reaches the switch sends nothing while the first save is on its way.
+        act(() => reopened.props.onIsOnChange(false));
         expect(send).toHaveBeenCalledTimes(1);
 
         await act(async () => save.reject(new Error("The Keychain could not keep the setting.")));
-        expect(theSwitch(renderer, setting.label).props).toMatchObject({
+        expect(switchState(theSwitch(renderer, setting.label))).toEqual({
           value: false,
           disabled: false,
         });
-        expect(byRole(renderer, "alert", "The Keychain could not keep the setting.")).toHaveLength(
-          1,
-        );
+        expect(textOf(renderer.root)).toContain("The Keychain could not keep the setting.");
+        expect(said("The Keychain could not keep the setting.")).toBe(true);
       });
 
   for (const setting of DEVICE_SWITCHES)
@@ -503,7 +602,7 @@ describe("Settings' device switches on iPhone", () => {
       const { renderer, show } = settings(send);
       press(renderer, "conversation-open");
       await flip(renderer, setting.label, true);
-      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+      expect(switchState(theSwitch(renderer, setting.label))).toEqual({
         value: true,
         disabled: false,
       });
@@ -511,22 +610,190 @@ describe("Settings' device switches on iPhone", () => {
       await flip(renderer, setting.label, false);
       expect(send).toHaveBeenLastCalledWith({ type: setting.command, on: false });
       show(true, { ...OFF, [setting.stateKey]: true });
-      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+      expect(switchState(theSwitch(renderer, setting.label))).toEqual({
         value: false,
         disabled: true,
       });
 
       await act(async () => second.resolve());
       show(true, OFF);
-      expect(theSwitch(renderer, setting.label).props).toMatchObject({
+      expect(switchState(theSwitch(renderer, setting.label))).toEqual({
         value: false,
         disabled: false,
       });
     });
 });
 
+/** Two computers, Pip on each unless `first` gives the first one's bots, and its notifications. */
+function pairedSettings(
+  connected: boolean,
+  layout?: Panes,
+  { push, bots }: { push?: Push; bots?: Bot[] } = {},
+) {
+  const machines = createStore<readonly Runtime[]>([]);
+  const add = vi.fn();
+  const open = vi.fn();
+  const session = {
+    computer: "Garden Mac",
+    named: true,
+    host: "garden.example",
+    name: "iPhone",
+    forget: vi.fn(),
+  };
+  const row = (generation: number) => {
+    const store = createStore<ClawtrateState>({
+      ...initialState,
+      connection: {
+        ...initialState.connection,
+        gatewayId: `engine-${generation}`,
+        computer: session.computer,
+        serverVersion: `1.${generation}.0`,
+        canManage: connected,
+        status: connected ? "connected" : "disconnected",
+        gatewayUrl: "wss://garden.example/ws",
+        ...(push && { pushKinds: true }),
+      },
+      bots: (generation === 1 && bots) || [{ id: "pip", name: "Pip" } as Bot],
+    });
+    const runtime = {
+      generation,
+      ...(generation === 1 && push && { push }),
+      engine: true,
+      engineSession: session,
+      machines,
+      client: {
+        store,
+        get state() {
+          return store.get();
+        },
+      },
+      send: vi.fn(async () => {}),
+      redact: (s: string) => s,
+    } as unknown as Runtime;
+    return { runtime, store };
+  };
+  const { runtime: one } = row(1);
+  const { runtime: two, store: second } = row(2);
+  machines.set([one, two]);
+  const { renderer } = settings(
+    one.send,
+    one.client.state.connection,
+    null,
+    () => {},
+    undefined,
+    true,
+    one,
+    one.client.state,
+    open,
+    add,
+    layout,
+  );
+  return { renderer, machines, one, two, second, open, add };
+}
+
+it("#3721: Machines reconnects only the chosen computer and can add another pairing", () => {
+  const { renderer, one, two, add } = pairedSettings(false);
+  press(renderer, "gateway-details-open");
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Garden Mac 2"]);
+  expect(shownText(renderer.root)).toContain("Reconnect to check for updates.");
+  press(renderer, "reconnect");
+  expect(two.send).toHaveBeenCalledWith(expect.objectContaining({ type: "retry" }));
+  expect(one.send).not.toHaveBeenCalled();
+  back(renderer);
+  press(renderer, "add-machine");
+  expect(add).toHaveBeenCalledOnce();
+  act(() => renderer.unmount());
+});
+
+it("#113: a second computer's detail and picker use its own update, even with matching names", () => {
+  const { renderer, one, two, second, machines } = pairedSettings(true);
+  const picker = () => renderer.root.findByProps({ testID: "settings-computer" });
+  expect(picker().props.selection).toBe(1);
+  expect(one.send).toHaveBeenCalledExactlyOnceWith({ type: "checkEngineUpdate" });
+  expect(two.send).not.toHaveBeenCalled();
+  press(renderer, "gateway-details-open");
+  expect(
+    byRole(renderer, "button", "Garden Mac 2, Clawtrate 1.2.0 · On your Wi-Fi, Connected"),
+  ).toHaveLength(1);
+  press(renderer, "machine-open-2");
+  expect(two.send).toHaveBeenCalledExactlyOnceWith({ type: "checkEngineUpdate" });
+  act(() =>
+    second.update((state) => ({
+      ...state,
+      engineUpdate: { phase: "available", current: "1.2.0", newest: "1.3.0" },
+    })),
+  );
+  press(renderer, "engine-update-open");
+  expect(shownText(renderer.root)).toContain("Clawtrate 1.3.0 is available for Garden Mac 2");
+  press(renderer, "engine-update-close");
+  back(renderer);
+  back(renderer);
+  expect(picker().props.selection).toBe(1);
+  searchSettings(renderer, "garden mac 2 update");
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Garden Mac 2"]);
+  back(renderer);
+  expect(titles(renderer)).toEqual(["Settings"]);
+  searchSettings(renderer, "");
+  act(() => picker().props.onSelectionChange(2));
+  expect(byRole(renderer, "button", "Update Clawtrate on Garden Mac 2, 1.3.0")).toHaveLength(1);
+  press(renderer, "engine-update-open");
+  press(renderer, "engine-update-start");
+  expect(two.send).toHaveBeenCalledTimes(2);
+  expect(two.send).toHaveBeenLastCalledWith({ type: "updateEngine" });
+  act(() => machines.set([one]));
+  expect(renderer.root.findAllByProps({ testID: "engine-update-sheet" })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ testID: "settings-computer" })).toHaveLength(0);
+  expect(one.send).toHaveBeenCalledTimes(1);
+  act(() => renderer.unmount());
+});
+
+it("#113: searching by bot and setting opens the profile on the selected computer", () => {
+  const { renderer, open, two } = pairedSettings(true);
+  const picker = renderer.root.findByProps({ testID: "settings-computer" });
+  act(() => picker.props.onSelectionChange(2));
+  searchSettings(renderer, "  MODEL  pip ");
+  expect(shownText(renderer.root)).not.toContain("Message color");
+  press(renderer, "settings-bot-pip");
+  expect(open).toHaveBeenCalledExactlyOnceWith(two, {
+    name: "profile",
+    page: "overview",
+    botId: "pip",
+    fromHome: true,
+    ...gatewayStamp(two.client.state.connection),
+  });
+  act(() => renderer.unmount());
+});
+
+it("#113: search narrows to a working setting, reports no matches, and resets when Settings closes", async () => {
+  const save = vi.fn();
+  const { renderer, show } = settings(vi.fn(), initialState.connection, null, () => {}, {
+    get: () => null,
+    set: save,
+  });
+  searchSettings(renderer, "home Recent");
+  expect(shownText(renderer.root)).not.toContain("Message color");
+  await flip(renderer, "Recent on Home", true);
+  expect(save).toHaveBeenCalledWith("clawtrate.homeRecent", "on");
+  searchSettings(renderer, "discord");
+  expect(theSwitch(renderer, SETTINGS_WORDS.channelChats)).toBeDefined();
+  searchSettings(renderer, "nothing like this");
+  expect(shownText(renderer.root)).toContain("No matching settings");
+  show(false);
+  show(true);
+  expect(byRole(renderer, "button", "Message color, Accent")).toHaveLength(1);
+  expect(switchState(theSwitch(renderer, "Recent on Home")).value).toBe(true);
+  act(() => renderer.unmount());
+});
+
 it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machines leads to the machine's connection state, details, actual access and Forget (Simulator: the engine's F-002 join and F-003 F-009 Machines checks)", async () => {
-  const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
+  const session = {
+    computer: "Garden Mac",
+    named: true,
+    host: "garden.example:4410",
+    name: "Pip's iPhone",
+  };
   const { renderer } = settings(
     vi.fn(),
     {
@@ -551,10 +818,7 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
   const rows = () =>
     renderer.root
       .findAll(
-        (node) =>
-          (node.type as string) === "Pressable" &&
-          node.props.accessibilityRole === "button" &&
-          !hidden(node),
+        (node) => typeof node.type === "string" && roleOf(node) === "button" && !hidden(node),
       )
       .map((node) => node.props.testID);
   const facts = {
@@ -565,21 +829,22 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
     "gateway-version": "Clawtrate 0.4.0",
   };
   expect(rows()).toEqual([
-    "settings-close",
-    "gateway-details-open",
     "usage-open",
     "providers-open",
+    "gateway-details-open",
     "bubbles-open",
+    "privacy-open",
     "licenses-open",
+    "settings-close",
   ]);
-  expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
+  expect(byRole(renderer, "button", "Computers, Garden Mac · Connected")).toHaveLength(1);
   expect(visible("settings-gateway-actions")).toEqual([]);
   expect(visible("settings-version").map(textOf)).toEqual(["0.1.0"]);
   for (const id of Object.keys(facts)) expect(visible(id)).toEqual([]);
-  native.focus.mockClear();
   press(renderer, "gateway-details-open");
-  expect(native.focus).toHaveBeenCalledWith("machines-title", "focus");
+  expect(titles(renderer)).toEqual(["Computers"]);
   press(renderer, "machine-open");
+  expect(titles(renderer)).toEqual(["Garden Mac"]);
   for (const [id, value] of Object.entries(facts)) expect(visible(id).map(textOf)).toEqual([value]);
   expect(rows()).not.toContain("gateways-open");
   expect(rows()).not.toContain("disconnect");
@@ -592,10 +857,10 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
   expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
     expect.objectContaining({ computer: "Garden Mac", destructive: true }),
   );
-  press(renderer, "gateway-details-back");
-  expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
-  press(renderer, "gateways-back");
-  expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
+  back(renderer);
+  expect(titles(renderer)).toEqual(["Computers"]);
+  back(renderer);
+  expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
   expect(visible("gateway-details")).toEqual([]);
   await act(async () => renderer.unmount());
 });
@@ -612,7 +877,7 @@ it("F-664: on the engine, a machine's page binds Reconnect to the displayed disc
     scopes: ["read"],
   };
   const { renderer } = settings(send, connection, null, () => {}, undefined, true);
-  expect(byRole(renderer, "button", "Machines, Garden Mac · Can't reach right now")).toHaveLength(
+  expect(byRole(renderer, "button", "Computers, Garden Mac · Can't reach right now")).toHaveLength(
     1,
   );
   press(renderer, "gateway-details-open");
@@ -672,7 +937,7 @@ describe("Settings' access on iPhone", () => {
     const { renderer } = settings(send, {
       ...connected,
       scopes: ["operator.read"],
-      requestedScopes: ["operator.read"],
+      gatewayRequestedScopes: ["operator.read"],
     });
     press(renderer, "gateway-details-open");
     const [line] = drawn(renderer, "settings-access");
@@ -690,8 +955,8 @@ describe("Settings' access on iPhone", () => {
     const { renderer } = settings(() => Promise.resolve(), {
       ...connected,
       scopes: writes,
-      requestedScopes: writes,
-      canWrite: true,
+      gatewayRequestedScopes: writes,
+      canOperate: true,
     });
     press(renderer, "gateway-details-open");
     expect(drawn(renderer, "settings-access")).toEqual([]);
@@ -706,7 +971,7 @@ describe("the access line, rendered", () => {
     gatewayUrl,
     paired: true,
     scopes: ["operator.read"],
-    requestedScopes: ["operator.read"],
+    gatewayRequestedScopes: ["operator.read"],
   });
   function line(connection: typeof initialState.connection, cleartextShown = false) {
     const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
@@ -818,6 +1083,9 @@ function readUsage(command: BridgeCommand): unknown {
   } satisfies UsageReport;
 }
 
+const USAGE_NOW = Date.UTC(2026, 10, 29, 12);
+const READ_AT = USAGE_NOW - 5 * 60_000;
+
 async function usageSettings(
   handle = async (command: BridgeCommand) => readUsage(command),
   token = "fixture-secret",
@@ -840,7 +1108,7 @@ async function usageSettings(
   let shape: WindowShape | null = null;
   let layout: Panes = { kind: "stack" };
   let visible = true;
-  let now = Date.UTC(2026, 10, 29, 12);
+  let now = USAGE_NOW;
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token }));
   const runtime = {
@@ -874,7 +1142,7 @@ async function usageSettings(
             visible,
             fullScreen: shape?.hasHinge === true,
             onClose,
-            onOpenBot: () => {},
+            onOpen: () => {},
           }),
         ),
       ),
@@ -885,8 +1153,14 @@ async function usageSettings(
       createNodeMock: (element) => (element.props as { testID?: string }).testID ?? null,
     });
   });
-  const byId = (id: string) =>
-    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  /** The one element with this id that VoiceOver can reach. */
+  const byId = (id: string) => {
+    const shown = renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
+    );
+    if (shown.length !== 1) throw new Error(`${shown.length} shown with id ${id}`);
+    return shown[0]!;
+  };
   const button = async (id: string) => {
     await act(async () => byId(id).props.onPress({ nativeEvent: {} }));
   };
@@ -895,7 +1169,13 @@ async function usageSettings(
     send,
     byId,
     button,
-    text: () => textOf(renderer.root),
+    /** The system's Back on the stack Usage is on: Settings' own, or its pane's on the open Duo. */
+    back: async () => {
+      const stacks = renderer.root.findAll((node) => (node.type as string) === "NavigationStack");
+      const shown = stacks.at(-1)!;
+      await act(async () => shown.props.onPathChange((shown.props.path as string[]).slice(0, -1)));
+    },
+    text: () => shownText(renderer.root),
     async render(next: {
       layout?: Panes;
       shape?: WindowShape;
@@ -903,6 +1183,8 @@ async function usageSettings(
       now?: number;
       bots?: ClawtrateState["bots"];
       connection?: Partial<ClawtrateState["connection"]>;
+      engineAgents?: EngineAgent[];
+      accounts?: ClawtrateState["accounts"];
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -912,6 +1194,8 @@ async function usageSettings(
         ...state,
         bots: next.bots ?? state.bots,
         connection: { ...state.connection, ...next.connection },
+        ...(next.engineAgents && { engineAgents: next.engineAgents }),
+        ...(next.accounts && { accounts: next.accounts }),
       };
       await act(async () => renderer.update(tree()));
     },
@@ -919,84 +1203,134 @@ async function usageSettings(
   };
 }
 
-it("F-664: Machines under full-screen Usage leaves VoiceOver until it is visible", async () => {
-  const screen = await usageSettings(undefined, undefined, undefined, true);
-  const wide: Panes = {
+/** The open Duo's inner display, with or without the vertical bar along its right edge. */
+const openDuo = (bar: "horizontal" | "vertical") => ({
+  layout: {
     kind: "split",
     list: { x: 0, width: 330 },
     chat: { x: 330, width: 520 },
     atFold: false,
-  };
-  try {
-    await screen.render({ layout: wide });
-    await screen.button("usage-open");
-    await screen.button("gateway-details-open");
-    expect(hidden(screen.byId("machines-title"))).toBe(false);
-    await screen.render({ layout: { kind: "stack" } });
-    expect(hidden(screen.byId("machines-title"))).toBe(true);
-    expect(hidden(screen.byId("usage-screen"))).toBe(false);
-    await screen.button("usage-back");
-    expect(hidden(screen.byId("machines-title"))).toBe(false);
-  } finally {
-    screen.dispose();
-  }
+  } satisfies Panes,
+  shape: {
+    width: 850,
+    height: 600,
+    hasHinge: true,
+    sizeClass: "regular",
+    verticalBarEdge: bar === "vertical" ? "right" : "none",
+    nativeBar: true,
+    safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+    regions: [],
+  } satisfies WindowShape,
 });
 
+const twoPlans = {
+  ...initialState.accounts,
+  status: "ready" as const,
+  accounts: (["codex", "claude"] as const).map((agent): GatewayAccount => ({
+    id: `${agent}:${agent}`,
+    provider: agent,
+    label: null,
+    type: null,
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+  })),
+};
+
+/** A page as Settings' stack holds it: iOS slides a page in and out drawn as it is then (#3220). */
+function onStack(renderer: ReactTestRenderer, value: string) {
+  const stack = renderer.root.findByType(NavigationStack);
+  const page = Children.toArray(stack.props.children as ReactNode).find(
+    (child): child is ReactElement<{ value: string; children: ReactNode }> =>
+      isValidElement<{ value: string }>(child) && child.props.value === value,
+  );
+  let drawn!: ReactTestRenderer;
+  act(() => {
+    drawn = create(createElement(Fragment, null, page?.props.children));
+  });
+  return drawn;
+}
+
+it("#3220: a Settings page slides in with its title and Close, and slides out with what it showed", () => {
+  const { renderer } = settings(vi.fn(async () => ({})));
+  const licenses = () => onStack(renderer, "licenses").root;
+  expect(titles(onStack(renderer, "licenses"))).toEqual(["Licenses"]);
+  expect(licenses().findAllByProps({ testID: "settings-close" })).toHaveLength(1);
+  expect(licenses().findAllByProps({ testID: "licenses" })).toHaveLength(0);
+
+  press(renderer, "licenses-open");
+  const opened = renderer.root.findByProps({ testID: "licenses" });
+  back(renderer);
+  expect(licenses().findAllByProps({ testID: "licenses" })).toHaveLength(1);
+
+  press(renderer, "licenses-open");
+  expect(renderer.root.findByProps({ testID: "licenses" })).not.toBe(opened);
+  back(renderer);
+  // Once another page opens, the one popped before it waits again, as it did before its push.
+  press(renderer, "conversation-open");
+  expect(licenses().findAllByProps({ testID: "licenses" })).toHaveLength(0);
+  expect(licenses().findAllByProps({ testID: "settings-close" })).toHaveLength(1);
+  act(() => renderer.unmount());
+});
+
+const stackPaths = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as string) === "NavigationStack")
+    .map((node) => node.props.path as string[]);
+
+const barItems = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAllByType(NativeBar)
+    .flatMap((bar) => bar.props.items.map((item: BarProps["items"][number]) => item.id));
+
+const pressBarItem = (renderer: ReactTestRenderer, id: string) =>
+  act(async () => renderer.root.findByType(NativeBar).props.onItemPress({ nativeEvent: { id } }));
+
 it.each(["horizontal", "vertical"] as const)(
-  "F-622: split Usage and a machine's page each keep a Back control with the %s bar",
+  "#4632: on the open iPhone Duo with the %s bar, Settings keeps its list beside the page chosen in it, with no Back over that page and one Close",
   async (bar) => {
     const close = vi.fn();
     const screen = await usageSettings(undefined, undefined, close, true);
     const { byId, button, renderer } = screen;
-    const vertical = bar === "vertical";
-    const pressBar = async (id: string) => {
-      const native = renderer.root.findByType(NativeBar);
-      expect(native.props.items.map((item: BarProps["items"][number]) => item.id)).toContain(id);
-      await act(async () => native.props.onItemPress({ nativeEvent: { id } }));
-    };
-    const pressUsageControl = vertical ? pressBar : button;
-
     try {
-      await screen.render({
-        layout: {
-          kind: "split",
-          list: { x: 0, width: 330 },
-          chat: { x: 330, width: 520 },
-          atFold: false,
-        },
-        shape: {
-          width: 850,
-          height: 600,
-          hasHinge: true,
-          sizeClass: "regular",
-          verticalBarEdge: vertical ? "right" : "none",
-          nativeBar: true,
-          safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
-          regions: [],
-        },
-      });
+      await screen.render({ ...openDuo(bar), accounts: twoPlans });
+      expect(stackPaths(renderer)).toEqual([[]]);
       await button("usage-open");
-      await button("gateway-details-open");
-      await button("machine-open");
-      expect(hidden(byId("gateway-details-back"))).toBe(false);
+      // The list opens the plan beside it: a push on the list's own stack had no page, and iOS drew it
+      // blank with a Back of its own (#4632).
+      expect(stackPaths(renderer)).toEqual([[], []]);
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, PLAN_SECTION]);
+      expect(hidden(byId("providers-open"))).toBe(false);
       expect(hidden(byId("usage-screen"))).toBe(false);
-      await pressUsageControl("usage-back");
-      expect(() => byId("usage-screen")).toThrow();
-      expect(byId("gateway-details")).toBeDefined();
-      await button("gateway-details-back");
-      await button("gateways-back");
+      expect(
+        byId("usage-open").findAll((node) => node.props.systemName === "chevron.forward"),
+      ).toHaveLength(1);
+      if (bar === "vertical") expect(barItems(renderer)).toEqual(["settings-close"]);
 
-      await button("usage-open");
+      await button("usage-open-claude:claude");
+      expect(stackPaths(renderer)).toEqual([[], []]);
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, PLAN_SECTION]);
+
+      // Another row's page takes the plan's place, beside the same list.
+      await button("providers-open");
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, PROVIDERS_TITLE]);
+      expect(() => byId("usage-screen")).toThrow();
       await button("gateway-details-open");
       await button("machine-open");
-      await button("gateway-details-back");
-      expect(() => byId("gateway-details")).toThrow();
-      expect(byId("usage-screen")).toBeDefined();
+      // A page under the chosen one has its pane's own Back, and the bar holds only Close.
+      expect(stackPaths(renderer)).toEqual([[], ["gateway"]]);
+      expect(byId("gateway-details")).toBeDefined();
+      if (bar === "vertical") expect(barItems(renderer)).toEqual(["settings-close"]);
+      back(renderer, 1);
+      expect(titles(renderer)).toEqual([SETTINGS_WORDS.title, "Computers"]);
+      expect(hidden(byId("machine-open"))).toBe(false);
 
-      await button("machine-open");
-      await pressUsageControl("settings-close");
+      if (bar === "vertical") await pressBarItem(renderer, "settings-close");
+      else await button("settings-close");
       expect(close).toHaveBeenCalledOnce();
-      expect(() => byId("usage-screen")).toThrow();
       expect(() => byId("gateway-details")).toThrow();
     } finally {
       screen.dispose();
@@ -1004,41 +1338,284 @@ it.each(["horizontal", "vertical"] as const)(
   },
 );
 
+it("#4632: folding the open iPhone Duo mid-way moves the chosen page and the one under it onto Settings' stack, VoiceOver reaching only the front one, and opening it again puts them back beside the list", async () => {
+  const screen = await usageSettings(undefined, undefined, () => {}, true);
+  const { byId, button, renderer } = screen;
+  const folded: WindowShape = {
+    ...openDuo("vertical").shape,
+    width: 390,
+    height: 844,
+    sizeClass: "compact",
+  };
+  try {
+    await screen.render(openDuo("vertical"));
+    await button("gateway-details-open");
+    await button("machine-open");
+    await screen.render({ layout: { kind: "stack" }, shape: folded });
+    expect(stackPaths(renderer)).toEqual([["gateways", "gateway"]]);
+    expect(hidden(byId("gateway-details"))).toBe(false);
+    expect(() => byId("machine-open")).toThrow();
+    expect(barItems(renderer)).toEqual(["settings-close"]);
+    back(renderer);
+    expect(titles(renderer)).toEqual(["Computers"]);
+    expect(hidden(byId("machine-open"))).toBe(false);
+
+    await button("machine-open");
+    await screen.render(openDuo("vertical"));
+    expect(stackPaths(renderer)).toEqual([[], ["gateway"]]);
+    expect(hidden(byId("settings"))).toBe(false);
+    expect(hidden(byId("gateway-details"))).toBe(false);
+    expect(barItems(renderer)).toEqual(["settings-close"]);
+  } finally {
+    screen.dispose();
+  }
+});
+
+it("#4632: folding or opening the iPhone Duo mid-rename keeps the subscription's sheet and the name typed in it", async () => {
+  const send = vi.fn();
+  const screen = await usageSettings(
+    async (command) => (
+      send(command),
+      command.type === "setAccountLabel" ? undefined : readUsage(command)
+    ),
+    undefined,
+    () => {},
+    true,
+  );
+  const { renderer } = screen;
+  const field = () => renderer.root.findByProps({ testID: "provider-rename-field" });
+  const folded: WindowShape = { ...openDuo("vertical").shape, width: 390, sizeClass: "compact" };
+  try {
+    await screen.render({
+      ...openDuo("vertical"),
+      connection: { canManage: true },
+      accounts: {
+        ...twoPlans,
+        accounts: [
+          twoPlans.accounts[1]!,
+          { ...twoPlans.accounts[1]!, id: "claude:work", label: "Work" },
+        ],
+      },
+    });
+    await screen.button("providers-open");
+    press(renderer, "provider-rename-claude:work");
+    expect(field().props.selectTextOnFocus).toBe(true);
+    act(() => field().props.onChangeText("Stud"));
+    await screen.render({ layout: { kind: "stack" }, shape: folded });
+    expect(stackPaths(renderer)).toEqual([["providers"]]);
+    expect(field().props.value).toBe("Stud");
+    // Drawn again, the field goes on from the half-typed name instead of selecting it.
+    expect(field().props.selectTextOnFocus).toBe(false);
+    act(() => field().props.onChangeText("Studio"));
+    await screen.render(openDuo("vertical"));
+    expect(stackPaths(renderer)).toEqual([[], []]);
+    expect(field().props.value).toBe("Studio");
+    await act(async () =>
+      renderer.root.findByProps({ testID: "provider-rename-done" }).props.onPress({}),
+    );
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "setAccountLabel",
+        profileId: "claude:work",
+        label: "Studio",
+        was: "Work",
+      }),
+    );
+    expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
+      [],
+    );
+  } finally {
+    screen.dispose();
+  }
+});
+
+it("#4632: beside a computer's page on the open iPhone Duo, Settings is for that computer, and choosing another closes the page", () => {
+  const { renderer, two } = pairedSettings(true, openDuo("horizontal").layout);
+  const picker = () => renderer.root.findByProps({ testID: "settings-computer" });
+  press(renderer, "gateway-details-open");
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Settings", "Garden Mac 2"]);
+  expect(picker().props.selection).toBe(2);
+  expect(two.send).toHaveBeenCalledWith({ type: "checkEngineUpdate" });
+  act(() => picker().props.onSelectionChange(1));
+  expect(picker().props.selection).toBe(1);
+  expect(titles(renderer)).toEqual(["Settings", "Computers"]);
+  act(() => renderer.unmount());
+});
+
+it("#4743: on the open iPhone Duo, the row whose page is open beside Settings' list reads as selected, and VoiceOver says the page as it opens", async () => {
+  const screen = await usageSettings(undefined, undefined, () => {}, true);
+  const { byId, button } = screen;
+  const selected = (id: string) => traits(byId(id)).includes("isSelected");
+  try {
+    await screen.render({ ...openDuo("vertical"), accounts: twoPlans });
+    expect(selected("providers-open")).toBe(false);
+    native.announce.mockClear();
+    await button("providers-open");
+    expect(selected("providers-open")).toBe(true);
+    expect(selected("usage-open")).toBe(false);
+    expect(native.announce).toHaveBeenLastCalledWith(PROVIDERS_TITLE, { queue: true });
+    await button("usage-open");
+    expect(selected("usage-open")).toBe(true);
+    expect(selected("providers-open")).toBe(false);
+    expect(native.announce).toHaveBeenLastCalledWith(PLAN_SECTION, { queue: true });
+  } finally {
+    screen.dispose();
+  }
+});
+
+it("#4743: on the open iPhone Duo, a page with nothing for the computer chosen in Settings for closes its pane instead of leaving it blank", () => {
+  const push = {
+    permission: createStore<Permission | null>("granted"),
+    choices: createStore<PushChoices>({ offKinds: [], off: [] }),
+    showWords: null,
+  } as unknown as Push;
+  const { renderer } = pairedSettings(true, openDuo("horizontal").layout, { push });
+  press(renderer, "notifications");
+  expect(titles(renderer)).toEqual(["Settings", "Notifications"]);
+  act(() => renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(2));
+  expect(stackPaths(renderer)).toEqual([[]]);
+  expect(titles(renderer)).toEqual(["Settings"]);
+  act(() => renderer.unmount());
+});
+
+it("#4743: on the open iPhone Duo, Bot settings beside Settings' list closes when Settings for moves to a computer without bots", () => {
+  const bots = ["pip", "fern"].map((id) => ({ id, name: id }) as Bot);
+  const { renderer, second } = pairedSettings(true, openDuo("horizontal").layout, { bots });
+  act(() => second.update((state) => ({ ...state, bots: [] })));
+  press(renderer, "settings-bots");
+  expect(titles(renderer)).toEqual(["Settings", "Bot settings"]);
+  act(() => renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(2));
+  expect(stackPaths(renderer)).toEqual([[]]);
+  expect(titles(renderer)).toEqual(["Settings"]);
+  act(() => renderer.unmount());
+});
+
+it("#4743: on the open iPhone Duo, VoiceOver says a computer's name as its page opens from Settings' search", () => {
+  const { renderer } = pairedSettings(true, openDuo("horizontal").layout);
+  searchSettings(renderer, "garden mac 2");
+  native.announce.mockClear();
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Settings", "Garden Mac 2"]);
+  expect(native.announce).toHaveBeenLastCalledWith("Garden Mac 2", { queue: true });
+  act(() => renderer.unmount());
+});
+
+it("#4743: on the folded iPhone Duo, a page opened from Settings has one Back, its stack's own, and the vertical bar holds only Close", async () => {
+  const screen = await usageSettings(undefined, undefined, () => {}, true);
+  const { button, renderer } = screen;
+  const folded: WindowShape = {
+    ...openDuo("vertical").shape,
+    width: 390,
+    height: 844,
+    sizeClass: "compact",
+  };
+  try {
+    await screen.render({ layout: { kind: "stack" }, shape: folded, accounts: twoPlans });
+    for (const [row, title] of [
+      ["providers-open", PROVIDERS_TITLE],
+      ["usage-open", PLAN_SECTION],
+    ] as const) {
+      await button(row);
+      expect(titles(renderer)).toEqual([title]);
+      expect(barItems(renderer)).toEqual(["settings-close"]);
+      await screen.back();
+    }
+    expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
+  } finally {
+    screen.dispose();
+  }
+});
+
+it("#4743: on the open iPhone Duo in dark mode, Your plan and Subscriptions take the app's background under the bar over them", async () => {
+  const screen = await usageSettings(undefined, undefined, () => {}, true);
+  const { button, renderer } = screen;
+  const page = () =>
+    renderer.root.findAll((node) => (node.type as string) === "Toolbar" && !hidden(node)).at(-1)!;
+  try {
+    await screen.render({ ...openDuo("vertical"), accounts: twoPlans });
+    for (const [row, title] of [
+      ["usage-open", PLAN_SECTION],
+      ["providers-open", PROVIDERS_TITLE],
+    ] as const) {
+      await button(row);
+      expect(modifierOf(page().props, "navigationTitle")).toBe(title);
+      expect(modifierOf(page().props, "background")).toBe(themeFor("dark").c.bg);
+    }
+  } finally {
+    screen.dispose();
+  }
+});
+
 describe("Usage in iPhone Settings", () => {
-  it("F-618: swipes back inside Settings and reuses Usage figures without reading the preview", async () => {
+  it("#3451: a limit is the system's capacity gauge and a bot's share its progress bar, in the accent until 80%, then amber", async () => {
+    const drawn = async (props: ComponentProps<typeof Bar>) => {
+      let view!: ReactTestRenderer;
+      await act(async () => {
+        view = create(
+          createElement(
+            ThemeContext.Provider,
+            { value: themeFor("dark") },
+            createElement(Bar, props),
+          ),
+        );
+      });
+      const host = view.root.findByType("Host" as never);
+      const [bar] = host.children as ReactTestInstance[];
+      return {
+        host: host.props,
+        type: bar!.type,
+        value: bar!.props.value,
+        style: modifierOf(
+          bar!.props,
+          bar!.type === ("Gauge" as never) ? "gaugeStyle" : "progressViewStyle",
+        ),
+        tint: modifierOf(bar!.props, "tint"),
+        hidden: modifierOf(bar!.props, "accessibilityHidden"),
+      };
+    };
+    expect(await drawn({ width: 42, limit: true })).toEqual({
+      host: expect.objectContaining({ colorScheme: "dark", matchContents: { vertical: true } }),
+      type: "Gauge",
+      value: 0.42,
+      style: "linearCapacity",
+      tint: DARK["accent-line"],
+      hidden: true,
+    });
+    expect(await drawn({ width: 100, limit: true, warning: true })).toMatchObject({
+      type: "Gauge",
+      value: 1,
+      tint: DARK.warn,
+    });
+    expect(await drawn({ width: 20 })).toMatchObject({
+      type: "ProgressView",
+      value: 0.2,
+      style: "linear",
+      tint: DARK["accent-line"],
+      hidden: true,
+    });
+  });
+
+  it("F-618: Back inside Settings shows the Usage figures under it again without reading them", async () => {
     const screen = await usageSettings();
     try {
       await screen.button("usage-open");
       await screen.button("usage-bot-pip");
-      const front = swipeHandlers(screen.renderer.root)[0]!;
       const calls = screen.send.mock.calls.length;
-      const short = await startSwipe(front);
-      expect(short.captured).toBe(true);
-      const preview = screen.renderer.root.findAll(
+      const under = screen.renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID === "usage-all-total",
       )[0]!;
-      expect(textOf(preview)).toContain("Every bot: 1,000 tokens");
-      expect(hidden(preview)).toBe(true);
+      expect(textOf(under)).toContain("Every bot: 1,000 tokens");
+      expect(hidden(under)).toBe(true);
+      await screen.back();
+      expect(textOf(screen.byId("usage-all-total"))).toContain("Every bot: 1,000 tokens");
       expect(screen.send).toHaveBeenCalledTimes(calls);
-      await short.release(40);
-      expect(screen.byId("usage-input")).toBeDefined();
-      const detail = await startSwipe(front);
-      await detail.release(250);
-      expect(screen.byId("usage-all-total")).toBeDefined();
-      const overview = await startSwipe(front);
-      await overview.release(250);
+      await screen.back();
       expect(() => screen.byId("usage-screen")).toThrow();
       expect(screen.byId("settings")).toBeDefined();
       expect(screen.renderer.root.findByType("Modal" as never).props.allowSwipeDismissal).toBe(
         true,
       );
-
-      await screen.button("licenses-open");
-      const licenses = await startSwipe(swipeHandlers(screen.renderer.root)[0]!);
-      expect(hidden(screen.byId("settings"))).toBe(true);
-      await licenses.release(250);
-      expect(screen.byId("settings")).toBeDefined();
-      expect(swipeHandlers(screen.renderer.root)).toHaveLength(0);
     } finally {
       await screen.dispose();
     }
@@ -1049,9 +1626,6 @@ describe("Usage in iPhone Settings", () => {
     const { renderer, send, text, byId, button } = screen;
     try {
       expect(send).not.toHaveBeenCalled();
-      expect(byId("usage-open").props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(
-        TOUCH.taskRow,
-      );
       expect(renderer.root.findByType("Modal" as never).props.animationType).toBe("fade");
       await button("usage-open");
       expect(send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits", "readUsage"]);
@@ -1060,15 +1634,17 @@ describe("Usage in iPhone Settings", () => {
         node.props.accessibilityLabel?.startsWith("Example provider's weekly limit"),
       );
       expect(limit.props.accessible).toBe(true);
-      expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);
-      const bar = (inRow: ReactTestInstance, width: string) =>
-        inRow.find(
-          (node) => node.props.style?.width === width && node.props.style?.height === "100%",
-        );
-      const limitFill = bar(limit, "79.7%");
-      expect(limitFill.props.style.backgroundColor).toBe(DARK.warn);
-      expect(limitFill.parent?.props.style.height).toBe(10);
-      expect(hidden(limitFill)).toBe(true);
+      // A window that resets within a day says the time.
+      expect(limit.props.accessibilityLabel).toMatch(
+        /80% used, as of .+, resets (?:today|tomorrow) at \d+:\d\d\s[AP]M\./,
+      );
+      const bar = (inRow: ReactTestInstance) =>
+        inRow.find((node) => ["Gauge", "ProgressView"].includes(node.type as string));
+      const limitBar = bar(limit);
+      expect(limitBar.type).toBe("Gauge");
+      expect(limitBar.props.value).toBeCloseTo(0.797);
+      expect(modifierOf(limitBar.props, "tint")).toBe(DARK.warn);
+      expect(modifierOf(limitBar.props, "accessibilityHidden")).toBe(true);
       const limitFigures = limit.children[1] as ReactTestInstance;
       expect(limitFigures.props.style.flexWrap).toBe("wrap");
       expect(
@@ -1085,7 +1661,8 @@ describe("Usage in iPhone Settings", () => {
         "pip, 200 tokens, at a time the gateway didn't give.",
       );
       expect(pip.props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(TOUCH.taskRow);
-      expect(hidden(bar(pip, "20%"))).toBe(true);
+      expect(bar(pip).props.value).toBeCloseTo(0.2);
+      expect(modifierOf(bar(pip).props, "accessibilityHidden")).toBe(true);
       expect(byId("usage-bot-unavailable").props.accessibilityLabel).toBe(
         "unavailable, Unavailable.",
       );
@@ -1117,12 +1694,13 @@ describe("Usage in iPhone Settings", () => {
         period: "today",
         detail: true,
       });
-      await button("usage-back");
-      expect(send.mock.calls[5]?.[0]).toMatchObject({ botId: null, period: "today" });
-      await button("usage-back");
+      await screen.back();
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(textOf(byId("usage-counting"))).toContain("still being counted");
+      await screen.back();
       expect(() => byId("usage-screen")).toThrow();
       await button("usage-open");
-      expect(send.mock.calls[7]?.[0]).toMatchObject({ botId: null, period: "week" });
+      expect(send.mock.calls.at(-1)?.[0]).toMatchObject({ botId: null, period: "week" });
     } finally {
       screen.dispose();
     }
@@ -1170,7 +1748,7 @@ describe("Usage in iPhone Settings", () => {
       await screen.button("usage-open");
       await screen.button("usage-period-today");
       await screen.button("usage-bot-pip");
-      await screen.button("usage-back");
+      await screen.back();
       expect(limits()).toHaveLength(1);
       await act(async () => screen.byId("usage-screen").props.refreshControl.props.onRefresh());
       expect(limits()).toHaveLength(2);
@@ -1179,9 +1757,8 @@ describe("Usage in iPhone Settings", () => {
     }
   });
 
-  it("F-237: periods expose checked radio state and regain VoiceOver focus on Back", async () => {
+  it("F-237: periods expose checked radio state, kept under a bot's page and on Back", async () => {
     const screen = await usageSettings();
-    native.focus.mockClear();
     try {
       await screen.button("usage-open");
       await screen.button("usage-period-today");
@@ -1191,9 +1768,8 @@ describe("Usage in iPhone Settings", () => {
       });
       expect(screen.byId("usage-period-week").props.accessibilityState).toEqual({ checked: false });
       await screen.button("usage-bot-pip");
-      expect(native.focus).not.toHaveBeenCalled();
-      await screen.button("usage-back");
-      expect(native.focus).toHaveBeenCalledExactlyOnceWith("usage-period-today", "focus");
+      await screen.back();
+      expect(screen.byId("usage-period-today").props.accessibilityState).toEqual({ checked: true });
     } finally {
       await screen.dispose();
     }
@@ -1341,20 +1917,22 @@ describe("Usage in iPhone Settings", () => {
       expect(screen.byId("usage-screen")).toBeDefined();
       expect(screen.byId("settings")).toBeDefined();
       const side = screen.renderer.root
-        .findAll((node) => node.type === ("View" as never))
+        .findAll((node) => node.type === ("SafeAreaView" as never))
         .find((node) => Array.isArray(node.props.style) && node.props.style[1]?.left === 400);
       expect(side?.props.style[1].width).toBe(375);
-      expect(screen.send).toHaveBeenCalledTimes(3);
+      // Usage moves to its own pane, where the overview and the bot's page read again.
+      expect(screen.send).toHaveBeenCalledTimes(6);
       await screen.render({
         connection: { gatewayId: "other-gateway", target: 2, connectedAt: 2 },
         bots: [{ id: "pip", name: "Replacement bot" } as ClawtrateState["bots"][number]],
       });
-      expect(screen.text()).not.toContain("Replacement bot");
-      expect(screen.text()).toContain("pip");
+      expect(shownText(screen.byId("settings"))).toContain("Replacement bot");
+      expect(shownText(screen.byId("usage-screen"))).not.toContain("Replacement bot");
+      expect(shownText(screen.byId("usage-screen"))).toContain("pip");
       await act(async () => wait.resolve(readUsage(screen.send.mock.calls[2]![0])));
       expect(screen.text()).not.toContain("120 tokens");
       expect(screen.text()).toContain("The connection to the gateway changed.");
-      expect(screen.send).toHaveBeenCalledTimes(3);
+      expect(screen.send).toHaveBeenCalledTimes(6);
       await screen.render({ visible: false });
       expect(() => screen.byId("usage-screen")).toThrow();
     } finally {
@@ -1362,7 +1940,7 @@ describe("Usage in iPhone Settings", () => {
     }
   });
 
-  it("rereads the overview when Back outruns a bot's report", async () => {
+  it("Back before a bot's report leaves the overview as it was, and the late report reads nothing more", async () => {
     const wait = Promise.withResolvers<unknown>();
     const screen = await usageSettings(async (command) => {
       if (command.type === "readUsage" && command.botId) return wait.promise;
@@ -1372,11 +1950,11 @@ describe("Usage in iPhone Settings", () => {
       await screen.button("usage-open");
       await screen.button("usage-bot-pip");
       expect(screen.text()).toContain("Loading pip's usage");
-      await screen.button("usage-back");
-      expect(screen.text()).not.toContain("Every bot:");
+      await screen.back();
+      expect(screen.text()).toContain("Every bot:");
       expect(screen.send).toHaveBeenCalledTimes(3);
       await act(async () => wait.resolve(readUsage(screen.send.mock.calls[2]![0])));
-      expect(screen.send.mock.calls[3]![0]).toMatchObject({ botId: null, period: "week" });
+      expect(screen.send).toHaveBeenCalledTimes(3);
       expect(screen.text()).toContain("Every bot:");
     } finally {
       screen.dispose();
@@ -1397,6 +1975,18 @@ describe("Usage in iPhone Settings", () => {
 });
 
 describe("iPhone Settings on the engine", () => {
+  const own = (agent: string, status = "ok"): GatewayAccount => ({
+    id: `${agent}:${agent}`,
+    provider: agent,
+    label: null,
+    type: null,
+    status,
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+  });
   const tailnet = ["garden", "example", "ts", "net"].join(".");
   const connected = {
     ...initialState.connection,
@@ -1408,27 +1998,89 @@ describe("iPhone Settings on the engine", () => {
   const rows = (renderer: ReactTestRenderer) =>
     renderer.root
       .findAll(
-        (node) =>
-          (node.type as string) === "Pressable" &&
-          node.props.accessibilityRole === "button" &&
-          !hidden(node),
+        (node) => typeof node.type === "string" && roleOf(node) === "button" && !hidden(node),
       )
       .map((node) => node.props.testID);
 
-  it("has no Home and chats page, and keeps Usage; a gateway still has them", () => {
+  it("#3706: has no Home and chats page, and opens on the plans with Subscriptions; a gateway still has them", () => {
     const store = { get: () => null, set: () => {} };
     const gateway = settings(vi.fn(), connected).renderer;
     expect(rows(gateway)).toContain("conversation-open");
-    expect(byRole(gateway, "header", "Chats")).toHaveLength(1);
+    expect(sectionTitles(gateway)).toContain("Chats");
     const engine = settings(vi.fn(), connected, null, () => {}, store, true).renderer;
     expect(rows(engine)).not.toContain("conversation-open");
     expect(rows(engine)).toContain("usage-open");
-    expect(byRole(engine, "header", "Chats")).toEqual([]);
-    expect(byRole(engine, "header", "Tools")).toHaveLength(1);
+    expect(sectionTitles(engine)).not.toContain("Chats");
+    expect(sectionTitles(engine)).not.toContain("Tools");
+    expect(rows(engine)).toContain("providers-open");
+    expect(rows(engine).indexOf("usage-open")).toBeLessThan(rows(engine).indexOf("providers-open"));
+  });
+
+  it("#3706: a row a plan on top of Settings, by its one name, with its share, its reset as a time, or plain words", () => {
+    const account = (id: string, title: string): GatewayAccount => ({
+      id,
+      provider: id.split(":")[0]!,
+      label: null,
+      type: null,
+      status: "ok",
+      expiresAt: null,
+      kind: "subscription",
+      made: null,
+      keptBy: null,
+      logoutSupported: false,
+      title,
+    });
+    // An hour after the epoch, as the sheet's clock is 0.
+    const resetAt = 3_600_000;
+    const extra = {
+      accounts: {
+        ...initialState.accounts,
+        status: "ready" as const,
+        accounts: [
+          account("codex:codex", "Your ChatGPT plan"),
+          account("claude:claude", "Your Claude plan"),
+        ],
+      },
+      usage: {
+        ...initialState.usage!,
+        limits: {
+          status: "ok" as const,
+          updatedAt: null,
+          refreshing: false,
+          providers: [
+            {
+              provider: "codex",
+              displayName: "Codex",
+              account: "codex:codex",
+              error: null,
+              windows: [{ label: "5-hour", usedPercent: 42, resetAt }],
+            },
+          ],
+        },
+      },
+    };
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, {}, extra);
+    const label = (id: string) =>
+      modifierOf(
+        renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id)
+          .props,
+        "accessibilityLabel",
+      ) as string;
+    expect(label("usage-open")).toBe(
+      `Your ChatGPT plan, 42% used · resets ${new Date(resetAt).toDateString() === new Date(0).toDateString() ? "today" : "tomorrow"} at ${new Date(resetAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
+    );
+    expect(label("usage-open-claude:claude")).toBe(
+      "Your Claude plan, Claude hasn't shared this plan's limits yet.",
+    );
+    expect(rows(renderer).slice(0, 3)).toEqual([
+      "usage-open",
+      "usage-open-claude:claude",
+      "providers-open",
+    ]);
   });
 
   it("Machines: the row names the machine and its state, its page how it's reached with no Add, and the machine's page Forget it", () => {
-    const session = { computer: tailnet, host: "", name: "", forget: vi.fn() };
+    const session = { computer: tailnet, named: false, host: "", name: "", forget: vi.fn() };
     const open = (connection: Partial<ConnectionState>) =>
       settings(vi.fn(), { ...connected, ...connection }, null, () => {}, undefined, true, {
         engineSession: session,
@@ -1437,40 +2089,29 @@ describe("iPhone Settings on the engine", () => {
       textOf(renderer.root.findByProps({ testID: id }));
     const renderer = open({ gatewayUrl: `wss://${tailnet}/ws`, computer: "Garden Mac" });
     expect(rows(renderer)).not.toContain("disconnect");
-    expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
-    native.focus.mockClear();
+    expect(byRole(renderer, "button", "Computers, Garden Mac · Connected")).toHaveLength(1);
     press(renderer, "gateway-details-open");
-    expect(named(renderer, "machines-title")).toBe("Machines");
-    // VoiceOver goes to the Machines heading when Machines opens.
-    expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
+    expect(titles(renderer)).toEqual(["Computers"]);
     expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
-    expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
-    expect(textOf(renderer.root)).not.toMatch(/gateway|Add a machine/i);
-    native.focus.mockClear();
+    expect(shownText(renderer.root)).not.toMatch(/gateway|Add a machine/i);
     press(renderer, "machine-open");
-    expect(named(renderer, "gateway-details-heading")).toBe("Garden Mac");
-    // VoiceOver goes to the machine's heading. It takes the Machines heading's place, so its native
-    // view is the same one and the mock still names it by the id it was made with.
-    expect(native.focus).toHaveBeenCalledExactlyOnceWith("machines-title", "focus");
-    expect(byRole(renderer, "button", "Back to Machines")).toHaveLength(1);
+    expect(titles(renderer)).toEqual(["Garden Mac"]);
     expect(named(renderer, "machine-reach")).toBe("Over Tailscale");
     expect(rows(renderer)).not.toContain("gateways-open");
     expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
       expect.objectContaining({ computer: "Garden Mac", destructive: true }),
     );
-    native.focus.mockClear();
-    // Back from the machine goes to the Machines heading; Back from Machines to the Machines row.
-    press(renderer, "gateway-details-back");
-    expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
-    press(renderer, "gateways-back");
-    expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
+    back(renderer);
+    expect(titles(renderer)).toEqual(["Computers"]);
+    back(renderer);
+    expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
     // Before the engine says its name, its code's; on the same Wi-Fi, and not reached.
     const away = open({
       status: "reconnecting",
       error: { code: "UNREACHABLE", message: "No answer.", hint: null },
     });
     const name = tailnet;
-    expect(byRole(away, "button", `Machines, ${name} · Can't reach right now`)).toHaveLength(1);
+    expect(byRole(away, "button", `Computers, ${name} · Can't reach right now`)).toHaveLength(1);
     press(away, "gateway-details-open");
     press(away, "machine-open");
     expect(named(away, "machine-reach")).toBe("On your Wi-Fi");
@@ -1523,7 +2164,7 @@ describe("iPhone Settings on the engine", () => {
     expect(textOf(accessLine(waiting).root)).toBe(textOf(renderer.root));
     // A gateway still offers its request.
     const gateway = accessLine(
-      { ...connected, scopes: ["operator.read"], requestedScopes: ["operator.read"] },
+      { ...connected, scopes: ["operator.read"], gatewayRequestedScopes: ["operator.read"] },
       "write",
       false,
     );
@@ -1669,6 +2310,202 @@ describe("iPhone Settings on the engine", () => {
       }
     }
   });
+
+  it("#3064 #3706: on the engine, Usage names each plan, says plainly where one has no limits, and names only the installed agents that never report them", async () => {
+    const read = async (command: BridgeCommand) =>
+      command.type === "readUsageLimits"
+        ? parseLimits({
+            updatedAt: READ_AT,
+            providers: [
+              {
+                provider: "codex",
+                displayName: "Codex",
+                windows: [{ label: "5-hour", usedPercent: 40, resetAt: null }],
+              },
+              { provider: "claude", displayName: "Claude Code", windows: [] },
+              { provider: "opencode", displayName: "OpenCode", windows: [] },
+              { provider: "kiro", displayName: "Kiro", windows: [] },
+            ],
+          })
+        : readUsage(command);
+    // The engine names the subscription each entry is of.
+    const engineRead = async (command: BridgeCommand) => {
+      const answer = await read(command);
+      return command.type === "readUsageLimits"
+        ? {
+            ...(answer as ProviderLimits),
+            providers: (answer as ProviderLimits).providers.map((each) => ({
+              ...each,
+              account: `${each.provider}:${each.provider}`,
+            })),
+          }
+        : answer;
+    };
+    const agent = (agent: string, state: EngineAgent["state"]) => ({ agent, state }) as EngineAgent;
+    for (const [agents, line] of [
+      [[], null],
+      [
+        [agent("opencode", "not-signed-in"), agent("kiro", "not-found")],
+        "OpenCode doesn't report its limits.",
+      ],
+      [
+        [agent("opencode", "ready"), agent("kiro", "unknown")],
+        "OpenCode and Kiro don't report their limits.",
+      ],
+    ] as const) {
+      const screen = await usageSettings(engineRead, undefined, undefined, true);
+      try {
+        await screen.render({
+          connection: { engine: true, computer: "Garden Mac" },
+          engineAgents: [...agents],
+          accounts: { ...initialState.accounts, accounts: [own("codex"), own("claude")] },
+        });
+        await screen.button("usage-open");
+        expect(textOf(screen.byId("usage-plan-codex:codex"))).toBe(
+          `Your ChatGPT plan40% usedRead ${readWhen(READ_AT, USAGE_NOW)}`,
+        );
+        expect(textOf(screen.byId("usage-plan-claude:claude"))).toBe(
+          "Your Claude planClaude hasn't shared this plan's limits yet.",
+        );
+        const never = screen.renderer.root.findAll(
+          (node) => typeof node.type === "string" && node.props.testID === "usage-limits-never",
+        );
+        expect(never.map(textOf)).toEqual(line === null ? [] : [line]);
+      } finally {
+        screen.dispose();
+      }
+    }
+  });
+  it("#1479: the Simulator matches the spoken plan with both times even across midnight", async () => {
+    const readAt = new Date(2026, 10, 26, 23, 55).getTime();
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageLimits"
+          ? ({
+              status: "ok",
+              updatedAt: readAt,
+              refreshing: false,
+              providers: [
+                {
+                  provider: "codex",
+                  account: "codex:codex",
+                  displayName: "Codex",
+                  error: null,
+                  windows: [
+                    { label: "5h", usedPercent: 42, resetAt: readAt + 3 * 3_600_000 },
+                    { label: "168h", usedPercent: 18, resetAt: readAt + 4 * 86_400_000 },
+                  ],
+                },
+              ],
+            } satisfies ProviderLimits)
+          : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    try {
+      await screen.render({
+        now: readAt,
+        connection: { engine: true },
+        accounts: { ...initialState.accounts, accounts: [own("codex")] },
+      });
+      await screen.button("usage-open");
+      // Maestro matches the entire accessibility label.
+      const pattern = new RegExp(`^(?:${USAGE_PLAN})$`);
+      for (const now of [readAt, readAt + 10 * 60_000]) {
+        await screen.render({ now });
+        const label = screen.byId("usage-plan-codex:codex").props.accessibilityLabel;
+        expect(label).toContain(`Read ${readWhen(readAt, now)}.`);
+        expect(label).toMatch(pattern);
+        expect(label.replace(/resets .*?, /, "")).not.toMatch(pattern);
+        expect(label.replace(/ Read .+$/, "")).not.toMatch(pattern);
+        expect(label.replace("weekly", "seven_day")).not.toMatch(pattern);
+      }
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("#3783: on the engine, Usage says when each limit was read, plainly with no number when it is stale or signed out, and counts the runs apart", async () => {
+    const stale = USAGE_NOW - 7 * 3_600_000;
+    const plan = (provider: string, usedPercent: number, readAt: number) => ({
+      provider,
+      displayName: provider,
+      account: `${provider}:${provider}`,
+      error: null,
+      windows: [{ label: "5-hour", usedPercent, resetAt: null, readAt }],
+    });
+    const counts = vi.fn(async () => ({
+      since: 0,
+      rows: [
+        { botId: "pip", routineId: null, source: "person" as const, runs: 3 },
+        { botId: "otto", routineId: null, source: "routine" as const, runs: 5 },
+        { botId: "pip", routineId: null, source: "bot" as const, runs: 1 },
+      ],
+    }));
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageLimits"
+          ? ({
+              status: "ok",
+              updatedAt: READ_AT,
+              refreshing: false,
+              providers: [
+                plan("codex", 40, READ_AT),
+                plan("claude", 70, stale),
+                plan("gemini", 10, READ_AT),
+              ],
+            } satisfies ProviderLimits)
+          : command.type === "readWorkCounts"
+            ? counts()
+            : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    try {
+      await screen.render({
+        connection: { engine: true, computer: "Garden Mac" },
+        bots: [
+          { id: "pip", name: "Pip" },
+          { id: "otto", name: "Otto" },
+        ] as ClawtrateState["bots"],
+        accounts: {
+          ...initialState.accounts,
+          accounts: [own("codex"), own("claude"), own("gemini", "expired")],
+        },
+      });
+      await screen.button("usage-open");
+      expect(textOf(screen.byId("usage-plan-codex:codex"))).toBe(
+        `Your ChatGPT plan40% usedRead ${readWhen(READ_AT, USAGE_NOW)}`,
+      );
+      expect(textOf(screen.byId("usage-plan-claude:claude"))).toBe(
+        `Your Claude planLast read ${readWhen(stale, USAGE_NOW)}, too long ago to go by. It's read again when a bot next runs on this plan.`,
+      );
+      expect(textOf(screen.byId("usage-plan-gemini:gemini"))).not.toMatch(/%/u);
+      expect(textOf(screen.byId("usage-plan-gemini:gemini"))).toMatch(
+        /Signed out of .+, so its limits can't be read\.$/u,
+      );
+      // The runs are read only once the person opens them, and are never a share of a plan.
+      expect(counts).not.toHaveBeenCalled();
+      expect(screen.text()).not.toContain("Counted from this computer's own record.");
+      await screen.button("usage-runs-toggle");
+      expect(counts).toHaveBeenCalledTimes(1);
+      expect(screen.byId("usage-runs-toggle").props.accessibilityLabel).toBe(
+        "Recorded runs, 9 runs in the last 7 days",
+      );
+      expect(textOf(screen.byId("usage-run-otto"))).toBe("5");
+      expect(textOf(screen.byId("usage-run-pip"))).toBe("4");
+      await screen.button("usage-runs-by-source");
+      expect(textOf(screen.byId("usage-run-routine"))).toBe("5");
+      expect(textOf(screen.byId("usage-runs-note"))).toBe(
+        "Counted from this computer's own record. A count says how much work ran, never how much of a plan a bot used.",
+      );
+      expect(textOf(screen.byId("usage-plan-codex:codex"))).not.toContain("9");
+    } finally {
+      screen.dispose();
+    }
+  });
 });
 
 describe("Providers in iPhone Settings on the engine", () => {
@@ -1676,7 +2513,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     ...initialState.connection,
     status: "connected" as const,
     computer: "Garden Mac",
-    canAdmin: true,
+    canManage: true,
     scopes: ["read", "operate", "admin"],
   };
   const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
@@ -1740,12 +2577,14 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(byRole(renderer, "header", "Claude Code")).toHaveLength(1);
     expect(byRole(renderer, "header", "Codex")).toHaveLength(1);
     expect(line(renderer, "claude:claude")).toBe(
-      "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here",
+      "Your Claude plan\u00a0·\u00a0Max, Claude Code · 1 bot · New bots start here, Signed in",
     );
-    expect(line(renderer, "claude:work")).toBe("Claude Code\u00a0·\u00a0Work, 1 bot");
-    expect(line(renderer, "codex:codex")).toBe("Codex\u00a0·\u00a0Default, Signed out.");
+    expect(line(renderer, "claude:work")).toBe(
+      "Your Claude plan\u00a0·\u00a0Work, Claude Code · 1 bot, Signed in",
+    );
+    expect(line(renderer, "codex:codex")).toBe("Your ChatGPT plan, Signed out.");
     expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
-      "To sign in, open Providers in Clawtrate on your computer.",
+      "To sign in, open Subscriptions in Clawtrate on your computer.",
     );
     // An agent's own takes no name; an added one does.
     expect(
@@ -1754,7 +2593,82 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(byRole(renderer, "button", "Otto")).toHaveLength(1);
     press(renderer, "provider-bot-pip");
     expect(closed).toHaveBeenCalled();
-    expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
+    expect(opened).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ send }),
+      expect.objectContaining({ name: "task", botId: "pip", main: true }),
+    );
+  });
+
+  it("#3064: a signed-out agent that signs in only in its own terminal shows the engine's command to copy", () => {
+    const signedOut = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", { plan: "max" }),
+          account("opencode:opencode", { status: "missing" }),
+        ],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "opencode", state: "not-signed-in", signInCommand: "opencode auth login" },
+        // Signed in: its command is not shown.
+        { agent: "kiro", state: "ready", signInCommand: "kiro-cli login" },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut,
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-opencode" }))).toBe(
+      "To sign in to OpenCode, run this on Garden Mac.opencode auth loginCopy",
+    );
+    expect(byRole(renderer, "button", "Copy opencode auth login")).toHaveLength(1);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in")).toEqual([]);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in-kiro")).toEqual(
+      [],
+    );
+  });
+
+  it("#3064: a signed-out named subscription keeps the computer referral, since the command signs in another folder", () => {
+    const named = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", {}),
+          account("claude:work", { label: "Work", ownSignIn: "not-signed-in" }),
+        ],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "claude", state: "ready", signInCommand: "claude auth login" },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      named,
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      SIGN_IN_ON_COMPUTER,
+    );
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "providers-sign-in-claude"),
+    ).toEqual([]);
   });
 
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
@@ -1926,26 +2840,47 @@ describe("F-206: Notifications in iPhone Settings", () => {
 
   it("not asked yet: a row that shows the system's dialog when pressed", () => {
     const { renderer, ask } = open("undetermined");
-    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toHaveLength(1);
+    expect(byRole(renderer, "button", "Turn on notifications")).toHaveLength(1);
     press(renderer, "notifications");
     expect(ask).toHaveBeenCalledOnce();
     expect(texts(renderer)).not.toContain("Notifications are off");
     act(() => renderer.unmount());
   });
 
+  const ids = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => typeof node.type === "string" && !!node.props.testID && !hidden(node))
+      .map((node) => node.props.testID as string);
   const host = (renderer: ReactTestRenderer, id: string) =>
     renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
 
   it("allowed: says they are on after Appearance, in a row that opens their page", () => {
     const { renderer } = open("granted");
-    expect(host(renderer, "notifications")[0]!.props.accessibilityLabel).toBe("Notifications, On");
-    expect(byRole(renderer, "button", "Open Settings")).toEqual([]);
-    const shown = texts(renderer);
-    expect(shown.indexOf("Notifications")).toBeGreaterThan(shown.indexOf("Appearance"));
+    expect(nameOf(host(renderer, "notifications")[0]!)).toBe("Notifications, On");
+    expect(byRole(renderer, "button", "Open iPhone Settings")).toEqual([]);
+    expect(ids(renderer).indexOf("notifications")).toBeGreaterThan(
+      ids(renderer).indexOf("recent-on-home"),
+    );
     expect(host(renderer, "notifications-settings")).toEqual([]);
     press(renderer, "notifications");
     expect(host(renderer, "notifications-settings")).toHaveLength(1);
     act(() => renderer.unmount());
+  });
+
+  it("#113: search edits a notification kind directly and respects the engine's access", async () => {
+    const { renderer, setKind } = open("granted");
+    searchSettings(renderer, "approvals");
+    expect(ids(renderer)).not.toContain("notifications-failed");
+    await flip(renderer, "Approval required", false);
+    expect(setKind).toHaveBeenCalledExactlyOnceWith("approval", false);
+    press(renderer, "settings-search-clear");
+    press(renderer, "notifications");
+    expect(switchState(theSwitch(renderer, "Approval required")).value).toBe(false);
+    act(() => renderer.unmount());
+    const older = open("granted", undefined, { ...connected, pushKinds: false });
+    searchSettings(older.renderer, "approval");
+    expect(switchState(theSwitch(older.renderer, "Approval required")).disabled).toBe(true);
+    act(() => older.renderer.unmount());
   });
 
   it("F-789: their page has a switch for each kind, all on, in the engine's order, and a switch sends the change", () => {
@@ -1953,19 +2888,19 @@ describe("F-206: Notifications in iPhone Settings", () => {
     press(renderer, "notifications");
     const kinds = ["finished", "question", "approval", "failed", "routine"];
     const switches = kinds.map((kind) => host(renderer, `notifications-${kind}`)[0]!);
-    expect(switches.map((each) => each.props.accessibilityLabel)).toEqual([
+    expect(switches.map(nameOf)).toEqual([
       "Task completed",
       "Bot asks a question",
       "Approval required",
       "Task failed",
       "Scheduled routines",
     ]);
-    expect(switches.map((each) => each.props.value)).toEqual([true, true, true, true, true]);
+    expect(switches.map((each) => each.props.isOn)).toEqual([true, true, true, true, true]);
     expect(texts(renderer)).toContain("When a routine's run ends with a reply.");
     expect(host(renderer, "notifications-words")).toEqual([]);
-    act(() => switches[0]!.props.onChange({ nativeEvent: { value: false } }));
+    act(() => switches[0]!.props.onIsOnChange(false));
     expect(setKind).toHaveBeenCalledExactlyOnceWith("finished", false);
-    expect(host(renderer, "notifications-finished")[0]!.props.value).toBe(false);
+    expect(host(renderer, "notifications-finished")[0]!.props.isOn).toBe(false);
     act(() => renderer.unmount());
   });
 
@@ -1975,8 +2910,8 @@ describe("F-206: Notifications in iPhone Settings", () => {
     press(renderer, "notifications");
     const kinds = ["finished", "question", "approval", "failed", "routine"];
     const switches = kinds.map((kind) => host(renderer, `notifications-${kind}`)[0]!);
-    expect(switches.map((each) => each.props.value)).toEqual([true, true, true, false, true]);
-    expect(switches.every((each) => each.props.disabled === true)).toBe(true);
+    expect(switches.map((each) => each.props.isOn)).toEqual([true, true, true, false, true]);
+    expect(switches.every((each) => switchState(each).disabled)).toBe(true);
     expect(textOf(host(renderer, "notifications-kinds-not-yet")[0]!)).toBe(
       "Choosing by kind isn't available yet.",
     );
@@ -1984,20 +2919,21 @@ describe("F-206: Notifications in iPhone Settings", () => {
 
     const newer = open("granted", undefined, connected, ["failed"]).renderer;
     press(newer, "notifications");
-    expect(host(newer, "notifications-failed")[0]!.props.disabled).toBe(false);
+    expect(switchState(host(newer, "notifications-failed")[0]!).disabled).toBe(false);
     expect(host(newer, "notifications-kinds-not-yet")).toEqual([]);
     act(() => newer.unmount());
   });
 
-  it("off in iOS: says so first, then Open Settings opens Clawtrate's notification page", () => {
+  it("off in iOS: says so first, then Open iPhone Settings opens Clawtrate's notification page", () => {
     const { renderer } = open("denied");
-    const shown = texts(renderer);
-    expect(shown.indexOf("Notifications are off")).toBeGreaterThan(-1);
-    expect(shown.indexOf("Open Settings")).toBeGreaterThan(shown.indexOf("Notifications are off"));
+    expect(texts(renderer)).toContain("Notifications are off");
+    expect(ids(renderer).indexOf("notifications-open-settings")).toBeGreaterThan(
+      ids(renderer).indexOf("notifications-off"),
+    );
     native.openURL.mockClear();
     press(renderer, "notifications-open-settings");
     expect(native.openURL).toHaveBeenCalledExactlyOnceWith("app-settings:notifications");
-    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toEqual([]);
+    expect(byRole(renderer, "button", "Turn on notifications")).toEqual([]);
     act(() => renderer.unmount());
   });
 
@@ -2020,14 +2956,14 @@ describe("F-206: Notifications in iPhone Settings", () => {
         "Shows replies, questions and approval requests. Only this phone can read them.",
       ),
     ).toBeLessThan(shown.indexOf("When a routine's run ends with a reply."));
-    expect(words(renderer)[0]!.props.value).toBe(false);
-    expect(words(renderer)[0]!.props.accessibilityLabel).toBe("Show what bots say");
+    expect(words(renderer)[0]!.props.isOn).toBe(false);
+    expect(nameOf(words(renderer)[0]!)).toBe("Show what bots say");
     expect(texts(renderer)).toContain(
       "Shows replies, questions and approval requests. Only this phone can read them.",
     );
-    act(() => words(renderer)[0]!.props.onChange({ nativeEvent: { value: true } }));
+    act(() => words(renderer)[0]!.props.onIsOnChange(true));
     expect(set).toHaveBeenCalledExactlyOnceWith(true);
-    expect(words(renderer)[0]!.props.value).toBe(true);
+    expect(words(renderer)[0]!.props.isOn).toBe(true);
     act(() => renderer.unmount());
   });
 
@@ -2050,19 +2986,24 @@ describe("F-206: Notifications in iPhone Settings", () => {
 });
 
 describe("F-791: Update engine in iPhone Settings", () => {
-  const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
+  const session = {
+    computer: "Garden Mac",
+    named: true,
+    host: "garden.example:4410",
+    name: "Pip's iPhone",
+  };
   const managing: ConnectionState = {
     ...initialState.connection,
     status: "connected",
     computer: "Garden Mac",
     scopes: ["read", "operate", "manage"],
-    canAdmin: true,
+    canManage: true,
     serverVersion: "1.0.0",
   };
   const bots = ["Pip", "Otto", "Ada", "Bram"].map((name) => ({ id: name.toLowerCase(), name }));
 
   /** Settings on an engine whose state the test changes, with what Settings sent. */
-  function open(engineUpdate?: EngineUpdateState, connection = managing) {
+  function open(engineUpdate?: EngineUpdateState, connection = managing, onStack = false) {
     const send = vi.fn(async (_command: BridgeCommand) => {});
     const shown = createStore<Partial<ClawtrateState>>({
       connection,
@@ -2092,8 +3033,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
             state: { ...initialState, ...OFF, ...extra },
             now: 0,
             visible,
+            onStack,
             onClose: () => {},
-            onOpenBot: () => {},
+            onOpen: () => {},
           }),
         ),
       );
@@ -2164,33 +3106,53 @@ describe("F-791: Update engine in iPhone Settings", () => {
     act(() => view.renderer.unmount());
   });
 
-  it("shows Update engine with the newer version under the machine, and nothing while checking, on the newest or after a failed check", () => {
+  it("keeps the update row under the computer while checking, when up to date and after a failed check", () => {
     const view = open(available);
-    expect(byRole(view.renderer, "button", "Update engine, 1.2.0")).toHaveLength(1);
+    expect(byRole(view.renderer, "button", "Update Clawtrate on Garden Mac, 1.2.0")).toHaveLength(
+      1,
+    );
     const rows = view.renderer.root
-      .findAll((node) => (node.type as string) === "Pressable" && !hidden(node))
+      .findAll(
+        (node) => typeof node.type === "string" && roleOf(node) === "button" && !hidden(node),
+      )
       .map((node) => node.props.testID);
     expect(rows.indexOf("engine-update-open")).toBe(rows.indexOf("gateway-details-open") + 1);
-    for (const engineUpdate of [
-      { phase: "checking" },
-      { phase: "current", current: "1.2.0" },
-      { phase: "failed", reason: "not-packaged" },
-      { phase: "failed", reason: "not-available" },
-    ] as EngineUpdateState[]) {
-      view.set({ engineUpdate });
-      expect(visible(view.renderer, "engine-update-open"), engineUpdate.phase).toEqual([]);
-    }
+    press(view.renderer, "engine-update-open");
+    expect(said(view.renderer, "engine-update-installed")).toEqual(["Installed version 1.0.0"]);
+    view.set({ engineUpdate: { phase: "checking" } });
+    expect(said(view.renderer, "engine-update-row-line")).toEqual([
+      "Checking for updates on Garden Mac…",
+    ]);
+    expect(buttons(view.renderer)).toEqual([]);
+    view.set({ engineUpdate: { phase: "current", current: "1.2.0" } });
+    expect(said(view.renderer, "engine-update-row-line")).toEqual(["Version 1.2.0 · Up to date"]);
+    expect(buttons(view.renderer)).toEqual(["Check again"]);
+    press(view.renderer, "engine-update-check");
+    expect(view.sent().at(-1)).toEqual({ type: "checkEngineUpdate" });
+    view.set({ engineUpdate: { phase: "failed", reason: "not-packaged" } });
+    expect(said(view.renderer, "engine-update-title")).toEqual([
+      "Couldn't check for updates on Garden Mac.",
+    ]);
+    expect(buttons(view.renderer)).toEqual([]);
+    expect(view.sent()).toEqual([{ type: "checkEngineUpdate" }, { type: "checkEngineUpdate" }]);
     act(() => view.renderer.unmount());
   });
 
-  it("a device without manage asks nothing and shows nothing", () => {
+  it("a device without manage explains access on the computer's page and offers no update", () => {
     const view = open(available, {
       ...managing,
       scopes: ["read", "operate"],
-      canAdmin: false,
+      canManage: false,
     });
     expect(view.sent()).toEqual([]);
     expect(visible(view.renderer, "engine-update-open")).toEqual([]);
+    press(view.renderer, "gateway-details-open");
+    press(view.renderer, "machine-open");
+    expect(said(view.renderer, "engine-update-access")).toEqual([
+      "This iPhone doesn't have permission to install updates.",
+    ]);
+    expect(visible(view.renderer, "engine-check")).toEqual([]);
+    expect(view.sent()).toEqual([]);
     act(() => view.renderer.unmount());
   });
 
@@ -2208,15 +3170,15 @@ describe("F-791: Update engine in iPhone Settings", () => {
     {
       name: "ready",
       update: available,
-      title: "Engine 1.2.0 is available",
-      line: "Updating restarts the engine on Garden Mac for about a minute.",
-      buttons: [["Update engine", { type: "updateEngine" }]],
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
+      line: "Updating restarts Clawtrate on Garden Mac for about a minute.",
+      buttons: [["Update Clawtrate on Garden Mac", { type: "updateEngine" }]],
     },
     {
       name: "a bot working",
       update: available,
       state: working("Pip"),
-      title: "Engine 1.2.0 is available",
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
       line: "Pip is working, so updating now stops it.",
       buttons: [now, ["Update when it finishes", { type: "updateEngine" }]],
     },
@@ -2224,7 +3186,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "two bots working",
       update: available,
       state: working("Pip", "Otto"),
-      title: "Engine 1.2.0 is available",
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
       line: "Pip and Otto are working, so updating now stops them.",
       buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
     },
@@ -2232,7 +3194,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "four bots working",
       update: available,
       state: working("Pip", "Otto", "Ada", "Bram"),
-      title: "Engine 1.2.0 is available",
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
       line: "Pip, Otto and 2 more are working, so updating now stops them.",
       buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
     },
@@ -2240,103 +3202,118 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "waiting for a bot",
       update: { phase: "waiting" },
       state: working("Pip"),
-      title: "The engine updates once Pip finishes.",
+      title: "Clawtrate on Garden Mac updates once Pip finishes.",
       buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
     },
     {
       name: "waiting for two bots",
       update: { phase: "waiting" },
       state: working("Pip", "Otto"),
-      title: "The engine updates once Pip and Otto finish.",
+      title: "Clawtrate on Garden Mac updates once Pip and Otto finish.",
       buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
     },
     {
       name: "waiting for bots it doesn't see",
       update: { phase: "waiting" },
-      title: "The engine updates once the bots finish.",
+      title: "Clawtrate on Garden Mac updates once the bots finish.",
       buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
     },
     {
       name: "updating",
       update: { phase: "updating" },
-      title: "Updating the engine on Garden Mac…",
+      title: "Updating Clawtrate on Garden Mac…",
       line: "Downloading and checking the new version.",
+      buttons: [],
+    },
+    {
+      name: "updating, the bots finishing first",
+      update: { phase: "updating", waitsForBots: true },
+      title: "Updating Clawtrate on Garden Mac…",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      buttons: [now],
+    },
+    {
+      name: "updating, the bots finishing first, the connection lost",
+      update: { phase: "updating", waitsForBots: true },
+      state: { connection: { ...managing, status: "reconnecting" } },
+      title: "Updating Clawtrate on Garden Mac…",
+      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
       buttons: [],
     },
     {
       name: "restarting",
       update: { phase: "restarting" },
       state: { connection: { ...managing, status: "reconnecting" } },
-      title: "Restarting the engine…",
+      title: "Garden Mac is restarting Clawtrate…",
       buttons: [],
     },
     {
       name: "updated",
       update: { phase: "updated", from: "1.0.0", to: "1.2.0" },
       state: { connection: { ...managing, serverVersion: "1.2.0" } },
-      title: "Engine updated to 1.2.0.",
+      title: "Clawtrate on Garden Mac updated to 1.2.0.",
       buttons: [],
     },
     {
       name: "installed for the next start",
       update: { phase: "updated", from: "1.0.0", to: "1.2.0", atNextStart: true },
-      title: "1.2.0 is installed. The engine starts on it the next time it restarts.",
+      title: "1.2.0 is installed. Clawtrate on Garden Mac starts on it the next time it restarts.",
       buttons: [],
     },
     {
       name: "already on the newest, as another device updated it first",
       update: { phase: "current", current: "1.2.0", asked: true },
-      title: "The engine is on 1.2.0, the newest release.",
-      line: "A newer engine isn't out yet.",
+      title: "Clawtrate on Garden Mac is on 1.2.0, the newest release.",
+      line: "A newer one isn't out yet.",
       buttons: [],
     },
     {
       name: "rolled back",
       update: { phase: "rolled-back", version: "1.0.0" },
-      title: "The new engine didn't start, so Garden Mac went back to 1.0.0.",
+      title: "The new version didn't start, so Garden Mac went back to 1.0.0.",
       buttons: [again],
     },
     {
       name: "failed: not packaged",
       update: { phase: "failed", reason: "not-packaged", asked: true },
-      title: "Couldn't update the engine.",
-      line: "This engine wasn't installed from a release, so update it the way it was installed.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate on Garden Mac wasn't installed from a release, so update it the way it was installed.",
       buttons: [],
     },
     {
       name: "failed: an engine from before updates from the app",
       update: { phase: "failed", reason: "not-available", asked: true },
-      title: "Couldn't update the engine.",
-      line: "This engine is too old to update from the app, so run clawtrate-engine update on Garden Mac once.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate on Garden Mac is too old to update from the app, so run clawtrate-engine update there once.",
       buttons: [],
     },
     {
       name: "failed: a computer that can't run the update outside the engine",
       update: { phase: "failed", reason: "not-supported", asked: true },
-      title: "Couldn't update the engine.",
-      line: "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
       buttons: [],
     },
     {
       name: "failed: no update server",
       update: { phase: "failed", reason: "no-feed", asked: true },
-      title: "Couldn't update the engine.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
       line: "Couldn't reach the update server.",
       buttons: [again],
     },
     {
       name: "failed: run as an administrator",
       update: { phase: "failed", reason: "root", asked: true },
-      title: "Couldn't update the engine.",
-      line: "The engine runs as an administrator account, so it can't update itself.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate runs as an administrator account on Garden Mac, so it can't update itself.",
       buttons: [],
     },
     {
       name: "failed: not back",
       update: { phase: "failed", reason: "not-running", asked: true },
       state: { connection: { ...managing, status: "reconnecting" } },
-      title: "Couldn't update the engine.",
-      line: "The engine hasn't come back after 5 minutes.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate on Garden Mac hasn't come back after 5 minutes.",
       buttons: [again],
     },
   ];
@@ -2345,7 +3322,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
       // Opened from the offer, then followed to the case's state, as an update the person asked.
       const view = open(available);
       press(view.renderer, "engine-update-open");
-      expect(said(view.renderer, "engine-update-heading")).toEqual(["Update engine"]);
+      expect(said(view.renderer, "engine-update-heading")).toEqual([
+        "Update Clawtrate on Garden Mac",
+      ]);
       if (each.update !== available) press(view.renderer, "engine-update-start");
       view.set({ ...each.state, engineUpdate: each.update });
       expect(said(view.renderer, "engine-update-title")).toEqual([each.title]);
@@ -2367,6 +3346,33 @@ describe("F-791: Update engine in iPhone Settings", () => {
       act(() => view.renderer.unmount());
     });
 
+  it("#3652: only the active update and its result draw the mechanic, outside VoiceOver", () => {
+    const view = open(available);
+    press(view.renderer, "engine-update-open");
+    const scenes = () =>
+      view.renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID?.startsWith("engine-scene-"),
+      );
+    expect(scenes()).toHaveLength(0);
+    press(view.renderer, "engine-update-start");
+    view.set({ engineUpdate: { phase: "waiting" } });
+    expect(scenes()).toHaveLength(0);
+    for (const [update, scene] of [
+      [{ phase: "updating" }, "updating"],
+      [{ phase: "restarting" }, "restarting"],
+      [{ phase: "failed", asked: true, reason: "bad-feed" }, "failed"],
+      [{ phase: "rolled-back", version: "1.0.0" }, "failed"],
+      [{ phase: "updated", from: "1.0.0", to: "1.2.0" }, "updated"],
+    ] as const) {
+      view.set({ engineUpdate: update });
+      expect(scenes().map((node) => node.props.testID)).toEqual([`engine-scene-${scene}`]);
+      expect(scenes()[0]!.props.accessibilityElementsHidden).toBe(true);
+    }
+    view.set({ engineUpdate: { phase: "updated", from: "1.0.0", to: "1.2.0", atNextStart: true } });
+    expect(scenes()).toHaveLength(0);
+    act(() => view.renderer.unmount());
+  });
+
   it("a command in the sentence keeps its hyphen whole on screen, and is read as typed", () => {
     const view = open(available);
     press(view.renderer, "engine-update-open");
@@ -2374,22 +3380,31 @@ describe("F-791: Update engine in iPhone Settings", () => {
     view.set({ engineUpdate: { phase: "failed", reason: "not-supported", asked: true } });
     const line = visible(view.renderer, "engine-update-line")[0]!;
     expect(textOf(line)).toBe(
-      "Garden Mac can't update its engine from the app, so run clawtrate\u2011engine update there.",
+      "Garden Mac can't update Clawtrate from the app, so run clawtrate\u2011engine update there.",
     );
     expect(line.props.accessibilityLabel).toBe(
-      "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+      "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
     );
     act(() => view.renderer.unmount());
   });
 
-  it("an update's failure shows when Settings mounts again and asks nothing over it; a check's does not", () => {
+  it("keeps an installation failure and retries only a check after a failed check", () => {
     const asked = open({ phase: "failed", reason: "no-feed", asked: true });
     expect(asked.checks()).toBe(0);
-    expect(said(asked.renderer, "engine-update-row-line")).toEqual(["Couldn't update the engine."]);
+    expect(said(asked.renderer, "engine-update-row-line")).toEqual([
+      "Couldn't update Clawtrate on Garden Mac.",
+    ]);
     act(() => asked.renderer.unmount());
     const checked = open({ phase: "failed", reason: "no-feed" });
     expect(checked.checks()).toBe(1);
-    expect(visible(checked.renderer, "engine-update-open")).toEqual([]);
+    press(checked.renderer, "engine-update-open");
+    expect(said(checked.renderer, "engine-update-line")).toEqual([
+      "Couldn't reach the update server.",
+    ]);
+    expect(buttons(checked.renderer)).toEqual(["Check again"]);
+    press(checked.renderer, "engine-update-check");
+    expect(checked.checks()).toBe(2);
+    expect(checked.sent()).not.toContainEqual({ type: "updateEngine" });
     act(() => checked.renderer.unmount());
   });
 
@@ -2404,7 +3419,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
     press(view.renderer, "engine-update-close");
     expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
     view.set({ engineUpdate: { phase: "updated", from: "1.0.0", to: "1.2.0" } });
-    expect(said(view.renderer, "engine-update-row-line")).toEqual(["Engine updated to 1.2.0."]);
+    expect(said(view.renderer, "engine-update-row-line")).toEqual([
+      "Clawtrate on Garden Mac updated to 1.2.0.",
+    ]);
     press(view.renderer, "engine-update-open");
     press(view.renderer, "engine-update-close");
     expect(view.sent().filter((command) => command.type === "dismissEngineUpdate")).toHaveLength(1);
@@ -2413,9 +3430,405 @@ describe("F-791: Update engine in iPhone Settings", () => {
     // An end shown on the row goes when Settings closes, and the next opening asks again.
     const closed = open({ phase: "updated", from: "1.0.0", to: "1.2.0" });
     expect(closed.checks()).toBe(0);
-    expect(said(closed.renderer, "engine-update-row-line")).toEqual(["Engine updated to 1.2.0."]);
+    expect(said(closed.renderer, "engine-update-row-line")).toEqual([
+      "Clawtrate on Garden Mac updated to 1.2.0.",
+    ]);
     press(closed.renderer, "settings-close");
     expect(closed.sent()).toContainEqual({ type: "dismissEngineUpdate" });
     act(() => closed.renderer.unmount());
+  });
+
+  it("on the stack, a retried end and a Settings taken away put nothing away", () => {
+    const view = open({ phase: "rolled-back", version: "1.0.0" }, managing, true);
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-again");
+    view.set({ engineUpdate: { phase: "waiting" } });
+    act(() => view.renderer.unmount());
+    expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
+  });
+});
+
+describe("#3453: Settings as a system grouped list", () => {
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    gatewayName: "Studio",
+    gatewayUrl: "wss://gateway.example/ws",
+    scopes: ["operator.read"],
+  };
+  /** The groups on the page in front: each one's header, and the ids of the controls in it. */
+  const groups = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => (node.type as string) === "Section" && !hidden(node))
+      .map((section) => ({
+        title: (section.props.title as string | undefined) ?? null,
+        rows: section
+          .findAll(
+            (node) =>
+              typeof node.type === "string" &&
+              !!node.props.testID &&
+              (roleOf(node) === "button" || roleOf(node) === "switch"),
+          )
+          .map((node) => node.props.testID as string),
+      }))
+      .filter((group) => group.rows.length > 0);
+  const granted = (showWords = false) => {
+    const on = createStore(false);
+    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    return {
+      permission: createStore<Permission | null>("granted"),
+      ask: vi.fn(),
+      choices,
+      setKind: vi.fn((kind: PushKind, value: boolean) =>
+        choices.set({ ...choices.get(), offKinds: value ? [] : [kind] }),
+      ),
+      showWords: showWords ? { on, set: vi.fn((value: boolean) => on.set(value)) } : null,
+    };
+  };
+
+  it("#3718: Settings opens the iPhone privacy policy without sending account or machine details", () => {
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true);
+    native.openURL.mockClear();
+    expect(byRole(renderer, "button", "Privacy policy")).toHaveLength(1);
+    press(renderer, "privacy-open");
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith("https://clawtrate.dev/privacy/#iphone");
+    act(() => renderer.unmount());
+  });
+
+  it("#3453: Settings is a system grouped list in the app's colours, its groups in order, and a chevron on each row that opens a page", () => {
+    const push = granted();
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, false, {
+      push: push as unknown as Push,
+    });
+    const { c } = themeFor(null);
+    const form = renderer.root.find((node) => node.props.testID === "settings");
+    expect(form.type).toBe("Form");
+    expect(modifierOf(form.props, "scrollContentBackground")).toBe("hidden");
+    expect(modifierOf(form.props, "background")).toBe(c.bg);
+    expect(modifierOf(form.props, "tint")).toBe(c.accent);
+    expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
+    expect(groups(renderer)).toEqual([
+      { title: "Gateway", rows: ["gateway-details-open"] },
+      { title: "Tools", rows: ["usage-open"] },
+      { title: "Appearance", rows: ["bubbles-open", "recent-on-home"] },
+      { title: null, rows: ["notifications"] },
+      { title: "Chats", rows: ["conversation-open"] },
+      { title: null, rows: ["privacy-open", "licenses-open"] },
+    ]);
+    const kind = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id)
+        .type as string;
+    for (const id of [
+      "gateway-details-open",
+      "usage-open",
+      "bubbles-open",
+      "notifications",
+      "conversation-open",
+      "licenses-open",
+    ])
+      expect(kind(id), id).toBe("NavigationLink");
+    expect(kind("recent-on-home")).toBe("Toggle");
+    expect(byRole(renderer, "button", "Message color, Accent")).toHaveLength(1);
+    expect(textOf(renderer.root.findByProps({ testID: "settings-version" }))).toBe("0.1.0");
+    act(() => renderer.unmount());
+  });
+
+  it("#3453: each switch sends its choice once, with the system's tap feel", async () => {
+    const { selectionAsync } = await import("expo-haptics");
+    const feel = vi.mocked(selectionAsync);
+    const values = new Map<string, string>();
+    const store = {
+      get: (key: string) => values.get(key) ?? null,
+      set: (key: string, value: string) => void values.set(key, value),
+    };
+    const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
+    const push = granted(true);
+    const { renderer } = settings(send, connected, null, () => {}, store, false, {
+      push: push as unknown as Push,
+    });
+    feel.mockClear();
+    await flip(renderer, "Recent on Home", true);
+    expect([...values.values()]).toContain("on");
+    expect(feel).toHaveBeenCalledTimes(1);
+
+    press(renderer, "notifications");
+    await flip(renderer, "Show what bots say", true);
+    expect(push.showWords!.set).toHaveBeenCalledExactlyOnceWith(true);
+    await flip(renderer, "Task failed", false);
+    expect(push.setKind).toHaveBeenCalledExactlyOnceWith("failed", false);
+    expect(feel).toHaveBeenCalledTimes(3);
+    back(renderer);
+
+    press(renderer, "conversation-open");
+    for (const setting of DEVICE_SWITCHES) await flip(renderer, setting.label, true);
+    expect(send.mock.calls.map(([command]) => command)).toEqual(
+      DEVICE_SWITCHES.map((setting) => ({ type: setting.command, on: true })),
+    );
+    expect(feel).toHaveBeenCalledTimes(3 + DEVICE_SWITCHES.length);
+    act(() => renderer.unmount());
+  });
+
+  it("#3453: Settings' Close in the system bar takes the label colour of the app's other bar items in light and dark, and its switches keep the accent", () => {
+    for (const scheme of ["light", "dark"]) {
+      const theme = themeFor(scheme);
+      const send = () => Promise.resolve();
+      const redact = (text: string) => text;
+      const runtime = {
+        send,
+        redact,
+        saves: createSwitchSaves(send, redact),
+      } as unknown as Runtime;
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(
+          createElement(
+            RuntimeContext.Provider,
+            { value: runtime },
+            createElement(
+              ThemeContext.Provider,
+              { value: theme },
+              createElement(Settings, {
+                appearance: {
+                  bubbles: "accent",
+                  chooseBubbles: () => {},
+                  recent: false,
+                  chooseRecent: () => {},
+                },
+                state: initialState,
+                now: 0,
+                visible: true,
+                fullScreen: false,
+                onClose: () => {},
+                onOpen: () => {},
+              }),
+            ),
+          ),
+        );
+      });
+      const tinted = (node: ReactTestInstance) => {
+        for (let at: ReactTestInstance | null = node; at; at = at.parent) {
+          const value = modifierOf(at.props, "tint");
+          if (value !== undefined) return value;
+        }
+      };
+      const close = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "settings-close",
+      );
+      const toggle = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "recent-on-home",
+      );
+      expect(tinted(close), scheme).toBe(theme.c.text);
+      expect(tinted(toggle), scheme).toBe(theme.c.accent);
+      expect(theme.c.text).not.toBe(theme.c.accent);
+      act(() => renderer.unmount());
+    }
+  });
+
+  it("#3453: each row opens its page under a system title with Close, and the system's Back comes back to Settings", () => {
+    const pages = (engine: boolean) => {
+      const session = {
+        computer: "Garden Mac",
+        named: true,
+        host: "garden.example",
+        name: "",
+        forget: vi.fn(),
+      };
+      const { renderer } = settings(
+        vi.fn(() => Promise.resolve()),
+        { ...connected, computer: "Garden Mac" },
+        null,
+        () => {},
+        undefined,
+        engine,
+        { push: granted() as unknown as Push, ...(engine && { engineSession: session }) },
+      );
+      return renderer;
+    };
+    const opens = (
+      renderer: ReactTestRenderer,
+      rows: [string, string][],
+      path: string[] = [SETTINGS_WORDS.title],
+    ) => {
+      for (const [id, title] of rows) {
+        press(renderer, id);
+        expect(titles(renderer), id).toEqual([title]);
+        const bar = renderer.root.find(
+          (node) => (node.type as string) === "Toolbar" && !hidden(node),
+        );
+        expect(modifierOf(bar.props, "navigationBarTitleDisplayMode")).toBe("inline");
+        expect(byRole(renderer, "button", SETTINGS_WORDS.close)).toHaveLength(1);
+        back(renderer);
+        expect(titles(renderer), id).toEqual(path);
+      }
+    };
+    const gateway = pages(false);
+    opens(gateway, [
+      ["gateway-details-open", "Gateway"],
+      ["usage-open", USAGE_TITLE],
+      ["bubbles-open", "Message color"],
+      ["notifications", "Notifications"],
+      ["conversation-open", SETTINGS_WORDS.conversation],
+      ["licenses-open", "Licenses"],
+    ]);
+    act(() => gateway.unmount());
+    const engine = pages(true);
+    opens(engine, [
+      ["gateway-details-open", "Computers"],
+      ["providers-open", "Subscriptions"],
+    ]);
+    press(engine, "gateway-details-open");
+    opens(engine, [["machine-open", "Garden Mac"]], ["Computers"]);
+    act(() => engine.unmount());
+  });
+
+  it("#3453: on the iPhone Duo, Settings covers the window inline, and Close stays on the vertical bar", () => {
+    const folded: WindowShape = {
+      width: 459,
+      height: 667,
+      hasHinge: true,
+      sizeClass: "compact",
+      verticalBarEdge: "right",
+      nativeBar: true,
+      safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+      regions: [],
+    };
+    const close = vi.fn();
+    const { renderer } = settings(vi.fn(), connected, folded, close);
+    const bar = () => renderer.root.findByType(NativeBar);
+    const items = () => bar().props.items.map((item: { id: string }) => item.id);
+    expect(renderer.root.findAllByType("Modal" as never)).toEqual([]);
+    expect(byRole(renderer, "button", SETTINGS_WORDS.close)).toEqual([]);
+    expect(items()).toEqual(["settings-close"]);
+    const stack = renderer.root.findByType("NavigationStack" as never);
+    expect(modifierOf(stack.props, "ignoreSafeArea")).toEqual({
+      regions: "container",
+      edges: "horizontal",
+    });
+    press(renderer, "bubbles-open");
+    expect(titles(renderer)).toEqual(["Message color"]);
+    expect(items()).toEqual(["settings-close"]);
+    back(renderer);
+    expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
+    expect(items()).toEqual(["settings-close"]);
+    act(() => bar().props.onItemPress({ nativeEvent: { id: "settings-close" } }));
+    expect(close).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+  });
+
+  it("#3823: beside the vertical bar, folded or open, each of Settings' lists drops the bar's inset its frame already keeps, beside a page it opened too, and on an iPhone keeps the system's", async () => {
+    const form = (renderer: ReactTestRenderer, id: string) =>
+      renderer.root.find((node) => node.props.testID === id && (node.type as string) === "Form");
+    for (const verticalBarEdge of ["left", "right"] as const) {
+      const shape: WindowShape = {
+        width: 466,
+        height: 678,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge,
+        nativeBar: true,
+        safeArea: {
+          top: 24,
+          bottom: 34,
+          left: verticalBarEdge === "left" ? 84 : 0,
+          right: verticalBarEdge === "right" ? 84 : 0,
+        },
+        regions: [],
+      };
+      const { renderer } = settings(vi.fn(), connected, shape);
+      const clear = { regions: "container", edges: "horizontal" };
+      expect(modifierOf(form(renderer, "settings").props, "ignoreSafeArea")).toEqual(clear);
+      press(renderer, "bubbles-open");
+      expect(modifierOf(form(renderer, "messages-settings").props, "ignoreSafeArea")).toEqual(
+        clear,
+      );
+      act(() => renderer.unmount());
+    }
+    const { renderer } = settings(vi.fn(), connected);
+    expect(modifierOf(form(renderer, "settings").props, "ignoreSafeArea")).toBeUndefined();
+    act(() => renderer.unmount());
+    const open = await usageSettings(undefined, undefined, () => {}, true);
+    try {
+      await open.render({
+        layout: {
+          kind: "split",
+          list: { x: 0, width: 360 },
+          chat: { x: 360, width: 591 },
+          atFold: false,
+        },
+        shape: {
+          width: 951,
+          height: 669,
+          hasHinge: true,
+          sizeClass: "regular",
+          verticalBarEdge: "right",
+          nativeBar: true,
+          safeArea: { top: 24, bottom: 34, left: 0, right: 84 },
+          regions: [],
+        },
+      });
+      expect(modifierOf(form(open.renderer, "settings").props, "ignoreSafeArea")).toEqual({
+        regions: "container",
+        edges: "horizontal",
+      });
+      // Beside a page by the bar, UIKit still gives the list the bar's inset, which it leaves out
+      // for even margins in its pane (#4632).
+      await open.button("usage-open");
+      expect(modifierOf(form(open.renderer, "settings").props, "ignoreSafeArea")).toEqual({
+        regions: "container",
+        edges: "horizontal",
+      });
+    } finally {
+      open.dispose();
+    }
+  });
+
+  it("#3453: on the open iPhone Duo, Settings' first page fills the vertical bar with its one working Close, and a page it opens keeps it the bar's one item", async () => {
+    const close = vi.fn();
+    const screen = await usageSettings(undefined, undefined, close, true);
+    try {
+      await screen.render({
+        layout: {
+          kind: "split",
+          list: { x: 0, width: 330 },
+          chat: { x: 330, width: 520 },
+          atFold: false,
+        },
+        shape: {
+          width: 850,
+          height: 600,
+          hasHinge: true,
+          sizeClass: "regular",
+          verticalBarEdge: "right",
+          nativeBar: true,
+          safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+          regions: [],
+        },
+      });
+      const bars = () => screen.renderer.root.findAllByType(NativeBar);
+      const items = () => bars()[0]!.props.items.map((item: { id: string }) => item.id);
+      const pressBar = (id: string) =>
+        act(async () => bars()[0]!.props.onItemPress({ nativeEvent: { id } }));
+      expect(bars()).toHaveLength(1);
+      expect(items()).toEqual(["settings-close"]);
+      expect(byRole(screen.renderer, "button", SETTINGS_WORDS.close)).toEqual([]);
+      // Each time the system's stack appears or resizes, a new bar gives the same items again.
+      for (const event of ["onAppear", "onGeometryChange"]) {
+        const before = bars()[0];
+        const stack = screen.renderer.root.findAllByType("NavigationStack" as never)[0]!;
+        await act(async () => (modifierOf(stack.props, event) as () => void)());
+        expect(bars()[0]).not.toBe(before);
+        expect(items()).toEqual(["settings-close"]);
+      }
+
+      // A page opens beside the list, which is its way back, so the bar keeps only Close (#4632).
+      await screen.button("bubbles-open");
+      expect(titles(screen.renderer)).toEqual([SETTINGS_WORDS.title, "Message color"]);
+      expect(items()).toEqual(["settings-close"]);
+
+      await pressBar("settings-close");
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      screen.dispose();
+    }
   });
 });

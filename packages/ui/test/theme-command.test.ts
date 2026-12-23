@@ -180,7 +180,7 @@ describe("F-776: /theme when the remembered subscription can't be asked now", ()
   it("moves the words to the designer's box on New, unsent, and the card names the one remembered", async () => {
     const { view, open, session, send, lines } = await chatAndCard(["new"]);
     try {
-      session().type("a draft of New's own");
+      await act(async () => session().type("a draft of New's own"));
       const end = await send("/theme midnight blue with soft gold accents");
       // The box clears itself on this end, as it does when /theme alone opens Appearance.
       expect(end).toEqual({ opened: true });

@@ -5,6 +5,7 @@
 // fetch from outside; nothing that isn't a plain colour ever reaches one.
 
 import { hexOf, oklch, paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { readOverrides, type ThemePalette } from "./theme-overrides.ts";
 import { themeSettings, type ThemeSettings } from "./theme-settings.ts";
 import { THEMES, DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 
@@ -98,9 +99,28 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The app's own colours for one appearance: what a file that leaves a colour out starts from. */
-const defaults = (mode: Mode) => THEMES.find((theme) => theme.id === DEFAULT_THEME_ID)![mode];
+export const defaults = (mode: Mode) =>
+  THEMES.find((theme) => theme.id === DEFAULT_THEME_ID)![mode];
 
-type Read = { ok: true; palette: Palette; extras: boolean } | { ok: false; line: string };
+/** One appearance's palette from the roles a file gives: what it leaves out is worked out from
+ * what it gives, as the editor does. */
+export function paletteGiven(mode: Mode, found: Partial<Palette>): Palette {
+  const base = defaults(mode);
+  const { raised, muted, warning, error, ...seeds } = found;
+  return {
+    ...paletteFrom(mode, {
+      ...seeds,
+      canvas: found.canvas ?? base.canvas,
+      accent: found.accent ?? base.accent,
+    }),
+    ...(raised ? { raised } : {}),
+    ...(muted ? { muted } : {}),
+    ...(warning ? { warning } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
+type Read = { ok: true; palette: ThemePalette; extras: boolean } | { ok: false; line: string };
 
 /** One appearance's colours from a file: only the names a file writes, each a colour. */
 function readColours(entries: unknown, mode: Mode): Read {
@@ -115,26 +135,22 @@ function readColours(entries: unknown, mode: Mode): Read {
   }
   if (!Object.keys(found).length) return { ok: false, line: THEME_FILE_LINES.notTheme };
   const known = new Set<string>(FILE_COLOURS.map(([key]) => key));
+  const tokens = readOverrides(entries.tokens);
+  if (tokens === null) return { ok: false, line: THEME_FILE_LINES.notTheme };
+  known.add("tokens");
   const extras = Object.keys(entries).some((key) => !known.has(key));
-  // What the file leaves out is worked out from what it gives, as the editor does.
-  const base = defaults(mode);
-  const { raised, muted, warning, error, ...seeds } = found;
-  const palette = {
-    ...paletteFrom(mode, {
-      ...seeds,
-      canvas: found.canvas ?? base.canvas,
-      accent: found.accent ?? base.accent,
-    }),
-    ...(raised ? { raised } : {}),
-    ...(muted ? { muted } : {}),
-    ...(warning ? { warning } : {}),
-    ...(error ? { error } : {}),
-  };
+  const palette = { ...paletteGiven(mode, found), ...(tokens ? { tokens } : {}) };
   return { ok: true, palette, extras };
 }
 
 export type ThemeFile =
-  | ({ ok: true; name: string; light: Palette; dark: Palette; extras: boolean } & ThemeSettings)
+  | ({
+      ok: true;
+      name: string;
+      light: ThemePalette;
+      dark: ThemePalette;
+      extras: boolean;
+    } & ThemeSettings)
   | { ok: false; line: string };
 
 /**
@@ -179,6 +195,7 @@ export function readThemeFile(text: string): ThemeFile {
   // A file cannot refer to a picture on this device.
   const {
     wallpaper: _local,
+    wallpaperMotion: _moving,
     wallpaperContrast: _contrast,
     ...settings
   } = themeSettings(parsed, "read");
@@ -205,14 +222,17 @@ export function readThemeFile(text: string): ThemeFile {
   } as ThemeFile;
 }
 
-const fileColours = (palette: Palette) =>
-  Object.fromEntries(FILE_COLOURS.map(([key, role]) => [key, palette[role]]));
+const fileColours = (palette: ThemePalette) => ({
+  ...Object.fromEntries(FILE_COLOURS.map(([key, role]) => [key, palette[role]])),
+  ...(palette.tokens ? { tokens: palette.tokens } : {}),
+});
 
 /** A theme as a file: its name, the appearance shown, and every colour of each appearance. */
 export function themeFileText(theme: Theme, appearance: Mode): string {
   const other: Mode = appearance === "light" ? "dark" : "light";
   const {
     wallpaper: _local,
+    wallpaperMotion: _moving,
     wallpaperContrast: _contrast,
     ...settings
   } = themeSettings(theme, "write");
@@ -258,8 +278,27 @@ export function savedRecord(theme: Theme) {
   };
 }
 
+/** On this device only, read each override independently. The rest stays in
+ * storage, never in a palette that can be painted or shared. */
+function deviceOverrides(raw: unknown) {
+  const tokens = readOverrides(raw);
+  if (tokens !== null) return { tokens, unreadable: undefined };
+  if (!isRecord(raw)) return { tokens: undefined, unreadable: raw };
+  const known: NonNullable<ThemePalette["tokens"]> = {};
+  const unreadable = Object.entries(raw).filter(([key, value]) => {
+    const entry = readOverrides({ [key]: value });
+    if (!entry) return true;
+    Object.assign(known, entry);
+    return false;
+  });
+  return {
+    tokens: Object.keys(known).length ? known : undefined,
+    unreadable: Object.fromEntries(unreadable),
+  };
+}
+
 /** One appearance as kept: every colour present and in this code's own form, or nothing. */
-function keptPalette(entries: unknown): Palette | null {
+function keptPalette(entries: unknown): ThemePalette | null {
   if (!isRecord(entries)) return null;
   const palette: Partial<Palette> = {};
   for (const [key, role] of FILE_COLOURS) {
@@ -267,7 +306,8 @@ function keptPalette(entries: unknown): Palette | null {
     if (typeof value !== "string" || !OWN_HEX.test(value)) return null;
     palette[role] = value;
   }
-  return palette as Palette;
+  const { tokens } = deviceOverrides(entries.tokens);
+  return { ...(palette as Palette), ...(tokens ? { tokens } : {}) };
 }
 
 function records(raw: string | null): Record<string, unknown>[] {
@@ -279,6 +319,23 @@ function records(raw: string | null): Record<string, unknown>[] {
   }
   // Earlier builds could save more than the current limit. Never discard an accepted theme.
   return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
+}
+
+/** The gallery can omit a damaged owner. A reference on disk still protects
+ * its files, including settings held separately for that same saved id. */
+export function savedPictureIds(raw: string | null, backup: string | null) {
+  const owners = records(raw);
+  const ids = new Set(owners.map((record) => record.id));
+  const used = new Set<string>();
+  for (const record of [
+    ...owners,
+    ...records(backup).filter((row) => typeof row.id === "string" && ids.has(row.id)),
+  ]) {
+    for (const id of [record.wallpaper, record.wallpaperMotion]) {
+      if (typeof id === "string") used.add(id);
+    }
+  }
+  return used;
 }
 
 /**
@@ -294,13 +351,34 @@ export function settingsBackup(themes: readonly Theme[]): string | null {
   return backup.length ? JSON.stringify(backup) : null;
 }
 
+/** Delete removes the old record. Keep only the unreadable overrides for Undo,
+ * separate from the theme used for painting and exporting. */
+export function deletedOverrides(raw: string | null, id: string) {
+  const record = records(raw).find((entry) => entry.id === id);
+  if (!record) return undefined;
+  const kept: { id: string } & Partial<Record<Mode, { tokens: unknown }>> = { id };
+  for (const side of ["dark", "light"] as const) {
+    const palette = record[side];
+    if (!isRecord(palette)) continue;
+    const { unreadable } = deviceOverrides(palette.tokens);
+    if (unreadable !== undefined) kept[side] = { tokens: unreadable };
+  }
+  return kept.dark || kept.light ? kept : undefined;
+}
+
 /** Only for this device. A newer build may know settings this one can't use or export. */
-export function savedThemesText(themes: readonly Theme[], previous: string | null): string | null {
+export function savedThemesText(
+  themes: readonly Theme[],
+  previous: string | null,
+  maskRemoved = false,
+  restored?: ReturnType<typeof deletedOverrides>,
+): string | null {
   if (!themes.length) return null;
   const prior = new Map<string, Record<string, unknown>>();
   for (const record of records(previous)) {
     if (typeof record.id === "string" && !prior.has(record.id)) prior.set(record.id, record);
   }
+  if (restored && !prior.has(restored.id)) prior.set(restored.id, restored);
   const saved = themes.map((theme) => {
     const current = savedRecord(theme);
     const old = prior.get(theme.id);
@@ -309,10 +387,13 @@ export function savedThemesText(themes: readonly Theme[], previous: string | nul
     // this build, including its absence. A newer look can have additional choices.
     const { designed: _designed, ...other } = old;
     // Undo can remove artwork settings that were absent before a refinement.
-    // Preserve fields this build cannot read, but don't revive the ones it removed.
+    // A local null overrides an old backup until the next write finishes.
+    // A field omitted by an older writer can still recover from that backup.
     const known = themeSettings(old, "read");
     for (const key of Object.keys(known)) {
-      if (!Object.hasOwn(current, key)) delete other[key];
+      if (Object.hasOwn(current, key)) continue;
+      if (maskRemoved) other[key] = null;
+      else delete other[key];
     }
     if (known.look && !current.look && isRecord(old.look)) {
       const extra = { ...old.look };
@@ -320,6 +401,17 @@ export function savedThemesText(themes: readonly Theme[], previous: string | nul
       if (Object.keys(extra).length) other.look = extra;
     }
     const merged = { ...other, ...current };
+    for (const side of ["dark", "light"] as const) {
+      const priorSide = old[side];
+      if (!isRecord(priorSide)) continue;
+      const { unreadable } = deviceOverrides(priorSide.tokens);
+      if (unreadable === undefined) continue;
+      // A deliberate new choice for a damaged key replaces just that key.
+      const picked = current[side].tokens;
+      if (!picked) Object.assign(merged[side], { tokens: unreadable });
+      else if (isRecord(unreadable))
+        Object.assign(merged[side], { tokens: { ...unreadable, ...picked } });
+    }
     if (current.look && isRecord(old.look)) merged.look = { ...old.look, ...current.look };
     return merged;
   });

@@ -5,7 +5,7 @@
 // Check again finds it, it moves up into the list. Signed out, its row is listed, shows its sign-in
 // to copy, and turns Ready at once on Check again. A bot made on it in New bot starts on Copilot's
 // own model and answers; it shows no Ask before changes, which waits until Copilot's asking is
-// checked on the real program; it shows GitHub Copilot where the other agents show: its Runs on row and sheet, Providers, and Usage, where one
+// checked on the real program; it shows GitHub Copilot where the other agents show: its Runs on row and sheet, Subscriptions, and Your plan, where one
 // line says it reports no limits. A message whose first word is a slash command is refused by the
 // engine in its own words, its words stay in the field, and nothing reaches the agent. With
 // CLAWTRATE_COPILOT_PICTURES set to a folder, each place is also saved there as pictures: dark at
@@ -50,7 +50,10 @@ async function picture(page: Page, name: string) {
   await theme(was);
 }
 
-/** A bot made from first run's Start, on the subscription `account`; `chosen` sees it chosen. */
+/**
+ * A bot made from first run's Start, on the subscription `account`, asked one first request;
+ * `chosen` sees it chosen.
+ */
 async function makeBot(
   page: Page,
   name: string,
@@ -64,7 +67,9 @@ async function makeBot(
   const choice = dialog.locator(`[data-value="${account}"]`);
   await choice.click();
   await chosen(choice);
-  await dialog.getByTestId("create").click();
+  // A first request with Create and ask, so the bot answers once as it opens (#3734).
+  await dialog.getByRole("textbox", { name: "First request" }).fill("Say hello.");
+  await dialog.getByRole("button", { name: "Create and ask" }).click();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
@@ -142,9 +147,9 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     await makeBot(page, "Wren", "claude:claude");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Machines", exact: true }).click();
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
-    await page.getByText(/Bots here work while this Mac is on/).click();
+    await page.getByText("This device").click();
     await settings.locator('[data-page="agents"]').first().click();
     const agentsPage = page.getByTestId("first-run");
     await agentsPage.getByRole("button", { name: "More agents" }).click();
@@ -170,14 +175,14 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
   }
 });
 
-test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask before changes yet, and shows Copilot in Runs on, Providers and Usage", async ({
+test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask before changes yet, and shows Copilot in Runs on, Subscriptions and Your plan", async ({
   page,
 }) => {
   const engine = await startAcpEngine("copilot", "ready");
   try {
     await engine.open(page);
     await makeBot(page, "Cora", "copilot:copilot", async (choice) => {
-      await expect(choice).toContainText("Through GitHub Copilot on this Mac.");
+      await expect(choice).toContainText("GitHub Copilot");
       await picture(page, "new-bot");
     });
 
@@ -198,7 +203,9 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
     await expect(runsOn).toHaveAccessibleName(/^Runs on, GitHub Copilot\b/);
     // Not offered until Copilot's asking is checked on the real program: the setting isn't there.
     await expect(tab.getByTestId("bot-ask-first")).toHaveCount(0);
-    await expect(tab.getByText("Permissions", { exact: true })).toHaveCount(0);
+    // Its daily run limit is the engine's own, whatever the agent, so Permissions holds that alone.
+    await expect(tab.getByText("Permissions", { exact: true })).toBeVisible();
+    await expect(tab.getByTestId("bot-run-limit")).toBeVisible();
     await picture(page, "bot-settings");
 
     await runsOn.click();

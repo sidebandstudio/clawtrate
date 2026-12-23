@@ -1,19 +1,29 @@
 // An action card on the engine, against approved baselines, dark, at 1440 and at phone width.
-// With commands shown, a card opened while the turn runs stays where it was tapped, above the bot's
-// reply and 8 px from it, as the turn ends, and the reply is drawn once; its Raw names the
-// command's arguments as Readable does. With commands hidden, the run line stays after the reply
-// and its list opens under it. The transcript is the engine client's fold of a made-up record
+// With commands shown, the turn's actions are one block under its working line, and then under the
+// line it ends with (#4730): a card opened while the turn runs stays where it was tapped, under the
+// bot's reply, as the turn ends, and the reply is drawn once; its Raw names the command's arguments
+// as Readable does. With commands hidden, the reply has no run line and none of its actions. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
 // of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
 // the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
+import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
-import type { ClawtrateState, Step, StepRead, Transcript } from "../packages/core/src/index.ts";
+import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  openRunActions,
+  picture,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const COMMAND = "cat AGENTS.md";
@@ -111,7 +121,6 @@ async function onTurn(
   held: TaskRecord,
   commands: "show" | "hide" = "show",
   theme: "dark" | "light" = "dark",
-  given: Given = {},
   extra = "",
 ) {
   await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}${extra}`, theme);
@@ -124,26 +133,12 @@ async function onTurn(
     fixture.invoke = async (command: unknown) =>
       (command as { type: string }).type === "readStepRaw" ? raw : invoke(command);
   }, raw);
-  await turnIs(page, held, given);
+  await turnIs(page, held);
 }
 
-/**
- * What a step carries beyond the engine's record, by its call's id. The engine sends no arguments
- * or result for a call of its own tools yet; a scene that needs them gives them here, as the
- * engine field that will carry them would.
- */
-type Given = Record<string, Pick<Step, "args"> | Pick<Step, "result">>;
-
 /** The task's transcript as the engine folds the record, the turn running or ended. */
-async function turnIs(page: Page, held: TaskRecord, given: Given = {}) {
-  const record = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
-  const folded = {
-    ...record,
-    runs: record.runs.map((run) => ({
-      ...run,
-      steps: run.steps.map((step) => ({ ...step, ...given[step.toolCallId ?? ""] })),
-    })),
-  };
+async function turnIs(page: Page, held: TaskRecord) {
+  const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
   await page.evaluate(
     ({ task, folded }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -169,6 +164,32 @@ const REFUSED =
   "Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, " +
   "above its tasks, or Otto's row on Home on the iPhone, then ask there.";
 
+/** A command Otto asks to run, exactly as it would run it. */
+const EXACT = {
+  kind: "command",
+  command: "df -h /srv",
+  reason: "To see how full the disks are.",
+  exact: true,
+} as const satisfies RequestAction;
+
+/** Otto's approval of `EXACT`, open or answered. */
+const exactApproval = (status: string, answer: unknown): TaskRecord["requests"][number] => ({
+  id: "approval",
+  taskId: TASK,
+  turnId: "turn-1",
+  kind: "approval",
+  status,
+  createdAt: AT,
+  prompt: "Run df -h /srv",
+  answer,
+  action: EXACT,
+  options: [
+    { id: "accept", label: "Allow" },
+    { id: "decline", label: "Deny" },
+  ],
+  ...(answer === null ? {} : { answeredAt: AT }),
+});
+
 /** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
 function refused(detail: string | null): TaskRecord {
   const held = record(true);
@@ -179,14 +200,16 @@ function refused(detail: string | null): TaskRecord {
     status: "failed",
     title: "clawtrate: make_bot",
     detail,
+    engineTool: "make_bot",
   };
   return { ...held, items: [item] };
 }
 
 const transcript = (page: Page) => page.getByTestId("transcript");
 
-/** The command's card, opened where it is, on Readable. */
+/** The command's card, opened in its run's block, on Readable. */
 async function opened(page: Page) {
+  await openRunActions(page);
   const card = transcript(page)
     .locator("details.card.action")
     .filter({ has: page.locator(`:scope > summary[aria-label*="${COMMAND}"]`) });
@@ -198,15 +221,18 @@ async function opened(page: Page) {
   return card;
 }
 
-/** The reply's bubble, drawn once, and how far below the card's end it starts. */
-async function gapToReply(page: Page, card: Locator) {
+/** The reply's bubble, drawn once, and the card under it: where each stands in the window. */
+async function places(page: Page, card: Locator) {
   const reply = transcript(page).locator(".bubble", { hasText: REPLY });
   await expect(reply).toHaveCount(1);
   // A new card rises 4 px into place: measured where it comes to rest.
   await card.evaluate((node) => Promise.all(node.getAnimations().map((each) => each.finished)));
-  const end = await card.evaluate((node) => node.getBoundingClientRect().bottom);
-  const start = await reply.evaluate((node) => node.getBoundingClientRect().top);
-  return { end, start };
+  const box = (locator: Locator) =>
+    locator.evaluate((node) => {
+      const { top, bottom } = node.getBoundingClientRect();
+      return { top, bottom };
+    });
+  return { reply: await box(reply), card: await box(card) };
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -214,7 +240,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.use(contextFor(size));
 
     for (const [action, title] of [
-      [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change a file"],
+      [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change plan.md"],
       [{ kind: "command", command: COMMAND }, "Otto wants to run a command"],
       [undefined, "Otto asks for approval"],
     ] satisfies [RequestAction | undefined, string][]) {
@@ -251,6 +277,351 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
       });
     }
+
+    for (const theme of ["dark", "light"] as const) {
+      if (size.phone && theme === "light") continue;
+      test(`#3705: an approval asks in plain words with the bot's reason, its command on the card and in Details, in ${theme}`, async ({
+        page,
+      }) => {
+        const held = record(false);
+        held.items = [];
+        held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+        held.requests = [exactApproval("open", null)];
+        await openFixture(page, OPEN, theme);
+        await onEngine(page);
+        await turnIs(page, held);
+        const card = transcript(page).getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText("Otto wants to run a command");
+        await expect(card).toContainText(EXACT.reason);
+        await expect(card.locator('.request-actions[data-row="main"] button')).toHaveText([
+          "Allow once",
+          "Always allow",
+          "Don't allow",
+        ]);
+        await expect(card.locator(".request-asked")).toHaveText(EXACT.command);
+        const whole = card.locator(".request-inset code");
+        await expect(whole).toBeHidden();
+        await picture(card, `approval-engine-ask-${theme}-${size.name}.png`);
+        await card.getByText("Details", { exact: true }).click();
+        await expect(whole).toBeVisible();
+        await expect(whole).toHaveText(EXACT.command);
+        await picture(card, `approval-engine-details-${theme}-${size.name}.png`);
+      });
+    }
+
+    test("#4187: a command that would close the person's accounts in the chat says so before Allow", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      const { exact: _, ...once } = EXACT;
+      const asked = exactApproval("open", null);
+      held.requests = [{ ...asked, action: { ...once, closesAccounts: true } }];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText(
+        "If you allow this, Otto can't use your accounts in this chat any more.",
+      );
+      await picture(card, `approval-engine-closes-dark-${size.name}.png`);
+    });
+
+    test("#3705: an older engine's connector approval asks only about this send", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Send the update." })];
+      held.requests = [
+        {
+          ...exactApproval("open", null),
+          prompt: "Send the update",
+          action: { kind: "tool", tool: "mcp__mail__send", exact: true },
+        },
+      ];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card.locator('.request-actions[data-row="main"] button')).toHaveText([
+        "Allow",
+        "Don't allow",
+      ]);
+      await picture(card, `approval-engine-connector-dark-${size.name}.png`);
+    });
+
+    test("#3705: after Always allow the card is one line that says what the bot now does, with Rules", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      held.requests = [exactApproval("answered", { optionId: "accept", always: true })];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const line = transcript(page).getByTestId("approval-card");
+      await expect(line).toHaveText(
+        `Always allowed. Otto runs ${EXACT.command} without asking. Rules`,
+      );
+      await expect(line.getByRole("button", { name: "Rules" })).toBeVisible();
+      await picture(line, `approval-engine-always-dark-${size.name}.png`);
+    });
+
+    test("#3348: the first Mac Allow discloses where the app will be installed", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      held.requests = [
+        {
+          id: "install",
+          taskId: TASK,
+          turnId: "turn-1",
+          kind: "approval",
+          status: "open",
+          createdAt: AT,
+          prompt: "Otto wants to use this Mac",
+          answer: null,
+          action: {
+            kind: "access",
+            computer: "consent",
+            installClawtrate: true,
+            macAccess: "checking",
+          },
+          options: [
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
+        },
+      ];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+      });
+      const card = transcript(page).getByTestId("approval-card");
+      const info = card.getByRole("button", { name: "About installing Clawtrate" });
+      for (const mac of ["this Mac", "Studio Mac"]) {
+        const where = mac === "this Mac" ? "local" : "paired";
+        if (where === "paired") await pairedMac(page);
+        await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
+        await expect(card.getByRole("note")).toHaveCount(0);
+        await picture(card, `mac-${where}-install-dark-${size.name}.png`);
+        await info.click();
+        await expect(card.getByRole("note")).toHaveText(
+          `Allowing access also installs Clawtrate on ${mac}. It runs without opening a window.`,
+        );
+        await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
+        await page.keyboard.press("Escape");
+        await expect(card.getByRole("note")).toHaveCount(0);
+      }
+      await pairedMac(page, "read");
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await pairedMac(page, "manager", "A".repeat(100));
+      await info.click();
+      await expect(card.getByRole("note")).toContainText("A".repeat(100));
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await page.keyboard.press("Escape");
+      await pairedMac(page);
+      await card.getByRole("button", { name: "Allow for this task" }).click();
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+              .filter((c) => c.type === "resolveApproval")
+              .at(-1),
+          ),
+        )
+        .toMatchObject({
+          approvalId: "turn-1:install",
+          decision: "allow-once",
+          installClawtrate: true,
+        });
+      await expect(card).toHaveCount(0);
+      const request = held.requests[0]!;
+      const success = transcript(page).getByText("Mac access allowed for this task", {
+        exact: true,
+      });
+      const closed = transcript(page).getByText("Mac access closed", { exact: true });
+      const ready = transcript(page).getByText("Getting Studio Mac ready…", { exact: true });
+      // The answer can arrive well before a download or final inspection finishes.
+      for (const status of ["answered", "closed"] as const) {
+        await turnIs(page, {
+          ...held,
+          requests: [{ ...request, status, answer: { optionId: "allow_once" } }],
+        });
+        await expect(success).toHaveCount(0);
+        await expect(closed).toHaveCount(status === "closed" ? 1 : 0);
+        await expect(ready).toHaveCount(status === "answered" ? 1 : 0);
+        if (status === "answered") await picture(ready, `mac-paired-ready-dark-${size.name}.png`);
+      }
+      await turnIs(page, {
+        ...held,
+        requests: [
+          {
+            ...request,
+            status: "answered",
+            answer: { optionId: "allow_once" },
+            action: { ...request.action!, macAccess: "granted" },
+          },
+        ],
+      });
+      await expect(success).toBeVisible();
+    });
+
+    test("#4292: focus on Allow goes to the line that says the Mac is getting ready, and stays", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      const request: TaskRecord["requests"][number] = {
+        id: "consent",
+        taskId: TASK,
+        turnId: "turn-1",
+        kind: "approval",
+        status: "open",
+        createdAt: AT,
+        prompt: "Otto wants to use this Mac",
+        answer: null,
+        action: { kind: "access", computer: "consent", macAccess: "checking" },
+        options: [
+          { id: "allow_once", label: "Allow for this task" },
+          { id: "always_allow", label: "Always allow" },
+        ],
+      };
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, { ...held, requests: [request] });
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: Fixture & { invoke: (command: { type: string }) => Promise<unknown> };
+        };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+        // The press stays out: the engine's record of the answer comes before the answer to it.
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "resolveApproval" ? new Promise(() => {}) : invoke(command);
+      });
+      const allow = transcript(page).getByRole("button", { name: "Allow for this task" });
+      await allow.focus();
+      await page.keyboard.press("Enter");
+      await expect(allow).toBeDisabled();
+      // Time for the browser to drop the focus of a button that can't hold it.
+      await settle(page);
+      const answered = { ...request, status: "answered", answer: { optionId: "allow_once" } };
+      await turnIs(page, { ...held, requests: [answered as typeof request] });
+      const line = (words: string) => transcript(page).getByText(words, { exact: true });
+      await expect(line("Getting this Mac ready…")).toBeFocused();
+      const granted = { ...answered, action: { ...request.action!, macAccess: "granted" } };
+      await turnIs(page, { ...held, requests: [granted as typeof request] });
+      await expect(line("Mac access allowed for this task")).toBeFocused();
+    });
+
+    test("#3348: reinstalling on a Mac preserves access and waits for confirmation", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      const request: TaskRecord["requests"][number] = {
+        id: "reinstall",
+        taskId: TASK,
+        turnId: "turn-1",
+        kind: "approval",
+        status: "open",
+        createdAt: AT,
+        prompt: "Otto wants to use this Mac",
+        answer: null,
+        action: {
+          kind: "access",
+          computer: "consent",
+          installClawtrate: true,
+          reinstallFor: "Otto",
+          macAccess: "checking",
+        },
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Stop" },
+        ],
+      };
+      const show = (update: Partial<typeof request>) =>
+        turnIs(page, { ...held, requests: [{ ...request, ...update }] });
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+      });
+      const card = transcript(page).getByTestId("approval-card");
+      for (const mac of ["this Mac", "Studio Mac"]) {
+        const where = mac === "this Mac" ? "local" : "paired";
+        if (where === "paired") await pairedMac(page);
+        await show({});
+        await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
+        await expect(card).toContainText(
+          `Otto can already use ${mac}. Allow installs Clawtrate on it again.`,
+        );
+        await expect(card.locator(".request-actions button")).toHaveText(["Allow", "Stop"]);
+        await picture(card, `mac-${where}-reinstall-dark-${size.name}.png`);
+        await card.getByRole("button", { name: "About installing Clawtrate" }).click();
+        await expect(card.getByRole("note")).toContainText(`installs Clawtrate on ${mac}`);
+        await page.keyboard.press("Escape");
+        const allowed = { status: "answered", answer: { optionId: "allow_once" } };
+        const done = transcript(page).getByText(
+          `Clawtrate is installed on ${mac}. Otto can still use it in every task.`,
+          { exact: true },
+        );
+        for (const status of ["skipped", "closed", "answered"]) {
+          await show({ ...allowed, status });
+          await expect(card).toHaveCount(0);
+          await expect(
+            transcript(page).getByText("Computer use stopped.", { exact: true }),
+          ).toHaveCount(status === "skipped" ? 1 : 0);
+          await expect(
+            transcript(page).getByText(`Getting ${mac} ready…`, { exact: true }),
+          ).toHaveCount(status === "answered" ? 1 : 0);
+          await expect(done).toHaveCount(0);
+        }
+        await show({
+          ...allowed,
+          action: { ...request.action!, macAccess: "granted" },
+        });
+        await expect(done).toBeVisible();
+        await picture(done, `mac-${where}-reinstalled-dark-${size.name}.png`);
+      }
+      await show({});
+      await pairedMac(page, "read");
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await pairedMac(page, "manager", "A".repeat(100));
+      await expect(card.locator(".request-summary")).toContainText("A".repeat(100));
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await card.getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+              .filter((command) => command.type === "resolveApproval")
+              .at(-1),
+          ),
+        )
+        .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+    });
 
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
       page,
@@ -304,6 +675,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(page.getByTestId("needs-you")).toHaveCount(0);
         await settle(page);
         await expect(page).toHaveScreenshot(`mac-${computer}-dark-${size.name}.png`);
+        // Answering the local request also settles it for paired devices.
+        // Check every pending state before sending the answer.
+        await pairedMac(page);
+        await expect(card.getByRole("heading")).toHaveText(
+          consent ? "Otto wants to use Studio Mac" : prompt,
+        );
+        await expect(card.getByRole("button")).toHaveText(
+          consent ? ["Allow for this task", "Always allow"] : ["Open Settings on Studio Mac"],
+        );
+        if (!consent)
+          await expect(
+            card.getByText("Use Screen Sharing if you’re away from Studio Mac."),
+          ).toBeVisible();
+        await picture(card, `mac-paired-${computer}-dark-${size.name}.png`);
+        const longName = "A".repeat(100);
+        await pairedMac(page, "manager", longName);
+        await expect(card.getByRole(consent ? "heading" : "button")).toContainText(longName);
+        await expect
+          .poll(() => card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+          .toBe(true);
+        await pairedMac(page, "read");
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await expect(card).toBeVisible();
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              computer: "this Mac",
+              gatewayName: null,
+              macComputer: false,
+              scopes: ["read", "manage", "operate", "owner"],
+            },
+          }));
+        });
         await card.getByRole("button").first().press("Enter");
         await expect
           .poll(() =>
@@ -314,10 +721,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             ),
           )
           .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+        await expect(card).toHaveCount(0);
       }
     });
 
-    test("opened while the turn runs, it stays above the reply, 8 px apart, as the turn ends", async ({
+    test("#4730: opened while the turn runs, it stays open where it is, under the reply, as the turn ends", async ({
       page,
     }) => {
       await onTurn(page, record(false));
@@ -341,22 +749,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await face(program)).toBe(await face(rest));
       }
       await settle(page);
-      const running = await gapToReply(page, card);
-      expect(running.start - running.end).toBe(8);
+      const running = await places(page, card);
+      expect(running.card.top).toBeGreaterThan(running.reply.bottom);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-running-dark-${size.name}.png`);
       await turnIs(page, record(true));
-      await expect(transcript(page).getByTestId("run-line")).toHaveCount(1);
+      // The line the turn ends with is open, as the working line was.
+      await expect(transcript(page).getByTestId("run-line")).toHaveAttribute("open", "");
+      await expect(transcript(page).locator(".status-line")).toHaveCount(0);
       await expect(card.getByRole("tab", { name: "Readable" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
-      // Moved into history's row, it neither rises nor fades in again.
+      // Moved into the ended turn's line, it neither rises nor fades in again.
       await expect(card).not.toHaveAttribute("data-fresh");
       await expect(card).toHaveAttribute("data-kept");
       await settle(page);
-      const ended = await gapToReply(page, card);
+      const ended = await places(page, card);
       // Nothing moved as the turn ended.
       expect(ended).toEqual(running);
       await page.mouse.move(0, 0);
@@ -364,7 +774,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-action-card-ended-dark-${size.name}.png`);
     });
 
-    test("F-293: opened cold, the command's details sit between its summary and the reply", async ({
+    test("F-293: opened cold, the command's details sit under its summary, in the run's line under the reply", async ({
       page,
     }) => {
       await onTurn(page, record(true));
@@ -373,11 +783,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const summary = await card.locator(":scope > summary").boundingBox();
       const panel = await card.getByRole("tabpanel").boundingBox();
       expect(panel!.y).toBeGreaterThanOrEqual(summary!.y + summary!.height);
-      const { start, end } = await gapToReply(page, card);
-      expect(start).toBeGreaterThan(end);
+      const { reply } = await places(page, card);
+      expect(summary!.y).toBeGreaterThan(reply.bottom);
     });
 
-    test("F-293: opened cold, each command stays between the messages around it", async ({
+    test("F-293 #4730: opened cold, the messages stand in the chat in order and the commands in the run's line in order", async ({
       page,
     }) => {
       const held = record(true);
@@ -397,36 +807,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           { ...held.items[0]!, id: "disk", title: "df -h", detail: "64% used", ordinal: 2 },
         ],
       });
-      const card = await opened(page);
-      await page.mouse.move(0, 0);
-      await settle(page);
-      const rows = transcript(page).locator(".bubble, details.card.action");
+      await openRunActions(page);
+      const rows = transcript(page).locator(
+        ".bubble, .run-line > summary, details.card.action > summary",
+      );
       await expect(rows).toHaveText([
         "Read your instructions",
         intro,
-        /AGENTS\.md/,
         REPLY,
-        /df\s*-h/,
         last,
+        /2 actions/,
+        /2 calls/,
       ]);
-      const { start, end } = await gapToReply(page, card);
-      expect(start).toBeGreaterThan(end);
+      await rows.last().click();
+      const steps = transcript(page).locator(".run-line details.step");
+      await expect(steps).toHaveCount(2);
+      await expect(steps.nth(0)).toHaveAttribute("data-call", "read-instructions");
+      await expect(steps.nth(1)).toHaveAttribute("data-call", "disk");
+      await page.mouse.move(0, 0);
+      await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-cold-dark-${size.name}.png`);
     });
 
-    test("with commands hidden, the run line stays after the reply and its list opens under it", async ({
+    test("#3888: with commands hidden, the reply has no run line after it and none of its actions", async ({
       page,
     }) => {
       await onTurn(page, record(true), "hide");
-      const line = transcript(page).getByTestId("run-line");
-      await line.locator("summary").first().click();
-      const listed = line.getByText("Ran a command");
-      await expect(listed).toBeVisible();
       const reply = transcript(page).locator(".bubble", { hasText: REPLY });
       await expect(reply).toHaveCount(1);
-      const replyEnd = await reply.evaluate((node) => node.getBoundingClientRect().bottom);
-      const lineTop = await line.evaluate((node) => node.getBoundingClientRect().top);
-      expect(lineTop).toBeGreaterThan(replyEnd);
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
+      await expect(transcript(page).locator("details.card.action")).toHaveCount(0);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-hidden-dark-${size.name}.png`);
@@ -440,9 +850,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         [null, "no-result"],
       ] as const) {
         await onTurn(page, refused(error));
+        // The turn finished, so the call is in its line like any other (#4730).
+        await expect(cardsInView(page)).toHaveCount(0);
+        await openRunActions(page);
         const card = transcript(page).locator("details.card.action");
         await card.locator(":scope > summary").click();
-        await expect(card).toContainText("Failed");
+        await expect(card).toContainText("Couldn't create a bot");
         await expect(card.getByRole("tabpanel")).toContainText(
           error ?? "No result was recorded for this action.",
         );
@@ -457,8 +870,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("F-726: a make_bot call refused outside Otto's main chat offers to open it, and opens it", async ({
       page,
     }) => {
+      // With commands hidden there is no run line (#3888): the failed call the run ended on stays
+      // in view on its own.
       await onTurn(page, refused(REFUSED), "hide");
-      await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
       const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
       await card.locator(":scope > summary").click();
       const open = card.getByRole("button", { name: "Open chat with Otto" });
@@ -510,6 +925,7 @@ function ownCalls(): TaskRecord {
     kind: "tool_call",
     title: "clawtrate: read_task",
     detail: "The task has three messages.",
+    engineTool: "read_task",
   };
   return {
     ...held,
@@ -526,7 +942,13 @@ function ownCalls(): TaskRecord {
     turns: [first, next],
     items: [
       read,
-      { ...read, id: "future", title: "clawtrate: future_tool", ordinal: 2 },
+      {
+        ...read,
+        id: "future",
+        title: "clawtrate: future_tool",
+        engineTool: "future_tool",
+        ordinal: 2,
+      },
       { ...held.items[0]!, ordinal: 3 },
       {
         ...read,
@@ -558,27 +980,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test("only the engine's tool rows carry the mark, in all four states", async ({ page }) => {
         await onTurn(page, ownCalls(), "show", theme);
         const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
+        // The stopped turn called a Clawtrate tool: its actions are folded under its line.
+        await transcript(page).locator("details.run-line[data-fold] > summary").click();
         for (const [id, label] of [
           ["read", "Read a task"],
           ["future", "Used a tool"],
-          ["failed", "Failed to read a task"],
+          ["failed", "Couldn't read a task"],
           ["stopped", "Stopped reading a task"],
-          ["running", "Reading a task"],
         ] as const) {
           const row = summary(id);
           await expect(row.getByRole("img", { name: "Clawtrate" })).toBeVisible();
           await expect(row.locator(".action-object")).toHaveText(label);
-          await expect(row).toHaveAccessibleName(new RegExp(`^${label} · Clawtrate(,|$)`));
+          // Its name is its status alone (#3376).
+          await expect(row).toHaveAccessibleName(`${label} · Clawtrate`);
         }
-        await expect(summary("failed")).toHaveText("Failed to read a task Task not found.");
+        // What the failed call said is its description, read after the name.
+        await expect(summary("failed")).toHaveAccessibleDescription("Task not found.");
+        await expect(summary("failed")).toHaveText("Couldn't read a task Task not found.");
         await expect(summary("stopped")).toHaveText("Stopped reading a task");
-        await expect(summary("running").locator(".action-elapsed")).toHaveText("0:07");
         const live = transcript(page).getByTestId("status-line");
         // The running read is drawn as its tool row: its first action, so no count yet.
         await expect(live).toHaveAttribute("data-tool", "clawtrate");
         await expect(live.getByTestId("status-phrase")).toHaveText("Reading a task");
         await expect(live.getByTestId("status-actions")).toHaveCount(0);
         await expect(live.locator(".status-elapsed")).toHaveText("0:19");
+        await expect(live.locator(".clawtrate-mark[data-live]")).toBeVisible();
         const ordinary = summary("read-instructions");
         await expect(ordinary.locator(".clawtrate-mark")).toHaveCount(0);
         await expect(ordinary).toHaveAccessibleName("Ran cat AGENTS.md, done");
@@ -593,26 +1019,92 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
         await transcript(page).getByRole("tab", { name: "Raw" }).click();
         await expect(transcript(page).getByRole("tabpanel")).toContainText("clawtrate: read_task");
+        // The running read is in the live row's block, drawn as any tool row is (#4730).
+        await live.click();
+        await expect(summary("running").getByRole("img", { name: "Clawtrate" })).toBeVisible();
+        await expect(summary("running").locator(".action-object")).toHaveText("Reading a task");
       });
     });
   }
 }
 
 /**
- * A turn of the engine's own tools, still running: it read one of Otto's tasks, which its result
- * names, and is rendering a page, which its arguments name. With `ended`, the render is done and a
- * command runs after it; with `finished`, the turn is over.
+ * A finished turn of two calls named as the engine's own tools that its record does not hold as
+ * its own: one brought over with imported history, one answered by another server under the
+ * engine's name. A third, the same read the engine did take, is marked.
  */
-function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
-  held: TaskRecord;
-  given: Given;
-} {
-  const held = record(after === "finished");
-  // A finished turn ended just now, half a second before the page's held clock, so its line fades.
+function unrecordedCalls(): TaskRecord {
+  const held = record(true);
+  const read: WorkItem = {
+    ...held.items[0]!,
+    id: "imported",
+    kind: "tool_call",
+    title: "mcp__clawtrate__read_task",
+    detail: "The task has three messages.",
+  };
+  return {
+    ...held,
+    items: [
+      read,
+      { ...read, id: "other-server", title: "clawtrate: render_page", ordinal: 2 },
+      { ...read, id: "own", engineTool: "read_task", ordinal: 3 },
+    ],
+  };
+}
+
+test.describe("Calls the engine's record does not hold as its own", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+  test("#3190: have no mark and no Clawtrate words, whatever they are called", async ({ page }) => {
+    await onTurn(page, unrecordedCalls(), "show", "dark");
+    const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
+    // The engine's own read folds the run's actions under its line.
+    await transcript(page).locator("details.run-line[data-fold] > summary").click();
+    for (const id of ["imported", "other-server"]) {
+      await expect(summary(id)).toBeVisible();
+      await expect(summary(id).locator(".clawtrate-mark")).toHaveCount(0);
+      await expect(summary(id)).not.toHaveAccessibleName(/Clawtrate|a task|a page/);
+    }
+    await expect(summary("own").getByRole("img", { name: "Clawtrate" })).toBeVisible();
+    await expect(summary("own")).toHaveAccessibleName("Read a task · Clawtrate");
+  });
+});
+
+/**
+ * A turn of the engine's own tools, each call marked as the engine's record marks it, with the
+ * title the record kept. `rendering`: it read one of Otto's tasks and is rendering a page, whose
+ * title the record has already: the engine's handler answered, and the program has not yet said
+ * the call is done. `ended`: the render is done and a
+ * command runs after it. `finished`: the read and the render done, the turn over. `single`, and
+ * `single-running`: the render alone, over or still going. `failed`: the turn failed on the render
+ * after the read. A turn that is over ended just now, half a second before the page's held clock,
+ * so its line fades.
+ */
+/** `failed-unsaid`: the turn fails on the call as `failed` does, with nothing said under the call. */
+type Scene =
+  | "rendering"
+  | "ended"
+  | "finished"
+  | "single"
+  | "single-running"
+  | "failed"
+  | "failed-unsaid";
+const FAILED_RENDER = "The page didn't load: a script on it threw an error.";
+const REPLIED_TIDES = "The tide tables are on the page, high and low water for tonight.";
+
+function titledTools(after: Scene = "rendering"): TaskRecord {
+  const failed = after === "failed" || after === "failed-unsaid";
+  const over = after === "finished" || after === "single" || failed;
+  const held = record(over);
   const turn: Turn = {
     ...held.turns[0]!,
     startedAt: AT - 4_000,
-    ...(after === "finished" ? { endedAt: AT + 500 } : {}),
+    ...(over ? { endedAt: AT + 500 } : {}),
+    ...(failed ? { status: "failed", failureKind: "other", failureMessage: FAILED_RENDER } : {}),
   };
   const read: WorkItem = {
     ...held.items[0]!,
@@ -621,13 +1113,24 @@ function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
     title: "mcp__clawtrate__read_task",
     detail: null,
     startedAt: AT - 3_500,
+    engineTool: "read_task",
+    engineTitle: "Harbour notes",
   };
   const render: WorkItem = {
     ...read,
     id: "render",
     ordinal: 2,
     title: "mcp__clawtrate__render_page",
-    status: after === "rendering" ? "running" : "completed",
+    engineTool: "render_page",
+    // A failed call keeps its mark and no title.
+    ...(failed ? {} : { engineTitle: "Tide tables" }),
+    status:
+      after === "rendering" || after === "single-running"
+        ? "running"
+        : failed
+          ? "failed"
+          : "completed",
+    ...(after === "failed" ? { detail: FAILED_RENDER } : {}),
     startedAt: AT - 2_000,
   };
   const then: WorkItem = {
@@ -635,26 +1138,42 @@ function titledTools(after: "rendering" | "ended" | "finished" = "rendering"): {
     id: "count-lines",
     ordinal: 3,
     title: "wc -l tides.csv",
-    status: after === "ended" ? "running" : "completed",
+    status: "running",
     detail: null,
     startedAt: AT - 500,
   };
-  const result = JSON.stringify({ id: "t-7", title: "Harbour notes", messages: [] });
+  const items =
+    after === "ended"
+      ? [read, render, then]
+      : after === "single" || after === "single-running"
+        ? [{ ...render, ordinal: 1 }]
+        : [read, render];
   return {
-    held: {
-      ...held,
-      messages: [{ ...held.messages[0]!, text: "Put tonight's tide times on a page." }],
-      turns: [turn],
-      items: after === "rendering" ? [read, render] : [read, render, then],
-    },
-    given: {
-      read: { result: { text: result, totalChars: result.length } },
-      render: { args: { title: "Tide tables" } },
-    },
+    ...held,
+    messages: [
+      { ...held.messages[0]!, text: "Put tonight's tide times on a page." },
+      // A turn that finished replied, after its actions.
+      ...(after === "finished" || after === "single"
+        ? [{ ...held.messages[1]!, text: REPLIED_TIDES, callsBefore: items.length }]
+        : []),
+    ],
+    turns: [turn],
+    items,
   };
 }
 
 const statusLine = (page: Page) => transcript(page).getByTestId("status-line");
+
+/** The cards drawn in the conversation itself, outside a live row's panel or a run's fold. */
+const cardsInView = (page: Page) =>
+  transcript(page).locator("details.card.action").filter({ visible: true });
+
+/** A picture of the scene as it now stands, the pointer at rest. */
+async function shot(page: Page, name: string) {
+  await page.mouse.move(0, 0);
+  await settle(page);
+  await expect(page).toHaveScreenshot(name);
+}
 
 for (const [size, theme] of [
   [SIZES.find(({ name }) => name === "1440")!, "dark"],
@@ -663,41 +1182,32 @@ for (const [size, theme] of [
 ] as const) {
   test.describe(`A Clawtrate tool row at ${size.name} in ${theme}`, () => {
     test.use(contextFor(size, theme));
-    test("the live line of a running Clawtrate tool is its row: the mark, the verb and title, the pill; a finished one keeps its title", async ({
+
+    test("while a Clawtrate tool runs its live row stands alone, and opens in place to the action it is on and the earlier ones", async ({
       page,
     }) => {
-      const { held, given } = titledTools();
-      await onTurn(page, held, "show", theme, given);
+      await onTurn(page, titledTools(), "hide", theme);
       const line = statusLine(page);
       await expect(line).toHaveAttribute("data-tool", "clawtrate");
-      // The mark stands where the bot was; the bot stays named in the line and in the list.
+      // The mark stands where the bot was; the bot stays named in the line and in the header.
       await expect(line.locator(".clawtrate-mark[data-live]")).toBeVisible();
-      await expect(line.locator(".presence")).toHaveCount(0);
       await expect(line.getByTestId("status-phrase")).toHaveText("Rendering “Tide tables”");
-      await expect(line).toHaveAccessibleName(
-        "Otto, working: Rendering “Tide tables”. Show the action.",
-      );
-      // The second action: the count joins the time in the pill.
-      await expect(line.locator(".status-meter")).toHaveText("2 actions0:04");
+      await expect(line).toHaveAccessibleName("Otto, working: Rendering “Tide tables”.");
       await expect(
         page.getByRole("button", {
           name: "Otto, Disk almost full on the media box. Show details.",
         }),
       ).toBeVisible();
-      if (!size.phone)
-        await expect(
-          page.getByTestId("bot-list").getByRole("button", { name: /^Otto, working/ }),
-        ).toBeVisible();
-      const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
-      await expect(summary("read").locator(".action-object")).toHaveText(
-        "Read task “Harbour notes”",
-      );
-      await expect(summary("read").getByRole("img", { name: "Clawtrate" })).toBeVisible();
-      await expect(summary("render").locator(".action-object")).toHaveText(
-        "Rendering “Tide tables”",
-      );
-      // At phone width the pill goes under the words, at the words' start. Measured where the
-      // words have risen in: their rise is finished, not waited out.
+      // The second action: the count joins the time in the pill, which ends in the chevron.
+      await expect(line.locator(".status-meter")).toHaveText("2 actions0:04");
+      await expect(line.locator(".status-meter .status-chevron")).toBeVisible();
+      expect(await turned(line.locator(".status-chevron"))).toBe("right");
+      // Its actions are under it, not drawn again above it.
+      await expect(cardsInView(page)).toHaveCount(0);
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      const panel = transcript(page).getByTestId("status-panel");
+      await expect(panel).toBeHidden();
+      // Measured where the words have risen in: their rise is finished, not waited out.
       await line.evaluate((element) => {
         for (const animation of element.getAnimations({ subtree: true }))
           if ((animation as CSSAnimation).animationName === "phrase-in") animation.finish();
@@ -708,13 +1218,169 @@ for (const [size, theme] of [
         expect(pill!.y).toBeGreaterThanOrEqual(words!.y + words!.height);
         expect(Math.abs(pill!.x - words!.x)).toBeLessThanOrEqual(1);
       } else {
-        expect(Math.abs(pill!.y + pill!.height / 2 - (words!.y + words!.height / 2))).toBeLessThan(
-          2,
-        );
+        expect(
+          Math.abs(pill!.y + pill!.height / 2 - (words!.y + words!.height / 2)),
+          JSON.stringify({ pill, words }),
+        ).toBeLessThan(2);
       }
-      await page.mouse.move(0, 0);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`engine-tool-row-${theme}-${size.name}.png`);
+      await shot(page, `engine-tool-row-running-${theme}-${size.name}.png`);
+
+      // Opened: the action it is on in two lines, then the earlier action, each its own press.
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(panel).toBeVisible();
+      const now = panel.locator("details.action-now");
+      await expect(now.locator(":scope > summary")).toHaveAccessibleName(
+        "Tide tables. Still running.",
+      );
+      await expect(now.locator(".action-now-name")).toHaveText("Tide tables");
+      const read = panel.locator('details.card.action[data-call="read"]');
+      await expect(read.locator(":scope > summary")).toHaveAccessibleName(
+        "Read task “Harbour notes” · Clawtrate",
+      );
+      await expect(read.locator(":scope > summary")).toHaveAccessibleDescription(/\S/);
+      await expect(read).not.toHaveAttribute("open", "");
+      await shot(page, `engine-tool-row-opened-${theme}-${size.name}.png`);
+      // One press further, the action's full body.
+      await now.locator(":scope > summary").click();
+      await expect(now).toHaveAttribute("open", "");
+      await expect(now.locator(".action-body")).toBeVisible();
+      // A later command keeps the earlier actions under the current row: no card comes back.
+      const later = titledTools("ended");
+      await turnIs(page, later);
+      await expect(line).not.toHaveAttribute("data-tool");
+      await expect(line.getByTestId("status-phrase")).toHaveText("Using the computer");
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(line.locator(".status-chevron")).toBeVisible();
+      // Every card drawn is in the panel, open: the two earlier actions, none above the row.
+      await expect(cardsInView(page)).toHaveCount(2);
+      await expect(panel.locator("details.card.action")).toHaveCount(2);
+      await expect(panel.locator("details.action-now > summary")).toHaveAccessibleName(
+        /Still running\.$/,
+      );
+    });
+
+    test("#4730: with commands shown the live row of a Clawtrate tool opens to the run's actions in order, the one it is on last", async ({
+      page,
+    }) => {
+      await onTurn(page, titledTools(), "show", theme);
+      const line = statusLine(page);
+      await expect(line).toHaveAttribute("data-tool", "clawtrate");
+      await expect(cardsInView(page)).toHaveCount(0);
+      await line.click();
+      const cards = transcript(page).getByTestId("status-panel").locator("details.card.action");
+      await expect(cards).toHaveCount(2);
+      await expect(cards.nth(0)).toHaveAttribute("data-call", "read");
+      await expect(cards.nth(1)).toHaveAttribute("data-call", "render");
+      await expect(cards.nth(1)).toHaveAttribute("data-status", "running");
+      // The run ends: its fold is open, with the same two.
+      await turnIs(page, titledTools("finished"));
+      const fold = transcript(page).locator("details.run-line[data-fold]");
+      await expect(fold).toHaveAttribute("open", "");
+      await expect(fold.locator("details.card.action")).toHaveCount(2);
+    });
+
+    test("when the run ends its actions fold to one line, the count and the time in a pill with the chevron, opening to the list", async ({
+      page,
+    }) => {
+      await onTurn(page, titledTools("finished"), "show", theme);
+      await expect(transcript(page).getByText(REPLIED_TIDES)).toBeVisible();
+      const fold = transcript(page).locator("details.run-line[data-fold]");
+      await expect(fold).toHaveCount(1);
+      // One line for the run: the fold takes the run line's place.
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(1);
+      const summary = fold.locator(":scope > summary");
+      await expect(summary).toHaveAccessibleName("2 actions · 0:04");
+      await expect(summary).toHaveText("2 actions0:04");
+      await expect(cardsInView(page)).toHaveCount(0);
+      await shot(page, `engine-tool-row-folded-${theme}-${size.name}.png`);
+      await summary.click();
+      await expect(fold).toHaveAttribute("open", "");
+      const cards = fold.locator("details.card.action");
+      await expect(cards).toHaveCount(2);
+      await expect(cards.nth(0).locator(":scope > summary")).toHaveAccessibleName(
+        "Read task “Harbour notes” · Clawtrate",
+      );
+      await expect(cards.nth(1).locator(":scope > summary")).toHaveAccessibleName(
+        "Rendered “Tide tables” · Clawtrate",
+      );
+      await expect(cards.nth(1).locator(":scope > summary")).toHaveAccessibleDescription(/\S/);
+      // Each folded action keeps its own press.
+      await cards.nth(1).locator(":scope > summary").click();
+      await expect(cards.nth(1)).toHaveAttribute("open", "");
+      await expect(cards.nth(0)).not.toHaveAttribute("open", "");
+    });
+
+    test("with a single action there is no count: running, the time and the chevron; folded, its finished row", async ({
+      page,
+    }) => {
+      const running = titledTools("single-running");
+      await onTurn(page, running, "show", theme);
+      const line = statusLine(page);
+      await expect(line.locator(".status-meter")).toHaveText("0:04");
+      await expect(line.locator(".status-meter .status-chevron")).toBeVisible();
+      await expect(line.getByTestId("status-actions")).toHaveCount(0);
+      await shot(page, `engine-tool-row-single-running-${theme}-${size.name}.png`);
+      const ended = titledTools("single");
+      await turnIs(page, ended);
+      // Folded, its one action is its finished row: the mark and its words, then the time.
+      const summary = transcript(page).locator("details.run-line[data-fold] > summary");
+      await expect(summary).toHaveAccessibleName("Rendered “Tide tables” · Clawtrate · 0:04");
+      await expect(summary).toHaveText("Rendered “Tide tables”0:04");
+      await expect(summary.locator(".clawtrate-mark")).toBeVisible();
+      await expect(cardsInView(page)).toHaveCount(0);
+      await shot(page, `engine-tool-row-single-${theme}-${size.name}.png`);
+    });
+
+    test("#3339: the failed call's reason in view above the card: the card points to no Details", async ({
+      page,
+    }) => {
+      await onTurn(page, titledTools("failed"), "show", theme);
+      const failed = cardsInView(page);
+      await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
+      const card = transcript(page).getByTestId("turn-error");
+      await expect(card).toContainText(`Otto couldn't finish this turn`);
+      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+      await expect(card).not.toContainText("The reason is under Details.");
+    });
+
+    test("#3339: the failed call with nothing said under it: the card still points to Details", async ({
+      page,
+    }) => {
+      await onTurn(page, titledTools("failed-unsaid"), "show", theme);
+      const failed = cardsInView(page);
+      await expect(failed).toHaveCount(1);
+      await expect(failed.locator(":scope > summary")).toContainText(
+        "Couldn't render an HTML page",
+      );
+      await expect(failed.locator(":scope > summary")).not.toContainText(FAILED_RENDER);
+      const card = transcript(page).getByTestId("turn-error");
+      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
+      await expect(card).toContainText("The reason is under Details.");
+    });
+
+    test("#3888: a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold under a line with no failed count", async ({
+      page,
+    }) => {
+      await onTurn(page, titledTools("failed"), "show", theme);
+      const failed = cardsInView(page);
+      await expect(failed).toHaveCount(1);
+      await expect(failed).toHaveAttribute("data-call", "render");
+      await expect(failed.locator(":scope > summary")).toContainText(
+        "Couldn't render an HTML page",
+      );
+      await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
+      await expect(transcript(page).getByRole("button", { name: "Try again" })).toBeVisible();
+      const summary = transcript(page).locator("details.run-line[data-fold] > summary");
+      await expect(summary).toHaveAccessibleName("2 actions · 0:04");
+      await expect(summary).not.toContainText("failed");
+      await shot(page, `engine-tool-row-failed-${theme}-${size.name}.png`);
+      await summary.click();
+      await expect(
+        transcript(page).locator(
+          'details.run-line[data-fold] details.card.action[data-call="read"]',
+        ),
+      ).toBeVisible();
     });
   });
 }
@@ -757,6 +1423,9 @@ for (const rate of [6, 30]) {
         "dark",
       ),
     );
+    // At 30x every frame, click and read takes thirty times as long: the time allowed is longer,
+    // never a wait for an animation, which each check holds at its end or steps by the page clock.
+    test.slow(rate === 30, "drawn at 30x CPU throttle");
 
     test("the baton, the ripple and the light run while the tool runs, by transform and opacity alone, and stop when it ends", async ({
       page,
@@ -764,8 +1433,8 @@ for (const rate of [6, 30]) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await page.clock.install({ time: NOW });
-      const { held, given } = titledTools();
-      await onTurn(page, held, "show", "dark", given);
+      // With commands hidden, where the line fades as its turn ends.
+      await onTurn(page, titledTools(), "hide", "dark");
       await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
       await expect(statusLine(page)).toHaveAttribute("data-tool", "clawtrate");
       const running = await motionIn(page);
@@ -780,7 +1449,7 @@ for (const rate of [6, 30]) {
       // The render ends and a command runs: the bot is back at its desk, and nothing of the
       // light is left.
       const ended = titledTools("ended");
-      await turnIs(page, ended.held, ended.given);
+      await turnIs(page, ended);
       await expect(statusLine(page)).not.toHaveAttribute("data-tool");
       await expect(statusLine(page).locator(".presence")).toBeVisible();
       await expect(statusLine(page).locator(".status-sweep")).toHaveCount(0);
@@ -788,7 +1457,7 @@ for (const rate of [6, 30]) {
       // The turn ends: its line fades on the page's clock, held until the clock runs, in steps so
       // its frames run, and then it is gone.
       const finished = titledTools("finished");
-      await turnIs(page, finished.held, finished.given);
+      await turnIs(page, finished);
       const lines = transcript(page).locator(".status-line");
       await expect(lines).toHaveAttribute("data-leaving", "true");
       for (let step = 0; step < 8; step += 1) await page.clock.runFor(50);
@@ -803,8 +1472,7 @@ for (const rate of [6, 30]) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await page.clock.install({ time: NOW });
-      const { held, given } = titledTools();
-      await onTurn(page, held, "show", "dark", given, "&motion=reduce");
+      await onTurn(page, titledTools(), "show", "dark", "&motion=reduce");
       await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
       const line = statusLine(page);
       await expect(line).toHaveAttribute("data-tool", "clawtrate");
@@ -814,8 +1482,97 @@ for (const rate of [6, 30]) {
       expect(await motionIn(page)).toEqual([]);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     });
+
+    test("the live row and the fold open and close by their chevron, which turns, and a panel that rises in, by transform and opacity alone", async ({
+      page,
+    }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await page.clock.install({ time: NOW });
+      await onTurn(page, titledTools(), "show", "dark");
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      const line = statusLine(page);
+      const chevron = line.locator(".status-chevron");
+      const panel = transcript(page).getByTestId("status-panel");
+      // What may move: the chevron turns by transform alone; the panel rises in by transform and
+      // opacity alone.
+      expect(await chevron.evaluate((el) => getComputedStyle(el).transitionProperty)).toBe(
+        "transform",
+      );
+      expect(await turned(chevron)).toBe("right");
+      // Opened: the state is the control's and the panel's, then the motion is held at its end.
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(panel).toBeVisible();
+      expect(await moves(panel)).toEqual([{ name: "panel-in", moves: ["opacity", "transform"] }]);
+      await settleMotion(line);
+      await settleMotion(panel);
+      expect(await turned(chevron)).toBe("down");
+      expect(await panel.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+      // Closed: hidden at once, the chevron turned back.
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(panel).toBeHidden();
+      await settleMotion(line);
+      expect(await turned(chevron)).toBe("right");
+      // The run ends: its fold opens and closes the same way.
+      const finished = titledTools("finished");
+      await turnIs(page, finished);
+      for (let step = 0; step < 8; step += 1) await page.clock.runFor(50);
+      const fold = transcript(page).locator("details.run-line[data-fold]");
+      const foldChevron = fold.locator(":scope > summary .chevron");
+      expect(await foldChevron.evaluate((el) => getComputedStyle(el).transitionProperty)).toBe(
+        "transform",
+      );
+      expect(await turned(foldChevron)).toBe("right");
+      await fold.locator(":scope > summary").click();
+      await expect(fold).toHaveAttribute("open", "");
+      await expect(fold.locator("details.card.action").first()).toBeVisible();
+      await settleMotion(fold);
+      expect(await turned(foldChevron)).toBe("down");
+      await fold.locator(":scope > summary").click();
+      await expect(fold).not.toHaveAttribute("open", "");
+      await expect(fold.locator("details.card.action").first()).toBeHidden();
+      await settleMotion(fold);
+      expect(await turned(foldChevron)).toBe("right");
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    });
   });
 }
+
+/** Finish every finite animation and transition inside, so its end state can be read, held. */
+const settleMotion = (target: Locator) =>
+  target.evaluate((element) => {
+    for (const animation of element.getAnimations({ subtree: true }))
+      if (Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
+        animation.finish();
+  });
+
+/** Which way a chevron points, by its turn: drawn pointing right, a quarter turn points it down. */
+const turned = (target: Locator) =>
+  target.evaluate((element) => {
+    const matrix = new DOMMatrix(getComputedStyle(element).transform);
+    return matrix.isIdentity ? "right" : matrix.b > 0.99 ? "down" : `turned ${matrix.toString()}`;
+  });
+
+/** The animations on an element itself: their names and the properties their keyframes move. */
+const moves = (target: Locator) =>
+  target.evaluate((element) =>
+    element.getAnimations().map((animation) => ({
+      name: (animation as CSSAnimation).animationName,
+      moves: [
+        ...new Set(
+          (animation.effect as KeyframeEffect)
+            .getKeyframes()
+            .flatMap((frame) =>
+              Object.keys(frame).filter(
+                (key) => !["offset", "computedOffset", "easing", "composite"].includes(key),
+              ),
+            ),
+        ),
+      ].sort(),
+    })),
+  );
 
 test.describe("The bot's desk on consecutive actions", () => {
   test.use(

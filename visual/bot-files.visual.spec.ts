@@ -1,11 +1,12 @@
 // A file a bot handed over that isn't a picture, under its message (F-115): a
 // row with a document icon, the file's name and size, and Save. Each state
 // matches its baseline at 1440 and phone width in both themes: ready, too
-// large, not handed over, failed, saving and saved. The scene is written in the
-// gateway's own shapes (apps/desktop/src/fixture/bot-files.ts); the live check,
-// on the engine, is e2e-engine/handed-files.spec.ts.
+// large, not handed over, failed, saving and saved. The scene is the engine's
+// record (apps/desktop/src/fixture/bot-files.ts); a file not handed over is only
+// a gateway's, so its checks open on one (`gateway=on`). The live check, on the
+// engine, is e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
-import { reviewsDraftPdf } from "../tools/dev-gateway/src/scripted-files.ts";
+import { reviewsDraftPdf } from "../tools/scripted-files.ts";
 import {
   contextFor,
   expect,
@@ -21,8 +22,12 @@ import {
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 
-const open = (page: Page, theme: "light" | "dark") =>
-  openFixture(page, `scene=bot-files&${OTTO_DISK}&panel=closed`, theme);
+const open = (page: Page, theme: "light" | "dark", gateway = false) =>
+  openFixture(
+    page,
+    `${gateway ? "gateway=on&" : ""}scene=bot-files&${OTTO_DISK}&panel=closed`,
+    theme,
+  );
 const row = (page: Page, name: string) =>
   page.getByTestId("bot-file").filter({ has: page.getByText(name, { exact: true }) });
 type Connection = { gatewayId: string | null };
@@ -59,7 +64,7 @@ for (const size of [WIDE, PHONE]) {
       test.use(contextFor(size, theme));
 
       test("F-115: ready, too large and not handed over match their baseline", async ({ page }) => {
-        await open(page, theme);
+        await open(page, theme, true);
         await expect(row(page, "reviews-draft.pdf")).toHaveAttribute("data-state", "ready");
         await centre(page);
         await settle(page);
@@ -128,7 +133,7 @@ test.describe("bot files behaviour", () => {
     page.on("request", (request) => {
       if (request.url().includes("/api/chat/media/")) media.push(request.url());
     });
-    await open(page, "dark");
+    await open(page, "dark", true);
     const turn = page
       .getByTestId("transcript-turn")
       .filter({ hasText: "Both reviews are in this two-page draft." });

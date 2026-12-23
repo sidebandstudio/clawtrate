@@ -1,0 +1,176 @@
+// A bot's change to one of the person's settings, in its task on the engine (#3873), against
+// approved records, dark and light, at 1440 and at phone width: where new Codex bots start, with
+// Undo; once undone; with a newer change, which takes Undo away; and the card that asks first in a
+// run no person began. Each transcript is the engine client's fold of a made-up record
+// (packages/engine-client/src/fold/transcript.ts).
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
+import type { Message } from "../packages/engine/src/wire/frames.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
+import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { contextFor, expect, NOW, openFixture, picture, SIZES, type Theme } from "./fixture.ts";
+import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
+
+const AT = NOW.getTime();
+const SAID = "New Codex bots now use Codex\u00a0·\u00a0Work.";
+const BACK = "New Codex bots use Codex again.";
+const ASKS = "Use Codex\u00a0·\u00a0Work for new Codex bots? They use Codex\u00a0·\u00a0Home now.";
+
+const message = (id: string, ordinal: number, more: Partial<Message>): Message => ({
+  id,
+  taskId: TASK,
+  role: "person",
+  text: "",
+  status: "whole",
+  turnId: null,
+  fromBot: null,
+  commandId: null,
+  file: null,
+  files: [],
+  links: [],
+  checkInId: null,
+  line: null,
+  reactions: [],
+  createdAt: AT - 60_000 + ordinal * 1000,
+  ordinal,
+  ...more,
+});
+
+/** Otto's task: what was asked, then `more`. */
+const record = (more: Partial<TaskRecord>, asked: Partial<Message> = {}): TaskRecord => ({
+  sequence: 5,
+  task: { botId: "otto" } as TaskRecord["task"],
+  messages: [message("asked", 1, { text: "Start new Codex bots on Work.", ...asked })],
+  turns: [],
+  items: [],
+  requests: [],
+  earlier: false,
+  live: {},
+  ...more,
+});
+
+/** The task with the line of the change, as the engine keeps it. */
+function changed(change: Partial<NonNullable<Message["change"]>>): TaskRecord {
+  const held = record({});
+  const line = message("changed", 2, {
+    role: "system",
+    text: SAID,
+    change: {
+      changeId: "c1",
+      setting: "new-bots-start:codex",
+      botId: "otto",
+      from: "codex",
+      to: "work",
+      undone: false,
+      ...change,
+    },
+  });
+  return { ...held, messages: [...held.messages, line] };
+}
+
+/** A routine's run that asks before the same change. */
+const asking = (): TaskRecord =>
+  record(
+    {
+      turns: [
+        {
+          id: "turn-1",
+          taskId: TASK,
+          messageId: "asked",
+          status: "running",
+          canSteer: false,
+          stopRequested: false,
+          createdAt: AT - 59_000,
+          startedAt: AT - 58_000,
+          endedAt: null,
+          failureKind: null,
+          failureMessage: null,
+          resetsAt: null,
+          stopReason: null,
+          handed: true,
+        },
+      ],
+      requests: [
+        {
+          id: "tool-setting:new-bots-start:codex:1",
+          taskId: TASK,
+          turnId: "turn-1",
+          kind: "approval",
+          prompt: ASKS,
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Decline" },
+          ],
+          status: "open",
+          answer: null,
+          createdAt: AT - 50_000,
+        },
+      ],
+    },
+    { checkInId: "tidy" },
+  );
+
+async function show(page: Page, held: TaskRecord, theme: Theme) {
+  await openFixture(page, OPEN, theme);
+  await onEngine(page);
+  await page.evaluate(
+    ({ task, folded }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        connection: { ...state.connection, canApprove: true },
+        transcripts: {
+          ...state.transcripts,
+          [task]: {
+            ...state.transcripts[task]!,
+            ...folded,
+            sessionKey: task,
+            runsOn: state.connection.computer,
+          } as Transcript,
+        },
+      }));
+    },
+    { task: TASK, folded: transcriptOf(TASK, held, AT) },
+  );
+  return page.getByTestId("transcript");
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`A bot's change to a setting on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      for (const [name, title, change, words, undo] of [
+        ["changed", "says it, with Undo", {}, SAID, true],
+        [
+          "undone",
+          "says what is back once undone",
+          { undone: true, undoneText: BACK },
+          BACK,
+          false,
+        ],
+        ["replaced", "has no Undo after a newer change", { replacedBy: "p1" }, SAID, false],
+      ] as const)
+        test(`#3873: its line ${title}`, async ({ page }) => {
+          const line = (await show(page, changed(change), theme)).getByTestId("engine-line");
+          await expect(line.getByRole("status")).toHaveText(words);
+          const button = line.getByRole("button");
+          await expect(button).toHaveCount(undo ? 1 : 0);
+          if (undo) {
+            await expect(button).toHaveText("Undo");
+            await expect(button).toHaveAccessibleName(`Undo: ${SAID}`);
+          }
+          await picture(line, `setting-change-${name}-${theme}-${size.name}.png`);
+        });
+
+      test("#3873: a routine's run asks first, with Allow and Deny and never for good", async ({
+        page,
+      }) => {
+        const card = (await show(page, asking(), theme)).getByTestId("approval-card");
+        await expect(card.getByText(ASKS, { exact: true })).toBeVisible();
+        await expect(card.locator(".request-actions button")).toHaveText(["Allow", "Deny"]);
+        await picture(card, `setting-change-card-${theme}-${size.name}.png`);
+      });
+    });
+  }
+}

@@ -1,0 +1,440 @@
+// "Set up a task" in Settings › Connections: a job, then the bot and account for it, then each
+// access the bot is missing there, turned on together once the owner has seen them. It starts no
+// task and makes no routine: what it changes is the same access the account's page shows.
+
+import type { Bot, GoogleAccount, GoogleOffer, HelloStamp } from "@clawtrate/core";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { BotIcon, CheckIcon, ChevronIcon, MailIcon, PlusIcon, SparkleIcon } from "../icons.tsx";
+import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsRow } from "../settings/parts.tsx";
+import { ICONS, Sheet } from "./AccountPage.tsx";
+import { SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
+import { AddPermissionRow } from "./connect-parts.tsx";
+import { CalendarMark, GmailMark } from "./parts.tsx";
+import {
+  choicesFor,
+  failedWords,
+  fits,
+  JOBS,
+  jobsFor,
+  missingFor,
+  rowAdded,
+  shortOf,
+  TASK_WORDS,
+  type Job,
+  type Missing,
+  type TaskFailed,
+} from "./task-words.ts";
+import { ABILITY_WORDS, ACCESS_WORDS } from "./words.ts";
+import "./task.css";
+
+const MARKS: Record<Job, ReactNode> = { draft: <GmailMark />, calendar: <CalendarMark /> };
+
+/** Under the connected apps: the row that opens it. */
+export function GetStarted({ onOpen }: { onOpen: () => void }) {
+  return (
+    <SettingsGroup heading={TASK_WORDS.start} foot={ACCESS_WORDS.listNote}>
+      <SettingsCard>
+        <SettingsOpenRow
+          icon={<SparkleIcon />}
+          title={TASK_WORDS.title}
+          line={TASK_WORDS.titleLine}
+          testId="connections-start"
+          onOpen={onOpen}
+        />
+      </SettingsCard>
+    </SettingsGroup>
+  );
+}
+
+type Step =
+  | { step: "jobs" }
+  | { step: "pick"; job: Job; changed?: true; failed?: TaskFailed | null }
+  | {
+      step: "review";
+      job: Job;
+      botId: string;
+      accountId: string;
+      /**
+       * What the list was drawn from and the engine's state then: a press goes with that state, so
+       * the engine refuses one on anything changed since. Null takes the list as it is now.
+       */
+      drawn: { list: string; reviewed: number } | null;
+      note: { text: string; tone: "ok" | "warn" } | null;
+      /** What a press asked for and why it didn't all go through. */
+      failed: TaskFailed | null;
+    };
+
+const CARD = "connections-task";
+const inCard = (selector: string) =>
+  document.querySelector<HTMLElement>(`[data-testid="${CARD}"] ${selector}`);
+
+export function SetUpTaskDialog({
+  accounts,
+  bots,
+  first,
+  offer,
+  reviewed,
+  stamp,
+  busy,
+  onAllow,
+  onView,
+  onGone,
+  onClose,
+}: {
+  accounts: readonly GoogleAccount[];
+  bots: readonly Bot[];
+  /** The bot chosen as it opens. */
+  first: string | null;
+  offer: GoogleOffer | undefined;
+  reviewed: number;
+  stamp: HelloStamp;
+  busy: boolean;
+  /**
+   * Turns on what the job lists for the bot, held to the state at `seen`, and shows the account's
+   * page if the card is still open then. Answers what went wrong, or null.
+   */
+  onAllow: (
+    account: GoogleAccount,
+    bot: Bot,
+    job: Job,
+    missing: readonly Missing[],
+    seen: number,
+    open: () => boolean,
+  ) => Promise<string | null>;
+  onView: (account: GoogleAccount, bot: Bot) => void;
+  /** Nothing is left to set up: it closes itself, with what the last Allow left to say. */
+  onGone: (failed: TaskFailed | null) => void;
+  onClose: () => void;
+}) {
+  const [step, setStep] = useState<Step>({ step: "jobs" });
+  const [botId, setBotId] = useState(first);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [adding, setAdding] = useState<Extract<SignInFor, { kind: "add" }> | null>(null);
+  /** The list a press sent, drawn until it is answered. */
+  const [sent, setSent] = useState<readonly Missing[] | null>(null);
+  const open = useRef(true);
+  const heading = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    open.current = true;
+    heading.current = inCard("h2");
+    return () => {
+      open.current = false;
+    };
+  }, []);
+
+  const jobs = jobsFor(accounts, offer);
+  const none = jobs.length === 0 || bots.length === 0;
+  const gone = useRef(() => {});
+  useEffect(() => {
+    gone.current = () => onGone((step.step !== "jobs" && step.failed) || null);
+  });
+  // Nothing left to set up, as when the last account needs to sign in again. A sign-in under way
+  // says how it ended first.
+  useEffect(() => {
+    if (none && !sent && !adding) gone.current();
+  }, [none, sent, adding]);
+
+  /** Another step, with the keyboard on its title, or on what opened the step it came from. */
+  const to = (next: Step, focus = "h2") => {
+    flushSync(() => setStep(next));
+    (inCard(focus) ?? inCard("h2"))?.focus();
+  };
+
+  const on = step.step === "review" ? accounts.find(({ id }) => id === step.accountId) : undefined;
+  const who = step.step === "review" ? bots.find(({ id }) => id === step.botId) : undefined;
+  const ready =
+    step.step === "review" && on && who && fits(on, step.job, offer) ? { on, who } : null;
+  const now =
+    ready && step.step === "review" ? missingFor(ready.on, ready.who, step.job, offer) : [];
+  const list = shortOf(now);
+  if (step.step === "review" && !sent && !adding) {
+    if (!ready) setStep({ step: "pick", job: step.job, changed: true, failed: step.failed });
+    else if (step.drawn?.list !== list) {
+      // After a press that failed, a row may go as its change shows late. A row that comes is a
+      // change the owner hasn't seen, whatever was said before. With none left, nothing failed.
+      const more = step.drawn !== null && rowAdded(step.drawn.list, list);
+      setStep({
+        ...step,
+        drawn: { list, reviewed },
+        note:
+          more || (step.drawn && !step.failed)
+            ? { text: TASK_WORDS.changed, tone: "warn" }
+            : step.note,
+        failed: more || list === "" ? null : step.failed,
+      });
+    }
+  }
+  if (step.step === "pick" && !jobs.includes(step.job) && !none) setStep({ step: "jobs" });
+  // What held the keyboard went with the step or the list before: it goes to the title.
+  useEffect(() => {
+    const held = document.activeElement;
+    if (!adding && (held === null || held === document.body || held.tagName === "DIALOG"))
+      inCard("h2")?.focus();
+  }, [step.step, list, adding]);
+
+  const wordsOf = (failed: TaskFailed) =>
+    failedWords(
+      failed,
+      accounts.find(({ id }) => id === failed.accountId),
+      bots.find(({ id }) => id === failed.botId),
+    );
+
+  let title: string = TASK_WORDS.title;
+  let body: ReactNode;
+  if (step.step === "jobs")
+    body = (
+      <>
+        <p className="cx-card-line">{TASK_WORDS.pick}</p>
+        <SettingsCard>
+          {jobs.map((job) => (
+            <SettingsOpenRow
+              key={job}
+              icon={MARKS[job]}
+              tile
+              title={JOBS[job].name}
+              line={JOBS[job].line}
+              page={`task-${job}`}
+              onOpen={() => to({ step: "pick", job })}
+            />
+          ))}
+        </SettingsCard>
+      </>
+    );
+  else if (step.step === "pick") {
+    const { job } = step;
+    title = JOBS[job].name;
+    const choices = choicesFor(accounts, job, offer);
+    const usable = choices.filter(({ needs }) => needs === null);
+    const account = (usable.find((each) => each.account.id === accountId) ?? usable[0])?.account;
+    const bot = bots.find(({ id }) => id === botId) ?? bots[0];
+    // That the access changed is what the note says, unless some of it is on.
+    const said = step.failed ? wordsOf(step.failed) : null;
+    const failed = said === TASK_WORDS.changed ? null : said;
+    body = (
+      <>
+        {failed && <Failed text={failed} />}
+        {step.changed && <Note text={TASK_WORDS.chooseAgain} tone="warn" />}
+        <SettingsCard>
+          <SettingsRow icon={<BotIcon />} title={ACCESS_WORDS.bot}>
+            <Choice name={ACCESS_WORDS.bot} value={bot?.id} onChoose={setBotId}>
+              {bots.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </Choice>
+          </SettingsRow>
+          <SettingsRow icon={<MailIcon />} title={TASK_WORDS.account}>
+            <Choice name={TASK_WORDS.account} value={account?.id} onChoose={setAccountId}>
+              {choices.map(({ account: { id, address }, needs }) => (
+                <option key={id} value={id} disabled={needs !== null}>
+                  {needs === null ? address : `${address} · ${needs}`}
+                </option>
+              ))}
+            </Choice>
+          </SettingsRow>
+        </SettingsCard>
+        <p className="cx-card-line">{TASK_WORDS.adds}</p>
+        <Foot onBack={() => to({ step: "jobs" }, `[data-page="task-${job}"]`)}>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-next=""
+            onClick={() => {
+              if (!bot || !account) return;
+              to({
+                step: "review",
+                job,
+                botId: bot.id,
+                accountId: account.id,
+                drawn: null,
+                note: null,
+                failed: null,
+              });
+            }}
+          >
+            {TASK_WORDS.review}
+          </button>
+        </Foot>
+      </>
+    );
+  } else if (ready) {
+    const { on: account, who: bot } = ready;
+    const missing = sent ?? now;
+    const adds = missing.some(({ add }) => add !== null);
+    title = TASK_WORDS.review;
+    const allow = async () => {
+      if (busy || sent || !step.drawn) return;
+      const asked = missing.map(({ ability }) => ability);
+      setSent(missing);
+      setStep({ ...step, note: null, failed: null });
+      const text = await onAllow(
+        account,
+        bot,
+        step.job,
+        missing,
+        step.drawn.reviewed,
+        () => open.current,
+      );
+      if (!open.current) return;
+      setSent(null);
+      if (text !== null)
+        setStep({
+          ...step,
+          drawn: null,
+          note: null,
+          failed: { accountId: account.id, botId: bot.id, asked, text },
+        });
+    };
+    body = (
+      <>
+        <p className="cx-card-line cx-task-for">
+          {bot.name} · {account.address}
+        </p>
+        {step.note && <Note {...step.note} />}
+        {step.failed && <Failed text={wordsOf(step.failed)} />}
+        {missing.length > 0 ? (
+          <>
+            <SettingsCard testId="task-missing">
+              {missing.map(({ ability, line, renew, add }) =>
+                add ? (
+                  <AddPermissionRow
+                    key={ability}
+                    name={ABILITY_WORDS[ability].name}
+                    icon={ICONS[ability]}
+                    info={null}
+                    line={line}
+                    testId={`task-${ability}`}
+                    busy={busy}
+                    onAdd={() => setAdding({ kind: "add", accountId: account.id, group: add })}
+                  />
+                ) : (
+                  <SettingsRow
+                    key={ability}
+                    icon={ICONS[ability]}
+                    title={ABILITY_WORDS[ability].name}
+                    line={renew ? <span className="cx-renew">{line}</span> : line}
+                    testId={`task-${ability}`}
+                  >
+                    <PlusIcon className="cx-task-plus" />
+                  </SettingsRow>
+                ),
+              )}
+            </SettingsCard>
+            <p className="cx-card-line">{TASK_WORDS.sending}</p>
+          </>
+        ) : (
+          <p className="cx-task-on" data-testid="task-all-on">
+            <CheckIcon />
+            {TASK_WORDS.allOn(bot.name)}
+          </p>
+        )}
+        <Foot
+          onBack={() => {
+            if (!sent) to({ step: "pick", job: step.job }, "[data-next]");
+          }}
+        >
+          {missing.length === 0 ? (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              onClick={() => onView(account, bot)}
+            >
+              {TASK_WORDS.view}
+            </button>
+          ) : (
+            // Each access has to be held by the sign-in first: until then, adding it is the step.
+            !adds && (
+              <button
+                // Another list is another button: a press begun on the last one turns nothing on.
+                key={shortOf(missing)}
+                type="button"
+                className="button"
+                data-variant="primary"
+                aria-disabled={busy || undefined}
+                aria-busy={sent !== null || undefined}
+                onClick={() => void allow()}
+              >
+                {TASK_WORDS.allow}
+              </button>
+            )
+          )}
+        </Foot>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Sheet title={title} testId={CARD} onClose={onClose}>
+        <div className="cx-task">{body}</div>
+      </Sheet>
+      {adding && offer && (
+        <SignInDialog
+          of={adding}
+          offer={offer}
+          accounts={accounts}
+          reviewed={reviewed}
+          stamp={stamp}
+          fallbackFocus={heading}
+          onDone={(_id, text) => {
+            setAdding(null);
+            setStep((held) =>
+              held.step === "review"
+                ? { ...held, drawn: null, note: text === null ? null : { text, tone: "ok" } }
+                : held,
+            );
+          }}
+          onAgain={() => setAdding(null)}
+          onShow={onClose}
+          onClose={() => setAdding(null)}
+        />
+      )}
+    </>
+  );
+}
+
+const Note = ({ text, tone }: { text: string; tone: "ok" | "warn" }) => (
+  <p className="cx-task-note" data-tone={tone} role="alert" data-testid="task-note">
+    {text}
+  </p>
+);
+
+const Failed = ({ text }: { text: string }) => (
+  <p className="form-error cx-task-note" role="alert" data-testid="task-failed">
+    {text}
+  </p>
+);
+
+function Choice({
+  name,
+  value,
+  onChoose,
+  children,
+}: {
+  name: string;
+  value: string | undefined;
+  onChoose: (id: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <span className="cx-mode">
+      <select aria-label={name} value={value} onChange={(event) => onChoose(event.target.value)}>
+        {children}
+      </select>
+      <ChevronIcon />
+    </span>
+  );
+}
+
+const Foot = ({ onBack, children }: { onBack: () => void; children: ReactNode }) => (
+  <div className="b-actions cx-foot">
+    <button type="button" className="button" onClick={onBack}>
+      {TASK_WORDS.back}
+    </button>
+    {children}
+  </div>
+);

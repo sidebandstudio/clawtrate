@@ -13,12 +13,13 @@
 // electron-builder's output passes through and can include those values.
 // Keep signed-build logs private.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { build, Platform } from "electron-builder";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { LOGO_PATH, MANIFEST_PATH, sha256 } from "../../../tools/brand/src/make-icons.ts";
 import {
   APP_ID,
@@ -27,101 +28,174 @@ import {
   PRODUCT_NAME,
   winFastCompressionRequested,
 } from "./config.ts";
-import { checkHaptics } from "./haptics.ts";
+import { checkLinkModule, LINK_MODULE } from "./computer-link.ts";
+import {
+  checkDesktopTrial,
+  readComputerProof,
+  trialCommit,
+  type ComputerProof,
+} from "./computer-proof.ts";
+import { bundleTrial, checkDesktopArtifact, trialOutput } from "./computer-desktop.ts";
+import { takeConnections } from "./connections.ts";
+import { checkHaptics, checkNotices } from "./haptics.ts";
+import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
+import { checkSpeech } from "./speech.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 
 const APP_DIR = join(import.meta.dirname, "..");
 
-const target = process.argv[2];
-if (target !== "mac" && target !== "win") {
-  console.error("usage: node packaging/build.ts mac|win");
-  process.exit(2);
-}
-if (target === "mac" && process.platform !== "darwin") {
-  console.error("The macOS app is packaged on macOS.");
-  process.exit(1);
-}
-if (target === "win" && process.platform !== "win32") {
-  console.error("The Windows installer is packaged on Windows.");
-  process.exit(1);
+const ROOT = join(APP_DIR, "../..");
+
+/** Direct entry for the isolated worker. Only its existing signed Mac session
+ * supplies a request and a private output. Never accept a CLI flag here. */
+export async function packageComputerDesktop(env: NodeJS.ProcessEnv) {
+  if (env !== process.env || process.platform !== "darwin" || process.cwd() !== APP_DIR)
+    throw new Error("The private trial needs its dedicated Mac desktop process.");
+  const given = takeConnections(env);
+  const checkOutput = trialOutput(ROOT, env);
+  const { run } = await import("./release-beta.ts");
+  const { pinnedTeam } = await import("./engine-package.ts");
+  const proof = await readComputerProof(
+    {
+      kind: "desktop",
+      platform: process.platform,
+      commit: trialCommit(run, ROOT),
+      team: pinnedTeam(ROOT),
+    },
+    env,
+  );
+  await bundleTrial(proof, APP_DIR);
+  trialCommit(run, ROOT, proof.commit);
+  checkOutput();
+  await packageDesktop("mac", proof, given);
+  trialCommit(run, ROOT, proof.commit);
+  checkDesktopTrial(proof, env);
 }
 
-// The icons come from the logo through `pnpm brand:icons`; refuse stale ones.
-const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as { sourceSha256: string };
-if (manifest.sourceSha256 !== sha256(LOGO_PATH)) {
-  console.error("The icons are older than assets/brand/logo.png. Run `pnpm brand:icons` first.");
-  process.exit(1);
-}
-for (const file of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/index.html"]) {
-  if (!existsSync(join(APP_DIR, file))) {
-    console.error(`${file} is missing. Run \`electron-vite build\` first.`);
+/**
+ * Packages the app for `target`. `given`: the environment as it was with the sign-in settings,
+ * which only the step that compiles them gets, and no tool started here.
+ */
+export async function packageDesktop(
+  target: "mac" | "win",
+  proof?: ComputerProof,
+  given = takeConnections(process.env),
+) {
+  if (target === "mac" && process.platform !== "darwin") {
+    console.error("The macOS app is packaged on macOS.");
     process.exit(1);
   }
+  if (target === "win" && process.platform !== "win32") {
+    console.error("The Windows installer is packaged on Windows.");
+    process.exit(1);
+  }
+
+  // The icons come from the logo through `pnpm brand:icons`; refuse stale ones.
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as { sourceSha256: string };
+  if (manifest.sourceSha256 !== sha256(LOGO_PATH)) {
+    console.error("The icons are older than assets/brand/logo.png. Run `pnpm brand:icons` first.");
+    process.exit(1);
+  }
+  for (const file of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/index.html"]) {
+    if (!existsSync(join(APP_DIR, file))) {
+      console.error(`${file} is missing. Run \`electron-vite build\` first.`);
+      process.exit(1);
+    }
+  }
+
+  // Signing runs only with the owner's identities in the environment; a partial
+  // set stops here, before anything is built, naming the variables only.
+  const problems = signingProblems(process.env, target);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`Signing variables: ${problem}.`);
+    process.exit(1);
+  }
+  const plan = signingPlan(process.env);
+  console.log(signingSummary(plan, target));
+
+  // The exact Electron the app is developed and tested with.
+  const require = createRequire(join(APP_DIR, "package.json"));
+  const electronVersion = (require("electron/package.json") as { version: string }).version;
+
+  const platform = target === "mac" ? Platform.MAC : Platform.WINDOWS;
+  // A check build carries an identifier of its own, so the preferences macOS keeps
+  // by bundle id are never those of a Clawtrate someone uses.
+  const check = !proof && target === "mac" && process.argv[3] === "--check";
+  if (check) {
+    requireUnsignedEnvironment(process.env);
+    if (!process.argv[4] || !isAbsolute(process.argv[4])) {
+      console.error("usage: node packaging/build.ts mac --check <absolute folder>");
+      process.exit(2);
+    }
+  }
+  const env = check ? { ...given, [OUTPUT_VARIABLE]: process.argv[4] } : given;
+  if (
+    target === "win" &&
+    winFastCompressionRequested(env) &&
+    process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL == null
+  ) {
+    process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL = "1";
+  }
+  const config = builderConfig(env, electronVersion, proof);
+  const artifacts = await build({
+    projectDir: APP_DIR,
+    targets: platform.createTarget(check ? "dir" : undefined),
+    config: check
+      ? { ...config, appId: `${APP_ID}.check.${randomBytes(8).toString("hex")}` }
+      : config,
+    publish: "never",
+  });
+  for (const artifact of artifacts) console.log(artifact);
+
+  // What the macOS apps' signatures are, read back from the bundles. electron-builder
+  // skips signing in a pull request's CI run even with an identity set.
+  if (target === "mac") {
+    const output = packageOutput(env, APP_DIR);
+    const folders: ("mac-arm64" | "mac")[] =
+      check || macHostOnlyRequested(env)
+        ? [process.arch === "arm64" ? "mac-arm64" : "mac"]
+        : ["mac-arm64", "mac"];
+    for (const folder of folders) {
+      const app = join(output.path, folder, `${PRODUCT_NAME}.app`);
+      const shown = spawnSync("codesign", ["--display", "--verbose=2", app], { encoding: "utf8" });
+      const { kind, matches } = checkMacSignature(plan.mac, shown);
+      console.log(`Signature of ${output.label}/${folder}/${PRODUCT_NAME}.app: ${kind}.`);
+      if (!matches) {
+        console.error("The signature is not the one the signing variables asked for.");
+        if (proof) throw new Error("The private Mac build has the wrong signature.");
+        process.exitCode = 1;
+      }
+      // The trackpad feedback module, as signed into the app: it loads and answers.
+      checkHaptics(app);
+      console.log(`The trackpad feedback module of ${output.label}/${folder} loads.`);
+      checkNotices(app);
+      console.log(`The notification module of ${output.label}/${folder} loads.`);
+      const module = join(app, "Contents", "Helpers", LINK_MODULE);
+      execFileSync("codesign", ["--verify", "--strict", "--all-architectures", module]);
+      checkLinkModule(app);
+      console.log(`The computer connection module of ${output.label}/${folder} loads.`);
+      // The microphone, on the app and its speech helper alone; the helper and the usage strings.
+      checkMicrophone(app, plan.mac);
+      checkSpeech(app);
+      if (proof) {
+        const { run } = await import("./release-beta.ts");
+        checkDesktopArtifact(proof, app, folder, output.path, run);
+      }
+      console.log(
+        `The speech helper of ${output.label}/${folder} is signed and answers its probe.`,
+      );
+    }
+  }
 }
 
-// Signing runs only with the owner's identities in the environment; a partial
-// set stops here, before anything is built, naming the variables only.
-const problems = signingProblems(process.env, target);
-if (problems.length > 0) {
-  for (const problem of problems) console.error(`Signing variables: ${problem}.`);
-  process.exit(1);
-}
-const plan = signingPlan(process.env);
-console.log(signingSummary(plan, target));
-
-// The exact Electron the app is developed and tested with.
-const require = createRequire(join(APP_DIR, "package.json"));
-const electronVersion = (require("electron/package.json") as { version: string }).version;
-
-const platform = target === "mac" ? Platform.MAC : Platform.WINDOWS;
-// A check build carries an identifier of its own, so the preferences macOS keeps
-// by bundle id are never those of a Clawtrate someone uses.
-const check = target === "mac" && process.argv[3] === "--check";
-if (check) {
-  requireUnsignedEnvironment(process.env);
-  if (!process.argv[4] || !isAbsolute(process.argv[4])) {
-    console.error("usage: node packaging/build.ts mac --check <absolute folder>");
+if (import.meta.main) {
+  requireOrdinaryBuild(process.env);
+  const target = process.argv[2];
+  if (target !== "mac" && target !== "win") {
+    console.error("usage: node packaging/build.ts mac|win");
     process.exit(2);
   }
-}
-const env = check ? { ...process.env, [OUTPUT_VARIABLE]: process.argv[4] } : process.env;
-if (
-  target === "win" &&
-  winFastCompressionRequested(env) &&
-  process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL == null
-) {
-  process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL = "1";
-}
-const config = builderConfig(env, electronVersion);
-const artifacts = await build({
-  projectDir: APP_DIR,
-  targets: platform.createTarget(check ? "dir" : undefined),
-  config: check
-    ? { ...config, appId: `${APP_ID}.check.${randomBytes(8).toString("hex")}` }
-    : config,
-  publish: "never",
-});
-for (const artifact of artifacts) console.log(artifact);
-
-// What the macOS apps' signatures are, read back from the bundles. electron-builder
-// skips signing in a pull request's CI run even with an identity set.
-if (target === "mac") {
-  const output = packageOutput(env, APP_DIR);
-  for (const folder of check || macHostOnlyRequested(env)
-    ? [process.arch === "arm64" ? "mac-arm64" : "mac"]
-    : ["mac-arm64", "mac"]) {
-    const app = join(output.path, folder, `${PRODUCT_NAME}.app`);
-    const shown = spawnSync("codesign", ["--display", "--verbose=2", app], { encoding: "utf8" });
-    const { kind, matches } = checkMacSignature(plan.mac, shown);
-    console.log(`Signature of ${output.label}/${folder}/${PRODUCT_NAME}.app: ${kind}.`);
-    if (!matches) {
-      console.error("The signature is not the one the signing variables asked for.");
-      process.exitCode = 1;
-    }
-    // The trackpad feedback module, as signed into the app: it loads and answers.
-    checkHaptics(app);
-    console.log(`The trackpad feedback module of ${output.label}/${folder} loads.`);
-  }
+  await packageDesktop(target);
 }

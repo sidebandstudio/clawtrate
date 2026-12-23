@@ -72,11 +72,11 @@
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: Keeps the garden notes and says when to water.
   - paragraph: "Label: Garden · wren.clawtrate-bot.json. The file says it was written by Clawtrate 0.4.0."
-  - paragraph: "These files will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot."
+  - paragraph: "How it works and Personality will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot."
   - paragraph:
     - text: How it works · 4 lines
-    - button "About How it works"
     - button "Hide" [expanded]
+    - button "About How it works"
   - text: "# Wren Keep the garden notes short. Water on Tuesdays."
   - paragraph:
     - text: Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.
@@ -85,7 +85,7 @@
     - text: Settings · 3 to write
     - list:
       - listitem: "Model: openai/gpt-5.5-mini · Will be written"
-      - listitem: "Effort: low · Will be written"
+      - listitem: "How hard it thinks: low · Will be written"
       - listitem: "Fallback list: none · Will be written"
   - group: Not created · a Clawtrate file never carries these
   - contentinfo:

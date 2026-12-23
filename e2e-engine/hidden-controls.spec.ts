@@ -21,14 +21,14 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await expect(pane).toBeVisible();
   const tabs = pane.getByRole("tablist", { name: "Work" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Instructions", "Details"]);
+  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Details"]);
   await expect(pane.getByRole("tab", { name: /Computer/ })).toHaveCount(0);
 
   // The computer the engine runs on, and that it runs: no address.
   const connection = page.locator(".rail-footer .gateway-pill");
   await expect(connection).toHaveAccessibleName(/^This (Mac|PC|computer), running\.$/);
   await connection.click();
-  const menu = page.getByRole("menu", { name: "Machine and settings" });
+  const menu = page.getByRole("menu", { name: "Computer and settings" });
   await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
   for (const gone of [/gateway/, /^Disconnect$/, /^Get help/])
     await expect(menu.getByRole("menuitem", { name: gone })).toHaveCount(0);
@@ -147,7 +147,7 @@ test("a bot on the engine is copied, exported and imported from its four places"
 
   // The connection menu.
   await page.locator(".rail-footer .gateway-pill").click();
-  const connection = page.getByRole("menu", { name: "Machine and settings" });
+  const connection = page.getByRole("menu", { name: "Computer and settings" });
   await expect(item(connection, "Import a bot file…")).toBeVisible();
   await noEmptyRule(connection);
   await page.keyboard.press("Escape");

@@ -1,14 +1,22 @@
 // A person's files on a message: each file the host holds goes up to the engine a piece at a time,
 // then one `message.send` names them all. A picture sent is read back with `task.file`.
 import {
+  type AttachmentInfo,
   type ReplyQuote,
+  chunkBytesFor,
   fromBase64,
+  isReducedPictureSize,
   isShownPictureType,
   type AttachmentStore,
+  FILE_NOT_KEPT,
+  matchesType,
   MAX_PICTURE_BYTES,
   ownPictureRead,
+  type PicturePiece,
   toBase64,
   type OutgoingAttachment,
+  type OutgoingAttachmentInfo,
+  type RefusedFiles,
   type SentPictureRead,
   unansweredSend,
 } from "@clawtrate/core";
@@ -32,6 +40,8 @@ export const TOO_MANY_FILES = "Too many files for one message.";
 const MB = 1024 * 1024;
 export const fileTooLarge = (name: string) =>
   `${name} is too large. Files can be up to ${MAX_SENT_FILE_BYTES / MB} MB.`;
+/** A file another message of the task took meanwhile, from another window: never sent twice unsaid. */
+export const FILE_SENT = "A file of this message was already sent with another one.";
 /** A file whose upload ended before it was all there: the engine no longer has it. */
 export const fileStopped = (name: string) => `${name} stopped part way. Send the message again.`;
 
@@ -122,9 +132,55 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
 }
 
 /**
+ * What became of a refused message's files, all of them put (`putAs`, by the host's id): the engine
+ * keeps them from now with the draft they go back to, and the host lets its own copies go. An engine
+ * from before keeps none so: the ones put are removed, and the host's copies stay. Either way, each
+ * file the engine held and no longer has is named.
+ */
+async function keepRefused(
+  { client, policy, taken }: Viewer,
+  taskId: string,
+  ids: readonly string[],
+  putAs: ReadonlyMap<string, string>,
+  infoOf: ReadonlyMap<string, OutgoingAttachmentInfo>,
+): Promise<RefusedFiles> {
+  const held = ids.filter((id) => !putAs.has(id));
+  const gone = await Promise.all(
+    held.map(async (fileId) => {
+      // Its end is read, never its bytes: whether it is there.
+      const offset = infoOf.get(fileId)!.sizeBytes;
+      try {
+        await client.readNow("task.file", { taskId, fileId, offset });
+        return false;
+      } catch (error) {
+        return error instanceof EngineRefusal;
+      }
+    }),
+  );
+  const missing = held.filter((_, at) => gone[at]).map((id) => ({ id, why: "gone" as const }));
+  const put = [...putAs.values()];
+  const fileIds = [...held.filter((_, at) => !gone[at]), ...put];
+  try {
+    if (fileIds.length > 0) await client.call("file.keep", { taskId, fileIds });
+  } catch {
+    drop(client, put);
+    return { kept: [], missing };
+  }
+  policy.attachments?.release([...putAs.keys()]);
+  const kept = [...putAs].map(([id, fileId]) => {
+    const info = infoOf.get(id)!;
+    taken.set(fileId, { info });
+    return { id, file: { id: fileId, ...info } };
+  });
+  return { kept, missing };
+}
+
+/**
  * A message with the files the host holds for it, in one write: every file is put first, and if
  * one is refused nothing is sent and the ones put are removed. The host keeps its copies until the
- * message is taken, so the composer can put the files back and send again.
+ * message is taken, so the composer can put the files back and send again. For a composer that
+ * keeps files with its draft (`engineFiles`), a message the engine refuses leaves them there
+ * (`keepRefused`).
  */
 export async function sendWithFiles(
   viewer: Viewer,
@@ -134,13 +190,33 @@ export async function sendWithFiles(
   linkKeys?: readonly string[],
   replyTo?: string,
   quotes?: ReplyQuote[],
+  queue = false,
+  engineFiles?: readonly AttachmentInfo[],
+  past?: true,
 ): Promise<string> {
   const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
   if (store === undefined) throw new Error(NO_FILES);
   if (ids.length > MAX_MESSAGE_FILES) throw new Error(TOO_MANY_FILES);
+  // Kept with a draft from before this viewer, as after a restart.
+  for (const { id, ...info } of engineFiles ?? []) if (!taken.has(id)) taken.set(id, { info });
   // A file taken back is on the engine already, under the id the composer names it by.
   const own = ids.filter((id) => !taken.has(id));
+  const lost = store.missing(own);
+  const inMessage = (fileId: string) => {
+    const from = taken.get(fileId)?.from;
+    const messages = client.record(taskId)?.messages ?? [];
+    return messages.some(({ id, files }) => id !== from && files.some(({ id }) => id === fileId));
+  };
+  const sent = ids.filter((id) => taken.has(id) && inMessage(id));
+  if (lost.length > 0 || sent.length > 0) {
+    const missing = [
+      ...lost.map((id) => ({ id, why: "gone" as const })),
+      ...sent.map((id) => ({ id, why: "sent" as const })),
+    ];
+    const files: RefusedFiles = { kept: [], missing };
+    throw Object.assign(new Error(lost.length > 0 ? FILE_NOT_KEPT : FILE_SENT), { files });
+  }
   const files = store.get(own);
   // As it shows while it goes, in the order sent: each file by this host's copy, or a file taken
   // back by the engine's, which still holds it.
@@ -151,7 +227,7 @@ export async function sendWithFiles(
       const { fileName, mimeType, content } = file;
       return { info: { fileName, mimeType, sizeBytes: sizeOf(content) }, from: { content } };
     }
-    return { info: taken.get(id)!, from: { fileId: id } };
+    return { info: taken.get(id)!.info, from: { fileId: id } };
   });
   const attachments = shown.map(({ info }) => info);
   const sources = shown.map(({ from }) => from);
@@ -161,6 +237,7 @@ export async function sendWithFiles(
     files: sources,
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
+    ...(queue && { queue: true as const }),
   };
   // Taken, or sent with no answer: either way the composer keeps nothing to send again.
   const letGo = () => {
@@ -188,10 +265,18 @@ export async function sendWithFiles(
         ...links,
         ...reply,
         ...(quotes?.length && { quotes }),
+        ...(queue && !outgoing.now && { queue: true as const }),
+        ...(past && { pastWeekLimit: true as const }),
       };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
     } catch (error) {
+      // Refused with every file there: they stay with the draft, for as long as its words do.
+      if (engineFiles && error instanceof EngineRefusal && putAs.size === own.length) {
+        const infoOf = new Map(ids.map((id, at) => [id, attachments[at]!]));
+        const files = await keepRefused(viewer, taskId, ids, putAs, infoOf);
+        throw Object.assign(error, { files });
+      }
       drop(client, fileIds);
       throw error;
     } finally {
@@ -233,11 +318,62 @@ export async function readWhole(
   }
 }
 
+/**
+ * One piece of a picture read a piece at a time (`PicturePiece`), from `offset`: at most what one
+ * answer to a viewer carries (`maxChars`), so the host holds no more of the picture than that.
+ * `from` gives the bytes from `offset` on, as many as it has. The first piece must start as its
+ * type does, or it is no picture; anything else wrong with the read is null.
+ */
+export async function picturePiece(
+  picture: { mimeType: string; size: number; offset: number; maxChars: number | undefined },
+  from: (offset: number) => Promise<Uint8Array | null>,
+): Promise<PicturePiece | "not-a-picture" | null> {
+  const { size, offset } = picture;
+  const mimeType = picture.mimeType.toLowerCase();
+  if (offset >= size) return null;
+  const bytes = await from(offset);
+  if (bytes === null || bytes.length === 0) return null;
+  const piece = bytes.subarray(
+    0,
+    Math.min(bytes.length, chunkBytesFor(picture.maxChars), size - offset),
+  );
+  if (offset === 0 && !matchesType(mimeType, piece)) return "not-a-picture";
+  return {
+    status: "piece",
+    mimeType,
+    bytes: size,
+    offset,
+    data: toBase64(piece),
+    done: offset + piece.length >= size,
+  };
+}
+
+/** A file of the task's bytes from `offset`, as many as one `task.file` read gives; null if not. */
+export const taskFileFrom =
+  (client: EngineClient, taskId: string, fileId: string) =>
+  async (offset: number): Promise<Uint8Array | null> => {
+    const read = (await client.read("task.file", { taskId, fileId, offset })) as {
+      bytes: string;
+      offset: number;
+    };
+    return read.offset === offset ? fromBase64(read.bytes) : null;
+  };
+
+/** What a piece read answers a viewer: the piece, or why there is none. */
+const pieceAnswer = (piece: PicturePiece | "not-a-picture" | null): SentPictureRead =>
+  piece === null
+    ? { status: "failed", message: "The picture didn't load." }
+    : piece === "not-a-picture"
+      ? { status: "not-a-picture" }
+      : piece;
+
 export const FILE_COMMANDS = {
   async releaseAttachments(command, { client, policy, put: held, taken }) {
+    // One the host doesn't hold is the engine's, kept with a draft from before this viewer.
+    const engines = new Set(policy.attachments?.missing(command.attachmentIds));
     policy.attachments?.release(command.attachmentIds);
-    const fileIds = command.attachmentIds.flatMap((id) =>
-      taken.delete(id) ? [id] : (held.get(id) ?? []),
+    const fileIds = command.attachmentIds.flatMap(
+      (id) => held.get(id) ?? (taken.delete(id) || engines.has(id) ? [id] : []),
     );
     for (const id of command.attachmentIds) held.delete(id);
     drop(client, fileIds);
@@ -254,15 +390,30 @@ export const FILE_COMMANDS = {
       const info = going.attachments[command.index];
       const from = going.files[command.index];
       if (info === undefined || from === undefined) return { status: "gone" };
-      if (!isShownPictureType(info.mimeType) || info.sizeBytes > MAX_PICTURE_BYTES) {
-        return { status: "not-a-picture" };
+      if (!isShownPictureType(info.mimeType)) return { status: "not-a-picture" };
+      if (isReducedPictureSize(info.sizeBytes)) {
+        const picture = {
+          mimeType: info.mimeType,
+          size: info.sizeBytes,
+          offset: command.offset ?? 0,
+          maxChars: policy.maxResultChars,
+        };
+        if ("content" in from) {
+          const whole = fromBase64(from.content);
+          return pieceAnswer(
+            await picturePiece(picture, async (at) => whole?.subarray(at) ?? null),
+          );
+        }
+        return pieceAnswer(await picturePiece(picture, taskFileFrom(client, key, from.fileId)));
       }
-      const bytes =
-        "content" in from ? null : await readWhole(client, key, from.fileId, info.sizeBytes);
-      if (!("content" in from) && bytes === null) {
+      if (info.sizeBytes > MAX_PICTURE_BYTES) return { status: "not-a-picture" };
+      const content =
+        "content" in from
+          ? from.content
+          : await readWhole(client, key, from.fileId, info.sizeBytes);
+      if (content === null) {
         return { status: "failed", message: "The picture didn't load." };
       }
-      const content = "content" in from ? from.content : toBase64(bytes!);
       return ownPictureRead({ mimeType: info.mimeType, content }, (whole) =>
         transfers.start(viewer, whole, policy.maxResultChars),
       );
@@ -282,12 +433,20 @@ export const FILE_COMMANDS = {
       );
     const file = message?.files[command.index];
     if (file === undefined) return { status: "gone" };
-    if (!isShownPictureType(file.type) || file.size > MAX_PICTURE_BYTES) {
-      return { status: "not-a-picture" };
+    if (!isShownPictureType(file.type)) return { status: "not-a-picture" };
+    if (isReducedPictureSize(file.size)) {
+      const picture = {
+        mimeType: file.type,
+        size: file.size,
+        offset: command.offset ?? 0,
+        maxChars: policy.maxResultChars,
+      };
+      return pieceAnswer(await picturePiece(picture, taskFileFrom(client, key, file.id)));
     }
+    if (file.size > MAX_PICTURE_BYTES) return { status: "not-a-picture" };
     const bytes = await readWhole(client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: "The picture didn't load." };
-    return ownPictureRead({ mimeType: file.type, content: toBase64(bytes) }, (whole) =>
+    return ownPictureRead({ mimeType: file.type, content: bytes }, (whole) =>
       transfers.start(viewer, whole, policy.maxResultChars),
     );
   },

@@ -157,6 +157,13 @@ test.describe("ask about a pdf behaviour", () => {
       await reader(page).getByRole("button", { name: "Zoom in" }).click();
       await expect(level).not.toHaveText(now ?? "");
     }
+    // The text of the last width stays, scaled, until the page is drawn again at the new one a
+    // moment later, and is then written again: select in the new text, not in the old as it goes.
+    await expect(pdfPage(page, 2).locator(".pdf-text")).toHaveAttribute(
+      "style",
+      /transform: scale\(1\)/,
+      { timeout: 20_000 },
+    );
     await expect(pdfPage(page, 2).locator(".pdf-text")).toContainText("Blazes are painted", {
       timeout: 20_000,
     });

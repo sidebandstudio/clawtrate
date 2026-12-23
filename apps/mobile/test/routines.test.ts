@@ -12,26 +12,26 @@ import {
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
+import "./row-gestures.ts";
 import { createElement } from "react";
+import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { deferred } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import {
-  back,
-  current,
-  dropped,
-  panesFor,
-  type Route,
-  type RoutinesRoute,
-} from "../src/navigation.ts";
+import { back, current, panesFor, type Route, type RoutinesRoute } from "../src/navigation.ts";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import { Name } from "../src/components/ui.tsx";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
+import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
+import { NavBarScreen } from "../src/components/NavBar.tsx";
+import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK } from "../src/theme/tokens.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -49,12 +49,15 @@ vi.mock("react-native", async () => ({
   TextInput: "TextInput",
   ScrollView: "ScrollView",
   Pressable: "Pressable",
-  Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
+vi.mock("../src/components/RoutineTime.tsx", () => ({ RoutineTime: "RoutineTime" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/StateMark.tsx", () => ({ StateMark: "StateMark" }));
 vi.mock("../src/components/TaskActions.tsx", () => ({ useTaskActions: () => ({}) }));
@@ -67,8 +70,6 @@ vi.mock("../src/runtime.ts", () => ({
     ...(onEngine && { engine: true }),
   }),
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const NOW = Date.UTC(2026, 10, 29, 12);
 const KEY = "agent:main:notes";
@@ -102,7 +103,7 @@ function fixture(admin = false): ClawtrateState {
       ...initialState.connection,
       status: "connected",
       scopes: admin ? ["operator.admin"] : ["operator.read"],
-      canAdmin: admin,
+      canManage: admin,
       target: 5,
       connectedAt: NOW,
       gatewayId: "notes-gateway",
@@ -136,6 +137,7 @@ async function render(
   state: ClawtrateState,
   id: string | null = active.id,
   back?: { onBack: () => void; covered: boolean },
+  owner: Bot | null = bot,
 ) {
   latest = state;
   const content = createElement(
@@ -143,7 +145,7 @@ async function render(
     { value: themeFor("dark") },
     createElement(Routines, {
       state,
-      bot,
+      bot: owner,
       id,
       now: NOW,
       onRoutine,
@@ -161,22 +163,22 @@ async function render(
 const tree = () => JSON.stringify(view!.toJSON());
 // The stand-in host element names aren't intrinsics in React Native's declarations.
 const nativeType = (name: string) => name as ReactTestInstance["type"];
-const row = (id: string) =>
+// A routine or run row is a native button, or plain lines when it opens nothing.
+const isRow = (node: ReactTestInstance) =>
+  (node.type === nativeType("Button") || node.type === nativeType("VStack")) &&
+  typeof node.props.testID === "string" &&
+  modifierOf(node.props, "accessibilityLabel") !== undefined;
+const pressable = (id: string) =>
   view!.root.find((node) => node.type === nativeType("Pressable") && node.props.testID === id);
+const row = (id: string) => view!.root.find((node) => isRow(node) && node.props.testID === id);
+const spoken = (node: ReactTestInstance) => modifierOf(node.props, "accessibilityLabel");
 const press = async (node: ReactTestInstance) =>
   act(async () => node.props.onPress({ nativeEvent: {} }));
 const routineRows = () =>
-  view!.root.findAll(
-    (node) =>
-      node.type === nativeType("Pressable") &&
-      typeof node.props.testID === "string" &&
-      node.props.testID.startsWith("routine-"),
-  );
-const switchNode = () => view!.root.findByType(nativeType("Switch"));
+  view!.root.findAll((node) => isRow(node) && node.props.testID.startsWith("routine-"));
+const switchNode = () => view!.root.findByType(nativeType("Toggle"));
 const labels = (text: string) =>
-  view!.root.findAll(
-    (node) => node.type === nativeType("Pressable") && node.props.accessibilityLabel === text,
-  );
+  view!.root.findAll((node) => node.type === nativeType("Button") && node.props.label === text);
 const EMPTY = { runs: [], nextOffset: null };
 
 it("F-351: Run once now sends one stamped start and waits for the gateway's run on a paused routine", async () => {
@@ -201,7 +203,7 @@ it("F-351: Run once now sends one stamped start and waits for the gateway's run 
       },
     ],
   ]);
-  expect(labels("Starting…")[0]?.props.accessibilityState).toMatchObject({ busy: true });
+  expect(modifierOf(labels("Starting…")[0]!.props, "disabled")).toBe(true);
   expect(tree()).not.toContain("Running once.");
   await act(async () => pending.resolve({ status: "started", runId: "manual:notes:1:1" }));
   expect(tree()).toContain("Queued");
@@ -217,14 +219,14 @@ it("F-351: Run once now sends one stamped start and waits for the gateway's run 
   await showRun(NOW, null);
   expect(tree()).toContain("Running once. It stays paused.");
   expect(tree()).not.toContain("Queued");
-  expect(switchNode().props.value).toBe(false);
+  expect(switchNode().props.isOn).toBe(false);
   send.mockResolvedValueOnce({ status: "already-running" });
   await press(labels("Run once now")[0]!);
   expect(tree()).toContain("It's already running.");
   await showRun(null, NOW);
   expect(tree()).not.toContain("Running once.");
   expect(tree()).not.toContain("Queued");
-  expect(switchNode().props.value).toBe(false);
+  expect(switchNode().props.isOn).toBe(false);
 });
 
 it("F-351: a queue reply arriving after a fast run leaves the confirmed result visible", async () => {
@@ -280,7 +282,7 @@ it("F-351: a read-only, stale or moved routine cannot start and a late answer st
   const start = labels("Run now")[0]!.props.onPress;
   send.mockClear();
   for (const patch of [
-    { canAdmin: false },
+    { canManage: false },
     { gatewayId: "other" },
     { target: 6 },
     { connectedAt: NOW + 1 },
@@ -331,10 +333,10 @@ it("F-252: a read-only bot task list offers Routines at touch size", async () =>
       }),
     );
   });
-  const entry = row("bot-routines");
+  const entry = pressable("bot-routines");
   expect(entry.props.accessibilityLabel).toBe("Routines");
   expect(entry.props.style({ pressed: false }).at(-1)).toMatchObject({ minHeight: TOUCH.taskRow });
-  await press(row("bot-routines"));
+  await press(entry);
   expect(onRoutines).toHaveBeenCalledOnce();
 });
 
@@ -353,7 +355,7 @@ it("F-242: tapping the bot header opens its profile at the largest text size", a
       }),
     );
   });
-  const header = row("bot-name");
+  const header = pressable("bot-name");
   expect(header.props.accessibilityRole).toBe("button");
   expect(header.props.accessibilityLabel).toBe("Notes");
   expect(header.props.accessibilityHint).toBe("Opens profile");
@@ -377,28 +379,19 @@ it("F-252: lists only this bot's routines in schedule order and reads each wrapp
     "routine-Read agenda",
   ]);
   const running = row("routine-Check notes");
-  expect(running.props.accessibilityRole).toBe("button");
-  expect(running.props.accessibilityLabel).toMatch(
-    /^Check notes, Weekdays at 8:00 AM, New York, Next run, /,
-  );
-  expect(row("routine-Read agenda").props.accessibilityLabel).toContain("Paused");
-  expect(running.props.style({ pressed: false })).toMatchObject({
-    minHeight: TOUCH.taskRow,
-    backgroundColor: DARK["bg-bubble"],
-  });
-  // The name wraps at its spaces, each word a line of its own text; the other lines wrap freely.
-  const name = running.findByType(Name);
-  expect(name.props.numberOfLines).toBeUndefined();
-  const words = new Set(name.findAllByType(nativeType("Text")));
-  expect(
-    running
-      .findAllByType(nativeType("Text"))
-      .every(
-        (node) =>
-          (words.has(node) || node.props.numberOfLines === undefined) &&
-          node.props.allowFontScaling !== false,
-      ),
-  ).toBe(true);
+  expect(running.type).toBe(nativeType("Button"));
+  expect(spoken(running)).toMatch(/^Check notes, Weekdays at 8:00 AM, New York, Next run, /);
+  expect(spoken(row("routine-Read agenda"))).toContain("Paused");
+  const cell = view!.root.findAll((node) => node.type === nativeType("SwipeActions"))[1]!;
+  expect(modifierOf(cell.props, "listRowBackground")).toBe(DARK["bg-bubble"]);
+  // Every line wraps whole at the person's text size: none is cut to a line count.
+  const lines = running.findAllByType(nativeType("Text"));
+  expect(lines.map((node) => node.props.children)).toEqual([
+    "Check notes",
+    "Weekdays at 8:00 AM, New York",
+    expect.stringMatching(/^Next /),
+  ]);
+  expect(lines.every((node) => modifierOf(node.props, "lineLimit") === undefined)).toBe(true);
   expect(tree()).not.toMatch(/Animated|LayoutAnimation/);
   await press(row("routine-Check notes"));
   expect(onRoutine).toHaveBeenCalledExactlyOnceWith(active.id);
@@ -413,7 +406,7 @@ it("F-252: scrubs a cut credential in the routine row, spoken label and detail t
   expect(bounded.routines.routines[0]?.name).toBe(prefix + cut);
   send.mockResolvedValue(EMPTY);
   await render(bounded, null);
-  expect(row(`routine-${active.id}`).props.accessibilityLabel).toContain(prefix + REDACTED);
+  expect(spoken(row(`routine-${active.id}`))).toContain(prefix + REDACTED);
   expect(tree()).toContain(prefix + REDACTED);
   expect(tree()).not.toContain(cut);
   await render(bounded);
@@ -497,15 +490,19 @@ it("F-252: shows the scrubbed instruction, schedule and next run, and links only
   expect(tree()).toContain("Weekdays at 8:00 AM, New York");
   expect(tree()).toContain("Next run");
   expect(tree()).toContain("Nov 29");
+  expect(view!.root.findAllByType(nativeType("LabeledContent")).map(spoken)).toEqual([
+    "Schedule, Weekdays at 8:00 AM, New York",
+    expect.stringMatching(/^Next run, .*Nov 29/),
+  ]);
   expect(tree()).toContain(`Check notes.\\n${REDACTED}`);
   expect(tree()).not.toContain(secret);
   const [listed, unlisted] = routineRows();
-  expect(listed!.props.accessibilityRole).toBe("button");
-  expect(listed!.props.accessibilityLabel).toContain(`Failed: ${REDACTED}`);
-  expect(unlisted!.props.accessibilityRole).toBe("text");
+  expect(listed!.type).toBe(nativeType("Button"));
+  expect(spoken(listed!)).toContain(`Failed: ${REDACTED}`);
+  expect(unlisted!.type).toBe(nativeType("VStack"));
   expect(unlisted!.props.onPress).toBeUndefined();
-  expect(unlisted!.props.accessibilityLabel).toContain("Succeeded");
-  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  expect(spoken(unlisted!)).toContain("Succeeded");
+  expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
   await press(listed!);
   expect(onTask).toHaveBeenCalledExactlyOnceWith(task);
   latest = { ...latest, tasksByBot: {} };
@@ -532,9 +529,6 @@ it("F-252: folds the routines pane without changing its route, and Back from a r
   expect(current(chat, state)).toBe(chat);
   const replacement = { ...state, connection: { ...state.connection, gatewayId: "replacement" } };
   expect(current(detail, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, replacement)).toEqual(back(list));
-  expect(dropped(chat, null, { ...state, tasksByBot: { [bot.id]: [] } })).toBe(detail);
-  expect(dropped(chat, null, { ...state, tasksByBot: {} })).toBe(detail);
   state.connection.target++;
   expect(current(detail, state)).toEqual(back(list));
 });
@@ -646,7 +640,7 @@ it("F-252: two runs at the repeated local hour include different offsets", async
       nextOffset: null,
     });
     await render(fixture());
-    expect(routineRows().map((row) => row.props.accessibilityLabel)).toEqual([
+    expect(routineRows().map(spoken)).toEqual([
       expect.stringContaining("1:30 AM GMT-5"),
       expect.stringContaining("1:30 AM GMT-4"),
     ]);
@@ -734,7 +728,7 @@ it("F-252: a removed routine's open detail keeps its schedule and deletion notic
   expect(tree()).toContain("Couldn't load this bot's routines.");
   expect.soft(tree(), "failed").toContain("This routine was deleted.");
   expect(tree()).toContain("Weekdays at 8:00 AM, New York");
-  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
   expect(send.mock.calls.filter(([command]) => command.type === "readRoutineRuns")).toHaveLength(1);
 });
 
@@ -780,7 +774,7 @@ it("F-252: a one-shot's confirmed removal keeps its outcome and last confirmed h
   expect(tree()).toContain("Its run succeeded");
   expect(tree()).toContain("Skipped");
   expect(labels("Load older runs")).toHaveLength(0);
-  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
   await act(async () => pending.resolve(EMPTY));
   await render({
     ...state,
@@ -796,13 +790,10 @@ it("F-252: Active sends a stamped pause, flips immediately, and a refusal puts i
   send.mockResolvedValueOnce(EMPTY).mockReturnValueOnce(pending.promise);
   const state = fixture(true);
   await render(state);
-  expect(switchNode().props).toMatchObject({
-    accessibilityRole: "switch",
-    accessibilityLabel: "Active",
-    value: true,
-  });
-  await act(async () => switchNode().props.onValueChange(false));
-  expect(switchNode().props).toMatchObject({ value: false, disabled: true });
+  expect(switchNode().props).toMatchObject({ label: "Active", isOn: true });
+  await act(async () => switchNode().props.onIsOnChange(false));
+  expect(switchNode().props.isOn).toBe(false);
+  expect(modifierOf(switchNode().props, "disabled")).toBe(true);
   expect(send).toHaveBeenLastCalledWith({
     type: "setRoutineEnabled",
     id: active.id,
@@ -813,9 +804,78 @@ it("F-252: Active sends a stamped pause, flips immediately, and a refusal puts i
   await act(async () =>
     pending.resolve({ status: "refused", error: `The scheduler refused ${secret}.` }),
   );
-  expect(switchNode().props.value).toBe(true);
+  expect(switchNode().props.isOn).toBe(true);
   expect(tree()).toContain(`Couldn't pause: The scheduler refused ${REDACTED}.`);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    `Couldn't pause: The scheduler refused ${REDACTED}.`,
+    { queue: true },
+  );
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("F-252: a switch's answer from before a reconnect is neither shown nor read out", async () => {
+  const pending = deferred<unknown>();
+  send.mockResolvedValueOnce(EMPTY).mockReturnValueOnce(pending.promise);
+  const state = fixture(true);
+  await render(state);
+  await act(async () => switchNode().props.onIsOnChange(false));
+  expect(switchNode().props.isOn).toBe(false);
+  send.mockResolvedValue(EMPTY);
+  await render({
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1 },
+    routines: { ...state.routines, listedOn: 4 },
+  });
+  // The fresh value shows, but the unanswered pause still holds the switch.
+  expect(switchNode().props.isOn).toBe(true);
+  expect(modifierOf(switchNode().props, "disabled")).toBe(true);
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  await act(async () => pending.resolve({ status: "refused", error: "The scheduler refused." }));
+  expect(switchNode().props.isOn).toBe(true);
+  expect(modifierOf(switchNode().props, "disabled")).toBe(false);
+  expect(tree()).not.toContain("Couldn't pause");
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+});
+
+it("F-252: a switch's refusal that lands while a run's chat covers the page is read out on return", async () => {
+  const pending = deferred<unknown>();
+  send.mockResolvedValueOnce(EMPTY).mockReturnValueOnce(pending.promise);
+  const state = fixture(true);
+  const onBack = vi.fn();
+  await render(state, active.id, { onBack, covered: false });
+  await act(async () => switchNode().props.onIsOnChange(false));
+  await render(state, active.id, { onBack, covered: true });
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  await act(async () => pending.resolve({ status: "refused", error: "The scheduler refused." }));
+  expect(tree()).toContain("Couldn't pause: The scheduler refused.");
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+  await render(state, active.id, { onBack, covered: false });
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    "Couldn't pause: The scheduler refused.",
+    { queue: true },
+  );
+});
+
+it("F-351: a start still waiting on the connection before a reconnect doesn't hold Run now", async () => {
+  const state = fixture(true);
+  const first = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? new Promise(() => {}) : Promise.resolve(EMPTY),
+  );
+  send.mockImplementationOnce(() => Promise.resolve(EMPTY));
+  send.mockImplementationOnce(() => first.promise);
+  await render(state);
+  await act(async () => labels("Run now")[0]!.props.onPress({ nativeEvent: {} }));
+  await render({
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1 },
+    routines: { ...state.routines, listedOn: 4 },
+  });
+  await act(async () => labels("Run now")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(send.mock.calls.filter(([c]) => c.type === "runRoutineNow")).toHaveLength(2);
+  // The first start's late answer leaves the second one's Starting… alone.
+  await act(async () => first.resolve({ status: "already-running" }));
+  expect(labels("Starting…")).toHaveLength(1);
 });
 
 it("F-252: Active resumes through core and reads again after an unconfirmed answer", async () => {
@@ -825,7 +885,7 @@ it("F-252: Active resumes through core and reads again after an unconfirmed answ
     .mockResolvedValueOnce({ status: "unknown", error: "The gateway didn't answer in time." })
     .mockResolvedValueOnce(undefined);
   await render(state, paused.id);
-  await act(async () => switchNode().props.onValueChange(true));
+  await act(async () => switchNode().props.onIsOnChange(true));
   expect(send.mock.calls.slice(1)).toEqual([
     [
       {
@@ -839,16 +899,16 @@ it("F-252: Active resumes through core and reads again after an unconfirmed answ
     [{ type: "refreshRoutines" }],
   ]);
   expect(tree()).toContain("Not confirmed. The gateway didn't answer in time.");
-  expect(switchNode().props.value).toBe(false);
+  expect(switchNode().props.isOn).toBe(false);
 });
 
 it("F-252: a stale switch sends nothing after the grant, gateway, target or list changes", async () => {
   send.mockResolvedValue(EMPTY);
   const state = fixture(true);
   await render(state);
-  const flip = switchNode().props.onValueChange;
+  const flip = switchNode().props.onIsOnChange;
   for (const patch of [
-    { canAdmin: false },
+    { canManage: false },
     { gatewayId: "other" },
     { target: 6 },
     { connectedAt: NOW + 1 },
@@ -864,7 +924,7 @@ it("F-252: a stale switch sends nothing after the grant, gateway, target or list
     offset: 0,
   });
   await render({ ...state, connection: { ...state.connection, gatewayId: null } });
-  expect(view!.root.findAllByType(nativeType("Switch"))).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
 });
 
 it("F-252: Active rejects a moved routine and an outdated capped bot read", async () => {
@@ -878,24 +938,24 @@ it("F-252: Active rejects a moved routine and an outdated capped bot read", asyn
     ...state,
     routines: { ...state.routines, routines: [{ ...active, botId: "elsewhere" }] },
   };
-  await act(async () => switchNode().props.onValueChange(false));
+  await act(async () => switchNode().props.onIsOnChange(false));
   expect(send).toHaveBeenCalledTimes(1);
-  expect(switchNode().props.value).toBe(true);
+  expect(switchNode().props.isOn).toBe(true);
 
   const capped = { ...state.routines, routines: [], omitted: 1, revision: 4 };
   await render({ ...state, routines: capped });
   expect(send).toHaveBeenNthCalledWith(2, { type: "readBotRoutines", botId: bot.id });
   latest = { ...state, routines: { ...capped, revision: 5 } };
-  await act(async () => switchNode().props.onValueChange(false));
+  await act(async () => switchNode().props.onIsOnChange(false));
   expect(send).toHaveBeenCalledTimes(3);
-  expect(switchNode().props.value).toBe(true);
+  expect(switchNode().props.isOn).toBe(true);
 
   send
     .mockResolvedValueOnce({ routines: [active], omitted: 0 })
     .mockResolvedValueOnce(EMPTY)
     .mockResolvedValueOnce({ status: "refused", error: "No." });
   await render(latest);
-  await act(async () => switchNode().props.onValueChange(false));
+  await act(async () => switchNode().props.onIsOnChange(false));
   expect(send).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "setRoutineEnabled", id: active.id }),
   );
@@ -995,6 +1055,28 @@ it("on the engine, a run's row reads again once its task has finished, showing i
   expect(runReads()).toBe(2);
 });
 
+it("on the engine, older runs loaded stay below the first page read again once a run's task has finished", async () => {
+  onEngine = true;
+  const old = run(NOW - 60_000);
+  send
+    .mockResolvedValueOnce({ ...runIn("running"), nextOffset: 1 })
+    .mockResolvedValueOnce({ runs: [old], nextOffset: null })
+    .mockResolvedValueOnce({ ...runIn("done"), nextOffset: 1 });
+  await render(withTask("running"));
+  await press(labels("Load older runs")[0]!);
+  const shown = [
+    `routine-run-${active.id}:at:${NOW}`,
+    `routine-run-${active.id}:at:${NOW - 60_000}`,
+  ];
+  expect(routineRows().map((node) => node.props.testID)).toEqual(shown);
+  await render(withTask("done"));
+  await act(async () => {});
+  expect(runReads()).toBe(3);
+  expect(tree()).toContain("Done");
+  expect(routineRows().map((node) => node.props.testID)).toEqual(shown);
+  expect(labels("Load older runs")).toHaveLength(0);
+});
+
 it("on the engine, a queued task under a running run reads nothing again", async () => {
   onEngine = true;
   send.mockImplementation(stillRunning);
@@ -1024,4 +1106,307 @@ it("on a gateway, a failed read of the runs keeps its words and Try again", asyn
   await render(fixture(), active.id);
   expect(tree()).toContain("Couldn't load runs. Read failed.");
   expect(labels("Try again")).not.toHaveLength(0);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    "Couldn't load runs. Read failed.",
+    { queue: true },
+  );
+});
+
+it("#3369: All bots names each owner, sorts by next run and lets a row pause its routine", async () => {
+  const state = fixture(true);
+  const other = { ...bot, id: "garden", name: "Fern" };
+  state.bots.push(other);
+  const soon = {
+    ...active,
+    botId: other.id,
+    id: "water",
+    name: "Water plants",
+    nextRunAt: NOW + 1000,
+  };
+  state.routines.routines.push(soon);
+  await render(state, null, undefined, null);
+  expect(routineRows().map(spoken)).toEqual([
+    expect.stringMatching(/^Fern, Water plants,/),
+    expect.stringMatching(/^Notes, Check notes,/),
+    expect.stringMatching(/^Notes, Read agenda, Paused,/),
+  ]);
+  expect(tree()).not.toContain("New routine");
+  await press(row("routine-water"));
+  expect(onRoutine).toHaveBeenCalledWith("water");
+  send.mockResolvedValue({ status: "saved" });
+  await act(async () =>
+    view!.root.findByProps({ testID: "routine-active-water" }).props.onIsOnChange(false),
+  );
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "setRoutineEnabled", id: "water", enabled: false }),
+  );
+});
+
+it("#3369: a scoped All bots list keeps the engine rows and explains omissions without reading one bot", async () => {
+  const state = fixture();
+  state.routines.omitted = 2;
+  await render(state, null, undefined, null);
+  expect(routineRows()).toHaveLength(2);
+  expect(tree()).toContain(
+    "2 more routines than Clawtrate keeps. Choose a bot to see all of its routines.",
+  );
+  expect(send).not.toHaveBeenCalled();
+});
+
+/** The page on a pushed screen: what it sets in the system's navigation bar. */
+function inNavBar(page: ReturnType<typeof createElement>) {
+  const setOptions = vi.fn<(options: NativeStackNavigationOptions) => void>();
+  const element = createElement(
+    ThemeContext.Provider,
+    { value: themeFor("light") },
+    createElement(NavBarScreen.Provider, { value: { setOptions, holdBack: vi.fn() } }, page),
+  );
+  const bar = () => setOptions.mock.lastCall![0];
+  type Action = {
+    label: string;
+    icon: { name: string };
+    disabled?: boolean;
+    destructive?: boolean;
+    onPress: () => void;
+  };
+  const items = () =>
+    (bar().unstable_headerRightItems?.({}) ?? []) as (Action & {
+      type: string;
+      menu?: { items: Action[] };
+    })[];
+  return { element, bar, items };
+}
+
+it("#3418: in the system's navigation bar a bot's tasks are titled Tasks, with New task and Routines as its buttons", async () => {
+  const onNewTask = vi.fn();
+  const onRoutines = vi.fn();
+  const onBack = vi.fn();
+  const { element, bar, items } = inNavBar(
+    createElement(BotTasks, {
+      state: { ...fixture(), tasksByBot: {} },
+      bot,
+      seen: {},
+      now: NOW,
+      onBack,
+      onProfile: () => {},
+      onOpenTask: vi.fn(),
+      onNewTask,
+      onRoutines,
+    }),
+  );
+  await act(async () => {
+    view = create(element);
+  });
+  expect(bar()).toMatchObject({ title: "Tasks", headerLargeTitleEnabled: true });
+  expect(items().map(({ label, icon }) => [label, icon.name])).toEqual([
+    ["New task", "square.and.pencil"],
+    ["Routines", "clock"],
+  ]);
+  // The page's own Back and buttons give way to the bar's.
+  expect(view!.root.findAll((node) => node.type === nativeType("BackButton"))).toEqual([]);
+  expect(
+    view!.root.findAll((node) =>
+      ["new-task-button", "bot-routines"].includes(node.props.testID as string),
+    ),
+  ).toEqual([]);
+  await act(async () => items().forEach((item) => item.onPress()));
+  expect(onNewTask).toHaveBeenCalledOnce();
+  expect(onRoutines).toHaveBeenCalledOnce();
+  expect(onBack).not.toHaveBeenCalled();
+});
+
+it("#3418: in the system's navigation bar Routines has a large title and New routine, and a routine is titled with its name, with Run now and a menu of Edit and Delete", async () => {
+  const state = fixture(true);
+  latest = state;
+  send.mockResolvedValue(EMPTY);
+  const page = (id: string | null) =>
+    inNavBar(
+      createElement(Routines, { state, bot, id, now: NOW, onRoutine, onTask, onBack: vi.fn() }),
+    );
+  const list = page(null);
+  await act(async () => {
+    view = create(list.element);
+  });
+  expect(list.bar()).toMatchObject({ title: "Routines", headerLargeTitleEnabled: true });
+  expect(list.items().map(({ label, icon }) => [label, icon.name])).toEqual([
+    ["New routine", "plus"],
+  ]);
+  expect(view!.root.findAll((node) => node.props.testID === "new-routine")).toEqual([]);
+  expect(view!.root.findAll((node) => node.type === nativeType("BackButton"))).toEqual([]);
+  expect(view!.root.findAll((node) => node.props.testID === "routines-title")).toEqual([]);
+  // The bot the routines belong to stays as the page's first line.
+  expect(tree()).toContain("Notes");
+
+  const detail = page(active.id);
+  await act(async () => view!.update(detail.element));
+  expect(detail.bar()).toMatchObject({ title: "Check notes", headerLargeTitleEnabled: false });
+  expect(detail.items().map(({ type, label, icon }) => [type, label, icon.name])).toEqual([
+    ["button", "Run now", "play"],
+    ["menu", "More", "ellipsis.circle"],
+  ]);
+  const menu = detail.items()[1]!.menu!.items;
+  expect(menu.map(({ label, icon, destructive }) => [label, icon.name, destructive])).toEqual([
+    ["Edit", "pencil", false],
+    ["Delete", "trash", true],
+  ]);
+  // The page's own Run now and menu give way to the bar's.
+  expect(view!.root.findAllByProps({ testID: "routine-run-now" })).toHaveLength(0);
+  expect(view!.root.findAllByProps({ testID: "routine-more" })).toHaveLength(0);
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await act(async () => detail.items()[0]!.onPress());
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "runRoutineNow" }));
+  expect(detail.items()[0]).toMatchObject({ label: "Starting…", disabled: true });
+  await act(async () => detail.items()[1]!.menu!.items[0]!.onPress());
+  expect(tree()).toContain("routine-editor");
+});
+
+const cellOf = (id: string) =>
+  view!.root
+    .findAll((node) => node.type === nativeType("SwipeActions"))
+    .find((cell) => cell.findAll((node) => node.props.testID === `routine-${id}`).length > 0)!;
+const buttonsIn = (nodes: ReactTestInstance[]) =>
+  nodes.flatMap((node) => node.findAllByType(nativeType("Button")));
+const swipe = (cell: ReactTestInstance, edge: "leading" | "trailing") =>
+  buttonsIn(
+    cell.findAll(
+      (node) => node.type === nativeType("SwipeActions.Actions") && node.props.edge === edge,
+    ),
+  );
+const menu = (cell: ReactTestInstance) =>
+  buttonsIn(cell.findAllByType(nativeType("ContextMenu.Items")));
+const words = (buttons: ReactTestInstance[]) => buttons.map((button) => button.props.label);
+
+it("#3396: an All bots row pauses and resumes from its swipe and context menu, as its switch does, and offers Delete", async () => {
+  const state = fixture(true);
+  await render(state, null, undefined, null);
+  const cell = () => cellOf(active.id);
+  expect(words(swipe(cell(), "leading"))).toEqual(["Pause"]);
+  expect(words(swipe(cell(), "trailing"))).toEqual(["Delete"]);
+  expect(swipe(cell(), "trailing")[0]!.props.role).toBe("destructive");
+  expect(words(menu(cell()))).toEqual(["Pause", "Delete"]);
+  expect(words(swipe(cellOf(paused.id), "leading"))).toEqual(["Resume"]);
+  const pending = deferred<unknown>();
+  send.mockReturnValueOnce(pending.promise);
+  await press(swipe(cell(), "leading")[0]!);
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setRoutineEnabled", id: active.id, enabled: false }),
+  );
+  // The swipe, the menu and the switch show the one asked state, and wait for its answer.
+  expect(words(swipe(cell(), "leading"))).toEqual(["Resume"]);
+  expect(modifierOf(menu(cell())[0]!.props, "disabled")).toBe(true);
+  expect(view!.root.findByProps({ testID: `routine-active-${active.id}` }).props.isOn).toBe(false);
+  await act(async () => pending.resolve({ status: "saved" }));
+  await press(menu(cell())[1]!);
+  expect(tree()).toContain("routine-delete-sheet");
+});
+
+it("#3396: a bot's own list offers only Delete, to an admin, and a read-only list offers no row actions", async () => {
+  await render(fixture(true), null);
+  expect(words(swipe(cellOf(active.id), "leading"))).toEqual([]);
+  expect(words(swipe(cellOf(active.id), "trailing"))).toEqual(["Delete"]);
+  expect(words(menu(cellOf(active.id)))).toEqual(["Delete"]);
+  await act(async () => view!.unmount());
+  view = undefined;
+  await render(fixture(false), null, undefined, null);
+  expect(view!.root.findAllByType(nativeType("SwipeActions.Actions"))).toHaveLength(0);
+  expect(buttonsIn(view!.root.findAllByType(nativeType("ContextMenu.Items")))).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
+});
+
+it("#3540: a routine's page tints Run now and the More button, and leaves the menu of Edit and Delete in the system's colours", async () => {
+  send.mockResolvedValue(EMPTY);
+  await render(fixture(true));
+  const more = view!.root.findByProps({ testID: "routine-more" });
+  const row = more.parent!;
+  expect(row.type).toBe(nativeType("HStack"));
+  expect(modifierOf(row.props, "tint")).toBeUndefined();
+  expect(modifierOf(more.props, "tint")).toBeUndefined();
+  expect(modifierOf(more.props, "accessibilityLabel")).toBe("More");
+  expect(more.findByType(nativeType("Image")).props.color).toBe(DARK.accent);
+  const runNow = view!.root.find(
+    (node) => node.type === nativeType("Button") && node.props.testID === "routine-run-now",
+  );
+  expect(modifierOf(runNow.props, "tint")).toBe(DARK.accent);
+  expect(modifierOf(view!.root.findByProps({ testID: "routine-active" }).props, "tint")).toBe(
+    DARK.accent,
+  );
+});
+
+it("#3540: the routine list leaves its long-press menu in the system's colours and tints its switches", async () => {
+  await render(fixture(true), null, undefined, null);
+  expect(modifierOf(view!.root.findByType(nativeType("List")).props, "tint")).toBeUndefined();
+  const cell = cellOf(active.id);
+  expect(menu(cell).map((button) => modifierOf(button.props, "tint"))).toEqual([
+    undefined,
+    undefined,
+  ]);
+  const toggle = view!.root.findByProps({ testID: `routine-active-${active.id}` });
+  expect(modifierOf(toggle.props, "tint")).toBe(DARK.accent);
+  expect(modifierOf(swipe(cell, "leading")[0]!.props, "tint")).toBe(DARK.accent);
+});
+
+it("#3396: a routine's page puts Run now and a menu of Edit and Delete in its header, or in the folded Duo's vertical bar", async () => {
+  send.mockResolvedValue(EMPTY);
+  await render(fixture(true));
+  const more = view!.root.find(
+    (node) => node.type === nativeType("Menu") && node.props.testID === "routine-more",
+  );
+  expect(words(more.findAllByType(nativeType("Button")))).toEqual(["Edit", "Delete"]);
+  expect(view!.root.findByProps({ testID: "routine-delete" }).props.role).toBe("destructive");
+  await press(view!.root.findByProps({ testID: "routine-edit" }));
+  expect(tree()).toContain("routine-editor");
+  await act(async () => view!.unmount());
+
+  let items: { id: string; title: string; enabled: boolean }[] = [];
+  const shape: WindowShape = {
+    width: 466,
+    height: 900,
+    hasHinge: true,
+    sizeClass: "compact",
+    verticalBarEdge: "left",
+    nativeBar: true,
+    safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+    regions: [],
+  };
+  latest = fixture(true);
+  await act(async () => {
+    view = create(
+      createElement(
+        VerticalBarHost.Provider,
+        {
+          value: {
+            shape,
+            BarView: (props: BarProps) => {
+              items = props.items;
+              return null;
+            },
+          },
+        },
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(Routines, {
+            state: latest,
+            bot,
+            id: active.id,
+            now: NOW,
+            onRoutine,
+            onTask,
+            onBack: vi.fn(),
+          }),
+        ),
+      ),
+    );
+  });
+  expect(items.map(({ id, title }) => [id, title])).toEqual([
+    ["back", "Back to routines"],
+    ["routine-run-now", "Run now"],
+    ["routine-edit", "Edit"],
+    ["routine-delete", "Delete"],
+  ]);
+  expect(view!.root.findAllByProps({ testID: "routine-more" })).toHaveLength(0);
+  expect(labels("Run now")).toHaveLength(0);
 });

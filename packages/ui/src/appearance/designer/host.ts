@@ -1,3 +1,4 @@
+import type { MovingRead } from "../moving-read.ts";
 // What the theme designer needs from the appearance store, handed in as a prop. The designer works
 // out no colours and keeps no themes of its own: making six colours into every token, keeping text
 // readable, naming a theme apart from the others, and saving are the store's.
@@ -18,7 +19,9 @@ export type ThemeColours = {
 };
 
 /** A theme the designer read from an answer, or the one in use, for a question that refines it. */
-export type DesignedTheme = {
+export type DesignedTheme = Pick<ThemeSettings, "scene" | "look" | "layout" | "art"> & {
+  /** Checked edit scope, kept with the answer while the selection can change. */
+  change?: "art" | "ui" | "both";
   artwork?: ThemeSettings;
   name: string;
   light: ThemeColours;
@@ -47,7 +50,7 @@ export const SELECTION_CHANGED = "The selection changed. I kept your latest them
 
 export interface ThemeDesignerHost {
   /** The theme in use now, on the appearance shown, as six colours for each appearance. */
-  current(): DesignedTheme;
+  current(extended?: boolean): DesignedTheme;
   /**
    * The theme in use as one string, its id, name and saved colours, which changes whenever any of
    * them does. Words parked for refining it come back only while this is the same.
@@ -67,10 +70,14 @@ export interface ThemeDesignerHost {
     saving: () => void,
     source?: Theme,
   ): Promise<ThemeSettings>;
-  /** The picture stays on this device. Commit only while its draft is still current. */
+  /**
+   * The picture stays on this device. Commit only while its draft is still current. With
+   * `moving`, `url` is its still frame and the wallpaper moves (#3353).
+   */
   wallpaper?(
     url: string,
     active: () => boolean,
+    moving?: MovingRead,
   ): Promise<KeptTheme | { refused: string } | undefined>;
   /** The original theme, including any local wallpaper, pinned for this refinement. */
   source?(): Theme;
@@ -80,15 +87,15 @@ export interface ThemeDesignerHost {
     theme: DesignedTheme,
     source?: Theme,
     pictureContrast?: ArtContrast,
-  ): { target: string; name: string; session: boolean } | { refused: string };
+  ): { target: string; name: string; session: boolean; reversal: KeptTheme } | { refused: string };
   /** Whether the theme in use is one the designer made, as the store keeps it. */
   designed?(): boolean;
   extended?(): boolean;
   chooseExtended?(on: boolean): { line: string } | undefined;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */
   picks?(): readonly HostPick[];
-  /** What undoing the last pick brings back: the theme's name, or the mode's ("Dark"). */
-  backTo?(): string | undefined;
+  /** The change undoing the last pick takes back, as Undo names it: "theme switch" (#3376). */
+  undoes?(): string | undefined;
   /** The last pick undone: what was in use before it; with the store's line when for this session. */
   undoPick?(): void | { line: string };
   /** The appearance shown now, which the designer's header draws its swatches and light in. */

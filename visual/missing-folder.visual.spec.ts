@@ -1,6 +1,6 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
-import { onEngine } from "./bots-helpers.ts";
+import { onEngine, openInstructions } from "./bots-helpers.ts";
 import { type Fixture, TASK } from "./link-chips-helpers.ts";
 
 const folderPath = "/Volumes/Work/Clawtrate/bots/otto";
@@ -88,46 +88,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=details`);
       await onEngine(page);
       await setMissing(page, true);
-      await page.getByRole("tab", { name: "Instructions" }).click();
-      const tab = page.getByRole("tabpanel", { name: "Instructions" });
+      const tab = await openInstructions(page);
       await expect(tab).toContainText(`${missingFolder.title} ${missingFolder.reason}`);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`missing-folder-work-dark-${size.name}.png`);
     });
 
-    test("F-762: a Memory draft survives the folder going missing and coming back", async ({
+    test("F-762: Memory keeps a draft but takes no change while the folder is missing", async ({
       page,
     }) => {
       await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=details`);
       await onEngine(page);
-      await page.getByRole("tab", { name: "Instructions" }).click();
-      const tab = page.getByRole("tabpanel", { name: "Instructions" });
-      await tab.getByRole("button", { name: /^Memory/ }).click();
-      const edit = tab.getByRole("button", { name: "Edit", exact: true }).first();
+      await page.getByRole("button", { name: /^Bot settings/ }).click();
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      const edit = memory.getByRole("button", { name: "Edit", exact: true }).first();
       await edit.click();
-      const draft = tab.getByLabel("Memory text");
-      const save = tab.getByRole("button", { name: "Save memory" });
+      const draft = memory.getByLabel("Memory text");
+      const save = memory.getByRole("button", { name: "Save memory" });
       const text = "Keep the weekly notes together.";
       await draft.fill(text);
       await setMissing(page, true);
-      await expect(tab.getByRole("alert")).toHaveText(
+      await expect(memory.getByRole("alert")).toHaveText(
         `${missingFolder.title} ${missingFolder.reason}`,
       );
+      await expect(draft).toHaveValue(text);
+      await expect(save).toBeDisabled();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`missing-folder-memory-dark-${size.name}.png`);
-      await expect(draft).toHaveValue(text);
-      await expect(save).toBeDisabled();
       await setMissing(page, false);
-      await expect(tab.getByRole("alert")).toHaveCount(0);
+      await expect(memory.getByRole("alert")).toHaveCount(0);
       await expect(draft).toHaveValue(text);
       await expect(save).toBeEnabled();
-      await tab.getByRole("button", { name: "Cancel" }).click();
+      await memory.getByRole("button", { name: "Cancel" }).click();
       await setMissing(page, true);
-      await expect(edit).toBeDisabled();
-      await expect(tab.getByRole("button", { name: "Delete" }).first()).toBeDisabled();
-      await expect(tab.getByRole("button", { name: /^Add/ }).first()).toBeDisabled();
+      const changes = memory.getByRole("button", { name: /^(Edit|Forget|Add)/ });
+      await expect(changes.first()).toBeVisible();
+      for (const button of await changes.all()) await expect(button).toBeDisabled();
+      await setMissing(page, false);
+      await memory.getByRole("button", { name: "Forget", exact: true }).first().click();
+      const undo = memory.getByTestId("rail-notice").getByRole("button", { name: "Undo" });
+      await expect(undo).toBeEnabled();
+      await setMissing(page, true);
+      await expect(undo).toBeDisabled();
     });
   });
 }

@@ -1,7 +1,8 @@
 // The Cmd/Ctrl+K palette (docs/design/search.md): one list over the bots,
 // task names, messages, files, links, routines and settings. Only a group that
 // found something is drawn; a search that finds nothing says so in one line.
-// The query lives here while the palette is open and nowhere else.
+// The query lives here while the palette is open; the shell keeps the words typed through a result
+// opened, and hands them back when Search opens again.
 
 import {
   listedBots,
@@ -31,17 +32,34 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { appearanceStore, useAppearance } from "../appearance/store.ts";
+import { THEMES } from "../appearance/themes.ts";
+import { THEME_DOTS } from "../appearance/theme-choice.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
+import { useSpokenReplies } from "../call-offered.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
-import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
+import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
+import { offersLanguage, useLanguages } from "../speech-languages.ts";
+import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
-import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../settings-meta.ts";
+import { railTaskTitle } from "../rail-task-title.ts";
+import {
+  sectionNameOn,
+  sectionsOn,
+  type SettingsSection,
+  type SettingsShown,
+} from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { connectionsListed } from "../connections/Connections.tsx";
+import { useT3Code } from "../connections/T3Code.tsx";
+import { useAboutYou } from "../settings/AboutYouPage.tsx";
+import { computerUseShown } from "../settings/ComputerUsePage.tsx";
+import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
-import { findIn, indexLinks } from "./match.ts";
+import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
   asksRoutines,
@@ -50,6 +68,7 @@ import {
   FIRST_ROWS,
   goneLine as goneLineIn,
   GROUP_WORD,
+  hitSender,
   hitTitle,
   isDrawn,
   linkRefusedLine,
@@ -83,7 +102,8 @@ export type SearchTarget =
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
-  | { kind: "setting"; section: SettingsSection };
+  | { kind: "theme"; id: string }
+  | { kind: "setting"; section: SettingsSection; row?: string };
 
 /** Bots whose files one batch searches. */
 const FILE_BATCH = 8;
@@ -140,7 +160,17 @@ type Opening = {
 
 type Row = {
   key: string;
-  kind: "bot" | "task" | "message" | "file" | "link" | "routine" | "setting" | "action";
+  kind:
+    | "bot"
+    | "task"
+    | "message"
+    | "file"
+    | "link"
+    | "routine"
+    | "setting"
+    | "action"
+    | "command"
+    | "theme";
   name: string;
   lead?: ReactNode;
   first: ReactNode;
@@ -150,11 +180,15 @@ type Row = {
   note?: { text: string; tone?: "danger" };
   /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
   drag?: { key: string; link: string };
+  /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
+  exact?: true;
+  /** A bot or task named by the query itself: first of all. */
+  named?: true;
   open: () => void;
 };
 type Section = { line: string | null; tone?: "danger"; rows: Row[] };
 type Group = {
-  id: "bots" | "tasks" | "messages" | "files" | "links" | "routines" | "settings";
+  id: keyof typeof GROUP_WORD;
   name: string;
   /** Results it found; drawn after the name. */
   count: number;
@@ -188,31 +222,175 @@ function middleCut(name: string, max = 48): string {
 
 /**
  * Found by name alone on the engine, with no line: each line names something hidden there (the
- * default model, other chats, bot voice, the skill library, usage counts and budgets, OpenClaw's
- * update).
+ * default model, the skill library, usage counts and budgets, OpenClaw's update).
  */
 const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "accounts",
-  "general",
+  "allowed",
   "appearance",
   "usage",
   "updates",
 ]);
 
+/** Settings' pages and rows that went by other words, found by them still, each at its row. */
+const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
+  ["subscriptions", "accounts", null],
+  ["your plan", "usage", null],
+  ["app access", "access", null],
+  ["quiet hours", "notifications", "quiet-hours-switch"],
+  ["sound", "notifications", null],
+  ["dictate", "voice", "dictate-switch"],
+  ["dictation", "voice", "dictate-switch"],
+  ["microphone", "voice", "dictate-switch"],
+  ["your phone", "gateway", "settings-your-phone"],
+  ["your iPhone", "gateway", "settings-your-phone"],
+];
+
 /**
- * The Settings sections search offers, each with the line it shows and matches, if any, and the
- * other words it is found by. On the engine, Machines stands in the Gateway's place.
+ * Each page's own headings and rows, found by their names, as the page draws them on this
+ * engine's own computer. A row named by the computer itself names the computer: "This Mac".
+ */
+const PAGE_AT: typeof FOUND_AT = [
+  ["conversation", "general", null],
+  ["stop a reply that runs longer than", "general", null],
+  ["themes", "appearance", null],
+  ["studio", "appearance", null],
+  ["your messages", "appearance", null],
+  ["sidebar pictures", "appearance", null],
+  ...NOTIFICATIONS_DEVICE_LABELS.map((label): [string, SettingsSection, null] => [
+    label,
+    "notifications",
+    null,
+  ]),
+  ["privacy", "voice", null],
+  ["where speech goes", "voice", null],
+  ["show microphone", "voice", "dictate-switch"],
+  ["plan limits", "usage", null],
+  ["by bot", "usage", null],
+  ["connected apps", "access", null],
+  ["let bots use this Mac", "computer-use", null],
+  ["bots on this Mac", "computer-use", null],
+  ["Mac permissions", "computer-use", null],
+  ["during a session", "computer-use", null],
+  ["stop a session", "computer-use", null],
+  ["Clawtrate on this device", "updates", null],
+  ["your computers", "updates", null],
+  ["inside a run", "advanced", null],
+  ["show thinking", "advanced", null],
+  ["show commands", "advanced", null],
+  ["about Clawtrate", "advanced", null],
+];
+
+/** Voice's rows of spoken replies, found by their own words where the page has them. */
+const REPLIES_AT: typeof FOUND_AT = [
+  ["spoken replies", "voice", "voice-choice"],
+  ["sample", "voice", "voice-sample"],
+  ["speed", "voice", "voice-speed"],
+];
+
+/** Voice's Language row, found where the page has it. */
+const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];
+
+/** Voice's rows of the speech services a person can use with their own key, found where it has them. */
+const SERVICES_AT: typeof FOUND_AT = [
+  ["transcribe with", "voice", "voice-transcribe"],
+  ["privacy and billing", "voice", null],
+  ["use your own API", "voice", "voice-own-api"],
+  ["API key", "voice", "voice-own-api"],
+  ["OpenAI speech", "voice", "voice-own-api"],
+  ["ElevenLabs", "voice", "voice-own-api"],
+];
+
+/**
+ * The row a section opens at for the words searched, when they are a row's words. With Dictation
+ * Off its switch isn't there: what would turn it on again is.
+ */
+export function settingRow(
+  engine: boolean,
+  section: SettingsSection,
+  query: string,
+  dictationOff = false,
+) {
+  if (!engine && section === "gateway") return null;
+  const row = [
+    ...FOUND_AT,
+    ...(engine ? PAGE_AT : []),
+    ...REPLIES_AT,
+    ...LANGUAGE_AT,
+    ...SERVICES_AT,
+  ].find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  return dictationOff && row === "dictate-switch" ? "voice-transcribe" : row;
+}
+
+const NONE_SHOWN: SettingsShown = {
+  access: false,
+  computerUse: false,
+  teams: false,
+  skills: false,
+  notifications: false,
+  voice: false,
+};
+
+/**
+ * The Settings sections search offers, as Settings lists them here, each with the line it shows
+ * and matches, if any, and the other words it is found by. On the engine, Computers stands in the
+ * Gateway's place. General is found by About you where it has that row (`aboutYou`).
  */
 export function settingEntries(
   engine: boolean,
+  shown: SettingsShown = NONE_SHOWN,
+  aboutYou = false,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
-  if (!engine) return SETTINGS_SECTIONS;
-  return SETTINGS_SECTIONS.map(([section, name, line]) =>
+  const before = (section: SettingsSection) =>
+    [
+      ...FOUND_AT,
+      ...(engine ? PAGE_AT : []),
+      ...(shown.replies ? REPLIES_AT : []),
+      ...(shown.languages ? LANGUAGE_AT : []),
+      ...(shown.services ? SERVICES_AT : []),
+    ]
+      .filter(([, at]) => at === section && (engine || at !== "gateway"))
+      .map(([word]) => word);
+  if (!engine)
+    return sectionsOn(false, shown).map(([section, name, line]) =>
+      section === "general"
+        ? [section, name, line, GENERAL_FOUND_BY]
+        : [section, name, line, before(section)],
+    );
+  return sectionsOn(true, shown).map(([section, name, line]) =>
     section === "gateway"
-      ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
-      : [section, sectionNameOn(true, section, name), ENGINE_NAME_ONLY.has(section) ? null : line],
+      ? [
+          section,
+          MACHINES_WORDS.name,
+          MACHINES_WORDS.line,
+          [...MACHINES_WORDS.foundBy, ...before(section)],
+        ]
+      : [
+          section,
+          sectionNameOn(true, section, name),
+          ENGINE_NAME_ONLY.has(section) || line === "" ? null : line,
+          [
+            ...(section === "general"
+              ? [...GENERAL_FOUND_BY, ...(aboutYou ? ABOUT_YOU_FOUND_BY : [])]
+              : section === "allowed"
+                ? ALLOWED_FOUND_BY
+                : section === "computer-use"
+                  ? COMPUTER_USE_FOUND_BY
+                  : []),
+            ...before(section),
+          ],
+        ],
   );
 }
+
+/** General's long-reply row went by Turn time limit: those words still find it. */
+const GENERAL_FOUND_BY = ["time limit", "turn"];
+/** General's row about the person, and where that list was: on a bot's Memory page. */
+const ABOUT_YOU_FOUND_BY = ["about you", "memory about you", "remember"];
+/** The button on an approval that puts a row there. */
+const ALLOWED_FOUND_BY = ["always allow"];
+/** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
+const COMPUTER_USE_FOUND_BY = ["mac access", "screen recording", "accessibility", "take control"];
 
 /** The connection as a read's stamp, once an engine has welcomed it; else null. */
 const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
@@ -223,30 +401,68 @@ const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
 export function SearchPalette({
   state,
   kept = null,
+  themesFirst = false,
+  term = "",
   mac,
-  onOpen,
+  onOpen: onOpenTarget,
   onClose,
 }: {
   state: ClawtrateState;
+  /** The words typed when a result was last opened: Search opens with them, selected. */
+  term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
+  themesFirst?: boolean;
   /** ⌘ on a Mac, Ctrl elsewhere. */
   mac: boolean;
-  onOpen: (target: SearchTarget) => void;
+  /**
+   * Where a result goes, with the words typed in the field as it was opened, and whether it opens
+   * within the person's press (false when it opens once its task's history has loaded).
+   */
+  onOpen: (target: SearchTarget, term: string, pressed: boolean) => void;
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const replies = useSpokenReplies(state.connection);
+  const services = useSpeechServices(bridge.speech?.services);
+  const speechServices = !!services?.offered.length;
+  const dictationOff = services?.dictation === "off";
+  const languages =
+    offersLanguage(useLanguages(bridge.speech?.languages)) &&
+    (!dictationOff || (state.connection.calls === true && bridge.callSpeech !== undefined));
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState("");
-  const query = text.trim();
+  const [text, setText] = useState(themesFirst ? "" : term);
+  const typed = useRef(text);
+  useEffect(() => {
+    typed.current = text;
+  });
+  const onOpen = useCallback(
+    (target: SearchTarget, pressed = true) => onOpenTarget(target, typed.current, pressed),
+    [onOpenTarget],
+  );
+  // A theme filter is local to this window. Never use it as a content search.
+  const [themeFilter, setThemeFilter] = useState<string | null>(themesFirst ? "" : null);
+  const choosing = themeFilter !== null;
+  const query = choosing ? "" : text.trim();
+  const appearance = useAppearance();
+  const side = appearanceStore().shownMode();
+  const current = appearance[side];
+  const shortcut = mac ? "⇧⌘Y" : "Ctrl+Shift+Y";
+  const back = () => {
+    if (!choosing || themesFirst) return onClose();
+    setThemeFilter(null);
+    fieldRef.current?.focus();
+  };
   const [messages, setMessages] = useState<MessagesState>({ status: "idle" });
   const [routines, setRoutines] = useState<RoutinesState>({ status: "idle" });
   const [files, setFiles] = useState<FilesState>({ status: "idle" });
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  /** The person moved the active row, by key or pointer, since the text last changed. */
+  const chose = useRef(false);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -258,7 +474,12 @@ export function SearchPalette({
   const routinesAsked = asksRoutines(state.connection);
   const botsById = useMemo(() => new Map(state.bots.map((bot) => [bot.id, bot])), [state.bots]);
   const taskByKey = useMemo(
-    () => new Map(Object.values(state.tasksByBot).flatMap((list) => list.map((t) => [t.key, t]))),
+    () =>
+      new Map(
+        Object.values(state.tasksByBot).flatMap((list) =>
+          list.map((t) => [t.key, { ...t, title: railTaskTitle(t) }]),
+        ),
+      ),
     [state.tasksByBot],
   );
   // Bots and task titles only of the bots the sidebar lists (F-562); a message found in a task of
@@ -269,7 +490,10 @@ export function SearchPalette({
     [allBots, tasksByBot, showGatewayBot, kept],
   );
   const tasks = useMemo(
-    () => Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept)).flat(),
+    () =>
+      Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept))
+        .flat()
+        .map((task) => ({ ...task, title: railTaskTitle(task) })),
     [allBots, tasksByBot, showGatewayBot, kept],
   );
   const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
@@ -355,7 +579,8 @@ export function SearchPalette({
       generation.current += 1;
       pool.current.queue = [];
       clearTimeout(debounce.current);
-      if (onEngine()) void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
+      if (!themesFirst && onEngine())
+        void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the palette closes.
     [],
@@ -544,7 +769,7 @@ export function SearchPalette({
       clearTimeout(debounce.current);
       const engine =
         latest.current.state.connection.engine === true || bridge.info?.engine === true;
-      if (generation.current > 0 && engine)
+      if (!themesFirst && generation.current > 0 && engine)
         void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
       generation.current += 1;
       genStamp.current = {
@@ -556,6 +781,7 @@ export function SearchPalette({
       else pool.current.queue = [];
       setShown(new Set());
       setActiveKey(null);
+      chose.current = false;
       setOpening(null);
       setFileNote(null);
       setSaid("");
@@ -565,7 +791,7 @@ export function SearchPalette({
       setFiles({ status: !q ? "idle" : online ? (q.length < 2 ? "short" : "idle") : "offline" });
       return generation.current;
     },
-    [bridge],
+    [bridge, themesFirst],
   );
 
   useEffect(() => {
@@ -712,7 +938,7 @@ export function SearchPalette({
   // A message opens only once its task's loaded history holds it (search.md §9),
   // and only while the task still holds the session the result came from.
   const finishOpening = useCallback(
-    (open: Opening) => {
+    (open: Opening, pressed: boolean) => {
       // A restart in the same commit leaves this effect the previous render's opening.
       if (open.gen !== generation.current || open.reread) return;
       const outcome = openingOutcome(
@@ -732,13 +958,16 @@ export function SearchPalette({
       if (outcome === null) return;
       if (outcome.status === "open") {
         if (opened.current === open.key) opened.current = null;
-        onOpen({
-          kind: "message",
-          botId: open.hit.botId,
-          key: open.key,
-          messageId: open.hit.messageId,
-          said: open.hit.said,
-        });
+        onOpen(
+          {
+            kind: "message",
+            botId: open.hit.botId,
+            key: open.key,
+            messageId: open.hit.messageId,
+            said: open.hit.said,
+          },
+          pressed,
+        );
         return;
       }
       setOpening({ ...open, status: outcome.status, line: outcome.line });
@@ -746,7 +975,7 @@ export function SearchPalette({
     [onOpen, botName, where],
   );
   useEffect(() => {
-    if (opening?.status === "loading") finishOpening(opening);
+    if (opening?.status === "loading") finishOpening(opening, false);
   }, [opening, state.transcripts, finishOpening]);
 
   /**
@@ -816,7 +1045,7 @@ export function SearchPalette({
       title: string,
     ) => {
       const gone = goneLine(hit.botId, hit.sessionKey, hit.sessionId);
-      const said = openedSaid(title, hit.role, botName(hit.botId), hit.timestamp);
+      const said = openedSaid(title, hitSender(hit, botName), botName(hit.botId), hit.timestamp);
       const open: Opening = {
         rowKey,
         key: hit.sessionKey,
@@ -836,7 +1065,7 @@ export function SearchPalette({
           void bridge.send({ type: "closeSession", key: opened.current });
         opened.current = hit.sessionKey;
         load(open);
-      } else finishOpening(open);
+      } else finishOpening(open, true);
     },
     [bridge, botName, goneLine, finishOpening, load],
   );
@@ -852,10 +1081,71 @@ export function SearchPalette({
 
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
+  const computerUse = computerUseShown(state, bridge);
+  const t3CodeShown = useT3Code(state).row !== null;
+  const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const groups = useMemo((): Group[] => {
+    if (themeFilter !== null) {
+      const filter = themeFilter.trim();
+      const rows = [...appearance.saved, ...THEMES]
+        .filter((theme) => !filter || findIn(theme.name, filter))
+        .map((theme): Row => ({
+          key: `theme:${theme.id}`,
+          kind: "theme",
+          name: theme.id === current ? `${theme.name}, Current` : theme.name,
+          lead: (
+            <span className="s-colors" aria-hidden="true">
+              {THEME_DOTS.map((role) => (
+                <i key={role} style={{ backgroundColor: theme[side][role] }} />
+              ))}
+            </span>
+          ),
+          first: <Marked text={theme.name} query={filter} />,
+          ...(theme.id === current ? { hint: "Current" } : {}),
+          open: () => onOpen({ kind: "theme", id: theme.id }),
+        }));
+      return [
+        {
+          id: "themes",
+          name: "Change theme",
+          count: rows.length,
+          lines: [],
+          sections: [{ line: null, rows }],
+          actions: [],
+          searching: false,
+        },
+      ];
+    }
     if (!query) return [];
     const gen = generation.current;
     const out: Group[] = [];
+    if (
+      query.length >= 2 &&
+      ["Change theme", "themes", "colors"].some((word) => findIn(word, query)?.[0] === 0)
+    ) {
+      const command: Row = {
+        key: "command:theme",
+        kind: "command",
+        name: `Change theme, ${shortcut}`,
+        lead: (
+          <span className="s-icon">
+            <PaletteIcon />
+          </span>
+        ),
+        first: <Marked text="Change theme" query={query} />,
+        hint: shortcut,
+        open: () => setThemeFilter(""),
+      };
+      out.push({
+        id: "commands",
+        name: "Commands",
+        count: 1,
+        lines: [],
+        sections: [{ line: null, rows: [command] }],
+        actions: [],
+        searching: false,
+      });
+    }
     // A group's lines are only what a person acts on or what changes what its results mean: a
     // failure, a list that is stale, messages still being indexed. How search works is in
     // docs/design/search.md, not here.
@@ -875,6 +1165,7 @@ export function SearchPalette({
         first: <Marked text={bot.name} query={query} />,
         second: bot.theme ?? undefined,
         hint: "Open",
+        ...nameRank(bot.name, query),
         open: () => onOpen({ kind: "bot", botId: bot.id }),
       }));
     out.push({
@@ -884,7 +1175,8 @@ export function SearchPalette({
       lines: discoveryFailed
         ? [where === undefined ? SEARCH_WORDS.botsStale : SEARCH_WORDS.botsStaleOn(where)]
         : [],
-      sections: [{ line: null, rows: botRows }],
+      // Named by the query itself first, then with its words, the rest in the sidebar's order.
+      sections: [{ line: null, rows: rankRows(botRows) }],
       actions: [],
       searching: false,
     });
@@ -907,6 +1199,7 @@ export function SearchPalette({
             </>
           ),
           hint: "Open",
+          ...nameRank(task.title, query),
           ...(link === null ? {} : { drag: { key: task.key, link } }),
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
@@ -916,7 +1209,7 @@ export function SearchPalette({
       name: "Tasks",
       count: taskRows.length,
       lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
-      sections: [{ line: null, rows: taskRows }],
+      sections: [{ line: null, rows: rankRows(taskRows) }],
       actions: [],
       searching: false,
     });
@@ -973,7 +1266,29 @@ export function SearchPalette({
 
     if (routinesAsked) out.push(routinesGroup());
 
-    const settingRows: Row[] = settingEntries(state.connection.engine === true)
+    const engineHere = state.connection.engine === true;
+    const settingRows: Row[] = settingEntries(
+      engineHere,
+      {
+        access:
+          t3CodeShown ||
+          connectionsListed(
+            engineHere,
+            state.connection.google,
+            state.connections?.accounts,
+            state.serviceLinks?.offered,
+          ),
+        computerUse,
+        teams: state.connection.botTeams === true,
+        skills: state.connection.library === true,
+        notifications: bridge.notifications !== undefined,
+        voice: bridge.speech?.choice !== undefined || replies,
+        replies,
+        languages,
+        services: speechServices,
+      },
+      aboutYou,
+    )
       .filter(
         ([, name, line, also = []]) =>
           findIn(name, query) ||
@@ -992,7 +1307,10 @@ export function SearchPalette({
         first: <Marked text={name} query={query} />,
         ...(line === null ? {} : { second: line }),
         hint: "Open",
-        open: () => onOpen({ kind: "setting", section }),
+        open: () => {
+          const row = settingRow(engineHere, section, query, dictationOff);
+          onOpen({ kind: "setting", section, ...(row ? { row } : {}) });
+        },
       }));
     out.push({
       id: "settings",
@@ -1003,7 +1321,9 @@ export function SearchPalette({
       actions: [],
       searching: false,
     });
-    return out;
+    // A group holding a bot or task named by the query first, then one holding its words, each
+    // group otherwise where it was (`rankGroups`).
+    return rankGroups(out);
 
     // Neither is drawn: the palette's one status line says the search is offline or still going.
     function notDrawn(group: Pick<Group, "id" | "name">): Group {
@@ -1019,16 +1339,17 @@ export function SearchPalette({
       reply: MessageSearch,
       wasListed: ReadonlySet<string>,
     ): Row[] {
-      return newestFirst(hits).map((hit) => {
+      const rows: Row[] = newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
-        const who = messageSender(hit.role, botName(hit.botId));
-        const snippet = snippetText(hit.snippet);
+        const sender = hitSender(hit, botName);
+        const who = messageSender(sender, botName(hit.botId));
+        const snippet = hit.plain ? hit.snippet : snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
           key: rowKey,
           kind: "message" as const,
-          name: messageRowName(title, hit.role, botName(hit.botId), hit.timestamp, snippet),
+          name: messageRowName(title, sender, botName(hit.botId), hit.timestamp, snippet),
           lead: avatar(hit.botId),
           first: (
             <>
@@ -1042,9 +1363,12 @@ export function SearchPalette({
           ),
           second: <span className="s-clamp">{snippet}</span>,
           hint: "Go to message",
+          ...textRank(snippet, query),
           open: () => openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
         };
       });
+      // A message with the query's words as typed first, then the rest, each newest first.
+      return rankRows(rows);
     }
 
     function messagesGroup(): Group {
@@ -1253,9 +1577,28 @@ export function SearchPalette({
     }
   }, [
     query,
+    themeFilter,
+    appearance.saved,
+    current,
+    side,
+    shortcut,
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.connection.google,
+    state.connection.botTeams,
+    state.connection.library,
+    state.connections?.accounts,
+    state.serviceLinks?.offered,
+    computerUse,
+    t3CodeShown,
+    aboutYou,
+    bridge.notifications,
+    bridge.speech?.choice,
+    replies,
+    languages,
+    dictationOff,
+    speechServices,
     where,
     routinesAsked,
     tasks,
@@ -1284,24 +1627,28 @@ export function SearchPalette({
   const found = groups.reduce((sum, group) => sum + group.count, 0);
   // The quiet lines of the search itself (`searchStatus`). After "Search each bot for more" each
   // bot's own line says what its reply left out, under Messages.
-  const status = searchStatus({
-    query,
-    pending,
-    groups,
-    firstReply: messages.status === "done" && messages.each === null ? messages.reply : null,
-    discoveryFailed: state.discovery.status === "error",
-    connected,
-    notSearched: "Messages, files and routines",
-    gatewayName,
-    where,
-  });
+  const status = choosing
+    ? found
+      ? []
+      : ["No themes found."]
+    : searchStatus({
+        query,
+        pending,
+        groups,
+        firstReply: messages.status === "done" && messages.each === null ? messages.reply : null,
+        discoveryFailed: state.discovery.status === "error",
+        connected,
+        notSearched: "Messages, files and routines",
+        gatewayName,
+        where,
+      });
 
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
   const view = useMemo(() => {
     const options: Row[] = [];
     const out = drawn.map((group) => {
       const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
-      const full = shown.has(group.id) || total <= FIRST_ROWS;
+      const full = group.id === "themes" || shown.has(group.id) || total <= FIRST_ROWS;
       let left = FIRST_ROWS;
       const sections = group.sections.map((section) => {
         const rows = full ? section.rows : section.rows.slice(0, Math.max(0, left));
@@ -1386,17 +1733,20 @@ export function SearchPalette({
   }, [drawn, shown, opening, goneLine, onOpen, load]);
 
   const options = view.options;
-  const active = options.find((row) => row.key === activeKey) ?? options[0] ?? null;
-  // The active row is held by identity, so a group filling in above it does not move it.
+  const preferred = choosing ? `theme:${current}` : null;
+  const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
+  // The active row is held by identity, so a group filling in above it does not move it; only an
+  // exact match arriving first takes its place, until the person moves it themselves.
+  const first = options[0];
   useEffect(() => {
     if (activeKey === null && active) setActiveKey(active.key);
-  }, [activeKey, active]);
+    else if (!chose.current && first?.exact && first.key !== activeKey) setActiveKey(first.key);
+  }, [activeKey, active, first]);
+  const pick = useCallback((key: string) => {
+    chose.current = true;
+    setActiveKey(key);
+  }, []);
   const activeId = active ? `s-opt-${cssId(active.key)}` : undefined;
-
-  useEffect(() => {
-    if (!activeId) return;
-    document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
-  }, [activeId]);
 
   // The live region says only what the screen says, once nothing in view is pending.
   useEffect(() => {
@@ -1413,17 +1763,48 @@ export function SearchPalette({
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
     fieldRef.current?.focus();
+    // Opened again with the words kept: typing replaces them, an arrow key keeps them.
+    fieldRef.current?.select();
   }, []);
+
+  // A direct theme shortcut has an active row on mount. Only an open dialog can scroll it into view.
+  useEffect(() => {
+    if (!activeId) return;
+    document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [activeId]);
 
   const move = (to: number) => {
     const next = options[Math.max(0, Math.min(options.length - 1, to))];
-    if (next) setActiveKey(next.key);
+    if (next) pick(next.key);
   };
   const groupStarts = view.groups
     .map(({ sections, actions }) => sections.flatMap((section) => section.rows)[0] ?? actions[0])
     .filter((row): row is Row => row !== undefined)
     .map((row) => options.indexOf(row));
   const index = active ? options.indexOf(active) : -1;
+
+  // A desktop menu choice goes straight to the window. A keystroke targets the field.
+  useEffect(() => {
+    const host = dialogRef.current?.ownerDocument?.defaultView;
+    if (!host) return;
+    const changeTheme = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        !event.shiftKey ||
+        !(mac ? event.metaKey : event.ctrlKey) ||
+        event.key.toLowerCase() !== "y"
+      )
+        return;
+      event.preventDefault();
+      if (event.repeat) return;
+      setThemeFilter((previous) => previous ?? "");
+      fieldRef.current?.select();
+    };
+    host.addEventListener("keydown", changeTheme, true);
+    return () => host.removeEventListener("keydown", changeTheme, true);
+  }, [mac]);
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // The window's own shortcuts stay behind the palette while it is open.
@@ -1522,11 +1903,13 @@ export function SearchPalette({
     dragging.current = false;
     dragThread(null);
     if (event.dataTransfer.dropEffect !== "none") {
-      // Taken: Search closes, and focus stays where the task went (the composer that took it).
-      const there = document.activeElement;
+      // Taken: Search closes, and focus stays where the task went (the composer that took it),
+      // put there as it closes, never a frame later.
+      const active = document.activeElement;
+      const there =
+        active instanceof HTMLElement && !dialogRef.current?.contains(active) ? active : null;
       onClose();
-      if (there instanceof HTMLElement && !dialogRef.current?.contains(there))
-        requestAnimationFrame(() => there.focus());
+      there?.focus();
       return;
     }
     // Let go where nothing took it, or cancelled: Search is back as it was.
@@ -1561,11 +1944,11 @@ export function SearchPalette({
     <dialog
       ref={dialogRef}
       className="search-layer"
-      aria-label="Search"
+      aria-label={choosing ? "Change theme" : "Search"}
       data-testid="search-palette"
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        back();
       }}
     >
       <div className="s-scrim" onClick={onClose} />
@@ -1579,31 +1962,40 @@ export function SearchPalette({
             className="s-field"
             type="text"
             role="combobox"
-            aria-label="Search"
-            aria-expanded={query !== ""}
+            aria-label={choosing ? "Filter themes" : "Search"}
+            aria-expanded={choosing || query !== ""}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={query ? activeId : undefined}
+            aria-activedescendant={choosing || query ? activeId : undefined}
             placeholder={
-              routinesAsked ? SEARCH_WORDS.placeholder : SEARCH_WORDS.placeholderOnEngine
+              choosing
+                ? "Filter themes"
+                : routinesAsked
+                  ? SEARCH_WORDS.placeholder
+                  : SEARCH_WORDS.placeholderOnEngine
             }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"
             spellCheck={false}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
+            value={themeFilter ?? text}
+            onChange={(event) => {
+              if (choosing) {
+                setThemeFilter(event.target.value);
+                setActiveKey(null);
+              } else setText(event.target.value);
+            }}
           />
           <button
             ref={cancelRef}
             type="button"
             className="button s-cancel"
             data-variant="quiet"
-            onClick={onClose}
+            onClick={back}
           >
-            Cancel
+            {choosing && !themesFirst ? "Back" : "Cancel"}
           </button>
         </div>
-        {query !== "" && (
+        {(choosing || query !== "") && (
           <div className="s-body" ref={listRef}>
             {/* With nothing found the lines come first, above an action that searches further. */}
             {found === 0 && statusLines}
@@ -1646,14 +2038,14 @@ export function SearchPalette({
                           key={row.key}
                           row={row}
                           active={row === active}
-                          onPick={setActiveKey}
+                          onPick={pick}
                           drag={optionDrag(row)}
                         />
                       ))}
                     </div>
                   ))}
                   {actions.map((row) => (
-                    <Option key={row.key} row={row} active={row === active} onPick={setActiveKey} />
+                    <Option key={row.key} row={row} active={row === active} onPick={pick} />
                   ))}
                 </div>
               ))}
@@ -1661,14 +2053,21 @@ export function SearchPalette({
             {found > 0 && statusLines}
           </div>
         )}
-        <p className="s-foot">↑↓ Move · ↵ Open · Esc Close</p>
+        <p className="s-foot">
+          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
+          {choosing && !themesFirst ? "Back" : "Close"}
+        </p>
         <p
           className="visually-hidden"
           role="status"
           aria-live="polite"
           data-testid="search-announcer"
         >
-          {said}
+          {choosing
+            ? found
+              ? `${found} ${found === 1 ? "theme" : "themes"}`
+              : "No themes found."
+            : said}
         </p>
       </div>
     </dialog>

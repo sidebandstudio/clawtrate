@@ -34,7 +34,10 @@ import {
   TOOLS_RULES,
   type StartEngineOptions,
 } from "../src/index.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { EARLY_GOOGLE_FILE } from "../src/connections/mac.ts";
+import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
+import { EARLY_BUILD, googleFrom } from "./google-module.ts";
 
 /** The environment the agents get in these tests. */
 const ENV = { ENGINE_TEST: "yes" };
@@ -405,7 +408,7 @@ describe("starting the engine", () => {
     expect(asked[0]?.aborted).toBe(true);
   });
 
-  it("gives up on a session that never opens once its wait is over, and the next start stops its turn with its line", async () => {
+  it("gives up on a session that never opens once its wait is over; its input never went, so the next start runs it once", async () => {
     const home = newHome();
     const opening = reached(() => new Promise(() => {}));
     const { engine, clock } = await start(home, scripted([ASK], { open: opening.hook }).agents);
@@ -421,14 +424,16 @@ describe("starting the engine", () => {
     }
     await closing;
 
-    const again = (await start(home, scripted([]).agents)).engine;
+    const second = scripted([say("Back")]);
+    const again = (await start(home, second.agents)).engine;
     peer = await owner(again.port);
-    expect((await snapshot(peer, taskId)).turns).toMatchObject([
-      { status: "stopped", failureKind: "engine-restarted" },
-    ]);
+    const shown = await snapshotWhen(peer, taskId, (now) => now.turns[0]?.status === "finished");
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person", "bot"]);
+    expect(second.counts.started).toBe(1);
   });
 
-  it("closes a session that opens after the close began, at once, and never starts its turn", async () => {
+  it("closes a session that opens after the close began, at once, never starting its turn, which the next start runs once", async () => {
     const home = newHome();
     const gate = deferred();
     const opening = reached(() => gate.promise);
@@ -443,11 +448,13 @@ describe("starting the engine", () => {
     await closing;
     expect(late.counts).toEqual({ started: 0, closed: 1 });
 
-    const again = (await start(home, scripted([]).agents)).engine;
+    const second = scripted([say("Back")]);
+    const again = (await start(home, second.agents)).engine;
     peer = await owner(again.port);
-    expect((await snapshot(peer, taskId)).turns).toMatchObject([
-      { status: "stopped", failureKind: "engine-restarted" },
-    ]);
+    const shown = await snapshotWhen(peer, taskId, (now) => now.turns[0]?.status === "finished");
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person", "bot"]);
+    expect(second.counts.started).toBe(1);
   });
 
   it("closes a session that opens after its task was deleted, at once and only once, and never starts its turn", async () => {
@@ -681,9 +688,13 @@ describe("the engine's command", () => {
     await expect(readSecret(fdOf(SECRET), () => true)).rejects.toThrow("terminal");
   });
 
-  async function run(stdin: PassThrough) {
+  async function run(stdin: PassThrough, early = false) {
     const folder = tempDir("engine-bin-");
     const home = join(folder, "home");
+    if (early) {
+      mkdirSync(home);
+      writeFileSync(join(home, EARLY_GOOGLE_FILE), "");
+    }
     writeFileSync(join(folder, "secret"), `${SECRET}\n`);
     const stdout = new PassThrough();
     const fd = String(openSync(join(folder, "secret"), "r"));
@@ -691,6 +702,7 @@ describe("the engine's command", () => {
       argv: ["--home", home, "--secret-fd", fd],
       agents: scripted([]).agents,
       env: ENV,
+      google: (at) => googleFrom(EARLY_BUILD, at).google,
       stdin,
       stdout,
     });
@@ -708,6 +720,18 @@ describe("the engine's command", () => {
     expect(await peer.closed).toBe(1001);
     // The home is free again.
     await (await start(home, scripted([]).agents)).engine.close();
+  });
+
+  it("#4249: offers a build's early Google client only when its home asks for it", async () => {
+    for (const early of [false, true]) {
+      const { engine } = await run(new PassThrough(), early);
+      const peer = await connect(engine.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+      expect((await peer.next()).google).toEqual({
+        groups: early ? ["calendar"] : [],
+        disconnect: true,
+      });
+    }
   });
 
   it("closes at once when its input ended before it listened", async () => {

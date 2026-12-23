@@ -8,6 +8,7 @@ import {
 } from "@clawtrate/agents";
 import type {
   BridgeCommand,
+  BridgePolicy,
   BridgeResultFor,
   BridgeSession,
   ClawtrateState,
@@ -68,29 +69,37 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
 }
 
 /**
- * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
- * start one again where another was: the same engine with the same home, another with a new one.
+ * An engine whose bots' `codex` plays `turns`, one script a turn of each task. Pass `home` to
+ * restart the same engine. Use `peer.routeTo` to keep its address while the port is free to change.
  * `agent` gives the scripted agent more of its options, `look` how its program is found, and
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
  * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
- * the engine's own update program.
+ * the engine's own update program. Calls are on, whatever `CALLS` says.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
   options: {
     home?: string;
-    port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
     computerHost?: ComputerHost;
+    control?: StartEngineOptions["control"];
     agents?: ReadonlyMap<string, AgentAdapter>;
     env?: Record<string, string>;
     setUp?: AgentSetUp;
     importFrom?: ImportFrom;
     trash?: TrashPlace;
     update?: StartEngineOptions["update"];
+    /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
+    google?: StartEngineOptions["google"];
+    /** Slack and Discord through a test's own stand-in (packages/engine/test/chat-service-stand-in.ts). */
+    chat?: StartEngineOptions["chat"];
+    /** T3 Code as a test's own stand-in; without it, an engine with no `setUp` offers none. */
+    t3Code?: StartEngineOptions["t3Code"];
+    remoteTurns?: boolean;
+    workHome?: string;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -102,14 +111,20 @@ export async function engine(
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? {},
+    calls: true,
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
-    ...(options.port === undefined ? {} : { port: options.port }),
     ...(options.computerHost && { computerHost: options.computerHost }),
+    ...(options.control && { control: options.control }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
+    ...(options.google === undefined ? {} : { google: options.google }),
+    ...(options.chat && { chat: options.chat }),
+    ...(options.t3Code && { t3Code: options.t3Code }),
+    ...(options.remoteTurns && { remoteTurns: true }),
+    ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };
@@ -119,8 +134,15 @@ export interface Peer {
   client: EngineClient;
   session: BridgeSession;
   clock: ReturnType<typeof manualClock>;
-  /** Each socket the client opened, in order, the frames it sent, and when it closed. */
-  sockets: { socket: WebSocket; sent: Record<string, unknown>[]; closed: Promise<void> }[];
+  /** The address the client requested, the actual socket, what it sent and when it closed. */
+  sockets: {
+    requested: string;
+    socket: WebSocket;
+    sent: Record<string, unknown>[];
+    closed: Promise<void>;
+  }[];
+  /** Route the original address to a new engine without racing to reclaim a released port. */
+  routeTo(engine: { address: string }): void;
   /** When `after` is set, the socket is cut right after the first frame it takes is sent. */
   cut: { after: ((frame: Record<string, unknown>) => boolean) | null };
   /**
@@ -138,6 +160,8 @@ export type Hold = {
   frames: { frame: Record<string, unknown>; deliver(): void }[];
   /** Told each time a frame is held, so a test waits on the frame itself and never on a clock. */
   onHeld?: () => void;
+  /** A test that delays a batch can keep its close event (null) behind the messages it holds. */
+  defer?: (frame: Record<string, unknown> | null, deliver: () => void) => boolean;
 };
 
 /**
@@ -148,6 +172,7 @@ function apart(
   socket: WebSocket,
   drop?: (frame: Record<string, unknown>) => boolean,
   hold?: Hold,
+  reshape?: (frame: Record<string, unknown>) => void,
 ): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
@@ -159,11 +184,18 @@ function apart(
     socket[name] = ((event: unknown) => {
       const frame = name === "onmessage" && JSON.parse(String((event as MessageEvent).data));
       if (frame && drop?.(frame)) return;
+      if (frame && reshape) {
+        reshape(frame);
+        event = { data: JSON.stringify(frame) };
+      }
+      const deliver = () => handlers[name]?.(event);
       if (frame && hold?.when?.(frame)) {
-        hold.frames.push({ frame, deliver: () => handlers[name]?.(event) });
+        hold.frames.push({ frame, deliver });
         return void hold.onHeld?.();
       }
-      setImmediate(() => handlers[name]?.(event));
+      if ((name === "onmessage" || name === "onclose") && hold?.defer?.(frame || null, deliver))
+        return;
+      setImmediate(deliver);
     }) as never;
   }
   const shown = {
@@ -191,31 +223,51 @@ export async function peer(
   address: string,
   options: {
     credential?: string;
+    pair?: { code: string; name: string };
     rewrite?: (frame: Record<string, unknown>) => void;
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
     fileLimits?: SendLimits;
+    showsFiles?: boolean;
+    /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
+    showsT3Code?: boolean;
+    /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
+    readsProgress?: boolean;
+    showsServiceWaits?: boolean;
+    holdsQueued?: boolean;
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
+    /** What the host gives this viewer. */
+    policy?: BridgePolicy;
     /** Frames recorded as sent that never reach the engine. */
     withhold?: (frame: Record<string, unknown>) => boolean;
+    /** Changes each frame the client is sent before it reaches it, as another engine would send it. */
+    reshape?: (frame: Record<string, unknown>) => void;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
   const sockets: Peer["sockets"] = [];
+  let destination = address;
   const cut: Peer["cut"] = { after: null };
   const hold: Hold = { when: null, frames: [] };
   const client = createEngineClient({
-    credential: options.credential ?? SECRET,
+    ...(options.pair
+      ? { pair: options.pair, onPaired() {} }
+      : { credential: options.credential ?? SECRET }),
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
+    ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsT3Code: options.showsT3Code ?? true,
+    readsProgress: options.readsProgress ?? true,
+    ...(options.showsServiceWaits && { showsServiceWaits: true }),
+    ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url === address ? destination : url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-      const opened = { socket, sent: [] as Record<string, unknown>[], closed };
+      const opened = { requested: url, socket, sent: [] as Record<string, unknown>[], closed };
       sockets.push(opened);
       const send = socket.send.bind(socket);
       socket.send = ((data: string) => {
@@ -229,17 +281,20 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket, options.drop, hold);
+      return apart(socket, options.drop, hold, options.reshape);
     },
   });
   onTestFinished(() => client.stop());
-  const session = createEngineSession(client, {}, clock, options.recovery);
+  const session = createEngineSession(client, options.policy, clock, options.recovery);
   await client.connect({ url: address });
   return {
     client,
     session,
     clock,
     sockets,
+    routeTo(engine) {
+      destination = engine.address;
+    },
     cut,
     hold,
     apply: (command) => session.apply(command),
@@ -272,11 +327,15 @@ export const stamp = (client: EngineClient) => ({
   target: client.state.connection.target,
 });
 
-/** A ready bot on `codex`, made through the session. */
+/**
+ * A ready bot on `codex`, made through the session: it asks before changes, or with `full` works
+ * without asking.
+ */
 export async function bot(
   peer: Peer,
   name = "Ada",
   job = "Helps with the garden.",
+  permissions?: "full",
 ): Promise<string> {
   await connected(peer.client);
   const { botId } = await peer.apply({
@@ -288,6 +347,7 @@ export async function bot(
     model: "",
     effort: null,
     job,
+    ...(permissions && { permissions }),
     stamp: stamp(peer.client),
   });
   return botId;

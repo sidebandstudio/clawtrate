@@ -45,7 +45,7 @@ const REFUSAL = "That task does not exist.";
 const STAMP = { gatewayId: "engine-a", target: 2 };
 const bot = { id: "pip", name: "Pip", role: "", status: "idle" } as unknown as Bot;
 const task = { key: KEY, botId: "pip", title: "", isMain: true, updatedAt: 1 } as unknown as Task;
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const transcript = {
   ...emptyActivity,
   linkedRuns: {},
@@ -69,7 +69,7 @@ function render(engine: boolean, refused: string | undefined): string {
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
-    canWrite: true,
+    canOperate: true,
     ...(engine ? { engine: true } : {}),
   };
   const state = { ...initialState, connection, bots: [bot], tasksByBot: { pip: [task] } };
@@ -107,11 +107,10 @@ function render(engine: boolean, refused: string | undefined): string {
           refreshNote: false,
           interactive: true,
           connection,
-          info,
           online: true,
           current: true,
           granted: false,
-          setupAsk: { state: "unasked", ask: () => {}, refused },
+          setupAsk: { state: "unasked", ask: () => {}, drop: () => {}, refused },
         }),
       }),
     );
@@ -130,6 +129,25 @@ describe("a refused ask to set up", () => {
     });
     expect(await sendSetup(ask, KEY, STAMP, refuse)).toEqual({ ...ask, state: "unasked" });
     expect(ask.text).toBe(setupMessage("Waters the plants."));
+  });
+
+  it("#4659: refused at the bot's weekly limit, keeps whose limit, and goes once anyway when told to", async () => {
+    const ask = setupAskFor("pip", "Waters the plants.", STAMP)!;
+    const week = { botId: "pip", botName: "Pip", tokens: 1000, resetsAt: 9000, mayChange: true };
+    const atLimit = async () => {
+      throw Object.assign(new Error("Pip has used its 1,000 tokens."), { weekLimit: week });
+    };
+    const held = await sendSetup(ask, KEY, STAMP, atLimit, true);
+    expect(held).toMatchObject({
+      state: "unasked",
+      refused: "Pip has used its 1,000 tokens.",
+      week,
+    });
+    // Refused for another reason since, nothing of the limit is left.
+    expect(await sendSetup(held!, KEY, STAMP, refuse, true)).not.toHaveProperty("week");
+    const sent: unknown[] = [];
+    await sendSetup(held!, KEY, STAMP, async (command) => void sent.push(command), true, true);
+    expect(sent).toMatchObject([{ type: "sendSetupMessage", key: KEY, pastWeekLimit: true }]);
   });
 
   it("asks the engine even with no engine id, so a press is never silent", async () => {

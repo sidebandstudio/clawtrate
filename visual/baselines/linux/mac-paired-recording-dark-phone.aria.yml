@@ -1,0 +1,4 @@
+- region "Allow Screen Recording for Clawtrate":
+  - heading "Allow Screen Recording for Clawtrate" [level=2]
+  - paragraph: Use Screen Sharing if you’re away from Studio Mac.
+  - button "Open Settings on Studio Mac"

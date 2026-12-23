@@ -1,0 +1,27 @@
+- region "Change this brief":
+  - heading "Change this brief" [level=3]
+  - paragraph: "Marlow sends this brief weekdays at 7:30 AM New York. Next: Tomorrow."
+  - text: Bot Marlow Delivered to
+  - group "Delivered to":
+    - text: This chat
+    - button "Phone notification" [pressed]
+  - text: Days
+  - group "Days":
+    - button "Monday" [pressed]: M
+    - button "Tuesday" [pressed]: T
+    - button "Wednesday" [pressed]: W
+    - button "Thursday" [pressed]: T
+    - button "Friday" [pressed]: F
+    - button "Saturday": S
+    - button "Sunday": S
+  - text: Time
+  - textbox "Time": 08:30
+  - combobox "Time zone":
+    - option "Auto-detect (New York)"
+  - text: Reads
+  - paragraph: Your bots' work since the last brief, questions waiting on you and tasks that need you.
+  - text: Nothing new
+  - paragraph: A short brief says so. If it can't run, this chat says why instead.
+  - paragraph: From Marlow to this chat and your phone.
+  - button "Cancel"
+  - button "Save change"

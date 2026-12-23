@@ -11,14 +11,12 @@
       - paragraph: Take a screenshot of the computer's screen and tell me what's open.
     - toolbar "Actions for your message":
       - button "More for your message"
-    - group "Otto":
-      - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - group:
-      - text: Worked 1 action 1 failed
-      - group:
-        - text: Couldn't use the computer This gateway can't control its computer's screen yet Failed
+      - text: Couldn't use the computer This gateway can't control its computer's screen yet Failed
+      - tablist "Detail view":
+        - tab "Readable" [selected]
+        - tab "Raw"
+      - tabpanel "Readable":
         - paragraph:
           - button "Get help"
         - term: Action
@@ -26,9 +24,11 @@
         - paragraph: Result
         - button "Copy result"
         - text: "{ \"status\": \"error\", \"tool\": \"computer\", \"error\": \"COMPUTER_DRIVER_UNAVAILABLE: the Gateway desktop provider is unavailable\" }"
-      - paragraph:
-        - text: scripted/dev-1 run-1
-        - button "Copy run id"
+    - group "Otto":
+      - paragraph: "I can't see the screen: this gateway has nothing set up to control it."
+    - toolbar "Actions for Otto's message":
+      - button "More for Otto's message"
+    - group: Worked 1 action
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.

@@ -1,0 +1,180 @@
+// Moving this computer's bots to the engine it joined (#2535): Move bots on this computer's page,
+// as its engine says the move goes, and the sheet for a stopped move, in the engine's own words for
+// each refusal. Every name is made up.
+import {
+  initialState,
+  type ClawtrateBridge,
+  type ConnectionState,
+  type EngineMove,
+  type EngineWork,
+  type HostInfo,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { MOVE_UNCONFIRMED, moveWords } from "../../engine/src/keep-work.ts";
+import {
+  fileTooLarge,
+  MESSAGE_FILES,
+  MOVE_CHANGED,
+  MOVE_NOT_ALLOWED,
+  MOVE_TOO_OLD,
+  OTHER_DISK,
+} from "../../engine/src/move.ts";
+import { WORK_HELD } from "../../engine/src/work.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { MoveBotsRow, MoveSheet } from "../src/setup/MoveBots.tsx";
+
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
+
+beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+
+const connection: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  canOperate: true,
+  canManage: true,
+  engine: true,
+};
+
+function drawn(element: React.ReactElement, engineWork?: EngineWork, canManage = true) {
+  const bridge = {
+    info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+    getState: () => ({
+      ...initialState,
+      connection: { ...connection, canManage },
+      ...(engineWork && { engineWork }),
+    }),
+    subscribe: () => () => {},
+    send: () => new Promise(() => {}),
+    invoke: () => new Promise(() => {}),
+  } as unknown as ClawtrateBridge;
+  return renderToStaticMarkup(createElement(BridgeProvider, { bridge, children: element }))
+    .replaceAll("&#x27;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+const bots = [
+  { id: "wren", name: "Wren" },
+  { id: "pip", name: "Pip" },
+];
+/** This computer as Settings › Computers names it to its owner, and the one it joined. */
+const here = "this Mac";
+const joined = { joined: true, computer: "office.local" } as const;
+const words = moveWords("studio", "office");
+const move = (change: Partial<EngineMove>): EngineMove => ({
+  id: "move-1",
+  bots,
+  moved: 0,
+  state: "moving",
+  ...change,
+});
+
+describe("Move bots on this computer", () => {
+  it("F-713 #2535: shows once this computer has joined another engine, and says how its move goes", () => {
+    const row = (work?: EngineWork, canManage = true) =>
+      drawn(createElement(MoveBotsRow, { here }), work, canManage);
+    expect(row()).toBe("");
+    expect(row({ joined: false })).toBe("");
+    expect(row(joined, false)).toBe("");
+    expect(row(joined)).toContain("They go to office, and keep working on this Mac.");
+    expect(row({ ...joined, move: move({ moved: 1 }) })).toContain("Moving 2 of 2…");
+    expect(row({ ...joined, move: move({ waitsForAllow: true }) })).toContain(
+      "Waiting for office to allow it.",
+    );
+    expect(row({ ...joined, move: move({ state: "stopped", reason: MOVE_CHANGED }) })).toContain(
+      "The move stopped. Move the bots again to finish.",
+    );
+  });
+
+  it("F-713 #2535: a stopped move says why in the engine's words, for each refusal, with Move again", () => {
+    const said = [MOVE_CHANGED, MOVE_TOO_OLD, OTHER_DISK, MESSAGE_FILES, fileTooLarge("notes.md")];
+    for (const reason of [...said, MOVE_NOT_ALLOWED, WORK_HELD, MOVE_UNCONFIRMED].map(words)) {
+      const sheet = drawn(createElement(MoveSheet, { here, onClose() {} }), {
+        ...joined,
+        move: move({ moved: 1, state: "stopped", reason }),
+      });
+      expect(sheet).toContain(reason);
+      expect(sheet).toContain("Move again");
+      // Wren went; Pip is the one that didn't.
+      expect(sheet).toMatch(
+        /Wren<\/p><\/div><span class="fr-state"><i class="fr-dot" data-tone="ok"><\/i>Moved/,
+      );
+      expect(sheet).toMatch(/Pip<\/p><\/div><span class="fr-state">.*Didn't move/);
+    }
+  });
+
+  it("F-713 #4464: a bot removed on the computer this one joined after it left here says so, and is not shown as moved", () => {
+    const otto = { id: "otto", name: "Otto", removedThere: true as const };
+    const sheet = drawn(createElement(MoveSheet, { here, onClose() {} }), {
+      ...joined,
+      move: move({
+        bots: [bots[0]!, otto, bots[1]!],
+        moved: 2,
+        state: "stopped",
+        reason: MOVE_CHANGED,
+      }),
+    });
+    expect(sheet).toContain(
+      'Otto</p><p class="fr-line">Otto was removed on office.</p></div><span class="fr-state"></span>',
+    );
+    expect(sheet).toMatch(
+      /Wren<\/p><\/div><span class="fr-state"><i class="fr-dot" data-tone="ok"><\/i>Moved/,
+    );
+    expect(sheet).toMatch(/Pip<\/p><\/div><span class="fr-state">.*Didn't move/);
+    expect(sheet).toContain("Move again");
+  });
+
+  it("F-713 #2535: a running move shows each bot's place and can be closed; one that went opens on Choose", () => {
+    const sheet = (change: Partial<EngineMove>) =>
+      drawn(createElement(MoveSheet, { here, onClose() {} }), { ...joined, move: move(change) });
+    const moving = sheet({ moved: 1 });
+    expect(moving).toMatch(/Pip<\/p><\/div><span class="fr-state">Moving…/);
+    expect(moving).toContain("You can close this. The move goes on.");
+    expect(moving).not.toContain("Move again");
+    expect(moving).not.toContain("Allow it on office");
+    // Until the engine it joined allows it, no bot is moving.
+    const waiting = sheet({ waitsForAllow: true });
+    expect(waiting).toContain(
+      "Allow it on office, in its Settings › Computers. The move goes on once it does.",
+    );
+    expect(waiting).not.toContain("Moving…");
+    // The bots that went are gone from here: the next move is chosen afresh.
+    const went = sheet({ moved: 2, state: "moved" });
+    expect(went).toContain("Bots go to office");
+    expect(went).toContain("This Mac has no bots to move.");
+  });
+
+  it("F-713 #4489: Move bots names this computer and the one it joined, as their engines named them, from any device", () => {
+    const sheet = (at: string, work: EngineWork) =>
+      drawn(createElement(MoveSheet, { here: at, onClose() {} }), work);
+    // Seen from another device, this computer is named too.
+    const choose = sheet("studio", joined);
+    expect(choose).toContain("Bots go to office, with their chats, memory and skills.");
+    expect(choose).toContain(
+      "Each bot keeps its folder on studio, and runs there whenever studio is connected to office. Its routines stay on. Then allow it on office, in its Settings › Computers.",
+    );
+    expect(choose).toContain("studio has no bots to move.");
+    const waiting = sheet("studio", { ...joined, move: move({ waitsForAllow: true }) });
+    expect(waiting).toContain(
+      "Allow it on office, in its Settings › Computers. The move goes on once it does.",
+    );
+    // A join kept with no name of the computer joined names it by this one.
+    expect(drawn(createElement(MoveBotsRow, { here: "studio" }), { joined: true })).toContain(
+      "They go to the computer studio joined, and keep working on studio.",
+    );
+    for (const shown of [choose, waiting, sheet("studio", { joined: true })])
+      expect(shown).not.toMatch(/this (computer|one)|\bhere\b/i);
+  });
+});

@@ -13,35 +13,35 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - group:
-      - img "Clawtrate"
-      - text: Read a task
-    - group:
-      - img "Clawtrate"
-      - text: Used a tool
-    - group: Ran cat AGENTS.md
-    - group:
-      - img "Clawtrate"
-      - text: Failed to read a task Task not found.
-    - group:
-      - img "Clawtrate"
-      - text: Stopped reading a task
     - paragraph: Stopped after 19s, with no local Stop confirmed. Completed actions are not undone.
-    - group: Stopped after 19s 5 actions 1 failed 1 stopped
+    - group:
+      - text: 5 actions 0:19 1 stopped
+      - group:
+        - img "Clawtrate"
+        - text: Read a task
+      - group:
+        - img "Clawtrate"
+        - text: Used a tool
+      - group: Ran cat AGENTS.md
+      - group:
+        - img "Clawtrate"
+        - text: Couldn't read a task Task not found.
+      - group:
+        - img "Clawtrate"
+        - text: Stopped reading a task
+      - paragraph:
+        - button "Copy run id"
     - group "You":
       - paragraph: Try the last task again.
     - toolbar "Actions for your message":
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - group:
-      - img "Clawtrate"
-      - text: Reading a task 0:07
-    - 'button "Otto, working: Reading a task. Show the action."': Reading a task
+    - 'button "Otto, working: Reading a task."': Reading a task
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status: Otto is working
 - status

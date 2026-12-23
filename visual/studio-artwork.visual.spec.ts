@@ -5,10 +5,12 @@ import {
   escapeSettings,
   expect,
   openFixture,
+  reloadFixture,
   OTTO_DISK,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { themeInUse } from "./theme-helpers.ts";
 
 test.beforeEach(async ({ page }) => enableExtended(page));
@@ -235,7 +237,7 @@ for (const [size, theme] of [
       await no.click();
       await expect(card.getByText("Keeps the current image. No image request.")).toBeVisible();
       await escapeSettings(page);
-      await page.reload();
+      await reloadFixture(page);
       await designer(page);
       await expect(no).toHaveAttribute("aria-pressed", "true");
       await expect(card.getByText(/Your wallpaper stays on this device/)).toBeVisible();
@@ -305,7 +307,7 @@ test("No remains in force for Surprise me and never asks for artwork", async ({ 
   await control.getByRole("button", { name: "No", exact: true }).click();
   await card.getByRole("button", { name: "Surprise me" }).click();
   await expect(card.getByRole("button", { name: "Stop creating theme" })).toBeVisible();
-  await answer(page, MIDNIGHT);
+  await answer(page, { ...MIDNIGHT, ...fullDesign });
   await expect(card.getByText("Created and saved Midnight Gold.")).toBeVisible();
   expect((await request(page)).illustration).toBeUndefined();
   await expect(control.getByRole("button", { name: "No", exact: true })).toHaveAttribute(
@@ -320,7 +322,7 @@ test("Yes survives reopening and Surprise me asks for artwork on that choice", a
   const yes = card.getByRole("button", { name: "Yes", exact: true });
   await yes.click();
   await escapeSettings(page);
-  await page.reload();
+  await reloadFixture(page);
   await designer(page);
   await expect(yes).toHaveAttribute("aria-pressed", "true");
   await card.getByRole("button", { name: "Surprise me" }).click();
@@ -341,7 +343,9 @@ test("No names the model in the picker after switching programs", async ({ page 
   await expect(card.getByText("Only Codex Luna will design the theme.")).toBeVisible();
 });
 
-test("without a ChatGPT plan Yes keeps No, offers Accounts and sends nothing", async ({ page }) => {
+test("without a ChatGPT plan Yes keeps No, offers Subscriptions and sends nothing", async ({
+  page,
+}) => {
   await openFixture(page, SCENE + "&illustration=no-plan");
   const card = await designer(page);
   const yes = card.getByRole("button", { name: "Yes", exact: true });
@@ -351,14 +355,14 @@ test("without a ChatGPT plan Yes keeps No, offers Accounts and sends nothing", a
   await yes.click();
   await expect(no).toHaveAttribute("aria-pressed", "true");
   await expect(billing).toHaveText(
-    "GPT Image needs a ChatGPT plan. Connect one in Accounts, or continue without it.",
+    "GPT Image needs a ChatGPT plan. Connect one in Providers, or continue without it.",
   );
   expect(await request(page)).toBeNull();
   await no.click();
   await expect(billing).toHaveText("Only Claude Code Sonnet will design the theme.");
   await yes.click();
-  await billing.getByRole("link", { name: "Accounts" }).click();
-  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Accounts");
+  await billing.getByRole("link", { name: "Providers" }).click();
+  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Providers");
 });
 
 test("a reference keeps the local wallpaper until a new Yes discloses both actions, and Undo restores it", async ({
@@ -394,7 +398,7 @@ test("a reference keeps the local wallpaper until a new Yes discloses both actio
   await ask(card, "Match the colours");
   const colours = await request(page);
   expect(colours.images).toHaveLength(1);
-  await answer(page, MIDNIGHT);
+  await answer(page, { ...MIDNIGHT, ...interfaceDesign });
   await expect(card.getByText("Updated and saved My wallpaper.")).toBeVisible();
   expect((await request(page)).illustration).toBeUndefined();
   const before = await saved();
@@ -413,7 +417,7 @@ test("a reference keeps the local wallpaper until a new Yes discloses both actio
   await answer(page, { model: "gpt-image", route: "chatgpt", photo: await illustration(page) });
   await expect.poll(async () => (await saved()).wallpaper).not.toBe(before.wallpaper);
   expect((await saved()).id).toBe(before.id);
-  await card.getByTitle("Undo My wallpaper").click();
+  await card.getByRole("button", { name: "Undo theme edit", exact: true }).click();
   expect(await saved()).toEqual(before);
   await expect(no).toHaveAttribute("aria-pressed", "true");
 });

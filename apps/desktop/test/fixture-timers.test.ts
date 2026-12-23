@@ -34,4 +34,16 @@ describe("the fixture's holdable answers", () => {
     timers.release();
     expect(order).toEqual(["grant"]);
   });
+
+  it("#4266: an answer given at once waits only while a test holds answers", () => {
+    const order: string[] = [];
+    const timers = holdableTimers();
+    timers.atOnce(() => order.push("first"));
+    expect(order).toEqual(["first"]);
+    timers.hold();
+    timers.atOnce(() => order.push("held"));
+    expect(order).toEqual(["first"]);
+    timers.release();
+    expect(order).toEqual(["first", "held"]);
+  });
 });

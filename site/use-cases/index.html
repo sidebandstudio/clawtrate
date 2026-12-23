@@ -3,25 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Clawtrate Use Cases · Research, Briefings, T3 Code &amp; Remote Bots</title>
+    <title>Clawtrate use cases · Leasing, bakery marketing and outreach</title>
     <meta
       name="description"
-      content="Run Codex and Claude Code bots on your Mac for PDF research, scheduled morning briefings, T3 Code bug fixes and remote machines over SSH."
+      content="Draft CRM notes after a tour, market a bakery or reply to a client on X. Try a PDF, morning brief, coding task or remote backup."
     />
     <link rel="canonical" href="https://clawtrate.dev/use-cases/" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#101112" />
-    <!-- The link preview, the home page's card. -->
+    <meta name="theme-color" content="#000000" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Clawtrate" />
     <meta property="og:url" content="https://clawtrate.dev/use-cases/" />
     <meta
       property="og:title"
-      content="Clawtrate Use Cases · Research, Briefings, T3 Code &amp; Remote Bots"
+      content="Clawtrate use cases · Leasing, bakery marketing and outreach"
     />
     <meta
       property="og:description"
-      content="Run Codex and Claude Code bots on your Mac for PDF research, scheduled morning briefings, T3 Code bug fixes and remote machines over SSH."
+      content="Draft CRM notes after a tour, market a bakery or reply to a client on X. Try a PDF, morning brief, coding task or remote backup."
     />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
@@ -29,476 +28,1117 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="twitter:title"
-      content="Clawtrate Use Cases · Research, Briefings, T3 Code &amp; Remote Bots"
+      content="Clawtrate use cases · Leasing, bakery marketing and outreach"
     />
     <meta
       name="twitter:description"
-      content="Run Codex and Claude Code bots on your Mac for PDF research, scheduled morning briefings, T3 Code bug fixes and remote machines over SSH."
+      content="Draft CRM notes after a tour, market a bakery or reply to a client on X. Try a PDF, morning brief, coding task or remote backup."
     />
     <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
     <meta
       name="twitter:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
     />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "CollectionPage",
-        "name": "Clawtrate Use Cases",
+        "@type": "WebPage",
         "url": "https://clawtrate.dev/use-cases/",
-        "description": "Run Codex and Claude Code bots on your Mac for PDF research, scheduled morning briefings, T3 Code bug fixes and remote machines over SSH.",
+        "name": "Clawtrate use cases · Leasing, bakery marketing and outreach",
+        "description": "Draft CRM notes after a tour, market a bakery or reply to a client on X. Try a PDF, morning brief, coding task or remote backup.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "Clawtrate",
           "url": "https://clawtrate.dev/"
-        },
-        "mainEntity": {
-          "@type": "ItemList",
-          "itemListElement": [
-            {
-              "@type": "ListItem",
-              "position": 1,
-              "name": "Research and reading",
-              "url": "https://clawtrate.dev/use-cases/#research"
-            },
-            {
-              "@type": "ListItem",
-              "position": 2,
-              "name": "A morning briefing",
-              "url": "https://clawtrate.dev/use-cases/#routines"
-            },
-            {
-              "@type": "ListItem",
-              "position": 3,
-              "name": "Coding with T3 Code",
-              "url": "https://clawtrate.dev/use-cases/#coding"
-            },
-            {
-              "@type": "ListItem",
-              "position": 4,
-              "name": "A remote machine",
-              "url": "https://clawtrate.dev/use-cases/#home-server"
-            }
-          ]
         }
       }
     </script>
-    <link rel="icon" href="../favicon.png" sizes="32x32" />
+    <link rel="icon" href="../favicon.png" />
     <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
-    <link
-      rel="preload"
-      href="../fonts/figtree-latin-wght-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link rel="stylesheet" href="../style.css" />
-    <link rel="stylesheet" href="use-cases.css" />
+
+    <link rel="stylesheet" href="../public.css" />
     <script>
-      // Dark unless this visitor chose light on the site.
       try {
         if (localStorage.getItem("theme") === "light")
           document.documentElement.dataset.theme = "light";
-      } catch (e) {}
+      } catch {}
       document.documentElement.classList.add("js");
     </script>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to the content</a>
-
-    <header class="bar">
-      <div class="bar-inner">
-        <a class="brand" href="../" aria-label="Clawtrate, home">
-          <img src="../logo.webp" width="32" height="32" alt="" />
-          <span>Clawtrate</span>
-        </a>
-        <nav aria-label="Site">
-          <a href="../">Overview</a>
-          <a href="../#cloud">Cloud</a>
-          <a href="../#enterprise">Enterprise</a>
-          <a href="../#pricing">Pricing</a>
-          <a href="./" aria-current="page">Use cases</a>
-          <a href="../docs/">Docs</a>
-          <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
+  <body class="campaign usecases">
+    <a class="jumper" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="lockup" href="../" aria-label="Clawtrate home"
+          ><img
+            class="symbol"
+            src="../logo.webp"
+            alt=""
+            width="36"
+            height="36"
+            fetchpriority="high"
+          /><span>Clawtrate</span></a
+        >
+        <nav id="links" aria-label="Main">
+          <a href="../integrations/">Integrations</a
+          ><a href="../use-cases/" aria-current="page">Use cases</a><a href="../pricing/">Pricing</a
+          ><a href="../docs/">Docs</a
+          ><a class="mobile-get" href="../download/mac/">Download for Mac</a>
+          <a class="mobile-get" href="https://testflight.apple.com/join/eHGeScRV"
+            >iPhone on TestFlight</a
+          >
         </nav>
-        <div class="bar-end">
-          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
-            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r="2.75" />
+        <div class="nav-actions">
+          <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
+            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
               <path
-                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
-              />
-            </svg>
-            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+              /></svg
+            ><span class="git-label">GitHub</span
+            ><span class="star-figure"
+              ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path
+                    d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"
+                  />
+                </g></svg
+              ><span data-gh-count>39</span></span
+            ><span class="screenreader"> stars on GitHub</span></a
+          >
+          <button type="button" class="circle theme-switch" aria-label="Switch to light" data-mode>
+            <svg class="ico i-sun" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </g></svg
+            ><svg class="ico i-moon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path
+                  d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+                />
+              </g>
             </svg>
           </button>
-          <a class="btn btn-small" href="../download/mac/">Download</a>
+          <a href="../download/mac/" class="pill navget">Download</a>
+          <button
+            type="button"
+            class="circle navtoggle"
+            aria-expanded="false"
+            aria-controls="links"
+            aria-label="Menu"
+            data-nav
+          >
+            <svg class="ico i-menu" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M4 5h16" />
+                <path d="M4 12h16" />
+                <path d="M4 19h16" />
+              </g></svg
+            ><svg class="ico i-x" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </g>
+            </svg>
+          </button>
         </div>
       </div>
     </header>
-
     <main id="main">
-      <!-- The opening: what a person does with a few bots, and the four cases to jump to. -->
-      <section class="uc-intro" aria-labelledby="uc-title">
-        <h1 id="uc-title" class="rise">Use cases</h1>
-        <p class="uc-lede rise">
-          Use Codex and Claude Code for more than one-off questions. Give each bot a specialty and
-          let them share the work. Here are four jobs to try on your Mac.
-        </p>
-        <ul class="uc-jump rise" aria-label="Use cases on this page">
-          <li><a href="#research">Research and reading</a></li>
-          <li><a href="#routines">A morning briefing</a></li>
-          <li><a href="#coding">Coding with T3 Code</a></li>
-          <li><a href="#home-server">A remote machine</a></li>
-        </ul>
-      </section>
-
-      <!-- Each case: what the bots do and how to set it up, beside one screen of the app in the
-           page's theme. Pictures are the fixture mode's scenes. -->
-      <section id="research" class="uc" aria-labelledby="research-title">
-        <div class="start-band uc-band">
-          <div class="uc-text">
-            <h2 id="research-title" class="rise">Research and reading</h2>
-            <p class="rise">
-              A research bot reads the files you give it and the files it writes, and answers in the
-              task. Those files open in the Work pane beside the conversation: PDFs, spreadsheets,
-              documents, code and pictures. Select a passage and ask about it, and the bot gets the
-              quote with its page.
-            </p>
-            <h3 class="uc-how rise">How to set it up</h3>
-            <ol class="steps rise">
-              <li>
-                Make a research bot. In <b>New bot</b>, give it a name and a job, then choose its
-                account.
-              </li>
-              <li>
-                Start a task with <b>New task</b>, and add files with <b>Attach files</b> or by
-                dragging them onto the chat.
-              </li>
-              <li>
-                Choose <b>Show work panel</b>, then <b>Files</b>, to read what was sent in chat or
-                changed by the task.
-              </li>
-              <li>
-                Select text in the reader and choose <b>Ask about this</b> to quote it in your next
-                message.
-              </li>
-            </ol>
+      <section class="use-intro">
+        <div class="wrap">
+          <h1>What can a bot do?</h1>
+          <p class="standfirst">
+            Start with a tour, a tray of pastries or a client request. Copy a prompt and make it
+            yours.
+          </p>
+          <div class="switch field-guides" data-switch="sample">
+            <div class="options" aria-label="Work examples" data-options>
+              <button
+                type="button"
+                id="sample-leasing-tab"
+                data-key="leasing"
+                aria-controls="sample-leasing"
+              >
+                <img
+                  class="face"
+                  src="../assets/bots/blue-lantern.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                />Real estate</button
+              ><button
+                type="button"
+                id="sample-bakery-tab"
+                data-key="bakery"
+                aria-controls="sample-bakery"
+              >
+                <img
+                  class="face"
+                  src="../assets/bots/teal-headphones.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                />Bakery</button
+              ><button
+                type="button"
+                id="sample-outreach-tab"
+                data-key="outreach"
+                aria-controls="sample-outreach"
+              >
+                <img
+                  class="face"
+                  src="../assets/bots/yellow-glasses.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                />X outreach
+              </button>
+            </div>
+            <div class="outcomes">
+              <div
+                class="choice leasing"
+                data-panel="leasing"
+                id="sample-leasing"
+                aria-labelledby="sample-leasing-tab"
+              >
+                <article class="field-prompt">
+                  <h2>Between apartment tours</h2>
+                  <div class="suggestion">
+                    <code
+                      >Draft a CRM note and follow-up for each tour. Maya, 4B, wants to see the bike
+                      room with Sam Thursday after 5:30. Send dimensions today. Eli, 2A, needs a
+                      parking rate for July 1 by noon tomorrow. Jo, 3C, needs to know if a 78-inch
+                      sofa will fit. Measure the doorway today.</code
+                    ><button type="button" data-copy>
+                      <svg
+                        class="ico i-copy"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        fill="currentColor"
+                      >
+                        <g
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          fill="none"
+                        >
+                          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                        </g></svg
+                      ><span aria-live="polite">Copy prompt</span>
+                    </button>
+                  </div>
+                  <a class="textlink" href="../#leasing"
+                    >Review the CRM notes<svg
+                      class="ico i-arrow-right"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="currentColor"
+                    >
+                      <g
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        fill="none"
+                      >
+                        <path d="M5 12h14" />
+                        <path d="m12 5 7 7-7 7" />
+                      </g></svg
+                  ></a>
+                </article>
+              </div>
+              <div
+                class="choice bakery"
+                data-panel="bakery"
+                id="sample-bakery"
+                aria-labelledby="sample-bakery-tab"
+              >
+                <article class="field-prompt">
+                  <h2>Two hours to sell the last tray</h2>
+                  <div class="suggestion">
+                    <code
+                      >I have 18 guava rolls, six already paid for. I sell two for $8 and close at
+                      5. How many boxes can I offer? Draft an Instagram caption for my photo.</code
+                    ><button type="button" data-copy>
+                      <svg
+                        class="ico i-copy"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        fill="currentColor"
+                      >
+                        <g
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          fill="none"
+                        >
+                          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                        </g></svg
+                      ><span aria-live="polite">Copy prompt</span>
+                    </button>
+                  </div>
+                  <a class="textlink" href="../#bakery"
+                    >See the bakery post<svg
+                      class="ico i-arrow-right"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="currentColor"
+                    >
+                      <g
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        fill="none"
+                      >
+                        <path d="M5 12h14" />
+                        <path d="m12 5 7 7-7 7" />
+                      </g></svg
+                  ></a>
+                </article>
+              </div>
+              <div
+                class="choice outreach"
+                data-panel="outreach"
+                id="sample-outreach"
+                aria-labelledby="sample-outreach-tab"
+              >
+                <article class="field-prompt">
+                  <h2>A free afternoon to fill</h2>
+                  <div class="suggestion">
+                    <code
+                      >I shoot menus in Somerville. Thursday is free, Saturday is booked. Two posts
+                      I saved on X say “Can someone shoot eight dishes Thursday, 3 to 5, before
+                      service?” and “We need wedding portraits Saturday at 4.” Pick the best fit and
+                      draft a reply with one useful question.</code
+                    ><button type="button" data-copy>
+                      <svg
+                        class="ico i-copy"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        fill="currentColor"
+                      >
+                        <g
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          fill="none"
+                        >
+                          <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                        </g></svg
+                      ><span aria-live="polite">Copy prompt</span>
+                    </button>
+                  </div>
+                  <a class="textlink" href="../#outreach"
+                    >Read the reply<svg
+                      class="ico i-arrow-right"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="currentColor"
+                    >
+                      <g
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        fill="none"
+                      >
+                        <path d="M5 12h14" />
+                        <path d="m12 5 7 7-7 7" />
+                      </g></svg
+                  ></a>
+                </article>
+              </div>
+            </div>
           </div>
-          <figure class="uc-pic rise">
-            <img
-              class="uc-shot uc-shot-dark"
-              src="shots/ask-pdf-dark.webp"
-              width="1920"
-              height="1200"
-              alt="A conversation beside the Work pane, open to page 2 of a PDF field guide. A passage quoted from page 2 sits above the question Where is the first double blaze?"
-              loading="lazy"
-              decoding="async"
-            /><img
-              class="uc-shot uc-shot-light"
-              src="shots/ask-pdf-light.webp"
-              width="1920"
-              height="1200"
-              alt="A conversation beside the Work pane, open to page 2 of a PDF field guide. A passage quoted from page 2 sits above the question Where is the first double blaze?"
-              loading="lazy"
-              decoding="async"
-            />
-          </figure>
+          <nav aria-label="More use cases" class="case-nav">
+            <a href="#research"
+              ><img
+                class="face"
+                src="../assets/bots/blue-lantern.svg"
+                alt=""
+                width="40"
+                height="40"
+              />Check a PDF</a
+            ><a href="#routines"
+              ><img
+                class="face"
+                src="../assets/bots/teal-headphones.svg"
+                alt=""
+                width="40"
+                height="40"
+              />Daily brief</a
+            ><a href="#coding"
+              ><img
+                class="face"
+                src="../assets/bots/pink-shell.svg"
+                alt=""
+                width="40"
+                height="40"
+              />Fix a bug</a
+            ><a href="#home-server"
+              ><img
+                class="face"
+                src="../assets/bots/yellow-glasses.svg"
+                alt=""
+                width="40"
+                height="40"
+              />Remote work</a
+            >
+          </nav>
         </div>
       </section>
-
-      <section id="routines" class="uc" aria-labelledby="routines-title">
-        <div class="start-band uc-band uc-flip">
-          <div class="uc-text">
-            <h2 id="routines-title" class="rise">A morning briefing</h2>
-            <p class="rise">
-              Ask a bot to check the files that changed overnight. Have it list what shipped, link
-              to the work and flag anything that still needs a test. Set the routine once and read
-              the result with your coffee.
+      <section class="case" id="research">
+        <div class="wrap case-grid">
+          <div class="story">
+            <h2 data-enter>Invoice a restaurant</h2>
+            <p class="lede">
+              Your menu photos are ready. Check the deposit against the signed quote before you send
+              the final invoice.
             </p>
-            <h3 class="uc-how rise">How to set it up</h3>
-            <ol class="steps rise">
-              <li>Choose <b>Routines</b> at the top of the sidebar, then <b>New routine</b>.</li>
-              <li>
-                Pick a <b>Bot</b>, enter a <b>Name</b>, and write what it should do in
-                <b>Instruction</b>.
-              </li>
-              <li>
-                Under <b>When</b>, choose a schedule such as <b>Weekdays</b> and a time, then choose
-                <b>Save</b>.
-              </li>
-              <li>
-                Keep the computer running the bot awake at that time. Open the routine’s history to
-                read the report.
-              </li>
-            </ol>
-          </div>
-          <figure class="uc-pic rise">
-            <img
-              class="uc-shot uc-shot-dark"
-              src="../docs/shots/routines-calendar-dark.webp"
-              width="1920"
-              height="1322"
-              alt="Routines in Week view showing All bots, 8 routines, Today and date arrows, view tabs and recurring entries including Nightly backup check, Morning digest and Plan the week."
-              loading="lazy"
-              decoding="async"
-            /><img
-              class="uc-shot uc-shot-light"
-              src="../docs/shots/routines-calendar-light.webp"
-              width="1920"
-              height="1322"
-              alt="Routines in Week view showing All bots, 8 routines, Today and date arrows, view tabs and recurring entries including Nightly backup check, Morning digest and Plan the week."
-              loading="lazy"
-              decoding="async"
-            />
-          </figure>
-        </div>
-      </section>
-
-      <section id="coding" class="uc" aria-labelledby="coding-title">
-        <div class="start-band uc-band">
-          <div class="uc-text">
-            <h2 id="coding-title" class="rise">Coding with T3 Code</h2>
-            <p class="rise">
-              Ask your bot to fix a bug in a project. It can open a T3 Code thread, send follow-up
-              requests and report the test results in your chat.
-              <a href="../#tour">Play the handoff preview</a>.
-            </p>
-            <h3 class="uc-how rise">How to try it</h3>
-            <ol class="steps rise">
-              <li>
-                On the computer running the bot, connect T3 Code’s MCP server in your agent program.
-                Check which thread tools the agent can use.
-              </li>
-              <li>
-                Give the bot the project, the branch and a description of the bug. Ask it to start a
-                T3 Code thread.
-              </li>
-              <li>
-                With the read tool available, ask the bot to check the thread and summarize the test
-                results.
-              </li>
-            </ol>
-            <p class="uc-note rise">
-              The picture shows the earlier OpenClaw gateway integration. The Mac beta uses the
-              tools you connect to Codex or Claude Code.
-              <a href="../docs/#agent-tools">Read about agent tools</a>.
-            </p>
-          </div>
-          <figure class="uc-pic uc-pic-card rise">
-            <img
-              class="uc-shot uc-shot-dark"
-              src="shots/t3-call-made-dark.webp"
-              width="1280"
-              height="708"
-              alt="A Messaged T3 Code card marked Call made. Otto asks T3 Code to make the weekly backup check skip sleeping machines, in project backup-scripts on branch main, and T3 Code replies that it started a thread, with a plan.md file and Open thread."
-              loading="lazy"
-              decoding="async"
-            /><img
-              class="uc-shot uc-shot-light"
-              src="shots/t3-call-made-light.webp"
-              width="1280"
-              height="708"
-              alt="A Messaged T3 Code card marked Call made. Otto asks T3 Code to make the weekly backup check skip sleeping machines, in project backup-scripts on branch main, and T3 Code replies that it started a thread, with a plan.md file and Open thread."
-              loading="lazy"
-              decoding="async"
-            />
-          </figure>
-        </div>
-      </section>
-
-      <section id="home-server" class="uc" aria-labelledby="home-server-title">
-        <div class="start-band uc-band uc-flip">
-          <div class="uc-text">
-            <h2 id="home-server-title" class="rise">A remote machine</h2>
-            <p class="rise">
-              Leave the backup bot on the computer that holds the files. Give a second bot on that
-              machine the job of writing the daily log.
-            </p>
-            <h3 class="uc-how rise">How to set it up</h3>
-            <ol class="steps rise">
-              <li>
-                Add the other machine over SSH. Finish setup there so your bot can work with its
-                files.
-              </li>
-              <li>Set up the agent there. Create the bots on that machine.</li>
-              <li>
-                Ask the backup bot to check the latest run and message the writer with the result.
-                Open their exchange in the task.
-              </li>
-            </ol>
-          </div>
-          <figure class="uc-pic uc-pic-card rise">
-            <img
-              class="uc-shot uc-shot-dark"
-              src="../docs/shots/card-messaged-replied-dark.webp"
-              width="1280"
-              height="550"
-              alt="Otto sends the backup results to Marlow and gets a short entry for the log."
-              loading="lazy"
-            /><img
-              class="uc-shot uc-shot-light"
-              src="../docs/shots/card-messaged-replied-light.webp"
-              width="1280"
-              height="550"
-              alt="Otto sends the backup results to Marlow and gets a short entry for the log."
-              loading="lazy"
-            />
-          </figure>
-        </div>
-      </section>
-
-      <section id="adds" class="uc-adds" aria-labelledby="adds-title">
-        <h2 id="adds-title" class="rise">Inside a task</h2>
-        <ul class="uc-adds-list rise">
-          <li>
-            <h3>Bots in a sidebar</h3>
-            <p>Each bot has a row, with its tasks under it.</p>
-            <details class="uc-more">
+            <div class="suggestion">
+              <code
+                >The restaurant paid the $300 deposit. What do I bill when I deliver the photos?
+                Show me the payment terms.</code
+              ><button type="button" data-copy>
+                <svg class="ico i-copy" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                  </g></svg
+                ><span aria-live="polite">Copy prompt</span>
+              </button>
+            </div>
+            <details class="instructions">
               <summary>
-                <span aria-hidden="true">i</span
-                ><span class="uc-sr">More about bots in a sidebar</span>
-              </summary>
-              <p>Pin, sort, group into sections or hide bots.</p>
-            </details>
-          </li>
-          <li>
-            <h3>What a bot did, in plain words</h3>
-            <p>Each action is a card in plain words.</p>
-            <details class="uc-more">
-              <summary>
-                <span aria-hidden="true">i</span
-                ><span class="uc-sr">More about what a bot did, in plain words</span>
-              </summary>
-              <p>
-                A run's actions sit behind one line at its end and open to plain-words cards.
-                <b>Show thinking</b> and <b>Show commands</b> in <b>Settings</b> →
-                <b>General</b> show the reasoning and the raw calls.
-              </p>
-            </details>
-          </li>
-          <li>
-            <h3>Linked tasks</h3>
-            <p>Bring a second task into the conversation.</p>
-            <details class="uc-more">
-              <summary>
-                <span aria-hidden="true">i</span><span class="uc-sr">More about linked tasks</span>
-              </summary>
-              <p>
-                Drag a task from the sidebar into the chat or pick one with @. Use the link to open
-                the original conversation.
-              </p>
-            </details>
-          </li>
-          <li>
-            <h3>Each bot under your control</h3>
-            <p>Model, effort, machine and memory, per bot.</p>
-            <details class="uc-more">
-              <summary>
-                <span aria-hidden="true">i</span
-                ><span class="uc-sr">More about each bot under your control</span>
-              </summary>
-              <p>
-                Its model and reasoning effort, the machine it runs commands on, and its memory,
-                from its Settings tab.
-              </p>
-            </details>
-          </li>
-          <li>
-            <h3>Bots messaging each other</h3>
-            <p>A Messaged card shows the request and reply.</p>
-            <details class="uc-more">
-              <summary>
-                <span aria-hidden="true">i</span
-                ><span class="uc-sr">More about bots messaging each other</span>
-              </summary>
-              <p>It also links to the other bot's task, so you can open it.</p>
-            </details>
-          </li>
-        </ul>
-      </section>
-
-      <!-- The close: download, and the source. -->
-      <section id="get" class="close" aria-labelledby="get-title">
-        <div class="close-inner">
-          <div class="close-text">
-            <h2 id="get-title" class="rise">Get the beta</h2>
-            <p class="rise">Free, open source, and yours to read before you run it.</p>
-            <div class="close-actions rise">
-              <a class="btn btn-close" href="../download/mac/">Download for Mac</a>
-              <a class="btn btn-ghost" href="https://github.com/sidebandstudio/clawtrate">
-                <svg viewBox="0 0 16 16" aria-hidden="true" class="star">
-                  <path
-                    d="m8 1.9 1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5L8 1.9Z"
-                  />
+                How to set it up
+                <svg
+                  class="ico i-chevron-down"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </g>
                 </svg>
-                Star on GitHub
-              </a>
-            </div>
+              </summary>
+              <ol>
+                <li>
+                  Make a research bot. In <b>New bot</b>, give it a name and a job, then choose its
+                  account.
+                </li>
+                <li>
+                  Start a task with <b>New task</b>, and add files with <b>Attach files</b> or by
+                  dragging them onto the chat.
+                </li>
+                <li>
+                  Choose <b>Show work panel</b>, then <b>Files</b>, to read what was sent in chat or
+                  changed by the task.
+                </li>
+                <li>
+                  Select text in the reader and choose <b>Ask about this</b> to quote it in your
+                  next message.
+                </li>
+              </ol>
+            </details>
           </div>
-          <div class="close-side rise">
-            <p class="cmd-label" id="cmd-close-label">Or from Terminal</p>
-            <div class="cmd-switch" data-cmd>
-              <div class="cmd-tabs" data-cmd-tabs>
-                <button type="button" id="cmd-close-tab-brew" data-tool="brew">Homebrew</button>
-                <button type="button" id="cmd-close-tab-curl" data-tool="curl">curl</button>
+          <figure data-enter>
+            <div class="mini-result document-result" data-ui>
+              <div class="result-label">
+                <svg
+                  class="ico i-file-text"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path
+                      d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+                    />
+                    <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+                    <path d="M10 9H8" />
+                    <path d="M16 13H8" />
+                    <path d="M16 17H8" />
+                  </g></svg
+                >Menu photography.pdf<span>Page 1</span>
               </div>
-              <div class="cmd-box cmd-close" id="cmd-close-brew" data-tool="brew">
-                <span class="cmd-tool">Homebrew</span>
-                <pre
-                  tabindex="0"
-                  aria-label="Homebrew command"
-                ><code>brew install --cask sidebandstudio/tap/clawtrate</code></pre>
-                <button class="copy" type="button" data-copy>Copy</button>
+              <div class="source-quote">
+                <div>Payment schedule</div>
+                <p>
+                  Eight dishes and twelve edited photos, $850 total.
+                  <mark
+                    >A $300 deposit reserves the date. The balance is due when you receive the
+                    photos.</mark
+                  >
+                </p>
               </div>
-              <div class="cmd-box cmd-close" id="cmd-close-curl" data-tool="curl">
-                <span class="cmd-tool">curl</span>
-                <pre
-                  tabindex="0"
-                  aria-label="curl command"
-                ><code>curl -fsSL https://clawtrate.dev/install.sh | sh</code></pre>
-                <button class="copy" type="button" data-copy>Copy</button>
+              <div class="reply-line">
+                <img
+                  class="face"
+                  src="../assets/bots/yellow-glasses.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                />
+                <p>
+                  <strong>$550 is due on delivery.</strong> The restaurant already paid $300. I’d
+                  put the remaining balance and the delivery date on the invoice.
+                </p>
               </div>
             </div>
-            <p class="oss">
-              MIT licensed. Setup, connecting and everyday use are in the
-              <a href="../docs/">docs</a>. The source lives on
-              <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>.
+          </figure>
+        </div>
+      </section>
+      <section class="case" id="routines">
+        <div class="wrap case-grid">
+          <div class="story">
+            <h2 data-enter>Get a morning brief</h2>
+            <p class="lede">
+              Give a bot a schedule and a short list of things to check. You can open any past run
+              in the calendar.
             </p>
+            <div class="suggestion">
+              <code
+                >At 8 each weekday, compare the bakery orders with the delivery schedule. Flag
+                missing supplies and overlapping stops.</code
+              ><button type="button" data-copy>
+                <svg class="ico i-copy" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                  </g></svg
+                ><span aria-live="polite">Copy prompt</span>
+              </button>
+            </div>
+            <details class="instructions">
+              <summary>
+                How to set it up
+                <svg
+                  class="ico i-chevron-down"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </g>
+                </svg>
+              </summary>
+              <ol>
+                <li>Choose <b>Routines</b> at the top of the sidebar, then <b>New routine</b>.</li>
+                <li>
+                  Pick a <b>Bot</b>, enter a <b>Name</b>, and write what it should do in
+                  <b>Instruction</b>.
+                </li>
+                <li>
+                  Under <b>When</b>, choose a schedule such as <b>Weekdays</b> and a time, then
+                  choose <b>Save</b>.
+                </li>
+                <li>
+                  Keep the computer running the bot awake at that time. Open the routine’s history
+                  to read the report.
+                </li>
+              </ol>
+            </details>
           </div>
+          <figure data-enter>
+            <div class="mini-result bakery-brief">
+              <div class="result-label">
+                <img
+                  class="face"
+                  src="../assets/bots/teal-headphones.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                />Otto<span>Friday · 8 am</span>
+              </div>
+              <svg
+                class="edition-illustration"
+                viewBox="0 0 630 155"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path fill="#82dcd4" d="M0 0H630V155H0z" />
+                <circle cx="334" cy="94" r="64" fill="#c1f2d5" />
+                <circle cx="334" cy="94" r="45" fill="#fff3b0" />
+                <path
+                  d="M0 98Q21 86 46 89T99 97Q210 130 295 92T450 96T630 83V155H0"
+                  fill="#438c84"
+                />
+                <path d="M0 105Q77 122 148 107T288 107T483 121T630 94V155H0" fill="#126967" />
+                <path d="M0 116Q93 151 194 124T395 119T630 132V155H0Z" fill="#124444" />
+                <g stroke="#124444" stroke-width="2.7" stroke-linecap="round">
+                  <path
+                    d="M221 48q11 -1 20 9q4 -13 19 -16m14 15q8 -2 17 7q5 -10 15 -12m-53 -24q12 0 19 8q4 -11 15 -13"
+                  />
+                </g>
+                <g fill="#124444">
+                  <path
+                    d="M366 103V67L379 57L392 67V103 M392 104V60L407 48L422 60V104 M422 104V70L438 58L454 70V104 M454 103V56L466 48L478 56V103 M478 104V68L490 58L502 68V104"
+                  />
+                  <rect x="341" y="87" width="191" height="17" rx="7" />
+                  <path d="M308 118H563V99H308z" />
+                  <circle r="14" cx="354" cy="86" />
+                  <circle r="12" cx="508" cy="81" />
+                </g>
+                <path
+                  stroke="#fff3b0"
+                  stroke-width="4"
+                  stroke-dasharray="5 4"
+                  d="M371 74h18m9 -10h18m13 10h18m13-10h16m9 7h14M373 84h16m9-8h18m44-2h15"
+                />
+                <g fill="#c1f2d5">
+                  <path
+                    d="M10 63h63a8 8 0 00-10-4 13 13 0 00-24-5 15 15 0 00-23 6zM527 48h82a19 19 0 00-21-11 22 22 0 00-39 1 15 15 0 00-22 10z"
+                  />
+                </g>
+              </svg>
+              <div class="ed-copy">
+                <h3>Two cakes, one name</h3>
+                <p>
+                  Two orders are under “Alex.” Mark the lemon cake for noon and the chocolate one
+                  for 3 pm. Use the order numbers on the labels.
+                </p>
+              </div>
+            </div>
+          </figure>
+        </div>
+      </section>
+      <section class="case" id="coding">
+        <div class="wrap case-grid">
+          <div class="story">
+            <h2 data-enter>Fix a disappearing cart</h2>
+            <p class="lede">
+              Give a bot the bug report and the project. It can work with T3 Code on the fix and
+              tell you if the test passed.
+            </p>
+            <div class="suggestion">
+              <code
+                >Put two $8 boxes of guava rolls in the cart. Refresh the page. Ask T3 Code to fix
+                the empty cart and test that the $16 total survives a reload.</code
+              ><button type="button" data-copy>
+                <svg class="ico i-copy" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                  </g></svg
+                ><span aria-live="polite">Copy prompt</span>
+              </button>
+            </div>
+            <details class="instructions">
+              <summary>
+                How to set it up
+                <svg
+                  class="ico i-chevron-down"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </g>
+                </svg>
+              </summary>
+              <ol>
+                <li>
+                  Install T3 Code on the computer where your bot lives.
+                  <a href="../docs/#t3-code">The guide says how bots use it</a>.
+                </li>
+                <li>
+                  Give your bot the project’s folder and describe how to reproduce the bug. The
+                  first time, choose <b>Allow</b> when a card asks to let bots use T3 Code.
+                </li>
+                <li>
+                  When T3 Code is done, ask your bot for the result of the test and a short
+                  explanation of the fix.
+                </li>
+              </ol>
+            </details>
+          </div>
+          <figure data-enter>
+            <div data-ui class="mini-result cart-result">
+              <div class="result-label">
+                <img
+                  class="mark-img t3-mark"
+                  src="../assets/logos/t3code.png"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                />Bakery checkout<span>Cart</span>
+              </div>
+              <div class="cart-order">
+                <img
+                  class="pastry"
+                  src="../media/guava-rolls.webp"
+                  alt="Two golden guava rolls drizzled with icing in a pink bakery box."
+                  width="1050"
+                  height="700"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <div>
+                  <b>Guava rolls</b>
+                  <p>2 boxes · $8 each</p>
+                </div>
+                <strong>$16</strong>
+              </div>
+              <div class="reply-line">
+                <img
+                  class="face"
+                  src="../assets/bots/teal-headphones.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                />
+                <p>
+                  <strong>The cart now survives a refresh.</strong> I added two boxes, reloaded the
+                  page and checked that the total stayed at $16. The test passed.
+                </p>
+              </div>
+            </div>
+          </figure>
+        </div>
+      </section>
+      <section class="case" id="home-server">
+        <div class="wrap case-grid">
+          <div class="story">
+            <h2 data-enter>Check last night’s backup</h2>
+            <p class="lede">
+              A photographer needs to clear space before a shoot. Check the studio computer’s
+              overnight backup report and add a note to the log.
+            </p>
+            <div class="suggestion">
+              <code
+                >Check last night’s backup for the studio. Which folders were copied? What was
+                skipped? Ask the writer to add two lines to our log.</code
+              ><button type="button" data-copy>
+                <svg class="ico i-copy" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                  </g></svg
+                ><span aria-live="polite">Copy prompt</span>
+              </button>
+            </div>
+            <details class="instructions">
+              <summary>
+                How to set it up
+                <svg
+                  class="ico i-chevron-down"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </g>
+                </svg>
+              </summary>
+              <ol>
+                <li>Add the machine over SSH and finish setting up your agent.</li>
+                <li>Give your bot the folder with the backup reports.</li>
+                <li>Ask the writer to add a note and open your log to read it.</li>
+              </ol>
+            </details>
+          </div>
+          <figure data-enter>
+            <div data-ui class="mini-result log-result">
+              <div class="result-label">
+                <svg
+                  class="ico i-hard-drive"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M10 16h.01" />
+                    <path
+                      d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"
+                    />
+                    <path d="M21.946 12.013H2.054" />
+                    <path d="M6 16h.01" />
+                  </g></svg
+                >Nightly backup<span>2:14 am</span>
+              </div>
+              <div class="log-report">
+                <div class="done-head">
+                  <svg
+                    class="ico i-circle-check"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="currentColor"
+                  >
+                    <g
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      fill="none"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="m16 9-5.5 5.5L8 12" />
+                    </g></svg
+                  >All three folders copied
+                </div>
+                <div class="storage"><i></i><i></i><i></i></div>
+                <div class="volume"><span>Photos</span><b>24 GB</b></div>
+                <div class="volume"><span>Documents</span><b>11 GB</b></div>
+                <div class="volume"><span>Projects</span><b>6 GB</b></div>
+              </div>
+              <div class="reply-line">
+                <img
+                  class="face"
+                  src="../assets/bots/pink-shell.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                />
+                <p>
+                  <strong>41 GB backed up.</strong> No files were skipped. I added the total to the
+                  studio log.
+                </p>
+              </div>
+            </div>
+          </figure>
+        </div>
+      </section>
+      <section id="adds" class="more-page">
+        <div class="two wrap">
+          <div>
+            <h2>Inside a task</h2>
+            <a href="../#demo" class="textlink"
+              >Open the demo
+              <svg
+                class="ico i-arrow-right"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M5 12h14" />
+                  <path d="m12 5 7 7-7 7" />
+                </g></svg
+            ></a>
+          </div>
+          <div class="qa">
+            <details name="inside">
+              <summary>
+                How do I keep work organized?<svg
+                  class="ico i-plus"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M5 12h14" />
+                    <path d="M12 5v14" />
+                  </g>
+                </svg>
+              </summary>
+              <p>
+                Give each project its own task. Pin the ones you use every day and settle finished
+                work.
+              </p>
+            </details>
+            <details name="inside">
+              <summary>
+                Can two bots work together?<svg
+                  class="ico i-plus"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M5 12h14" />
+                    <path d="M12 5v14" />
+                  </g>
+                </svg>
+              </summary>
+              <p>
+                Yes. A research bot can check a source and ask a writer to turn the result into a
+                short note.
+              </p>
+            </details>
+            <details name="inside">
+              <summary>
+                Where do I read the result?<svg
+                  class="ico i-plus"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M5 12h14" />
+                    <path d="M12 5v14" />
+                  </g>
+                </svg>
+              </summary>
+              <p>
+                The answer appears in the conversation. Open a file alongside it to read the source
+                or check a number.
+              </p>
+            </details>
+            <details name="inside">
+              <summary>
+                Can I change a bot’s job?<svg
+                  class="ico i-plus"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M5 12h14" />
+                    <path d="M12 5v14" />
+                  </g>
+                </svg>
+              </summary>
+              <p>
+                Edit its instructions or memory. Choose an agent, model and effort for the work you
+                give it.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+      <section id="get" class="closeout">
+        <div class="wrap">
+          <div class="last-action">
+            <h2 data-enter>Give your bots a job</h2>
+            <a href="../download/mac/" class="pill primary"
+              ><svg class="ico i-apple" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <path
+                  d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"
+                /></svg
+              >Download for Mac</a
+            ><a href="https://testflight.apple.com/join/eHGeScRV" class="out-link"
+              ><svg
+                class="ico i-smartphone"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="6" y="2" width="12" height="20" rx="2" />
+                <path d="M12 18h.01" /></svg
+              >iPhone on TestFlight</a
+            ><a href="https://github.com/sidebandstudio/clawtrate" class="out-link"
+              ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <path
+                  d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+                /></svg
+              >View on GitHub</a
+            >
+          </div>
+          <img
+            class=""
+            src="../media/encore.webp"
+            alt="A blue Lantern and an orange Claw look in from each side."
+            width="2172"
+            height="724"
+            loading="lazy"
+            decoding="async"
+          />
         </div>
       </section>
     </main>
-
-    <footer class="foot">
-      <p>Clawtrate — Your OpenClaw agents, orchestrated.</p>
-      <nav aria-label="Project">
-        <a href="./" aria-current="page">Use cases</a>
-        <a href="../docs/">Docs</a>
-        <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
-          >Notices</a
-        >
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
-        <a href="../fonts/OFL.txt">Font license</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
-      </nav>
-      <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
+    <footer class="bottom">
+      <div class="wrap">
+        <div class="low">
+          <div>
+            <a class="lockup" href="../" aria-label="Clawtrate home"
+              ><img
+                class="symbol"
+                src="../logo.webp"
+                alt=""
+                width="36"
+                height="36"
+                fetchpriority="high"
+              /><span>Clawtrate</span></a
+            >
+            <p>Your agents, orchestrated.</p>
+          </div>
+          <nav aria-label="Get Clawtrate">
+            <strong>Clawtrate</strong><a href="../download/mac/">Download for Mac</a
+            ><a href="https://testflight.apple.com/join/eHGeScRV">iPhone on TestFlight</a
+            ><a href="../download/mac/#terminal">Install in Terminal</a
+            ><a href="../integrations/">Integrations</a><a href="../use-cases/">Use cases</a
+            ><a href="../pricing/">Pricing</a>
+          </nav>
+          <nav aria-label="Learn">
+            <strong>Resources</strong><a href="../docs/">Documentation</a
+            ><a href="../docs/#import-bots">Import bots</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/releases">Release notes</a
+            ><a href="../#engine">Providers</a><a href="../#jobs">Starter bots</a
+            ><a href="../#claws">Bots at work</a><a href="../#faq">FAQ</a>
+          </nav>
+          <nav aria-label="Community">
+            <strong>Project</strong><a href="https://github.com/sidebandstudio/clawtrate">GitHub</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CONTRIBUTING.md"
+              >Contribute</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/issues">Issues</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md"
+              >Security</a
+            >
+          </nav>
+        </div>
+        <div class="colophon">
+          <p>Independent of OpenClaw, OpenAI and Anthropic.</p>
+          <nav aria-label="Legal">
+            <a href="../privacy/">Privacy</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+              >Notices</a
+            ><a href="../fonts/OFL.txt">Font license</a><a href="../icons.txt">Icons</a>
+          </nav>
+        </div>
+      </div>
     </footer>
-
-    <script src="../theme.js" defer></script>
-    <script
-      src="../main.js"
-      defer
-      onerror="document.documentElement.classList.remove('js')"
-    ></script>
+    <script src="../public.js"></script>
   </body>
 </html>

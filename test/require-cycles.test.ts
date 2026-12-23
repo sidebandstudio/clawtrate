@@ -51,15 +51,10 @@ it("keeps new runtime import cycles out of the iPhone app and its shared package
     }
   }
 
-  // Keep traversing legacy gateway and desktop credential imports to catch new cycles through them.
+  // Keep traversing legacy gateway imports to catch new cycles through them.
   const legacy = new Set([
     "gateway-settings.ts -> gateway-schema.ts",
     "gateway-schema.ts -> gateway-settings.ts",
-    "client.ts -> phone-code.ts",
-    "phone-code.ts -> setup-code.ts",
-    "setup-code.ts -> client.ts",
-    "node/index.ts -> node/secure.ts",
-    "node/secure.ts -> node/index.ts",
   ]);
   const cycles = [];
   for (const [start, edges] of graph) {

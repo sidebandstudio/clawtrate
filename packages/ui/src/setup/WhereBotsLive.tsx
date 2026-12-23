@@ -3,13 +3,25 @@
 // or a setup code. Use ‹name› and Add set Clawtrate up there a step at a time; the host does it and
 // the page draws `connection.machine.run` alone, each result only as the desk's line for its state.
 // Once a run is done the app is on that machine, and the first run goes on there (`FirstRun`).
-import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
+import type { FoundMachine, GatewayBefore, JoinWait, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { isTailscaleHost, Line, useOpenOtherComputer } from "../OtherComputer.tsx";
+import { waitingJoin } from "../join-words.ts";
+import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
+import {
+  AddedNote,
+  isTailscaleHost,
+  Line,
+  THIS_WINDOW,
+  useEnterLink,
+  useOpenOtherComputer,
+  useSetupElsewhere,
+  useTurnedAway,
+} from "../OtherComputer.tsx";
 import { Code } from "./FirstRun.tsx";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import {
@@ -130,6 +142,7 @@ export function MachinesList({
   return (
     <div className="fr-page">
       <Welcome title={W.welcome} lead={W.lead} gateway={before !== undefined} />
+      <BackgroundEngineCard size="sm" />
       <div className="fr-part">
         <h3>{W.part}</h3>
         <span className="fr-note">{W.more}</span>
@@ -205,11 +218,13 @@ export function MachinesList({
 /**
  * Panel 4: the machine's SSH name, or a setup code. `said`: under the field, a refusal of the name
  * (its ring in the error colour), or plain words for a machine Clawtrate can't run bots on. Either
- * way Add is greyed until the name changes.
+ * way Add is greyed until the name changes. `busy`: why Add started nothing while another change
+ * runs, which leaves Add to press again.
  */
 export function AddMachine({
   name,
   said,
+  busy = null,
   onName,
   onAdd,
   onSetupCode,
@@ -217,6 +232,7 @@ export function AddMachine({
 }: {
   name: string;
   said: { words: string; refused: boolean } | null;
+  busy?: string | null;
   onName: (name: string) => void;
   onAdd: () => void;
   onSetupCode: () => void;
@@ -267,6 +283,11 @@ export function AddMachine({
           {said.words}
         </p>
       )}
+      {busy !== null && (
+        <p className="wbl-said" role="alert" data-testid="setup-elsewhere">
+          {busy}
+        </p>
+      )}
       <div className="b-actions other-sheet-foot wbl-add-foot">
         <button type="button" className="fr-quiet wbl-code" onClick={onSetupCode}>
           {W.setupCode}
@@ -293,11 +314,13 @@ function Step({
   at,
   title,
   line,
+  more,
 }: {
   n: number;
   at: "now" | "done" | "later";
   title?: ReactNode;
   line?: ReactNode;
+  more?: ReactNode;
 }) {
   return (
     <li className="fr-step" data-at={at}>
@@ -311,6 +334,7 @@ function Step({
           </p>
         )}
         {line && <p className="fr-line">{line}</p>}
+        {more}
       </div>
     </li>
   );
@@ -325,8 +349,20 @@ const textOf = (result: unknown, field: string): string | null => {
   return typeof value === "string" ? value : null;
 };
 
-/** Panel 2: the four steps, as the run is now. */
-export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
+/** Panel 2: the four steps, as the run is now. `join`: its wait for a yes there, with its buttons. */
+export function RunSteps({
+  run,
+  here,
+  join,
+  onCancel = () => {},
+  onEnter = () => {},
+}: {
+  run: MachineRun;
+  here: string;
+  join?: JoinWait | undefined;
+  onCancel?: () => void;
+  onEnter?: (link?: string) => void;
+}) {
   const { name, results } = run;
   const index = Math.max(0, MACHINE_STEPS.indexOf(run.step as (typeof MACHINE_STEPS)[number]));
   const at = (step: number) =>
@@ -378,7 +414,21 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
                   : W.keepRunningLine(name)
             }
           />
-          <Step n={4} at={at(3)} title={titles[3]![at(3)]} />
+          <Step
+            n={4}
+            at={at(3)}
+            title={titles[3]![at(3)]}
+            more={
+              join && (
+                <>
+                  <JoinWaiting join={join} computer={name} />
+                  <div className="fr-acts">
+                    <JoinButtons join={join} onCancel={onCancel} onEnter={onEnter} size="sm" />
+                  </div>
+                </>
+              )
+            }
+          />
         </ol>
       </li>
     </ul>
@@ -436,19 +486,24 @@ export function RunStopped({
   );
 }
 
-type View = { at: "list" } | { at: "add"; name: string } | { at: "run"; name: string };
+type View =
+  | { at: "list" }
+  | { at: "add"; name: string }
+  /** `seen`: it was under way here, so how a run of that name ended is how this one did. */
+  | { at: "run"; name: string; seen?: true };
 
 /**
  * Panels 1, 2, 4 and 5, until a run is done. `run` is the connection's; `here` is this computer
  * as the app says it. Use this Mac goes on to the first run here; Skip for now closes it.
  * `adding`: Settings › Machines' Add a machine, which opens on the Add sheet and closes once the
  * run is done or the sheet is closed. It opens on the run instead while one runs, or on `left`'s
- * once it stopped: a setup left while it ran.
+ * once it stopped: a setup left while it ran. `name`: what the Add sheet opens with.
  */
 export function WhereBotsLive({
   here,
-  run,
+  run: latest,
   adding = false,
+  name: opensWith = "",
   left = null,
   before,
   onThisMac = () => {},
@@ -457,6 +512,7 @@ export function WhereBotsLive({
   here: string;
   run: MachineRun | null;
   adding?: boolean;
+  name?: string;
   left?: string | null;
   /** Where the OpenClaw gateway this install connected to ran: its first launch on the engine. */
   before?: GatewayBefore | undefined;
@@ -465,18 +521,31 @@ export function WhereBotsLive({
 }) {
   const bridge = useBridge();
   const openSetupCode = useOpenOtherComputer();
+  const enterLink = useEnterLink();
+  // A Connect again is its computer's own page's: this one shows an Add's run only.
+  const run = latest?.again ? null : latest;
+  const elsewhere = useSetupElsewhere();
+  const { busyLine, why, turnAway, clear } = useTurnedAway();
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
   // A run under way when the page opens is shown as it goes.
   const [view, setShown] = useState<View>(
     run?.status === "running" || (run?.status === "stopped" && run.name === left)
-      ? { at: "run", name: run.name }
+      ? { at: "run", name: run.name, seen: true }
       : adding
-        ? { at: "add", name: "" }
+        ? { at: "add", name: opensWith }
         : { at: "list" },
   );
+  const its = view.at === "run" && run?.name === view.name ? run : null;
+  const cancelled = its?.status === "stopped" && its.results.connect?.state === "join-cancelled";
+  if (view.at === "run" && !view.seen && its?.status === "running")
+    setShown({ ...view, seen: true });
+  // One whose wait for a yes was cancelled is over with nothing to say: another can be chosen, with
+  // its name kept, whatever is added elsewhere since.
+  if (view.at === "run" && view.seen && cancelled)
+    setShown(adding ? { at: "add", name: view.name } : { at: "list" });
   const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
-  // Where the list's block began on screen when a run started: the run's page starts there too, so
-  // its welcome doesn't move.
+  // Keep the welcome in place by reusing the list's offset inside the dialog. On Windows the
+  // dialog itself starts below the title row.
   const [top, setTop] = useState<number | null>(null);
   // Listed once, from the person's own settings: nothing is dialled.
   useEffect(() => {
@@ -493,15 +562,37 @@ export function WhereBotsLive({
     const given = name.trim();
     if (given === "") return;
     const list = document.querySelector('[data-testid="where-bots-live"] > .fr-page');
-    if (list) setTop(Math.max(0, list.getBoundingClientRect().top));
-    // The host starts none while another runs: that one is shown, not one that isn't happening.
-    if (run?.status === "running" && run.name !== given)
-      return setView({ at: "run", name: run.name });
+    const dialog = list?.parentElement;
+    if (list && dialog)
+      setTop(Math.max(0, list.getBoundingClientRect().top - dialog.getBoundingClientRect().top));
+    // The host starts none while another runs: this window's own is shown, not one that isn't
+    // happening. Any other change is said on the form, with the name kept.
+    if (run?.status === "running" && !elsewhere) return setView({ at: "run", name: run.name });
+    if (busyLine !== null) {
+      turnAway();
+      return setView({ at: "add", name });
+    }
+    clear();
     setView({ at: "run", name: given });
-    void bridge.send({ type: "machineAdd", name: given });
+    bridge.invoke({ type: "machineAdd", name: given, by: THIS_WINDOW }).then(
+      (answer) => {
+        if (answer?.state !== "busy") return;
+        turnAway();
+        setShown((now) =>
+          now.at === "run" && now.name === given ? { at: "add", name: given } : now,
+        );
+      },
+      () => {},
+    );
   };
-  const mine = view.at === "run" && run?.name === view.name ? run : null;
-  const done = adding && mine?.status === "done";
+  const mine = cancelled ? null : its;
+  // Kept, but not switched to, its bots not here yet: said here, and the sheet stays until they are.
+  const unopened = mine?.status === "done" && mine.opened === false;
+  const { botHomes, connection } = useClawtrateState();
+  const home = unopened
+    ? botHomes?.find((each) => each.kind === "ssh" && (each.ownName ?? each.name) === mine.name)
+    : undefined;
+  const done = unopened ? home?.connected === true : adding && mine?.status === "done";
   useEffect(() => {
     if (done) onClose();
   }, [done, onClose]);
@@ -574,8 +665,21 @@ export function WhereBotsLive({
                     {W.part}
                   </h2>
                 </div>
-                <RunSteps run={shown} here={here} />
-                <p className="fr-line wbl-fine">{W.leave}</p>
+                <RunSteps
+                  run={shown}
+                  here={here}
+                  join={
+                    mine?.status === "running"
+                      ? waitingJoin(connection.machine?.setup?.join)
+                      : undefined
+                  }
+                  onCancel={() => void bridge.invoke({ type: "otherComputerCancel" })}
+                  onEnter={(link) =>
+                    enterLink("otherComputerCancel", link, undefined, adding ? onClose : undefined)
+                  }
+                />
+                {!unopened && <p className="fr-line wbl-fine">{W.leave}</p>}
+                <AddedNote home={home} name={unopened ? (home?.name ?? shown.name) : undefined} />
               </>
             )}
           </div>
@@ -593,9 +697,15 @@ export function WhereBotsLive({
             found={found}
             before={before}
             onUse={add}
-            onAdd={(name) => setView({ at: "add", name })}
+            onAdd={(name) => {
+              clear();
+              setView({ at: "add", name });
+            }}
             onThisMac={onThisMac}
-            onAnother={() => setView({ at: "add", name: "" })}
+            onAnother={() => {
+              clear();
+              setView({ at: "add", name: "" });
+            }}
             onSkip={onClose}
           />
         </Dialog>
@@ -610,7 +720,11 @@ export function WhereBotsLive({
           <AddMachine
             name={refused.name}
             said={refused.said}
-            onName={(name) => setView({ at: "add", name })}
+            busy={refused.said === null ? why : null}
+            onName={(name) => {
+              clear();
+              setView({ at: "add", name });
+            }}
             onAdd={() => {
               // Greyed until the name changes: the same name says the same again.
               if (refused.said === null) add(refused.name);

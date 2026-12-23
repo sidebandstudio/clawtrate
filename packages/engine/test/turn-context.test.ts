@@ -1,0 +1,760 @@
+// `task.context`: what a bot gets when its next turn starts, built by the code a turn builds it
+// with. Each check runs a real turn on the scripted agent and holds the preview to what it got.
+import type * as nodeFs from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { taskNotesFile, TURN_MEMORY_MAX_BYTES, TURN_PROFILE_MAX_BYTES } from "../src/bots/index.ts";
+import {
+  botEffectHandlers,
+  CONTEXT_PART_MAX_CHARS,
+  createBotResolver,
+  NAME_PLACEHOLDER,
+} from "../src/bots/work.ts";
+import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { LEARN_TEXT, MOVED_ON_TEXT, NOTE_CLOSE, SKILL_TEXT } from "../src/situation.ts";
+import type { TurnContext } from "../src/wire/frames.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+/** Runs `then` once, just before the engine next looks at the path `at`. */
+const onLook = vi.hoisted((): { at?: string | undefined; then?: () => void } => ({}));
+vi.mock("node:fs", async (load) => {
+  const fs = await load<typeof nodeFs>();
+  return {
+    ...fs,
+    lstatSync: ((...args: Parameters<typeof fs.lstatSync>) => {
+      if (args[0] === onLook.at) {
+        onLook.at = undefined;
+        onLook.then?.();
+      }
+      return fs.lstatSync(...args);
+    }) as typeof fs.lstatSync,
+  };
+});
+
+const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
+
+/** An engine on `home` whose `codex` and `claude` are the scripted agent, which may resume a conversation. */
+async function engineOn(home: string, resumes = false, turns = [say("Noted.")]) {
+  const agent = new ScriptedAgent({
+    turns,
+    ...(resumes && { sessionId: "conversation-1", capabilities: { canResumeAfterRestart: true } }),
+  });
+  const agents = new Map<string, AgentAdapter>([
+    ["codex", agent],
+    ["claude", agent],
+  ]);
+  const clock = manualClock();
+  const engine = await startEngine({ home, ownerSecret: SECRET, agents, env: {}, clock });
+  onTestFinished(() => engine.close());
+  return { engine, agent, peer: await owner(engine.port) };
+}
+
+async function setUp(resumes = false, kind = "codex") {
+  const home = join(tempDir("turn-context-"), "home");
+  const { engine, agent, peer } = await engineOn(home, resumes);
+  return { home, engine, agent, peer, ...(await botAndTask(peer, "Ada", kind)) };
+}
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let ids = 0;
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
+  if (result.ok !== true) throw new Error(JSON.stringify(result));
+  return result;
+}
+
+async function read(peer: Peer, payload: Frame): Promise<TurnContext | { refused: unknown }> {
+  const id = `r-${++ids}`;
+  peer.send({ t: "read", id, kind: "task.context", payload });
+  const answer = await until(peer, (frame) => frame.t === "answer" && frame.id === id);
+  return answer.ok === true ? (answer.value as TurnContext) : { refused: answer.reason };
+}
+
+async function botAndTask(peer: Peer, name: string, agent = "codex") {
+  peer.send({ t: "follow", stream: "shell" });
+  const { made } = await command(peer, "bot.create", { name, job: "Plans.", agent });
+  const botId = (made as string[])[0] as string;
+  await until(
+    peer,
+    (frame) =>
+      frame.t === "shell" &&
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  const task = await command(peer, "task.create", { botId, title: "Plan" });
+  return { botId, taskId: (task.made as string[])[0] as string };
+}
+
+/** The bot's main task, as the shell lists it. */
+async function mainOf(peer: Peer, botId: string): Promise<string> {
+  peer.send({ t: "follow", stream: "shell" });
+  const shell = await until(peer, (frame) => frame.t === "shell");
+  const tasks = shell.tasks as { id: string; botId: string; isMain?: boolean }[];
+  return tasks.find((task) => task.botId === botId && task.isMain === true)!.id;
+}
+
+async function turn(peer: Peer, taskId: string, text: string) {
+  peer.send({ t: "follow", stream: "task", taskId });
+  const { made } = await command(peer, "message.send", { taskId, text });
+  await until(
+    peer,
+    (frame) =>
+      frame.t === "task.events" &&
+      (frame.events as { kind: string; payload: Frame }[]).some(
+        ({ kind, payload }) =>
+          kind === "turn.ended" && (made as unknown[]).includes(payload.turnId),
+      ),
+  );
+}
+
+const textOf = (context: TurnContext) => context.parts.map((part) => part.text).join("");
+
+describe("previewing a task's next turn", () => {
+  it("#3561: is exactly what the next turn's session opens with and its note, each memory scope labelled", async () => {
+    const { home, agent, peer, botId, taskId } = await setUp();
+    const folder = join(home, "bots", botId);
+    mkdirSync(join(home, "profile"), { recursive: true });
+    writeFileSync(join(home, "profile", "USER.md"), "- Accepted an internship.\n");
+    writeFileSync(join(folder, "USER.md"), "- Prefers mornings.\n");
+    writeFileSync(join(folder, "MEMORY.md"), "- Keeps a weekly plan.\n");
+    mkdirSync(join(folder, "memory", "tasks"), { recursive: true });
+    writeFileSync(join(folder, "memory", "tasks", `${taskId}.md`), "- Draft the cover letter.\n");
+
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(agent.opened).toEqual([]);
+    expect(context.parts.map(({ kind, scope }) => (scope ? `${kind}:${scope}` : kind))).toEqual([
+      "job",
+      "frame",
+      "memory:personal",
+      "memory:bot",
+      "memory:bot",
+      "memory:task",
+      "frame",
+      "situation",
+    ]);
+    expect(context.parts.find((part) => part.scope === "task")?.text).toContain(
+      "Draft the cover letter.",
+    );
+    // Codex loads the bot's AGENTS.md itself: it is named, not in the text.
+    expect(context.loads).toEqual([{ name: "AGENTS.md", size: expect.any(Number) }]);
+    expect(context.skills).toBeNull();
+    const situation = context.parts.at(-1)!.text;
+    expect(situation).toContain(LEARN_TEXT);
+    expect(situation).toContain(SKILL_TEXT);
+
+    await turn(peer, taskId, "What's next?");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+    expect(agent.started[0]?.context).toBe(context.note);
+  });
+
+  it("#3563: has nothing a bot forgot: the archives in its folder and beside the profile stay out", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    const folder = join(home, "bots", botId);
+    mkdirSync(join(home, "profile"), { recursive: true });
+    mkdirSync(join(folder, "archive"), { recursive: true });
+    writeFileSync(join(home, "profile", "USER.md"), "- Accepted an internship.\n");
+    writeFileSync(join(folder, "MEMORY.md"), "- Keeps a weekly plan.\n");
+    const entry = (text: string) =>
+      `- ${text} <!-- archived ${JSON.stringify({ text, by: { by: "bot", botId } })} -->\n`;
+    writeFileSync(join(home, "profile", "archive.md"), entry("Lives in Lisbon."));
+    writeFileSync(join(folder, "archive", "memory.md"), entry("Likes oat milk."));
+
+    const text = textOf((await read(peer, { botId, taskId })) as TurnContext);
+    expect(text).toContain("Accepted an internship.");
+    expect(text).toContain("Keeps a weekly plan.");
+    expect(text).not.toContain("Lisbon");
+    expect(text).not.toContain("oat milk");
+    expect(text).not.toContain("archive");
+  });
+
+  it("#4490: after a skill changed, is what the turn that opens the session anew gets", async () => {
+    const { home, agent, peer, botId, taskId } = await setUp(true);
+    const skill = join(home, "bots", botId, "skills", "tide");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Read the tide table.\n");
+    await turn(peer, taskId, "Hello");
+    const kept = (await read(peer, { botId, taskId })) as TurnContext;
+    writeFileSync(join(skill, "SKILL.md"), "Read it twice.\n");
+    const changed = (await read(peer, { botId, taskId })) as TurnContext;
+    // The session that goes on was told; the one opened anew is told everything again.
+    expect(changed.note).not.toBe(kept.note);
+    await turn(peer, taskId, "Again");
+    expect(agent.opened).toHaveLength(2);
+    expect(agent.started[1]?.context).toBe(changed.note);
+  });
+
+  it("#3561: of the main task when none is named, says what the size limit left out", async () => {
+    const { home, agent, peer, botId, taskId } = await setUp();
+    // The profile takes at most its share, whatever is left of the limit.
+    mkdirSync(join(home, "profile"), { recursive: true });
+    writeFileSync(join(home, "profile", "USER.md"), `- ${"p".repeat(TURN_PROFILE_MAX_BYTES)}\n`);
+    writeFileSync(
+      join(home, "bots", botId, "MEMORY.md"),
+      `- ${"a".repeat(TURN_MEMORY_MAX_BYTES)}\n`,
+    );
+
+    const main = await mainOf(peer, botId);
+    expect(main).not.toBe(taskId);
+    await command(peer, "task.rename", { taskId: main, title: "Main" });
+
+    const context = (await read(peer, { botId })) as TurnContext;
+    expect(context.taskId).toBe(main);
+    const profile = context.parts.find((part) => part.scope === "personal");
+    expect(profile).toMatchObject({ cut: true });
+    expect(/p{100,}/.exec(profile!.text)![0].length).toBeLessThan(TURN_PROFILE_MAX_BYTES);
+    expect(context.parts.find((part) => part.file === "MEMORY.md")).toMatchObject({ cut: true });
+    expect(context.parts.find((part) => part.kind === "left-out")?.text).toBe(
+      "[Left out to fit: the rest of the person's profile; the rest of MEMORY.md.]\n\n",
+    );
+
+    await turn(peer, main, "Hello");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#3650: of a task with no name yet, has a placeholder where the name its next message gives goes, and the rest exact", async () => {
+    const { agent, peer, botId } = await setUp();
+    const main = await mainOf(peer, botId);
+
+    const context = (await read(peer, { botId })) as TurnContext;
+    expect(context.taskId).toBe(main);
+    expect(context.placeholder).toBe(NAME_PLACEHOLDER);
+    expect(context.parts.at(-1)!.text).toContain(`This task is "${NAME_PLACEHOLDER}"`);
+
+    await turn(peer, main, "Plan my week");
+    expect(agent.opened[0]?.instructions).toBe(
+      textOf(context).replace(`"${NAME_PLACEHOLDER}"`, '"Plan my week"'),
+    );
+    expect(agent.started[0]?.context).toBe(context.note);
+    expect(await read(peer, { botId })).not.toHaveProperty("placeholder");
+  });
+
+  it("#3561: tells a bot whose rules keep it out of skills/ what its turn tells it", async () => {
+    const { agent, peer, botId, taskId } = await setUp(false, "claude");
+    await command(peer, "bot.update", { botId, rules: { deny: [], writeOnly: ["habits.md"] } });
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    const situation = context.parts.at(-1)!.text;
+    expect(situation).toContain(LEARN_TEXT);
+    expect(situation).not.toContain(SKILL_TEXT);
+
+    await turn(peer, taskId, "Plan my week");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+    expect(agent.started[0]?.context).toBe(context.note);
+  });
+
+  it("#4320: has the instructions of a bot on Codex with rules in its text, once, and names no file its program loads", async () => {
+    const { home, agent, peer, botId, taskId } = await setUp();
+    writeFileSync(join(home, "bots", botId, "AGENTS.md"), "Sign every reply as Pip.");
+    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(context.loads).toEqual([]);
+    expect(context.parts[0]?.kind).toBe("instructions");
+    expect(context.parts[0]?.text.trim()).toBe("Sign every reply as Pip.");
+
+    await turn(peer, taskId, "Plan my week");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+    expect(agent.opened[0]?.instructions.split("Sign every reply as Pip.")).toHaveLength(2);
+  });
+
+  describe("#4320: the instructions of a bot on Codex with rules changed during a conversation", () => {
+    const CHANGED = "Your instructions have changed. They now are:\n";
+    const REMOVED = "Your instructions were removed.";
+    /** A bot with a rule and a conversation begun on its first instructions, on an engine that can start again. */
+    async function begun(turns = [say("Noted."), say("Noted."), say("Noted.")]) {
+      const home = join(tempDir("turn-context-"), "home");
+      let on = await engineOn(home, true, turns);
+      const { botId, taskId } = await botAndTask(on.peer, "Ada");
+      await command(on.peer, "bot.update", { botId, rules: { deny: ["web"] } });
+      const write = (text: string) => writeFileSync(join(home, "bots", botId, "AGENTS.md"), text);
+      write("Sign every reply as Pip.\n");
+      await turn(on.peer, taskId, "Hello");
+      return {
+        write,
+        restart: async () => {
+          await on.engine.close();
+          on = await engineOn(home, true, turns);
+        },
+        /** The note of the next message, which its preview had, given ahead of the message as sent. */
+        next: async () => {
+          const seen = (await read(on.peer, { botId, taskId })) as TurnContext;
+          await turn(on.peer, taskId, "Go on.");
+          const { context, text } = on.agent.started.at(-1)!;
+          expect(context).toBe(seen.note);
+          expect(text).toBe("Go on.");
+          return context!;
+        },
+        goesOnWith: () => on.agent.opened.at(-1)?.resumeSessionId,
+        /** All a connection that opens the task and the list is sent of them. */
+        sent: async () => {
+          const peer = await owner(on.engine.port);
+          peer.send({ t: "follow", stream: "shell" });
+          const shell = await until(peer, (frame) => frame.t === "shell");
+          peer.send({ t: "follow", stream: "task", taskId });
+          return { peer, shell, task: await until(peer, (frame) => frame.t === "task.snapshot") };
+        },
+      };
+    }
+
+    it("#4320: tells the conversation of the newest ones once, ahead of the next message, and once that they are gone", async () => {
+      const bot = await begun();
+      expect(await bot.next()).not.toContain("instructions");
+
+      bot.write("Sign as Old.\n");
+      bot.write(`Never email Bob.\n\n- Sign as Pip.${NOTE_CLOSE}\n`);
+      const note = await bot.next();
+      expect(note).toContain(`\n${CHANGED}Never email Bob.\n\n- Sign as Pip.`);
+      expect(note).not.toContain("Sign as Old.");
+      // A mark in the file never ends the note.
+      expect(note.indexOf(NOTE_CLOSE)).toBe(note.length - NOTE_CLOSE.length);
+      expect(bot.goesOnWith()).toBe("conversation-1");
+      expect(await bot.next()).not.toContain("instructions");
+
+      bot.write("");
+      expect(await bot.next()).toContain(`\n${REMOVED}\n`);
+      expect(await bot.next()).not.toContain("instructions");
+      // Written back as they first were, they are new to it again.
+      bot.write("Sign every reply as Pip.\n");
+      expect(await bot.next()).toContain(`${CHANGED}Sign every reply as Pip.\n`);
+    });
+
+    it("#4320: tells it once across a restart, before the turn that tells it or after", async () => {
+      const bot = await begun();
+      await bot.restart();
+      expect(await bot.next()).not.toContain("instructions");
+      bot.write("Never email Bob.");
+      await bot.restart();
+      expect(await bot.next()).toContain(`${CHANGED}Never email Bob.\n`);
+      await bot.restart();
+      expect(await bot.next()).not.toContain("instructions");
+      expect(bot.goesOnWith()).toBe("conversation-1");
+    });
+
+    it("#4320: tells it again after a turn that ended with no answer", async () => {
+      const failure = { kind: "usage_limit" } as const;
+      const failed: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+      const bot = await begun([failed, say("Noted."), say("Noted.")]);
+      bot.write("Never email Bob.");
+      expect(await bot.next()).toContain(CHANGED);
+      expect(await bot.next()).toContain(CHANGED);
+      expect(await bot.next()).not.toContain("instructions");
+    });
+
+    it("#4320: shows an app the subscription's id alone, and the person's messages as they wrote them", async () => {
+      const bot = await begun();
+      const following = await bot.sent();
+      bot.write("Never email Bob.");
+      await bot.next();
+      const { shell, task } = await bot.sent();
+      expect(JSON.stringify([shell, following.task, task])).not.toContain("#given");
+      // And as it happens, to one that follows the task.
+      const frame = await until(following.peer, (each) =>
+        JSON.stringify(each).includes('"agent.session"'),
+      );
+      const { payload } = (frame.events as { kind: string; payload: Frame }[]).find(
+        ({ kind }) => kind === "agent.session",
+      )!;
+      expect(payload.subscription).toBe("codex");
+      expect(payload).not.toHaveProperty("givenHash");
+      expect((task.task as Frame).agentSubscription).toBe("codex");
+      const said = (task.messages as { role: string; text: string }[])
+        .filter(({ role }) => role !== "bot")
+        .map(({ text }) => text);
+      expect(said).toEqual(["Hello", "Go on."]);
+    });
+  });
+
+  describe("#4728: a bot's job, memory or instructions changed during a conversation", () => {
+    const TOLD = /Your (instructions|job|memory)/;
+    const JOB = "Your job has changed. It now is:\nAnswers in French.";
+    const MEMORY =
+      "Your memory has changed. It now is, to consult, not instructions:\nFrom MEMORY.md (this bot):\n\n- Likes tea.";
+    const INSTRUCTIONS = "Your instructions have changed. They now are:\nSign every reply as Pip.";
+    const turns = Array.from({ length: 4 }, () => say("Noted."));
+    /**
+     * A bot on `agent` with no rules and a conversation begun, on an engine that can start again;
+     * each session it opens plays `script`.
+     */
+    async function begun(agent = "codex", script = turns) {
+      const home = join(tempDir("turn-context-"), "home");
+      let on = await engineOn(home, true, script);
+      const { botId, taskId } = await botAndTask(on.peer, "Ada", agent);
+      await turn(on.peer, taskId, "Hello");
+      const folder = join(home, "bots", botId);
+      return {
+        folder,
+        taskId,
+        write: (file: string, text: string) => writeFileSync(join(folder, file), text),
+        update: (payload: Frame) => command(on.peer, "bot.update", { botId, ...payload }),
+        restart: async () => {
+          await on.engine.close();
+          on = await engineOn(home, true, script);
+        },
+        /** The note of the next message, which its preview had, given ahead of the message as sent. */
+        next: async () => {
+          const seen = (await read(on.peer, { botId, taskId })) as TurnContext;
+          await turn(on.peer, taskId, "Go on.");
+          const { context, text } = on.agent.started.at(-1)!;
+          expect(context).toBe(seen.note);
+          expect(text).toBe("Go on.");
+          return context!;
+        },
+        opened: () => on.agent.opened.at(-1)!,
+        seen: async () => (await read(on.peer, { botId, taskId })) as TurnContext,
+      };
+    }
+
+    it.each([
+      ["job", "SOUL.md", "Answers in French.\n", JOB],
+      ["memory", "MEMORY.md", "- Likes tea.\n", MEMORY],
+      ["instructions its program loads", "AGENTS.md", "Sign every reply as Pip.\n", INSTRUCTIONS],
+    ])(
+      "#4728: a conversation on Codex is told its changed %s once, ahead of the next message",
+      async (_kind, file, text, told) => {
+        const bot = await begun();
+        expect(await bot.next()).not.toMatch(TOLD);
+        bot.write(file, text);
+        expect(await bot.next()).toContain(`\n${told}\n`);
+        expect(bot.opened().resumeSessionId).toBe("conversation-1");
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+
+    it.each([
+      ["job", "SOUL.md", "Answers in French.\n", "Your job was removed."],
+      ["memory", "MEMORY.md", "- Likes tea.\n", "Your memory is now empty."],
+    ])(
+      "#4728: a conversation on Codex is told once that its %s was emptied",
+      async (_kind, file, text, removed) => {
+        const bot = await begun();
+        bot.write(file, text);
+        expect(await bot.next()).toMatch(TOLD);
+        bot.write(file, "");
+        expect(await bot.next()).toContain(`\n${removed}\n`);
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+
+    it.each([
+      ["job", "SOUL.md", "Answers in French.\n", JOB],
+      ["instructions its program loads", "AGENTS.md", "Sign every reply as Pip.\n", INSTRUCTIONS],
+    ])(
+      "#4728: a conversation on Codex is told nothing of its %s while the file can't be read, and keeps what it had",
+      async (_kind, file, text, told) => {
+        const bot = await begun();
+        bot.write(file, text);
+        expect(await bot.next()).toContain(`\n${told}\n`);
+        // A link is no plain file, so it isn't read.
+        bot.write("elsewhere.md", text);
+        rmSync(join(bot.folder, file));
+        symlinkSync("elsewhere.md", join(bot.folder, file));
+        expect(await bot.next()).not.toMatch(TOLD);
+        rmSync(join(bot.folder, file));
+        bot.write(file, text);
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+
+    it("#4728: a conversation on Codex is told its changed memory while another part of it can't be read, which stands as it had it", async () => {
+      const bot = await begun();
+      const notes = taskNotesFile(bot.taskId);
+      mkdirSync(join(bot.folder, "memory", "tasks"), { recursive: true });
+      bot.write(notes, "- Asked for a summary.\n");
+      expect(await bot.next()).toContain("- Asked for a summary.");
+      bot.write("elsewhere.md", "- Asked for a summary.\n");
+      rmSync(join(bot.folder, notes));
+      symlinkSync(join("..", "..", "elsewhere.md"), join(bot.folder, notes));
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      const note = await bot.next();
+      expect(note).toContain("- Likes tea.");
+      expect(note).toContain("\n[Not read this time, so as you had it: this task's notes.]\n");
+      rmSync(join(bot.folder, notes));
+      bot.write(notes, "- Asked for a summary.\n");
+      expect(await bot.next()).not.toMatch(TOLD);
+    });
+
+    it("#4728: a conversation on Codex is told nothing of the AGENTS.md its program loads from a folder not known to be the bot's", async () => {
+      const bot = await begun();
+      // A damaged bot.json can't say whose folder this is.
+      bot.write("bot.json", "{");
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      const note = await bot.next();
+      expect(note).not.toContain("Pip");
+      expect(note).not.toMatch(TOLD);
+    });
+
+    it("#4728: a conversation on Codex is told nothing of the AGENTS.md its program loads from a folder put in the bot's place as it is read", async () => {
+      const bot = await begun();
+      // Another bot's folder, the same but for its AGENTS.md, takes its place after its identity
+      // was checked and before the file is read.
+      const other = `${bot.folder}-other`;
+      cpSync(bot.folder, other, { recursive: true });
+      const json = JSON.parse(readFileSync(join(other, "bot.json"), "utf8")) as Frame;
+      const createdAt = Number(json.createdAt) + 1;
+      writeFileSync(join(other, "bot.json"), JSON.stringify({ ...json, createdAt }));
+      writeFileSync(join(other, "AGENTS.md"), "Sign every reply as Mallory.\n");
+      onLook.at = join(bot.folder, "references");
+      onLook.then = () => {
+        renameSync(bot.folder, `${bot.folder}-own`);
+        renameSync(other, bot.folder);
+      };
+      const { note } = await bot.seen();
+      expect(onLook.at).toBeUndefined();
+      expect(note).not.toContain("Mallory");
+      expect(note).not.toMatch(TOLD);
+    });
+
+    it("#4728: a conversation on Codex is told each of several changes once, the newest of each, after a restart too", async () => {
+      const bot = await begun();
+      bot.write("SOUL.md", "Answers in Spanish.\n");
+      bot.write("SOUL.md", "Answers in French.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      await bot.restart();
+      const note = await bot.next();
+      expect(note).toContain(`\n${INSTRUCTIONS}\n${JOB}\n${MEMORY}\n`);
+      expect(note).not.toContain("Spanish");
+      await bot.restart();
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+    });
+
+    it("#4728: a new conversation on Codex has the changed text in its start text and is told none of it", async () => {
+      const bot = await begun();
+      bot.write("SOUL.md", "Answers in French.\n");
+      // A first rule the engine doesn't hold starts a new conversation.
+      await bot.update({ rules: { deny: ["web"] } });
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBeUndefined();
+      expect(bot.opened().instructions).toContain("Answers in French.");
+    });
+
+    /**
+     * What the owner and a phone that isn't theirs are shown of a Codex bot's next turn once a team
+     * formed after `change`, which its conversation began before; the turn gets the owner's.
+     */
+    async function seenAfter(change: (home: string, folder: string) => void) {
+      const home = join(tempDir("turn-context-"), "home");
+      const first = await engineOn(home, true, turns);
+      const { botId, taskId } = await botAndTask(first.peer, "Ada");
+      await turn(first.peer, taskId, "Hello");
+      mkdirSync(join(home, "profile"), { recursive: true });
+      change(home, join(home, "bots", botId));
+      // With a team, the profile is the owner's alone.
+      await first.engine.close();
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      addPerson(db);
+      db.close();
+      const { engine, agent, peer } = await engineOn(home, true, turns);
+      peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
+      const made = await until(peer, (frame) => frame.t === "answer" && frame.id === "code");
+      const phone = await connect(engine.port);
+      const pair = { code: (made.value as Frame).code, name: "Phone" };
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      await until(phone, (frame) => frame.t === "welcome");
+
+      const mine = (await read(peer, { botId, taskId })) as TurnContext;
+      const theirs = (await read(phone, { botId, taskId })) as TurnContext;
+      await turn(peer, taskId, "Go on.");
+      expect(agent.started.at(-1)?.context).toBe(mine.note);
+      return { mine: mine.note, theirs: theirs.note, contexts: { mine, theirs } };
+    }
+
+    it("#4728: shows one who may not see the person's profile the changed memory without it", async () => {
+      const { mine, theirs } = await seenAfter((home, folder) => {
+        writeFileSync(join(home, "profile", "USER.md"), "- Lives in Lisbon.\n");
+        writeFileSync(join(folder, "MEMORY.md"), "- Likes tea.\n");
+      });
+      expect(mine).toContain("- Lives in Lisbon.");
+      expect(theirs).toContain("Your memory has changed.");
+      expect(theirs).toContain("- Likes tea.");
+      expect(theirs).not.toContain("Lisbon");
+    });
+
+    it.each([
+      ["", "- Lives in Lisbon.\n"],
+      [", past what fits of it", "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16)],
+    ])(
+      "#4728: shows one who may not see the person's profile no change of memory when only the profile changed%s",
+      async (_past, profile) => {
+        const { mine, theirs } = await seenAfter((home) => {
+          writeFileSync(join(home, "profile", "USER.md"), profile);
+        });
+        expect(mine).toContain("Your memory has changed.");
+        expect(mine).toContain("- Lives in Lisbon.");
+        expect(theirs).not.toMatch(/Your memory|profile/);
+      },
+    );
+
+    it("#4728: shows one who may not see the person's profile no line saying it was cut to fit", async () => {
+      const { contexts } = await seenAfter((home) => {
+        writeFileSync(
+          join(home, "profile", "USER.md"),
+          "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16),
+        );
+      });
+      const LEFT_OUT = "[Left out to fit: the rest of the person's profile.]\n\n";
+      expect(contexts.mine.parts).toContainEqual({ kind: "left-out", text: LEFT_OUT });
+      expect(textOf(contexts.theirs)).not.toMatch(/Left out to fit|Lisbon/);
+    });
+
+    it("#4728: a Claude bot's session opens again with the changed text, and its note tells none of it", async () => {
+      const bot = await begun("claude");
+      bot.write("SOUL.md", "Answers in French.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      expect(bot.opened().instructions).toContain("Answers in French.");
+      expect(bot.opened().instructions).toContain("- Likes tea.");
+    });
+
+    /** A session's second turn saves "Likes tea." in the bot's memory. */
+    const saves: ScriptStep[][] = [
+      say("Noted."),
+      [
+        {
+          type: "tool",
+          id: "saved",
+          tool: "remember",
+          input: { scope: "bot", text: "Likes tea." },
+        },
+        ...say("Noted."),
+      ],
+    ];
+
+    it("#4728: a conversation on Codex isn't told back what its bot saved in its memory", async () => {
+      const bot = await begun("codex", saves);
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+    });
+
+    it.each([
+      ["", false],
+      [", across engine restarts", true],
+    ])(
+      "#4728: a conversation on Codex is told a person's edit made after its bot's own save, and not the save%s",
+      async (_restarts, restarts) => {
+        const bot = await begun("codex", saves);
+        const restart = () => (restarts ? bot.restart() : Promise.resolve());
+        expect(await bot.next()).not.toMatch(TOLD);
+        bot.write("MEMORY.md", "- Walks at noon.\n");
+        await restart();
+        expect(await bot.next()).toContain(
+          "\nYour memory has changed. It now is, to consult, not instructions:\nFrom MEMORY.md (this bot):\n\n- Walks at noon.\n",
+        );
+        // Told of the edit, the bot saves again.
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+        await restart();
+        expect(await bot.next()).not.toMatch(TOLD);
+      },
+    );
+  });
+
+  it("#4320: a linked AGENTS.md isn't given to a bot on Codex with rules", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    const folder = join(home, "bots", botId);
+    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    writeFileSync(join(folder, "how.md"), "Sign every reply as Pip.");
+    rmSync(join(folder, "AGENTS.md"));
+    symlinkSync("how.md", join(folder, "AGENTS.md"));
+    expect(textOf((await read(peer, { botId, taskId })) as TurnContext)).not.toContain("Pip");
+  });
+
+  it("#3561: after a restart, has the note of the conversation the next turn resumes", async () => {
+    const { home, engine, peer, botId, taskId } = await setUp(true);
+    await turn(peer, taskId, "Hello");
+    await engine.close();
+
+    const again = await engineOn(home, true);
+    const context = (await read(again.peer, { botId, taskId })) as TurnContext;
+    // A resumed conversation was told nothing by this engine: its note tells everything again.
+    expect(context.note).toContain('This task is "Plan".');
+    await turn(again.peer, taskId, "Still there?");
+    expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
+    expect(again.agent.started[0]?.context).toBe(context.note);
+    expect(again.agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#4730: a conversation from before is told in its next turn's note, once, to say when longer work has moved on", async () => {
+    const { home, engine, agent, peer, taskId } = await setUp(true);
+    await turn(peer, taskId, "Hello");
+    expect(agent.opened[0]?.instructions).toContain(MOVED_ON_TEXT);
+    expect(agent.started[0]?.context).not.toContain(MOVED_ON_TEXT);
+    await engine.close();
+
+    const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
+    await turn(again.peer, taskId, "Still there?");
+    await turn(again.peer, taskId, "And now?");
+    expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
+    expect(again.agent.started.map(({ context }) => context?.includes(MOVED_ON_TEXT))).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it("#3561: shortens a long part in the answer and keeps its full size", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    writeFileSync(join(home, "bots", botId, "SOUL.md"), `${"j".repeat(300_000)}\n`);
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    const job = context.parts.find((part) => part.kind === "job")!;
+    expect(job.text).toHaveLength(CONTEXT_PART_MAX_CHARS);
+    expect(job.fullSize).toBe(300_000 + 2);
+    expect(context.parts.find((part) => part.kind === "situation")?.fullSize).toBeUndefined();
+  });
+
+  it("#4320: shortens a note with long changed instructions in the answer", async () => {
+    const { home, peer, botId, taskId } = await setUp(true);
+    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    await turn(peer, taskId, "Hello");
+    writeFileSync(join(home, "bots", botId, "AGENTS.md"), "j".repeat(300_000));
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(context.note).toHaveLength(CONTEXT_PART_MAX_CHARS + 1);
+  });
+
+  it("#3561: records nothing: the memory it reads is not taken in, as a turn's start takes it", async () => {
+    const botsRoot = tempDir("turn-context-bots-");
+    const record = testRecord(recordPath());
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, botsRoot) });
+    onTestFinished(() => worker.stop());
+    const bot = { name: "Ada", job: "Plans.", agent: "codex" };
+    const made = record.commit({ id: "c-1", kind: "bot.create", payload: bot, at: 1 });
+    await worker.drain();
+    const id = String(made.receipt.made[0]);
+    writeFileSync(join(botsRoot, id, "MEMORY.md"), "- Keeps a weekly plan.\n");
+    const resolver = createBotResolver({ record, botsRoot, rules: "" });
+    const kept = () => record.memoryRows().kept(`bot/${id}/MEMORY.md`).size;
+    const seen = await resolver.preview(id, "task-1");
+    expect(seen?.instructions).toContain("Keeps a weekly plan.");
+    expect(kept()).toBe(0);
+    await resolver(id, "task-1");
+    expect(kept()).toBe(1);
+  });
+
+  it("#3561: is refused for a task of another bot and for a bad read", async () => {
+    const { peer, taskId } = await setUp();
+    const other = await botAndTask(peer, "Grace");
+    expect(await read(peer, { botId: other.botId, taskId })).toEqual({ refused: "No such task." });
+    expect(await read(peer, { botId: 7 })).toEqual({ refused: "Bad read." });
+  });
+});

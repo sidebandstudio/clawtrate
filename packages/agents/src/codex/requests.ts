@@ -2,9 +2,15 @@
 // be declined. An approval's option ids are Codex's own decisions, passed through unchanged.
 
 import { isAbsolute } from "node:path";
-import type { RequestAction, RequestAnswer, RequestOption } from "../adapter.ts";
-import { engineCard, type EngineServer } from "../engine-tools.ts";
-import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
+import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import { cardDetails, engineCard, type EngineServer } from "../engine-tools.ts";
+import {
+  fromFolder,
+  OWN_SETTINGS_REFUSAL,
+  WORK_SETTINGS_REFUSAL,
+  type OwnSettings,
+} from "../settings-files.ts";
+import { isPathInside } from "../paths.ts";
 import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
@@ -25,11 +31,15 @@ export interface AskPart {
   /** A typed answer is taken, not only an option. */
   readonly freeText: boolean;
   readonly action?: RequestAction;
+  /** What a card for one of the engine's tools carries beside its words (`cardDetails`). */
+  readonly details?: Pick<RequestEvent, "text" | "textCut" | "ownerOnly">;
 }
 
 export interface CodexAsk {
   /** Codex's turn, when the request names it. */
   readonly codexTurnId: string | null;
+  /** The item the request is about, when it names one. */
+  readonly itemId?: string;
   readonly parts: readonly AskPart[];
   /** Codex's reply, from one answer a part; null declines that part. */
   reply(answers: readonly (RequestAnswer | null)[]): unknown;
@@ -63,12 +73,24 @@ const approval = (prompt: string, options: RequestOption[], action?: RequestActi
   freeText: false,
   ...(action === undefined ? {} : { action }),
 });
-const command = (text: string | null | undefined): RequestAction =>
-  text ? { kind: "command", command: text } : { kind: "command" };
-/** Each path as an approval names one (`shownPath`), a path it cannot show left out. */
-function fileChange(paths: readonly string[] = []): RequestAction {
+/** `exact` when `text` is the command as Codex runs it, not argv joined back into one. */
+const command = (text: string | null | undefined, exact = false): RequestAction =>
+  text ? { kind: "command", command: text, ...(exact && { exact }) } : { kind: "command" };
+/**
+ * Each path as an approval names one (`shownPath`), a path it cannot show left out; `exact` for
+ * one path, uncut, in the bot's `folder` (known when asking).
+ */
+function fileChange(paths: readonly string[] = [], folder?: string): RequestAction {
   const shown = paths.flatMap((path) => shownPath(path) ?? []);
-  return shown.length > 0 ? { kind: "file_change", paths: shown } : { kind: "file_change" };
+  if (shown.length === 0) return { kind: "file_change" };
+  const [one] = paths;
+  const exact =
+    paths.length === 1 &&
+    one !== undefined &&
+    shown[0] === one &&
+    folder !== undefined &&
+    isPathInside(folder, one);
+  return { kind: "file_change", paths: shown, ...(exact && { exact }) };
 }
 /** The action with the reason Codex gave for it, when it gave one. */
 const because = (action: RequestAction, reason: string | null | undefined): RequestAction =>
@@ -91,11 +113,17 @@ export function ownSettingsRefusal(
   changed: (itemId: string) => readonly string[] | undefined,
 ): unknown {
   const declined = { decision: DECLINE };
-  const denied = { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } };
-  const listed = (paths: readonly string[]) =>
-    paths.some((path) => own.path(fromFolder(folder, path)));
-  const named = (command: string, cwd: string | null | undefined) =>
-    own.command(command, cwd === null || cwd === undefined ? [folder] : [folder, cwd]) === "named";
+  const denied = {
+    decision: { denied: { rejection: own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_REFUSAL } },
+  };
+  const listed = (paths: readonly string[]) => paths.some((path) => own.path(path, folder));
+  const named = (command: string, cwd: string | null | undefined) => {
+    const found = own.command(
+      command,
+      cwd === null || cwd === undefined ? [folder] : [folder, cwd],
+    );
+    return found === "named" || (own.working && found === "unchecked");
+  };
   switch (method) {
     case "item/fileChange/requestApproval": {
       const { itemId } = params as FileChangeRequestApprovalParams;
@@ -128,16 +156,20 @@ export function ownSettingsRefusal(
   }
 }
 
-/** Where a profile asks to write: each path, pattern and special place with write access. */
+/**
+ * Where a profile asks to write: each path, pattern and special place with write access. A path
+ * that starts with what may be expanded (`~`, `$HOME`, `%USERPROFILE%`) can't be named here.
+ */
 function writes(profile: RequestPermissionProfile): { path?: string; other?: string }[] {
   const fileSystem = profile.fileSystem;
   if (fileSystem === null) return [];
+  const named = (path: string) => (/^[~$%]/u.test(path) ? { other: path } : { path });
   const entries = (fileSystem.entries ?? []).filter((entry) => entry.access === "write");
   return [
-    ...(fileSystem.write ?? []).map((path) => ({ path })),
+    ...(fileSystem.write ?? []).map(named),
     ...entries.map(({ path: at }) =>
       at.type === "path"
-        ? { path: at.path }
+        ? named(at.path)
         : { other: at.type === "glob_pattern" ? at.pattern : at.value.kind },
     ),
   ];
@@ -158,29 +190,37 @@ export function grantsOwnSettings(
   );
 }
 
-/** At most this many places a request for more access names on its card; the rest are counted. */
+/**
+ * At most this many places a request for more access names on its card besides the network and its
+ * writes; the rest are counted.
+ */
 export const PERMISSION_PLACES_SHOWN = 8;
 
-/** The places a request for more access asks for, one a line, as an approval names a path. */
+/**
+ * The places a request for more access asks for, one a line, as an approval names a path: the
+ * network and every write first, so no write is left out, then the rest up to the limit.
+ */
 function permissionLines(profile: RequestPermissionProfile): string[] {
   const fileSystem = profile.fileSystem;
-  const places = [
+  const entries = (fileSystem?.entries ?? []).map(({ path: at, access }) => {
+    const what =
+      at.type === "path"
+        ? shownPath(at.path)
+        : at.type === "glob_pattern"
+          ? shownPath(at.pattern)
+          : at.value.kind;
+    return { access, line: `${access[0]!.toUpperCase()}${access.slice(1)}: ${what ?? "a path"}` };
+  });
+  const others = [
     ...(fileSystem?.read ?? []).map((path) => `Read: ${shownPath(path) ?? "a path"}`),
-    ...(fileSystem?.write ?? []).map((path) => `Write: ${shownPath(path) ?? "a path"}`),
-    ...(fileSystem?.entries ?? []).map(({ path: at, access }) => {
-      const what =
-        at.type === "path"
-          ? shownPath(at.path)
-          : at.type === "glob_pattern"
-            ? shownPath(at.pattern)
-            : at.value.kind;
-      return `${access[0]!.toUpperCase()}${access.slice(1)}: ${what ?? "a path"}`;
-    }),
+    ...entries.filter(({ access }) => access !== "write").map(({ line }) => line),
   ];
-  const more = places.length - PERMISSION_PLACES_SHOWN;
+  const more = others.length - PERMISSION_PLACES_SHOWN;
   return [
     ...(profile.network?.enabled ? ["Network"] : []),
-    ...places.slice(0, PERMISSION_PLACES_SHOWN),
+    ...(fileSystem?.write ?? []).map((path) => `Write: ${shownPath(path) ?? "a path"}`),
+    ...entries.filter(({ access }) => access === "write").map(({ line }) => line),
+    ...others.slice(0, PERMISSION_PLACES_SHOWN),
     ...(more > 0 ? [`And ${more} more.`] : []),
   ];
 }
@@ -226,16 +266,14 @@ export const APPROVE_TOOL_CALL = { action: "accept", content: {}, _meta: null };
  * What a request from Codex asks, or null for a method this adapter does not answer. With `own`
  * (asking, the bot's listed places), a root to grant that would let the bot write one is not
  * offered for the session: the change is allowed once. A call of the engine's own tool
- * (`engine`, its server) says what the bot wants to do, from the call's input; `count`, for
- * `start_task`, which of the running turn's it is. `changed`, the files a file change item is
- * changing, by its id, as its item named them.
+ * (`engine`, its server) says what the bot wants to do, from the call's input. `changed`, the files
+ * a file change item is changing, by its id, as its item named them.
  */
 export function describeAsk(
   method: string,
   params: unknown,
   own?: OwnSettings,
   engine?: EngineServer,
-  count?: number,
   changed?: (itemId: string) => readonly string[] | undefined,
 ): CodexAsk | null {
   const grantsOwn = (root: string | null | undefined) =>
@@ -253,11 +291,12 @@ export function describeAsk(
         ? APPROVAL_OPTIONS.filter(notForSession)
         : APPROVAL_OPTIONS;
       const action = because(
-        files ? fileChange(changed?.(p.itemId)) : command(p.command),
+        files ? fileChange(changed?.(p.itemId), own?.folder) : command(p.command, true),
         p.reason,
       );
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: [approval(lines(p.reason, what) || "Run a command", options, action)],
         reply: ([answer]) => ({ decision: chosen(answer, DECLINE) }),
       };
@@ -265,13 +304,20 @@ export function describeAsk(
     case "item/permissions/requestApproval": {
       const p = params as PermissionsRequestApprovalParams;
       const options = APPROVAL_OPTIONS.slice(0, 3);
+      // Each place it would let Codex write, none for network or reading alone; a pattern or a
+      // special place leaves them unnamed.
+      const written = writes(p.permissions).map(({ path }) => path);
+      const paths = written.every((path) => path !== undefined)
+        ? { paths: written.map((path) => fromFolder(p.cwd, path)) }
+        : {};
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: [
           approval(
             lines(p.reason, ...permissionLines(p.permissions)) || "Allow more access",
             options,
-            { kind: "access" },
+            { kind: "access", ...paths },
           ),
         ],
         reply: ([answer]): PermissionsRequestApprovalResponse => {
@@ -289,6 +335,7 @@ export function describeAsk(
       const p = params as ToolRequestUserInputParams;
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: p.questions.map((question) => ({
           kind: "question",
           prompt: question.question,
@@ -329,12 +376,18 @@ export function describeAsk(
       const prompt =
         call === undefined
           ? lines(p.message, p.mode === "url" ? p.url : null)
-          : engineCard(engine!, call.tool, call.input, count);
+          : engineCard(engine!, call.tool, call.input);
       // The engine's own tools already say what they do; another server's says which tool.
       const tool = call === undefined ? toolCall(p)?.tool : undefined;
+      const part = approval(
+        prompt,
+        options,
+        tool === undefined ? undefined : { kind: "tool", tool },
+      );
+      const details = call === undefined ? undefined : cardDetails(call.tool, call.input);
       return {
         codexTurnId: p.turnId,
-        parts: [approval(prompt, options, tool === undefined ? undefined : { kind: "tool", tool })],
+        parts: [details === undefined ? part : { ...part, details }],
         reply: ([answer]) => {
           const action = chosen(answer, DECLINE);
           const content = action === "accept" && p.mode !== "url" ? {} : null;

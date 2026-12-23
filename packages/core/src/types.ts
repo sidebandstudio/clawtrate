@@ -1,6 +1,14 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { ChatServiceName } from "./chat-service.ts";
+import type {
+  BotTeam,
+  BotTeamReceipt,
+  ProposedBotTeam,
+  TeamChat,
+  TeamStopped,
+} from "./bot-teams.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -23,9 +31,12 @@ import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
-import type { OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
+import type { MarkedNotice } from "./paired-devices.ts";
+import type { EngineWork } from "./move-bots.ts";
+import type { Joining, JoinWait } from "./joining.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -122,21 +133,140 @@ export type ConnectionState = {
    */
   openclawUpdate: OpenClawUpdate | null;
   protocol: number | null;
-  /** Scopes the gateway granted this connection (`hello-ok.auth.scopes`). */
+  /**
+   * Scopes this connection holds: what the engine's welcome granted of `read`, `operate`, `manage`
+   * and `owner` (`packages/engine/src/wire/scopes.ts`), or a gateway's `hello-ok.auth.scopes`.
+   */
   scopes: string[];
-  /** Scopes this client asks for on every connect. Never more than it means to hold. */
-  requestedScopes: string[];
-  /** True while the connection holds `operator.write`, so sending and stopping work. */
-  canWrite: boolean;
+  /**
+   * The gateway's: scopes this client asks for on every connect, never more than it means to
+   * hold. An engine client asks for none.
+   */
+  gatewayRequestedScopes: string[];
+  /**
+   * True while the connection holds `operate`, so sending and stopping work. On a gateway it is
+   * `operator.write`.
+   */
+  canOperate: boolean;
   replyQuotes?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
-  /** True while the connection holds `operator.questions`, so question cards can be answered. */
+  /**
+   * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
+   * once with Undo. False on a gateway and on an engine from before: Delete asks first.
+   */
+  routineRestore?: boolean;
+  /** The engine proves creates by receipt and guards edits and removals against later changes. */
+  routineGuards?: boolean;
+  /**
+   * The engine lets this device see and change Google accounts (its welcome's `connections`). False
+   * once it said hello without that; absent before.
+   */
+  googleAccounts?: boolean;
+  /** This device can have codes made that a phone can use (its welcome's `phoneCodes`). */
+  phoneCodes?: boolean;
+  /** This engine lets paired managers use its Mac. Reset on every welcome. */
+  macComputer?: boolean;
+  /** A paired manager can grant bot access without a viewer. */
+  macAccessOnly?: boolean;
+  /** A read-only virtual display, available to a paired manager. */
+  virtualScreen?: boolean;
+  /**
+   * The engine takes calls (its welcome's `calls`): one can be started and said in. False on a
+   * gateway, on an engine from before calls and on one with calls off. No screen offers one there.
+   */
+  calls?: boolean;
+  /**
+   * The engine keeps brief routines and the briefs they publish (its welcome's `briefs`): a brief
+   * routine can be made and edited. False on a gateway and on an engine from before briefs, which
+   * is sent nothing of one.
+   */
+  briefs?: boolean;
+  /**
+   * The engine's brief routines can name the chat their runs go to and honour `deliver.phone`, and
+   * a brief can be written with no routine behind it (its welcome's `briefRoutines`). False on a
+   * gateway and on an engine from before, which is sent no chat for a brief routine and ignores a
+   * brief's phone setting: nothing may rely on turning the phone off there.
+   */
+  briefRoutines?: boolean;
+  /**
+   * The engine writes a proposed brief's receipt with the press on its card, or refuses the press
+   * (its welcome's `proposalReceipts`). False on an engine from before, which would make the routine
+   * and leave the card without one: the card offers no press there.
+   */
+  proposalReceipts?: boolean;
+  /**
+   * What the engine offers its owner on this computer (its welcome's `google`), even with no
+   * account: the groups a new Google sign-in may ask for, none when sign-in is off, and whether a
+   * saved account can be disconnected. A bot can be set to ask before sending only when `groups`
+   * has `mail`. Absent for anyone else and on an engine from before.
+   */
+  google?: GoogleOffer;
+  /**
+   * The engine lists bots' tries on an account that isn't connected to its owner (its welcome's
+   * `unknownAccounts`). False on an engine from before, which is never asked for them.
+   */
+  unknownAccounts?: boolean;
+  /**
+   * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
+   * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
+   * marked on a page would come back as a separate page: marking isn't offered there.
+   */
+  pageRevisions?: boolean;
+  /**
+   * The engine takes what was added to or taken off a bot's list alone (its welcome's `botEdits`).
+   * False on an engine from before, which is sent the whole list.
+   */
+  botEdits?: boolean;
+  /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
+  botTeams?: boolean;
+  /**
+   * The engine takes the proposal a bot team was saved from, and writes its receipt with the save
+   * (its welcome's `botTeams.proposals`). False on an engine from before, which would make the team
+   * and leave the card without one: the card offers no Review there.
+   */
+  botTeamProposals?: boolean;
+  /**
+   * A bot team's bots can all read its chat, and the app can read what each said and asked there
+   * (its welcome's `botTeams.open`). False on an engine from before: the choice isn't offered.
+   */
+  botTeamOpen?: boolean;
+  /**
+   * A message can be sent to wait for the running turn even when that turn would take it (its
+   * welcome's `queueSends`). False on an engine from before, which steers such a message.
+   */
+  queueSends?: boolean;
+  /**
+   * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
+   * connection that may operate. False on a gateway and on an engine from before: "@" only names a
+   * bot in the message.
+   */
+  handTo?: boolean;
+  /**
+   * The engine keeps skills bots share and lets this connection read them (its welcome's
+   * `library`). False on an engine from before, where Settings has no Skills page.
+   */
+  library?: boolean;
+  /**
+   * There a bot's own skill can step aside for the shared one, what a bot changed can be read and
+   * shared, and both can be undone (its welcome's `libraryOwn`). False on an engine from before.
+   */
+  libraryOwn?: boolean;
+  /**
+   * True while the connection holds `operate`, so questions can be answered. On a gateway it is
+   * `operator.questions`.
+   */
   canAnswer: boolean;
-  /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
+  /**
+   * True while the connection holds `operate`, so approvals can be resolved. On a gateway it is
+   * `operator.approvals`, which seeing them needs too.
+   */
   canApprove: boolean;
-  /** True while the connection holds `operator.admin`, so bots and accounts can be changed. */
-  canAdmin: boolean;
+  /**
+   * True while the connection holds `manage`, so bots and accounts can be changed. On a gateway it
+   * is `operator.admin`.
+   */
+  canManage: boolean;
   /**
    * True while this device's pairing with the gateway is a full-control pairing, the six asked
    * for once at its first pairing (docs/decisions.md, 2026-11-25). What it holds is `scopes`: a
@@ -158,11 +288,15 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
-  /**
-   * Hellos this client has had, raised at every one and never a clock value: the identity of
-   * the connection, which two connections never share. 0 before the first.
-   */
+  /** The target and hello counters start over when the host replaces its engine client. */
+  clientId?: string;
+  /** Hellos this client has had. 0 before the first. */
   hello: number;
+  /**
+   * How many times the engine told this device of a mark: how its own request ended, or another
+   * device marked. Its own mark is read again at each (`ownMark`). Absent before the first.
+   */
+  marksTold?: number;
   /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
    * "restarting" until the next hello, "late" once `RESTART_WAIT_MS` has passed without one.
@@ -204,10 +338,20 @@ export type ConnectionState = {
   saved?: SavedMark;
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
-  /** On the engine, to its owner: Tailscale on its computer; absent where it has no tunnel. */
+  /**
+   * On the engine: whether Tailscale serves it, and whether it could. Absent from one that can't.
+   * To its owner, there from the engine's first look on, with the rest of `TunnelState`; to anyone
+   * else, only once the engine has looked.
+   */
   tunnel?: TunnelState;
+  /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
+  ownersDevice?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
+  /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
+  join?: JoinWait;
+  /** The desktop app on a Mac: the engine that runs in the background there, when there is one. */
+  backgroundEngine?: BackgroundEngine;
 };
 
 /** A wait for another machine's engine (`ConnectionState.wait`). */
@@ -267,7 +411,7 @@ export type ReadingPlace = { item: string; offset: number };
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
  * that must reach that same gateway carries it back, and the host sends nothing unless both
- * still hold (`ClawtrateClient.requireSameGateway`).
+ * still hold.
  */
 export type GatewayStamp = { gatewayId: string | null; target: number };
 
@@ -293,6 +437,7 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -317,6 +462,18 @@ export type SendLimits = {
   /** Files in one message. */
   files: number;
 };
+
+/**
+ * One action a bot does without asking, from an approval the person answered "Always allow": a
+ * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
+ */
+export type AllowedAction =
+  | { kind: "command"; command: string }
+  | { kind: "file_change"; path: string }
+  | { kind: "tool"; tool: string };
+
+/** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
+export type BotClosedTo = "all" | readonly string[];
 
 export type Bot = {
   /** Where its folder should be on the engine's machine, only while the folder is missing. */
@@ -343,11 +500,138 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  /** On the engine, the other bots that may not message it; absent when every bot may. */
+  closedTo?: BotClosedTo;
   canUseMac?: boolean;
+  /**
+   * Beside `canUseMac`, what the bot may do on that Mac: look at it, click and type (`control`), or
+   * only look (`view`). Absent from an engine that has no such choice, which is then not offered.
+   */
+  macLevel?: MacLevel;
+  /** On the engine, whether the person's profile goes into the bot's turns. */
+  usesProfile?: boolean;
+  /** On the engine, goes up each time its agent reports a new list of skills and commands. */
+  commandsRev?: number;
+  /**
+   * On the engine, goes up each time the bot changes its own job or instructions from its chat, or
+   * that change is undone: what shows them reads them again.
+   */
+  instructionsRev?: number;
+  /**
+   * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
+   * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
+   * the shell is allowed, or "not-enforced", when its turns don't run).
+   */
+  rules?: {
+    deny: string[];
+    writeOnly?: string[];
+    status: { deny: Record<string, string>; writeOnly?: string };
+  };
+  /** On the engine, what the bot does without asking, as the person answered "Always allow". */
+  allowed?: AllowedAction[];
+  /**
+   * When each of `allowed` was allowed, in its order; null where the engine's record can't say.
+   * Absent from an engine that keeps no times.
+   */
+  allowedAt?: (number | null)[];
+  /**
+   * The agent programs (`claude`) that may keep things a person always allowed this bot
+   * in an older app, which `allowed` doesn't list. Absent for none, and from an older engine.
+   */
+  keptAlways?: string[];
+  /**
+   * On the engine, the tools its agent's program last said a session has, by the program's names
+   * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
+   */
+  tools?: string[];
+  /**
+   * On the engine, how many runs it may have in a day, null for no limit; absent from an engine
+   * that can't hold one.
+   */
+  runsADay?: number | null;
+  /**
+   * On the engine, how many tokens it may use in a week, null for no limit; absent from an engine
+   * that has none to set. `readBotWeek` says what it has used, and whether the limit still holds.
+   */
+  weekLimit?: WeekLimit | null;
+  /** On the engine, when its last counted run ended: `readBotWeek` has more to say from then on. */
+  usedAt?: number;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /**
+   * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
+   * engine's own computer.
+   */
+  worksOn?: string;
+  /**
+   * On the engine, back from a machine with no subscription chosen on the engine's computer: it
+   * starts nothing until one is. Present and true only then.
+   */
+  needsSubscription?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
+};
+
+/** The fewest and the most tokens a bot's weekly limit takes, as the engine has them. */
+export const WEEK_TOKENS_MIN = 1000;
+export const WEEK_TOKENS_MAX = 1_000_000_000_000;
+
+/** A bot's weekly limit, as the engine keeps it. */
+export type WeekLimit = {
+  tokens: number;
+  /** At the limit, new work is refused; false: only its chat is told. */
+  pause: boolean;
+  /** For one week only: when that week ends, in the engine's time. Absent: every week. */
+  until?: number;
+  /** False when its agent's program doesn't say what a run used: nothing is counted or refused. */
+  held: boolean;
+};
+
+/** What a person sets as a bot's weekly limit; `once`: for this week only. */
+export type WeekLimitAsked = { tokens: number; pause: boolean; once: boolean };
+
+/** A bot's week, from Monday at midnight on the engine's computer, as the engine counts it now. */
+export type BotWeek = {
+  /** As it holds now: null for none, and past a one-week limit's end. */
+  limit: WeekLimit | null;
+  /** Tokens counted for its runs that ended this week. */
+  used: number;
+  /** Whether `used` is at or past the limit. */
+  reached: boolean;
+  /** Its runs that ended this week and said what they used, and those that said nothing. */
+  counted: number;
+  unreported: number;
+  /** Runs that said only part of what they used. With one of these two, `used` is "at least". */
+  partly: number;
+  /** Its runs going now, counted as each ends. */
+  going: number;
+  /** When this week started and the next starts. */
+  from: number;
+  resetsAt: number;
+  /** When counting began, when that is after `from`. */
+  countedFrom: number | null;
+  /** Whether its agent's program says what a run used: a limit holds only when it does. */
+  reports: boolean;
+};
+
+/** What new work refused at a bot's weekly limit says beside its words. */
+export type WeekLimitRefused = {
+  botId: string;
+  botName: string;
+  tokens: number;
+  /** When its next week starts. */
+  resetsAt: number;
+  /** Whether this person may change the limit, and send this once anyway. */
+  mayChange: boolean;
+};
+
+/** A bot's runs today, as the engine counts them. */
+export type BotRuns = {
+  /** Its limit; null for none. */
+  runsADay: number | null;
+  used: number;
+  /** When its next day starts, by the engine's own clock and time zone. */
+  resetsAt: number;
 };
 
 export type TaskStatus =
@@ -368,12 +652,50 @@ export type TaskStatus =
   /** A run waits its turn on the gateway (`queued`) and nothing runs yet. */
   | "queued";
 
+/** What a bot may do on the Mac its engine runs on (`Bot.macLevel`). */
+export type MacLevel = "control" | "view";
+
+/** What an approval asks to do, as the task list carries it: each part cut, many files as none. */
+export type TaskAskingAction = {
+  kind: "command" | "file_change" | "tool" | "access";
+  computer?: "consent" | "accessibility" | "recording";
+  /** With `consent`: allowing lets the bot look at the Mac and nothing more. */
+  macLevel?: "view";
+  /** The bot asks for control of the Mac it may only look at (`ApprovalAction.macControl`). */
+  macControl?: "asked" | "given";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+};
+
+/** The request a waiting task waits on: a question or an approval, its words, and when it came. */
+export type TaskAsking = {
+  /** The request's id as its card in the task's transcript is named: a request's own id is only its turn's. */
+  requestId: string;
+  kind: "approval" | "question";
+  prompt: string;
+  createdAt: number;
+  action?: TaskAskingAction;
+  /** Only the engine's owner may allow it (`ApprovalCard.ownerOnly`). */
+  ownerOnly?: true;
+  /** Only the engine's owner may allow it, on any device of theirs (`ApprovalCard.byOwner`). */
+  byOwner?: true;
+  /** Its run is still going, held by the answer; absent once that run has ended. */
+  live?: true;
+  /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
+  stopAsking?: true;
+  /** A question's `prompt` is its words: the engine has read its Markdown. */
+  inWords?: true;
+};
+
 export type Task = {
   key: string;
   botId: string;
   sessionId: string | null;
   title: string;
   preview: string | null;
+  /** The missed run described by this preview, when its message carried the fields. */
+  missedRun?: MissedRun;
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
@@ -393,9 +715,26 @@ export type Task = {
   isMain?: boolean;
   /** Pinned on the gateway (`sessions.patch` `pinned`); pinned tasks come first under their bot. */
   pinned?: boolean;
-  /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
+  /** What the task waits on while `status` is `waiting`, and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
+  /**
+   * On the engine, while it waits: the request it waits on, as the engine's task list carries it,
+   * so the list of what needs the person shows it without opening the task. Gone on every app once
+   * the request is answered or closed.
+   */
+  asking?: TaskAsking;
+  /**
+   * On the engine, while it waits, runs or is queued: the id of every request of it still open,
+   * each as `asking.requestId` names one. Absent at any other time, and from an engine that
+   * doesn't list them all: then a request it doesn't name may still be open.
+   */
+  openRequests?: string[];
+  /**
+   * On the engine, only for the person who linked the bot in Slack or Discord: what waits for them
+   * there, or is going out for them, oldest first (#4187). Whatever the task's status is.
+   */
+  serviceWaits?: TaskServiceWait[];
   /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
@@ -429,14 +768,60 @@ export type Task = {
    */
   startedBy?: TaskStarter;
   /**
+   * The id of the bot the engine says started this task, even if it belongs to another bot
+   * or the starter has since been deleted. Absent on a gateway or when the row names no bot.
+   */
+  startedByBot?: string;
+  /**
    * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
    * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
    */
   stillSettingUp?: string;
   /** On the engine, a number that goes up whenever the task's list of changed files does. */
   filesRev?: number;
+  /** On the engine, the task holds no message yet: its chat is empty before its record comes. */
+  noMessages?: true;
+  /**
+   * On the engine, its latest run's machine disconnected before that run's end was known
+   * (`machine-away`): present and true only while it is `failed` so.
+   */
+  cutOff?: true;
+  /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
+  waitsFor?: string;
+  /**
+   * On the engine, when a message last came that was no routine's run's; null when none ever did.
+   * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
+   */
+  activityAt?: number | null;
+  /** On the engine, it is a chat of a bot team, not of one since removed. */
+  teamChat?: TeamChat;
+  /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
+  routine?: TaskRoutine;
+  /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
+  personAtMac?: true;
+  /**
+   * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
+   * connection that may watch it.
+   */
+  usesMac?: true;
+  /**
+   * On the engine, its own yes to the engine's Mac stands (“Allow for this task”): its bot goes
+   * ahead there without asking. Present only on a connection that may change Mac access.
+   */
+  mayUseMac?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
+};
+
+/** The routine a run's task belongs to (`Task.routine`), also once the routine is deleted. */
+export type TaskRoutine = {
+  id: string;
+  name: string;
+  /** When the run began. */
+  at: number;
+  deleted?: true;
+  /** The task has a name of its own, not the routine's. */
+  named?: true;
 };
 
 /** Who started a task, as the gateway recorded it (`Task.startedBy`). */
@@ -543,6 +928,11 @@ export type ChatPicture = {
    * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
    */
   lookedAt?: true;
+  /**
+   * The document this picture is one format of, as `ChatFile.document`: only the Library reads it;
+   * the conversation draws and opens the picture as any other.
+   */
+  document?: ChatDocument;
 };
 
 /**
@@ -557,6 +947,8 @@ export type ChatFile = {
   artifactId: string | null;
   /** The earlier file this one updates, when the engine names it. */
   updates?: string;
+  /** For a page's revision, the page's first version, when the engine names it. */
+  page?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -564,12 +956,26 @@ export type ChatFile = {
   sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
+  /**
+   * The document this file is one format of, when the engine recorded that its bot sent it so:
+   * the files with the same `id` are one document. Never guessed from a name.
+   */
+  document?: ChatDocument;
 };
+
+/**
+ * A file a bot sends another bot with a message, on the engine, as every card lists it. Its
+ * `artifactId` is null until it was sent: then it is only its name, and its size once known.
+ */
+export type MessageFile = Pick<ChatFile, "artifactId" | "name" | "mimeType" | "sizeBytes">;
+
+/** A document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export type ChatDocument = { id: string; name: string };
 
 /**
  * A file a person sent with their message, as the gateway's history names it
  * (`__openclaw.media`, OpenClaw 2026.10.6): its name, type and size, never the
- * reference the gateway keeps it under, which stays in the host (`sentSources`).
+ * reference the gateway keeps it under, which stays in the host.
  * A picture shows from the sending app's own copy, or read back from the gateway
  * at a protected address (`readSentPicture`).
  */
@@ -587,6 +993,31 @@ export type SentThreadLink = {
   key: string;
   title: string;
   state: "open" | "archived" | "gone" | "unlinked";
+};
+
+/** The due time of a routine, alongside the original text for readers that use it. */
+export type MissedRun = {
+  kind: "routine-missed";
+  routineId: string;
+  name: string;
+  dueAt: number | null;
+  timeZone: string;
+  /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
+  wallAt: number | null;
+};
+
+/**
+ * A bot's own change to its daily run limit, or to its weekly limit in tokens, as its line says it:
+ * lowered from `from` to `to`, or a first one, with no `from`. `undoRunSetting` naming `changeId`
+ * puts back what was there.
+ */
+export type LimitLowered = {
+  kind: "run-limit-lowered" | "week-limit-lowered";
+  botId: string;
+  changeId: string;
+  from?: number;
+  to: number;
+  undone: boolean;
 };
 
 export type TranscriptItem = {
@@ -685,6 +1116,12 @@ export type TranscriptItem = {
    */
   steered?: boolean;
   /**
+   * On the engine, a person's steer of a running turn that its agent's program has not been given
+   * yet (`Message.handed` false): it is not part of the reply until it is. Present and true only
+   * then.
+   */
+  steerWaiting?: true;
+  /**
    * A system item for the gateway's own user row whose text is the event it woke the task with
    * (`mapHistory`'s `gatewayEvents`): its first block is the line, its second the event's text,
    * cleaned and bounded (`eventText`). Present and true only then.
@@ -708,15 +1145,37 @@ export type TranscriptItem = {
    * check-in's (`check-in`). Present only then; a machine's kept view never takes it as theirs.
    */
   sender?: "bot" | "check-in";
+  /** On the engine, a person's message that came from Slack or Discord, and which of them. */
+  via?: ChatServiceName;
   /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /** On the line a person's Stop left in a bot team's open chat: what it found of each bot. */
+  teamStopped?: TeamStopped[];
   /**
-   * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
-   * its call id. History draws the calls up to it before the message, where the engine's record
-   * places them. Absent when no call came first, or where the message began is not known.
+   * The task of a bot a team's chat asked, on the engine's own word there that its run didn't
+   * finish (`unfinished`): none of that bot's words.
+   */
+  unfinishedIn?: string;
+  /** A missed run keeps its system text in blocks for readers that don't format it. */
+  missedRun?: MissedRun;
+  /** On the engine, a line that says the bot has used this many runs, its limit for the day. */
+  runsUsed?: number;
+  /** On the engine, a line that says the bot lowered one of its own limits; its text is in blocks. */
+  limitLowered?: LimitLowered;
+  /**
+   * On the engine, a line that says a bot changed one of the person's settings: its words are in
+   * blocks, what Undo put back once `undone`. `undoSetting` naming `changeId` puts back what was
+   * there, until a newer change of the setting (`replaced`).
+   */
+  settingChange?: { changeId: string; undone: boolean; replaced: boolean };
+  /**
+   * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
+   * came after some of its turn's calls: the last of them, by its call id. History draws the calls
+   * up to it before the message, where the engine's record places them. Absent when no call came
+   * first, or where the message came is not known.
    */
   followsCall?: string;
   /**
@@ -724,6 +1183,144 @@ export type TranscriptItem = {
    * takes the place of. The item's words are the answer alone, as the engine kept it.
    */
   answers?: AnsweredQuestion;
+  /**
+   * On the engine, the call it was said in (`TaskCall.id`): a person's words spoken on a call, or
+   * a bot's reply to them. Absent on every other message.
+   */
+  callId?: string;
+  /**
+   * On the engine, a bot's reply spoken on a call whose playback was cut: how much of its words
+   * the person heard, in UTF-16 units. The words stay whole; past this they were cut off.
+   */
+  heardUpTo?: number;
+  /**
+   * On the engine, a bot's words on the way to its answer: the conversation draws them with the
+   * run's actions, not as its reply. Absent on the answer and on every message before the engine
+   * marked them.
+   */
+  progress?: true;
+  /**
+   * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
+   * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
+   * on every other message, and on an engine from before briefs.
+   */
+  routineBrief?: RoutineBrief;
+  /**
+   * On the engine, a person's message this task sent straight to another bot (`task.handTo`): that
+   * bot, the task the message opened, what has become of that task, how the run of the message
+   * ended when no answer came back, and which message is the answer that did. The item is the
+   * person's, and this task's bot ran for none of it.
+   */
+  handedTo?: HandedTo;
+};
+
+/** Where a person's message went from this task, and what came of it (`TranscriptItem.handedTo`). */
+export type HandedTo = {
+  botId: string;
+  taskKey: string;
+  state: "open" | "archived" | "gone";
+  end?: "failed" | "stopped" | "no-reply";
+  /**
+   * The first answer that came back to this task: a message from that bot, an item of its own here
+   * (`interSession`), so an app that draws no card for the hand-off still shows it.
+   */
+  answer?: { messageId: string; at: number };
+};
+
+/**
+ * A call with a task's bot, as the engine keeps it: what the person said was turned into text on
+ * their device and sent as the task's messages (`TranscriptItem.callId`). No sound is kept. Its bot
+ * is the task's.
+ */
+export type TaskCall = {
+  id: string;
+  startedAt: number;
+  /** Null while the call is on. */
+  endedAt: number | null;
+  /** How it ended: hung up by a person, or its device's connection dropped. Null while on. */
+  ended: "hung-up" | "disconnected" | null;
+  /** It ended mid-sentence: the person's last words or the bot's last reply were cut off. */
+  incomplete: boolean;
+  /**
+   * A few words about the call, from its bot once it ends; null until then, and when none came.
+   * Whoever shows it shows the call's first words meanwhile (`callSubjectFloor`).
+   */
+  subject: string | null;
+  /** Where its speech ran: on the person's device. */
+  speech: "local";
+  /** The voice its replies were spoken in, by the device's name for it; null for the device's own. */
+  voice: string | null;
+  /** How fast its replies were spoken, 1 being the voice's own pace. */
+  pace: number;
+  /** Good call or Bad call, once given. */
+  feedback: "good" | "bad" | null;
+  /** False for someone else's call, which this device can't rate; absent when the engine doesn't say. */
+  yours?: boolean;
+};
+
+/**
+ * A brief's source, something the engine holds and checked when the brief was published: a task,
+ * message, question or file with the task it is in and that task's bot, or a routine due that day,
+ * which has no task. `unknown` stands in for a source this app can't read, of a kind added after
+ * it: it keeps its place in its row, so the row still says how many sources it rests on, and opens
+ * nothing.
+ */
+export type BriefSource =
+  | { kind: "task"; taskId: string; botId: string }
+  | { kind: "message"; messageId: string; taskId: string; botId: string }
+  /** A bot's question, by its turn and its id. */
+  | { kind: "request"; turnId: string; requestId: string; taskId: string; botId: string }
+  | { kind: "file"; fileId: string; taskId: string; botId: string }
+  /**
+   * A routine due that day (`Routine.id`), opened in Routines: its bot, and `at`, when it is due,
+   * which places it in the day.
+   */
+  | { kind: "routine"; routineId: string; botId: string; at: number }
+  | { kind: "unknown" };
+
+/**
+ * A question a row of needs you lets the person answer there: answered with `answerQuestion` on
+ * that question (the engine's `request.answer`), one write, as from its own task.
+ */
+export type BriefAnswer = { turnId: string; requestId: string; taskId: string };
+
+/** A row of a brief: one line, every source it rests on and, in needs you only, its answers. */
+export type BriefRow = { text: string; sources: BriefSource[]; answers: BriefAnswer[] };
+
+/** How many entries of one kind a brief's run was handed, of how many the record held then. */
+export type BriefCount = { handed: number; total: number };
+
+/**
+ * What a brief read, as the engine counted it when its run began, never from the bot's words:
+ * since when, how many bots were behind what it was handed, and each kind its routine read.
+ */
+export type BriefSummary = {
+  since: number;
+  bots: number;
+  /** Tasks with work since the last brief. */
+  overnight?: BriefCount;
+  /** Questions waiting on the person's answer. */
+  questions?: BriefCount;
+  /** Tasks waiting on the person's approval. */
+  approvals?: BriefCount;
+  /** Tasks whose latest run failed and still shows it. */
+  failed?: BriefCount;
+  /** Routines due later that day, in the brief's time zone. */
+  routines?: BriefCount;
+};
+
+/** A published brief: its routine, title, three sections in the order they are read, and summary. */
+export type RoutineBrief = {
+  /**
+   * The brief routine whose run published it (`Routine.id`); null for a brief its bot was asked for
+   * in an ordinary turn, which no routine is behind.
+   */
+  routineId: string | null;
+  title: string;
+  needsYou: BriefRow[];
+  today: BriefRow[];
+  overnight: BriefRow[];
+  read: BriefSummary;
 };
 
 /** The question a person's answer answers: its card's id and its words. */
@@ -829,8 +1426,11 @@ export type EngineUpdateFailure =
  * - `checking`: the check is out; `available` or `current` is its answer.
  * - `waiting`: the person chose to update once the bots finish: it goes once no task is running,
  *   queued or waiting on the person.
- * - `updating`: the update is out. `restarting`: the connection dropped while it was, as the engine's
- *   restart drops it; the apps show "Engine restarting…" in place of their lost connection.
+ * - `updating`: the update is out; with `waitsForBots`, the engine said it waits for its bots to
+ *   finish before it restarts (`updateWaits` in its shell). A drop then may be this device's alone,
+ *   so it stays as it was. `restarting`: that wait ended, or the connection dropped while the
+ *   update was out, as the engine's restart drops it; the apps show "Engine restarting…" in place
+ *   of their lost connection.
  * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
@@ -842,7 +1442,7 @@ export type EngineUpdateState =
   | { phase: "available"; current: string; newest: string }
   | { phase: "current"; current: string; asked?: true }
   | { phase: "waiting" }
-  | { phase: "updating" }
+  | { phase: "updating"; waitsForBots?: true }
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string }
@@ -1027,7 +1627,53 @@ export type AgentSignInStart =
   | { result: "started" | "already"; id?: string }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
-  | { result: "failed"; reason: string };
+  /**
+   * `line`: the engine's sentence for why, where it gives one, shown as it is. `subscription`,
+   * with `signing-in`: the id of the subscription whose sign-in is under way, for the app to name.
+   */
+  | { result: "failed"; reason: string; line?: string; subscription?: string };
+
+/**
+ * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
+ * `days`, one time of day on set days of the week, or `cron`, any other cron expression.
+ */
+export type RoutineScheduleKind = "once" | "every" | "days" | "cron";
+
+/**
+ * A part of what a bot goes by, as the engine keeps who changed it: `name` for a skill or a file it
+ * was given; `rules` its rules, `allowed` what it may do without asking, `asking` Ask before changes.
+ */
+export type BotChangedPart = {
+  what: "instructions" | "job" | "memory" | "skill" | "file" | "rules" | "allowed" | "asking";
+  name?: string;
+};
+/**
+ * The last change of a part, for the owner; `by` absent when it isn't known who made it. With `run`
+ * only that it came during a run is known, and `run.by` is who started it.
+ */
+export type BotChange = BotChangedPart & {
+  at: number;
+  /** It is gone since. */
+  removed?: boolean;
+  by?: { name?: string; owner?: boolean; you?: boolean };
+  run?: { by?: { name?: string; owner?: boolean; you?: boolean } };
+};
+/**
+ * What a `bot-changed` line says of some changes: at most two `people` by name and how many `others`,
+ * each kind once, with a `count` in place of the names of several, and how many `more` things this
+ * app has no name for.
+ */
+export type BotChangesSaid = {
+  people: string[];
+  others: number;
+  unknown: boolean;
+  changes: (BotChangedPart & { count?: number; removed?: boolean })[];
+  more: number;
+  since: number;
+  at: number;
+};
+/** Someone besides the owner who may change a bot. */
+export type BotChanger = { name: string; role: "owner" | "manager" };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
@@ -1041,6 +1687,16 @@ export type EngineLine =
   | { kind: "fresh-start"; product: ImportProduct; at: number }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
+  /**
+   * `tools-shadowed`: the bot's program `agent` has another tool server under the engine's own
+   * tool server's name, so the bot can't use the engine's tools. Once an agent session.
+   */
+  | { kind: "tools-shadowed"; agent: "claude" | "codex" }
+  /**
+   * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
+   * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).
+   */
+  | { kind: "blocked"; what: string; rule: string }
   | {
       kind: "bot-made";
       botId: string;
@@ -1057,7 +1713,188 @@ export type EngineLine =
       from: string;
       to: string;
       undone: boolean;
+    }
+  /**
+   * `routine-changed`: the task's bot changed its own routine `checkInId`, named `name` then: it
+   * `paused` or `resumed` it, changed its `schedule` or its `message`, or `removed` it.
+   * `undoRoutineChange` naming the line's message, `messageId`, puts it back while the change is
+   * still the routine's last; a removed one only until `until`. `undone` once the record says so.
+   * `kinds`, on a change of its schedule that changed its kind: the kind it had and has now.
+   */
+  | {
+      kind: "routine-changed";
+      checkInId: string;
+      messageId: string;
+      name: string;
+      change: "paused" | "resumed" | "schedule" | "message" | "removed";
+      until?: number;
+      kinds?: { from: RoutineScheduleKind; to: RoutineScheduleKind };
+      undone: boolean;
+    }
+  /**
+   * `bot-changed`: what others changed of what the bot `botId` goes by, said once, to the owner's
+   * devices alone. `people` by name; `unknown` when some of it is from nobody known. `runs` are
+   * those of which only that they came during runs is known, by the `people` who started the runs;
+   * with those alone, `people` and `changes` are empty. The first change was at `since`, the last
+   * at `at`.
+   */
+  | ({ kind: "bot-changed"; botId: string; runs?: BotChangesSaid } & BotChangesSaid)
+  /**
+   * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
+   * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
+   * `noUndo` when there is none: Undo could not bring all of it back.
+   */
+  | {
+      kind: "skill-learned";
+      botId: string;
+      changeId: string;
+      name: string;
+      change: "made" | "changed";
+      noUndo?: true;
+      undone: boolean;
+    }
+  /**
+   * `brief-proposed`: the task's bot proposed a brief on a schedule: its `days` (0 Sunday to 6
+   * Saturday, in order), `time` (HH:MM) in `timeZone`, and `phone` when the bot chose. It schedules
+   * nothing; the person turns it on from its card. `routineId` and `change`: the task's brief
+   * routine and its last change when proposed, for a change to it; null for a new one. `receipt`:
+   * what a press on this card wrote, kept by the engine once it took that write; null until then.
+   */
+  | {
+      kind: "brief-proposed";
+      botId: string;
+      proposalId: string;
+      routineId: string | null;
+      change: string | null;
+      days: number[];
+      time: string;
+      timeZone: string;
+      phone: boolean | null;
+      receipt: ProposalReceipt | null;
+    }
+  /**
+   * `bot-team-proposed`: the task's bot proposed the bot team `team`, or with `teamId` that change
+   * to the one it read at `revision`. No team changed; a person saves it from its card. `receipt`:
+   * what that save wrote, kept by the engine in the same write; null until then.
+   */
+  | {
+      kind: "bot-team-proposed";
+      botId: string;
+      proposalId: string;
+      teamId: string | null;
+      revision: number | null;
+      team: ProposedBotTeam;
+      receipt: BotTeamReceipt | null;
+    }
+  /**
+   * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`
+   * with its Clawtrate tool; `undoRunsOn` naming `changeId` puts `from` back while the bot still
+   * runs on `to`. `undone` once the record says so.
+   */
+  | {
+      kind: "runs-on-changed";
+      botId: string;
+      changeId: string;
+      bot: string;
+      from: RunsOnSide;
+      to: RunsOnSide;
+      undone: boolean;
+    }
+  /**
+   * `subscription-added`: the task's bot added the named subscription `subscriptionId`, `name`, of
+   * `agent` with its Clawtrate tool. `undoSubscriptionAdd` naming `addId` removes it while it is
+   * neither signed in nor used. `undone` once the record says so.
+   */
+  | {
+      kind: "subscription-added";
+      subscriptionId: string;
+      addId: string;
+      agent: string;
+      name: string;
+      undone: boolean;
+    }
+  /**
+   * `subscription-checked`: an agent's subscription was signed in while the task's bot waited, on a
+   * page the bot opened or on one already open (`signed-in`), or the bot read its models again
+   * (`models`), and the look after found it signed in, listing `models` models.
+   * `subscription` is the part of its name after its plan's then: a named one's name, or the
+   * agent's own's beside another ("Plus"); null for the agent's own alone.
+   */
+  | {
+      kind: "subscription-checked";
+      check: "signed-in" | "models";
+      agent: string;
+      subscription: string | null;
+      models: number;
+    }
+  /**
+   * `bot-setting-changed`: the task's bot changed its own job (`job`, the new job as a line shows
+   * it, cut when `jobCut`) or its instructions, or turned Ask before changes on (`asking`);
+   * `undoBotSetting` naming `changeId` puts back what was there. `undone` once the record says so.
+   */
+  | {
+      kind: "bot-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "job" | "instructions" | "asking";
+      job?: string;
+      jobCut?: boolean;
+      undone: boolean;
+    }
+  /**
+   * `mac-view-only`: the task's bot changed itself to View only in Computer use (`Bot.macLevel`);
+   * `undoMacLevel` naming `changeId` puts back what was there. `undone` once the record says so.
+   */
+  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
+  /**
+   * `asking-turned-off`: a person turned the task's bot's Ask before changes off on the card it
+   * asked with: the engine's owner, or a device not marked as theirs, by its name `device`.
+   */
+  | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
+  /**
+   * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
+   * it had or the effort menu showed then (`from`) to `to`, or turned its own fast mode off
+   * (`fast`, with neither); `undoRunSetting` naming `changeId` puts back what was there. `undone`
+   * once the record says so: `from` is then the level that applies since, left out where its model
+   * offers none. `back` is the level Undo sets, left out where none was set: the engine refuses one
+   * the bot's model doesn't offer (`BotBinding`'s `levels`).
+   */
+  | {
+      kind: "run-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "effort" | "fast";
+      from?: string;
+      to?: string;
+      back?: string;
+      undone: boolean;
     };
+
+/**
+ * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the
+ * chat's brief changed, to these days (0 Sunday to 6 Saturday, in order) at `time` (HH:MM) in
+ * `timeZone`. The engine writes it once, in the same write as the routine's, and never again.
+ */
+export type ProposalReceipt = {
+  did: "turned-on" | "changed";
+  days: number[];
+  time: string;
+  timeZone: string;
+};
+
+/**
+ * What a bot ran on or runs on, as a `runs-on-changed` line says it: the agent, the subscription
+ * (the part of its name after its plan's, as on a `subscription-checked` line), the model (its name; null for the agent's own
+ * choice) and the effort, each with the id the engine names it by.
+ */
+export type RunsOnSide = {
+  agent: string;
+  subscriptionId: string;
+  subscription: string | null;
+  modelId: string | null;
+  model: string | null;
+  effort: string | null;
+};
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {
@@ -1148,6 +1985,12 @@ export type Transcript = TaskActivity & {
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
   /**
+   * On the engine, the task's calls its messages were said in, any started among them and the one
+   * on, oldest first, at most `MAX_TASK_CALLS`, the newest. Absent when there are none, and on an
+   * engine from before calls.
+   */
+  calls?: TaskCall[];
+  /**
    * On the engine, followed on this connection and its follow not answered yet: what it holds is
    * from before the connection came back. Absent once answered, and on a gateway.
    */
@@ -1170,7 +2013,7 @@ export type ListedRow = { updatedAt: number | null; preview: string | null };
 export type QuietEnd = { readFrom: number | null; shown: string | null };
 
 /**
- * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * A read of a task's last rows on the gateway `gatewayId`, asked for while the
  * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
  * read failed.
  */
@@ -1191,8 +2034,75 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/**
+ * A machine bots work on, as the engine says it: when it was last heard from, and, while it is
+ * connected, each agent there with the state of its own sign-in there. A bot works there only on
+ * one signed in there, never on a sign-in of the engine's computer that shares its name.
+ */
+export type WorkMachine = {
+  id: string;
+  name: string;
+  connected: boolean;
+  lastSeenAt: number;
+  agents?: { agent: string; state: EngineAgent["state"] }[];
+  /** It brings its own engine's bots to this one now; an older engine never says so. */
+  bringing?: true;
+};
+
+/** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
+export type BotHome = {
+  id: string;
+  /** What it is called here: `called`, else its own name, with a short code when two share one. */
+  name: string;
+  /** Another computer's own name in full: the one `ssh` reaches it by, or its engine says. */
+  ownName?: string;
+  /** `ownName` as a screen says it: without `.local`, unless another computer reads the same. */
+  ownShown?: string;
+  /** The name the person gave it here, while they have one for it. */
+  called?: string;
+  kind?: "here" | "code" | "ssh";
+  /** This Mac's background engine, listed beside the app's own (#4124). */
+  thisMac?: true;
+  current: boolean;
+  connected: boolean;
+  /**
+   * Its engine ended this device's session, or its removal there didn't finish. It is listed as
+   * not connected, with no bots and no retry, until it is connected again: over SSH, or by a new
+   * setup code.
+   */
+  ended?: true;
+  /** That session ended because another engine answers there now: the app saw that engine's id. */
+  replaced?: true;
+  /**
+   * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and
+   * the host still tries that session's first connection; or its engine is connected, and its bots,
+   * shown as they were last read, are still being read.
+   */
+  connecting?: true;
+  gatewayId?: string | null;
+  /** Its engine's version, as that engine says it, while it is connected. */
+  engineVersion?: string;
+  /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */
+  engineUpdate?: EngineUpdateState;
+  bots: Bot[];
+  tasksByBot: Record<string, Task[]>;
+  sidebar?: SidebarState;
+};
+
+/**
+ * What the engine says of T3 Code on its computer: whether it is there, and why this connection may
+ * not turn it on or off for the bots, in the engine's words. Null from an engine that has none of it.
+ */
+export type T3CodeLook = { found: boolean; why?: string } | null;
+
 export type ClawtrateState = {
   connection: ConnectionState;
+  /** Stable across reconnects, including when this is the only home. */
+  botHomeId?: string;
+  /** Includes the focused home when there is more than one. */
+  botHomes?: BotHome[];
+  /** Another device was marked as the owner's own: said once, then dismissed. */
+  deviceMarked?: MarkedNotice;
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
@@ -1232,10 +2142,24 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** On the engine, whether its owner lets its bots use T3 Code; absent while never on here. */
+  t3Code?: boolean;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
   engineAgents?: EngineAgent[];
+  /** On the engine, to a connection that manages it: the machines bots work on. */
+  workMachines?: WorkMachine[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
+  engineWork?: EngineWork;
+  /** To a connection that may change settings, on an engine where a device waits: those waiting. */
+  joining?: Joining;
+  /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
+  connections?: ConnectionsState;
+  /** On the engine, to an Owner: Slack and Discord, where the engine offers them (`ServiceLinksState`). */
+  serviceLinks?: ServiceLinksState;
+  /** On an engine that keeps them, the bot teams, in the order they were made. */
+  botTeams?: BotTeam[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
@@ -1327,7 +2251,7 @@ export type ClawtrateState = {
   openclawUpdating?: OpenClawUpdateState;
   /**
    * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
-   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * quiet line and whose history isn't held, by task: each for the row it was
    * read for. Gone with the rest of the state when the host is pointed at another gateway.
    */
   quietTails?: Record<string, QuietTail>;
@@ -1399,7 +2323,7 @@ export type NameRecordChange = {
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
   /**
-   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * How far a rename that writes its file and its settings apart got:
    * `file` until its file is known to name it, `settings` from then on. Absent in a change an
    * earlier build made with one request, whose bot list alone says whether it landed.
    */
@@ -1467,11 +2391,11 @@ export const initialConnectionState: ConnectionState = {
   openclawUpdate: null,
   protocol: null,
   scopes: [],
-  requestedScopes: [],
-  canWrite: false,
+  gatewayRequestedScopes: [],
+  canOperate: false,
   canAnswer: false,
   canApprove: false,
-  canAdmin: false,
+  canManage: false,
   fullPairing: false,
   fullOffer: null,
   upgrade: initialScopeUpgrade,
@@ -1520,3 +2444,382 @@ export const initialState: ClawtrateState = {
   },
   usage: initialUsage,
 };
+
+/** What a bot can be allowed to do on a Google account: read Gmail, save drafts, read Calendar. */
+export type GoogleAbility = "read" | "draft" | "calendar-read";
+export const GOOGLE_ABILITIES: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
+
+/** Each kind of access the engine keeps for a bot on a Google account, whatever its value. */
+export type GoogleCapability = GoogleAbility | "send" | "calendar-change";
+
+/** A Google account the engine's owner connected, as Settings shows it to the owner. */
+export interface GoogleAccount {
+  id: string;
+  address: string;
+  state: "connected" | "needs-reconnect" | "disconnected";
+  /** The engine has verified its Google identity: only then is any bot offered access. */
+  confirmed: boolean;
+  /** The abilities its sign-in holds Google's permission for. */
+  offered: GoogleAbility[];
+  /**
+   * What its kept sign-in has permission for while the account isn't connected, so signing in again
+   * can start from it: nothing here can be used. Absent on a connected account, or with none.
+   */
+  held?: GoogleAbility[];
+  /**
+   * The engine says whether each grant on it still works. Only then does Settings show each bot's
+   * switches, counts and Remove; an engine from before says nothing of it.
+   */
+  grantsKnown: boolean;
+  /**
+   * One entry for each listed bot with any grant on it, in the bots' order: what the screen and
+   * Remove read. Kept by bot, so one bot's grants never push out another's.
+   */
+  bots: GoogleBotAccess[];
+  /**
+   * A disconnect Google hasn't confirmed, a sign-in that couldn't be deleted, or a sign-in kept only
+   * so it can be removed: no bot can use the account until the owner removes it or signs in again.
+   */
+  revokePending?: true;
+  /** A read on it asks each time, whatever its switch says: several people use the engine. */
+  readsAsk?: true;
+  /**
+   * Each ability its sign-in doesn't hold, as the engine recorded why: `removed` from the account,
+   * or asked for and `not-granted`. Absent when there is none, and from an engine that sends none.
+   */
+  scopeLoss?: { ability: GoogleAbility; reason: "removed" | "not-granted" }[];
+}
+
+/** What a Google sign-in can ask Google for: Gmail, or Calendar. */
+export type GoogleGroup = "mail" | "calendar";
+export const GOOGLE_GROUPS: readonly GoogleGroup[] = ["mail", "calendar"];
+
+/** What the engine offers its owner on this computer for Google (`ConnectionState.google`). */
+export interface GoogleOffer {
+  groups: GoogleGroup[];
+  disconnect: boolean;
+}
+
+/**
+ * What one Google sign-in asks for: a new account with `groups`, signing in again on an account
+ * with `groups`, or adding one group to an account.
+ */
+export type GoogleSignInAsk =
+  | { kind: "connect"; groups: GoogleGroup[] }
+  | { kind: "reconnect"; connectionId: string; groups: GoogleGroup[] }
+  | { kind: "add"; connectionId: string; group: GoogleGroup };
+
+/**
+ * How a Google sign-in ended, as the desktop host says it (`apps/desktop/src/host/google.ts`):
+ * never an address, a Google identity or Google's words. `failed` also answers a press refused
+ * before it started: another sign-in under way, a page or a computer other than the one asked on.
+ * `moved`: nothing was started, since the engine's connection was replaced under the press; the
+ * same press on the one drawn next can be taken.
+ * With an account, `reviewed` is the engine's list that has it as the sign-in left it: a window whose
+ * `ConnectionsState.reviewed` is lower still draws the account from before.
+ */
+export type GoogleSignIn =
+  | { kind: "connected" | "already-connected"; connectionId: string; reviewed: number }
+  | { kind: "moved" }
+  | {
+      kind:
+        | "cancelled"
+        | "timed-out"
+        | "browser-unavailable"
+        | "unknown"
+        | "failed"
+        | "group-unavailable"
+        | "account-mismatch"
+        | "identity-unavailable"
+        | "nothing-granted";
+    };
+
+/**
+ * Cancel reached the sign-in under way (`ending`): how it ended is that sign-in's own answer, which
+ * may still be its account. `failed`: none was under way for that connection.
+ */
+export type GoogleSignInCancel = { kind: "ending" } | { kind: "failed" };
+
+/** Taking a Google account away: everywhere, asking Google (`disconnect`), or here alone (`forget`). */
+export type GoogleRemovalAction = "disconnect" | "forget";
+
+/**
+ * The question to show before a removal, as the engine says it now: how many emails wait on the
+ * account across every bot and, with exactly one, its bot's name and its subject. `id` answers it,
+ * once, from the page that asked.
+ */
+export type GoogleRemovalQuestion =
+  | { kind: "ask"; id: string; waiting: number; email?: { bot: string; subject: string } }
+  | { kind: "failed" };
+
+/**
+ * What became of a removal (`docs/engine-v2.md`, "Google sign-in"): `cancelled` for a no;
+ * `unknown` when the engine's answer was lost after it went, so read the account again before
+ * saying what happened; `failed` for a question no longer good, or anything else.
+ */
+export type GoogleRemoval = {
+  kind:
+    | "cancelled"
+    | "disconnected"
+    | "google-unconfirmed"
+    | "removed-here"
+    | "credential-kept"
+    | "unknown"
+    | "failed";
+};
+
+/** What one bot holds on a Google account. */
+export interface GoogleBotAccess {
+  botId: string;
+  /** Its abilities set to Allow and in effect. Anything else is off. */
+  allowed: GoogleAbility[];
+  /** Allowed before the bot last changed: refused at use, off until the owner allows it again. */
+  renew: GoogleAbility[];
+  /**
+   * Sending email, which is never allowed, so never in `allowed`: `ask` when each email waits for
+   * the person, `stale` when that was set before the bot last changed, and off until the owner
+   * sets it again. None: off.
+   */
+  send?: "ask" | "stale";
+  /**
+   * It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them
+   * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
+   */
+  stored: boolean;
+}
+
+export interface ConnectionsState {
+  /** The engine's sequence these were read at: a choice made on them is sent with it. */
+  reviewed: number;
+  accounts: GoogleAccount[];
+}
+
+/** One attempt by a bot on an account: never what it read or wrote. */
+export interface GoogleActivity {
+  id: number;
+  at: number;
+  botId: string;
+  /** Null for a bot since removed or replaced. */
+  botName: string | null;
+  ability: GoogleAbility;
+  outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
+}
+
+/**
+ * One attempt by a bot to send an email from an account, with the outcome the engine recorded; or
+ * with `pressedBy`, someone's press on such an email's Send, which was refused.
+ */
+export type GoogleSendActivity = Omit<GoogleActivity, "ability"> & {
+  ability: "send";
+  /** With `failed`: Gmail never confirmed it, so the email may have gone. */
+  unconfirmed?: true;
+  /** Who pressed: the owner's own app, or a paired device by its name, null once it was removed. */
+  pressedBy?: "owner" | { device: string | null };
+};
+
+/**
+ * Slack and Discord in Settings, as the engine says (#4187): what it offers to link, the links it
+ * keeps, and the one linking under way. Absent from an engine that offers neither, and then
+ * Settings shows neither.
+ */
+export interface ServiceLinksState {
+  /** The engine's sequence these were read at: a change made on them is sent with it. */
+  reviewed: number;
+  /** The services the engine offers to link now. Empty: none is shown. */
+  offered: ChatServiceName[];
+  /** False while the engine and the channel service can't reach each other: no link answers. */
+  reachable: boolean;
+  links: ServiceLink[];
+  /**
+   * The bots that can't be linked now, and why: `codex`, its agent can't be held to only
+   * answering; `other`, it isn't ready or works on another computer. Any other bot can be.
+   */
+  cannotLink: { botId: string; why: "codex" | "other" }[];
+  /**
+   * The one linking under way that this device started, or how it ended; null for none. The engine
+   * sends it to that device alone: no other device of the person can finish it.
+   */
+  linking: ServiceLinking | null;
+}
+
+/** Where a link answers, by the service's own stable ids and as it names the place. */
+export interface ServiceLinkPlace {
+  service: ChatServiceName;
+  /** The Slack workspace or Discord server. */
+  workspaceId: string;
+  /** Its name as the service verified it; null when the service didn't give one. */
+  workspace: string | null;
+  placeId: string;
+  /** The channel's name; null for the person's own conversation, or when the service gave none. */
+  place: string | null;
+  /** The person's own conversation with the app, with nobody else in it. */
+  direct: boolean;
+  /** `private` only where the service guarantees that the person alone sees a reply. */
+  audience: "private" | "shared";
+}
+
+/**
+ * What a person may change of a link beyond its bot. `use`: whether the bot may use there what it
+ * can use in Clawtrate. `read`: whether it may read the linked channel. `place`: which channel is
+ * linked, chosen from the list that `read` gives.
+ */
+export type ServiceLinkOffer = "use" | "read" | "place";
+
+/** One bot linked to one place at a service, by one person. */
+export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
+  id: string;
+  /** Only on this person's own links: of a private conversation it is the person's own id. */
+  placeId?: string;
+  botId: string;
+  /** Who linked it: null for the person this device is, else the name of another Owner. */
+  by: string | null;
+  linkedAt: number;
+  /** What the engine lets its person change here. Absent from one that says nothing: none of it. */
+  offers?: ServiceLinkOffer[];
+  /**
+   * Whether the bot may use there what it can use in Clawtrate, asking on the person's own device:
+   * `off` until they turn it on. `codex`: off, and its agent can't be held to asking. Null outside
+   * the person's own conversation, where it is never offered.
+   */
+  use: "off" | "on" | "codex" | null;
+  /**
+   * The agent program on the bot's computer is too old for `use`: it can't be turned on, and while
+   * it is on a message there ends with that, until the program is updated.
+   */
+  needsUpdate?: true;
+  /**
+   * Whether the bot may read the last messages of this one public Slack channel when a question
+   * needs them: `off` until the person turns it on. `asking`: turned on, and Slack is open in the
+   * browser for its permission. Null everywhere else, where it is never offered.
+   */
+  read: "off" | "asking" | "on" | null;
+  /**
+   * Why the bot no longer answers there. `app-removed`, `sign-in-ended`, `permission-missing` and
+   * `place-gone` are the channel service's own answers. `moved`: its person linked the place from
+   * another engine. `ended`: the service has the link no more and said no reason. `cleanup`:
+   * unlinked, and the service hasn't confirmed that the app is gone yet. `unrevoked`: unlinked, and
+   * Slack never confirmed the end of the app's sign-in: only removing the app there ends it.
+   */
+  trouble:
+    | "app-removed"
+    | "sign-in-ended"
+    | "permission-missing"
+    | "place-gone"
+    | "moved"
+    | "ended"
+    | "cleanup"
+    | "unrevoked"
+    | null;
+}
+
+/** A public channel the app was added to, as Slack names it. */
+export type ServiceLinkChannel = { placeId: string; place: string };
+
+/**
+ * Where a message from Slack or Discord, or its reply, stands for the person who linked the bot.
+ * `start`: a late message waits for a start. `post`: a reply others would see waits for a yes.
+ * `posting`: it is going out. After that what became of it: `uncertain`, it may be there;
+ * `ended`, it wasn't posted; `expired`, the service takes it no more.
+ */
+export type ServiceWaitStands =
+  | "start"
+  | "post"
+  | "posting"
+  | "posted"
+  | "failed"
+  | "uncertain"
+  | "ended"
+  | "expired";
+
+/** One thing that waits, as the task list tells of it: with no word of the message or the reply. */
+export interface TaskServiceWait {
+  seq: number;
+  stands: "start" | "post" | "posting";
+  service: ChatServiceName;
+  /** What the place is called there; null when it has no name to say. */
+  place: string | null;
+  /** When the message got here. */
+  at: number;
+}
+
+/** What waits, or what became of it, with its words: read for the open task and kept nowhere. */
+export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
+  stands: ServiceWaitStands;
+  /** It came in its person's own direct messages there. */
+  direct?: true;
+  /** The message it is about, as the task's transcript has it. */
+  messageId: string;
+  /** The turn whose answer it is about; null before a start. */
+  turnId: string | null;
+  sentAt: number;
+  /** Absent before a start. */
+  reply?: {
+    /** The words exactly as they are posted, unless some are `hidden`. */
+    text: string;
+    /** This device's own credential is in them, and is kept off the screen: no yes from here. */
+    hidden?: true;
+    /** The answer's files. `stays`: it can't be sent there. */
+    files: { id: string; name: string; stays: boolean }[];
+    /** What a yes to these words, files and place names. */
+    digest: string;
+    /** Some of it is there, though not all. */
+    part: boolean;
+    /** Why what failed isn't there; null when nothing says why. */
+    why: ServicePostFailure | null;
+    /** What isn't there can go again. */
+    again: boolean;
+  };
+  /**
+   * It waits because the person asked, for an earlier request in the chat, to read the answers with
+   * these accounts first. `canAllow`: allowing them for a request there ends that.
+   */
+  readFirst?: { accounts: string[]; canAllow: boolean };
+}
+
+/** Why a reply isn't there, as the channel service says it. */
+export type ServicePostFailure =
+  | "not-linked"
+  | "app-removed"
+  | "sign-in-ended"
+  | "permission-missing"
+  | "place-gone"
+  | "too-long"
+  | "too-late"
+  | "slow-down"
+  | "away"
+  | "refused";
+
+/**
+ * What a person chose on one: `answer` starts a late message, `post` posts a reply, `again` posts
+ * what failed once more, and `dismiss` does neither.
+ */
+export type ServiceWaitDecision = "answer" | "post" | "again" | "dismiss";
+
+/** Where linking stands, one step at a time, from the press or the mention that starts it. */
+export type ServiceLinking =
+  /** At the service in the browser, until the person allows the app or cancels. */
+  | { step: "browser"; service: ChatServiceName }
+  /** Waiting for `/clawtrate link` in Discord, or a mention in Slack, in the place they choose. */
+  | { step: "command"; service: ChatServiceName; person: string | null }
+  /** The place the service verified, for the person to choose a bot and link. */
+  | ({
+      step: "confirm";
+      request: string;
+      /** When the command or mention that chose the place was used; null where none chose it. */
+      chosenAt: number | null;
+      /** The person mentioned the app somewhere else since: the place stays the first. */
+      laterIgnored: boolean;
+    } & ServiceLinkPlace)
+  /** Confirmed: the engine is making the link. */
+  | { step: "linking"; service: ChatServiceName; botId: string }
+  /** Made. `appId`: the app's own id at the service, for the way to the person's conversation. */
+  | { step: "linked"; service: ChatServiceName; linkId: string; appId?: string }
+  /**
+   * Ended with no link and nothing changed. `admin`: the workspace's admin has to approve the app
+   * first. `expired`: it took too long. `refused`: the service or the engine refused it.
+   */
+  | {
+      step: "ended";
+      service: ChatServiceName;
+      why: "cancelled" | "expired" | "admin" | "refused";
+    };

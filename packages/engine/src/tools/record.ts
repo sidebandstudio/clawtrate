@@ -4,22 +4,130 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
-import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
-import type { CheckIn } from "../checkins/state.ts";
+import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { soonAfterRun } from "../checkins/bot-changes.ts";
+import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
+import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
+import { LAST_SHOWN } from "../tasks/shown.ts";
+import { personBegan, startPastLimit } from "../turns/run-limit.ts";
+import { startPastWeek } from "../turns/week-limit.ts";
+import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  nextOrdinal,
+  replyRun,
   sendToTask,
+  unfinishedBack,
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
-import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
-import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import type {
+  Decider,
+  Handoff,
+  Message,
+  NewEvent,
+  Payload,
+  Projector,
+  Reader,
+  StateView,
+  Task,
+  TaskFile,
+  Turn,
+} from "../types.ts";
+import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES, reachesComputer } from "../wire/frames.ts";
+import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
+import { macLevelOf } from "../bots/mac-level.ts";
 import { isClosedTo } from "../bots/bot.ts";
-import { servedType } from "./send-file.ts";
+import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
+import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
+import { copyFiles, newFiles, type NamedFile } from "./put.ts";
+import { chatNoteEvents } from "../turns/chat-note.ts";
+import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
+import { carried, chatOfTurn, speakerColumns } from "../turns/speaker.ts";
+import { ownWritten, turnDepth } from "./written.ts";
+
+/**
+ * The reply of a handoff's first turn as it came back to the task that asked, once it has: never a
+ * message the bot sent from that task with `message_task`, nor the engine's word that the run ended
+ * without finishing.
+ */
+export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
+  state
+    .messages(handoff.sourceTaskId)
+    .find(
+      (message) =>
+        message.fromTask === handoff.taskId &&
+        message.unfinished === undefined &&
+        !ownWritten(state, message),
+    );
+
+/**
+ * Whether the bot's own tool `start_task` started the task, from any task of the bot: the tasks a
+ * bot may send to with `message_task`.
+ */
+export const startedWithTool = (state: StateView, task: Task): boolean =>
+  task.startedBy?.botId === task.botId && state.handoffOf(task.id)?.tool === "start_task";
+
+/**
+ * Whether the turn answers another bot's reply that came back to its task. A message the bot sent
+ * itself from another task of its own is no reply.
+ */
+export const answersReply = (state: StateView, turn: Turn): boolean => {
+  const message = state.message(turn.messageId);
+  return message?.fromTask !== undefined && !ownWritten(state, message);
+};
+
+/**
+ * The files a handoff carries: those of the request its turn answers, then those of each steer of
+ * the person's the agent was given in that turn before the call, in order. A steer not yet given,
+ * or sent after the call, stays with the turn. As many as one message carries and the new task
+ * has room for; the names of the rest are in `left`.
+ */
+function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left: string[] } {
+  const steers = state
+    .messages(turn.taskId)
+    .filter(
+      (message) =>
+        message.status === "steered" &&
+        message.turnId === turn.id &&
+        state.given(message.id) &&
+        state.sentByClient(message.id),
+    );
+  const files: NamedFile[] = [];
+  const left: string[] = [];
+  let room = MAX_TASK_FILE_BYTES;
+  for (const file of [state.message(turn.messageId), ...steers].flatMap(
+    (message) => message?.files ?? [],
+  )) {
+    if (files.length >= MAX_MESSAGE_FILES || file.size > room) {
+      left.push(file.name);
+      continue;
+    }
+    room -= file.size;
+    files.push({ ...file, from: file.id });
+  }
+  return { files, left };
+}
+
+/**
+ * The files a bot sends another bot with its message, as `file.put` puts each in the new task; none
+ * for no `given`. Their bytes are in the engine's store before the command (`outgoing.ts`).
+ */
+function startedFiles(
+  given: unknown,
+  takesFiles: boolean,
+  newId: () => string,
+): { files: TaskFile[]; puts: { file: TaskFile; hash: string }[] } | { refused: string } {
+  if (given === undefined) return { files: [], puts: [] };
+  if (!takesFiles) return { refused: "Bad files." };
+  const made = newFiles(given, MAX_TASK_FILE_BYTES, newId);
+  if ("refused" in made) return made;
+  return { files: made.puts.map(({ file }) => file), puts: made.puts };
+}
 
 /**
  * A task a tool started is one deeper than the task that started it, whichever bot each is of; a
@@ -36,8 +144,7 @@ const oneLine = (text: string): string =>
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .trim();
 
-/** A bot holds at most this many check-ins it scheduled itself. */
-export const MAX_BOT_CHECKINS = 10;
+export { MAX_BOT_CHECKINS };
 /**
  * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
  * is taken as every value, so the gap it gives is never longer than the real one.
@@ -87,6 +194,10 @@ function howOften(schedule: Schedule): string {
   return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
 }
 
+/** A check-in's name as its bot gives it, else one made from its text. */
+export const ownCheckInName = (named: unknown, body: string): string =>
+  typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
@@ -95,15 +206,49 @@ const hashPath = (taskId: string, path: string) =>
 
 export function toolView(
   db: DatabaseSync,
-): Pick<StateView, "taskFileBytes" | "handedFile" | "handedAtPath" | "canUseMac"> {
+): Pick<
+  StateView,
+  "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac" | "ownTasks"
+> {
   return {
+    ownTasks(botId, before, limit, from) {
+      const reached = `AND (tasks.id = ? OR tasks.started_by_task = ? OR tasks.id IN (
+          SELECT json_extract(link.value, '$.taskId') FROM messages
+            JOIN json_each(messages.links_json) AS link
+          WHERE messages.task_id = ? AND json_extract(link.value, '$.unlinkedAt') IS NULL))`;
+      const own = from === undefined ? [botId] : [botId, from, from, from];
+      // Each task with the time it is ordered by: its last message's, else its own making.
+      const listed = `WITH listed AS (
+          SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
+            COALESCE(last.created_at, tasks.created_at) AS sort_at
+          FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
+            AND last.ordinal = ${LAST_SHOWN}
+          WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
+            ${from === undefined ? "" : reached})`;
+      const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";
+      const keys = before === undefined ? [] : [before.at, before.at, before.row];
+      const page = `${listed} SELECT * FROM listed ${after}
+        ORDER BY sort_at DESC, row_id DESC LIMIT ?`;
+      const rows = db.prepare(page).all(...own, ...keys, limit);
+      const count = `${listed} SELECT count(*) AS n FROM listed ${after}`;
+      const all = db.prepare(count).get(...own, ...keys);
+      return {
+        tasks: rows.map((row) => ({
+          id: String(row.id),
+          lastMessageAt: row.last_at == null ? null : Number(row.last_at),
+          at: Number(row.sort_at),
+          row: Number(row.row_id),
+        })),
+        more: Math.max(0, Number(all?.n ?? 0) - rows.length),
+      };
+    },
     canUseMac(botId, taskId) {
       return (
         db
           .prepare(
             `SELECT 1 FROM bots JOIN tasks ON tasks.bot_id = bots.id
         WHERE bots.id = ? AND tasks.id = ? AND bots.works_on IS NULL AND bots.status = 'ready'
-        AND (bots.can_use_mac = 1 OR tasks.can_use_mac = 1)`,
+        AND (bots.can_use_mac > 0 OR tasks.can_use_mac > 0)`,
           )
           .get(botId, taskId) !== undefined
       );
@@ -124,6 +269,23 @@ export function toolView(
         .get(taskId, hash);
       return row === undefined ? undefined : String(row.id);
     },
+    filesHandedIn: (taskId, turnId) =>
+      db
+        .prepare(
+          `SELECT files.id, files.name, files.type, files.hash,
+             json_extract(messages.file_json, '$.updates') AS updates
+           FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
+           WHERE messages.task_id = ? AND messages.turn_id = ? AND messages.file_json IS NOT NULL
+           ORDER BY messages.ordinal`,
+        )
+        .all(taskId, turnId)
+        .map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          type: String(row.type),
+          hash: String(row.hash),
+          ...(row.updates == null ? {} : { updates: String(row.updates) }),
+        })),
     handedAtPath(taskId, pathHash) {
       // Linking an older delivery again makes it the latest for this path, regardless of its age.
       const row = db
@@ -155,6 +317,19 @@ export function fromBotText(name: string | undefined, body: string): string {
   return `${label}\n${marked(body)}`;
 }
 
+/**
+ * A message the bot sent itself with `message_task` from another task of its own, as this task's
+ * agent is given it: its own words from there, in the marked block, never the person's. `title` is
+ * that task's, or undefined once it is gone.
+ */
+export function fromOwnTaskText(title: string | undefined, taskId: string, body: string): string {
+  const label =
+    title === undefined
+      ? "A message you sent yourself from another task of yours, since removed; not a message from the person:"
+      : `A message you sent yourself from your task "${guardMark(title)}" (task_id ${taskId}); not a message from the person:`;
+  return `${label}\n${marked(body)}`;
+}
+
 /** `body` in the marked block; no mark inside it, the ending one included, reads as a mark. */
 const marked = (body: string): string => `${OPEN_MARK}\n${guardMark(body)}\n${CLOSE_MARK}`;
 
@@ -179,13 +354,136 @@ const CHAIN_FULL =
   `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
   "one before by a tool, the most there may be: it cannot start another.";
 
+/** How a message a bot sends to a task of its own past the chain's limit is refused. */
+const WRITE_CHAIN_FULL =
+  `This message comes from a chain of ${MAX_TASK_CHAIN} tasks, each started or sent to from ` +
+  "the one before by a tool, the most there may be: it can't go further.";
+
+/** How `message_task` refuses a task it may not send to, by what the task is. */
+const SEND_ONLY_STARTED = "You can send only to a task you started with start_task.";
+const WRITE_REFUSED = {
+  gone: "That task does not exist.",
+  otherBot: `That task is another bot's. ${SEND_ONLY_STARTED}`,
+  notStarted: `You didn't start that task, so you can't send to it. ${SEND_ONLY_STARTED}`,
+  here: "That is the task you are in. Answer here instead.",
+  archived: "That task is archived, so nothing can be sent to it.",
+  retrying:
+    "That task is waiting to run again after a plan's limit, so nothing can be sent to it now.",
+  stopped: "This turn was stopped, so it sends nothing.",
+};
+
 /** A command that changes nothing. */
 const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  /**
+   * A person's sign-in that a bot opened or waited for (`signed-in`), or a bot's read of a
+   * subscription's models (`models`), once the look after found it signed in: a line in the task,
+   * with `models`, how many that look listed. Nothing else changes.
+   */
+  "subscription.checked"(state, { payload }, newId) {
+    const { taskId, subscriptionId, check, models } = payload;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    const found =
+      typeof subscriptionId === "string" ? state.subscription(subscriptionId) : undefined;
+    if (
+      task === undefined ||
+      found === undefined ||
+      (check !== "signed-in" && check !== "models") ||
+      typeof models !== "number" ||
+      !Number.isSafeInteger(models) ||
+      models < 0
+    )
+      return { events: [], effects: [] };
+    const line = {
+      kind: "subscription-checked",
+      check,
+      agent: found.agent,
+      subscription: ownPartOf(state, found),
+      models,
+    };
+    const named = subscriptionName(found);
+    const text =
+      check === "signed-in" ? `${named} is signed in.` : `${named}'s models were read again.`;
+    return {
+      events: [
+        {
+          kind: "message.sent",
+          taskId: task.id,
+          payload: {
+            messageId: newId(),
+            role: "system",
+            text,
+            status: "whole",
+            ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+            line,
+          },
+        },
+      ],
+      effects: [],
+    };
+  },
+  // A person can answer before an installation or a final Mac check fails.
+  // Use the recorded choice to grant access and confirm that same card atomically.
+  // Not verified, a card with no check of its own closes too: the bot's rules refused its call.
+  "computer.confirm"(state, { payload }) {
+    const { turnId, requestId, verified } = payload;
+    if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
+    const request = state.request(turnId, requestId);
+    const action = request?.action;
+    if (
+      request?.status !== "answered" ||
+      action?.computer !== "consent" ||
+      (action.macAccess !== "checking" && (verified === true || action.macAccess === "granted"))
+    )
+      return NONE;
+    const { taskId } = request;
+    const turn = state.turn(turnId);
+    const task = state.task(taskId);
+    const bot = task && state.bot(task.botId);
+    const option = (request.answer as { optionId?: unknown } | null)?.optionId;
+    const reinstall = action.reinstallFor !== undefined;
+    if (
+      verified !== true ||
+      turn?.status !== "running" ||
+      turn.stopRequested ||
+      bot?.status !== "ready" ||
+      bot.worksOn !== null ||
+      (option !== "allow_once" && option !== "always_allow") ||
+      (reinstall && !bot.canUseMac) ||
+      // A yes covers what its card asked for: the level changed since.
+      (action.macLevel ?? "control") !== macLevelOf(bot)
+    )
+      return {
+        events: [{ kind: "request.closed", taskId, payload: { turnId, requestId } }],
+        effects: [],
+      };
+    const events: NewEvent[] = [];
+    // A yes to a card that offered no more is for its turn alone (`tools/computer.ts`).
+    if (!reinstall && request.options.some((each) => each.id === "always_allow"))
+      events.push({
+        kind: "computer.changed",
+        payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
+      });
+    events.push({
+      kind: "request.changed",
+      taskId,
+      payload: {
+        turnId,
+        requestId,
+        status: "answered",
+        action: { ...action, macAccess: "granted" },
+      },
+    });
+    return { events, effects: [] };
+  },
+
   "computer.permission"(state, { payload }) {
-    const { botId, taskId, on } = payload;
+    const { botId, taskId, on, level } = payload;
     const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    // A yes to a card covers what the card asked for (`level`), so none once that changed.
+    if (level !== undefined && bot && level !== macLevelOf(bot))
+      return { refused: "That bot's level changed." };
     if (bot?.status !== "ready" || bot.worksOn !== null || typeof on !== "boolean")
       return { refused: "This bot can't use this Mac." };
     if (
@@ -193,27 +491,97 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       (typeof taskId !== "string" || state.task(taskId)?.botId !== bot.id)
     )
       return { refused: "That task is not this bot's." };
-    return { events: [{ kind: "computer.changed", payload }], effects: [] };
+    return {
+      events: [
+        {
+          kind: "computer.changed",
+          payload: { botId, on, ...(taskId !== undefined && { taskId }) },
+        },
+      ],
+      effects: [],
+    };
   },
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
-   * task the call was made in when it comes, with no turn of its own. One that came already, its
-   * task's first turn finished, comes back now.
+   * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
+   * the call up while its run went on, and the reply starts a turn there, as one not waited for
+   * does, unless that run then ends without finishing. One that came already, its task's first turn
+   * finished, comes back now, unless it is back there already. In a bot team's chat, one that ended
+   * without finishing before the call heard is told now, as its end tells a call that waits no more.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
     const handoff = state.handoffOf(taskId);
     if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    const back = command.payload.back === true;
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    const late: NewEvent = {
+      kind: "handoff.late",
+      taskId: handoff.sourceTaskId,
+      payload: { taskId, ...(back && { back }) },
+    };
     if (first?.status === "queued" || first?.status === "running") {
-      const payload = { taskId };
+      return { events: [late], effects: [] };
+    }
+    if (
+      first !== undefined &&
+      first.status !== "finished" &&
+      state.botTeamChat(handoff.sourceTaskId)
+    ) {
+      const now = back ? { ...handoff, gaveUp: true } : { ...handoff, replyLate: true };
+      const told = unfinishedBack(state, now, first, newId, first.failureKind);
+      return told.events.length === 0 ? NONE : { ...told, events: [late, ...told.events] };
+    }
+    if (first?.status !== "finished" || cameBack(state, handoff) !== undefined) return NONE;
+    if (back) return replyRun(state, { ...handoff, gaveUp: true }, first, newId);
+    return { events: lateReply(state, handoff, first, newId), effects: [] };
+  },
+  /**
+   * A `message_bot` call that waited was given the reply: the item of the call that asked says so
+   * from then on, and the reply's words count in that call's turn (`wordsOf`). Nothing for a reply
+   * that comes back as a message of its own: one that was to and couldn't, as its bot could run
+   * nothing just then, is only what the call was given.
+   */
+  "handoff.replied"(state, command) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    const target = state.task(taskId);
+    if (handoff?.tool !== "message_bot") return NONE;
+    if ((handoff.replyBack || handoff.replyLate) && cameBack(state, handoff)) return NONE;
+    if (handoff.turnId === null || state.turn(handoff.turnId)?.status !== "finished") return NONE;
+    if (target === undefined || state.task(handoff.sourceTaskId) === undefined) return NONE;
+    const targetState = target.archivedAt === null ? "open" : "archived";
+    const from = carried(state, handoff.turnId);
+    const payload = { taskId, targetState, targetEnd: "replied", ...from };
+    return {
+      events: [{ kind: "handoff.target", taskId: handoff.sourceTaskId, payload }],
+      effects: [],
+    };
+  },
+
+  /**
+   * A retry's `message_bot` call gives the reply to a request an earlier attempt made and stopped
+   * waiting for: one still to come is the call's alone, as the first call's was, until its own
+   * wait ends (`handoff.late`); one that came back already, and was given to no turn, is given.
+   */
+  "handoff.take"(state, command) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    if (handoff?.tool !== "message_bot") return NONE;
+    const { sourceTaskId, replyLate } = handoff;
+    const back = cameBack(state, handoff);
+    if (back !== undefined) {
+      if (state.given(back.id) || state.turnOfMessage(back.id) !== undefined) return NONE;
+      const payload = { messageId: back.id };
       return {
-        events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
+        events: [{ kind: "message.handed", taskId: sourceTaskId, payload }],
         effects: [],
       };
     }
-    if (first?.status !== "finished") return NONE;
-    return { events: lateReply(state, handoff, first, newId), effects: [] };
+    const status = handoff.turnId === null ? undefined : state.turn(handoff.turnId)?.status;
+    if (!replyLate || (status !== "queued" && status !== "running")) return NONE;
+    const payload = { taskId, late: false };
+    return { events: [{ kind: "handoff.late", taskId: sourceTaskId, payload }], effects: [] };
   },
 
   /**
@@ -251,30 +619,123 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       if (source.status !== "running" || source.stopRequested) return { refused: TURN_STOPPED };
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
+    const handoff = command.payload.handoff;
+    if (
+      handoff !== undefined &&
+      ((handoff !== "here" && handoff !== "task") ||
+        tool !== "start_task" ||
+        source === undefined ||
+        parent.botId !== botId ||
+        fromBot !== undefined ||
+        !state.sentByClient(source.messageId))
+    )
+      return { refused: "Only the person's request can be handed to a task of your own." };
     // Only a new task is refused: one started before, and its reply, go on.
     if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
       return { refused: `You can't message ${target.name}.` };
+    }
+    // The turn keeps its computer even if the person moves the bot while it runs.
+    const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
+    if (!reachesComputer(machine, target.worksOn)) {
+      return { refused: fromBot === undefined ? MOVED_DURING_RUN : OTHER_COMPUTER };
     }
     // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
     const unrunnable =
       whyNotRunnable(state, { botId, model: null }) ?? whyCommandRefused(state, botId, body);
     if (unrunnable !== undefined) return { refused: unrunnable };
-    const depth = (parent.startedBy?.depth ?? 0) + 1;
+    // One deeper than the turn that started it: a turn a message the bot sent from another task of
+    // its own started may be deeper than its task.
+    const depth =
+      (source === undefined ? (parent.startedBy?.depth ?? 0) : turnDepth(state, source)) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    // However deep, every task one message leads to counts for that message.
+    const firstMessageId = source && firstMessageOf(state, source);
+    if (
+      firstMessageId !== undefined &&
+      state.tasksStarted(firstMessageId) >= MAX_TASKS_PER_MESSAGE
+    ) {
+      return { refused: MESSAGE_FULL };
+    }
+    // Files go only with a message to another bot, kept already in the engine's store.
+    const outgoing = startedFiles(command.payload.files, tool === "message_bot", newId);
+    if ("refused" in outgoing) return outgoing;
+    // Last, so its chat says its runs are used only when that alone stopped this.
+    const pastLimit = startPastLimit(state, target, command.at, {
+      fromBot: fromBot !== undefined,
+      persons: handoff !== undefined,
+    });
+    if (pastLimit !== undefined) return { refused: pastLimit };
+    const pastWeek = startPastWeek(state, target, command.at, {
+      fromBot: fromBot !== undefined,
+      persons: handoff !== undefined,
+    });
+    if (pastWeek !== undefined) return { refused: pastWeek };
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
-    const answering = source && state.message(source.messageId)?.fromTask !== undefined;
-    const replyBack = tool === "message_bot" && command.payload.replyBack === true && !answering;
+    const answering = source !== undefined && answersReply(state, source);
+    const replyBack =
+      handoff === "here" ||
+      (tool === "message_bot" && command.payload.replyBack === true && !answering);
     const taskId = newId();
     const named = words(title);
-    // Checked as every message is; a tool's carries no file and links no task.
+    // A handoff carries the files the person gave the turn so far, from the record alone. The
+    // caller cannot supply ids or extend another task's linked-task access.
     const checked = checkedMessage(state, taskId, { text: body });
     if ("refused" in checked) return checked;
-    const sent = sendToTask(state, taskId, checked.body, newId);
+    const { files, left } =
+      handoff !== undefined && source
+        ? carriedFiles(state, source)
+        : { files: outgoing.files, left: [] };
+    // The task's bot is told, in its brief, the names of any files that stayed behind.
+    const brief = left.length
+      ? `${checked.body}\n\nThese files were attached but stayed in the chat this task came ` +
+        `from: ${left.join(", ")}. If you need them, say so.`
+      : checked.body;
+    const sent = sendToTask(state, taskId, brief, newId, { ...(files.length && { files }), botId });
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
+    if (handoff !== undefined && files.length) message.payload.copiedFromTask = parent.id;
+    // It is the words of the turn that started it, whichever bot it goes to.
+    Object.assign(
+      message.payload,
+      carried(state, source?.id),
+      firstMessageId && { firstMessageId },
+    );
+    // What did not fit is named in the new task, as a result's files that do not fit are.
+    const leftLine: NewEvent[] = left.length
+      ? [
+          {
+            kind: "message.sent",
+            taskId,
+            payload: {
+              messageId: newId(),
+              role: "system",
+              ordinal: Number(message.payload.ordinal) + 1,
+              text: `Not all the files fit in this task. These stayed in the chat it was started from: ${left.join(", ")}.`,
+            },
+          },
+        ]
+      : [];
+    // Asked from a bot team's open chat, it is given what was said there.
+    const chatNote =
+      tool !== "message_bot"
+        ? []
+        : chatNoteEvents(
+            state,
+            {
+              ...{ source: parent, target, taskId },
+              ordinal: Number(message.payload.ordinal) + 1,
+              chatOrdinal: nextOrdinal(state, parent.id),
+              request: message.payload.speaker as Payload | undefined,
+            },
+            newId,
+          );
     const events: NewEvent[] = [
-      { kind: "task.created", taskId, payload: { botId, title: "" } },
+      {
+        kind: "task.created",
+        taskId,
+        payload: { botId, title: "", ...chatOfTurn(state, source?.id) },
+      },
       {
         kind: "task.origin",
         taskId,
@@ -290,12 +751,18 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
                 tool,
                 to: botId,
                 firstTurnId: message.payload.startsTurn,
+                firstMessageId,
+                ...(handoff && { handoff }),
                 ...(replyBack ? { replyBack } : {}),
               }),
         },
       },
+      // The files are the new task's before its message, in the same commit, carries them.
+      ...outgoing.puts.map((payload) => ({ kind: "file.put", taskId, payload })),
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
+      ...leftLine,
+      ...chatNote,
       {
         kind: "task.titled",
         taskId,
@@ -309,9 +776,61 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * A message a bot's agent sends from a task of its own (`from`, with the running turn the call
+   * was made in) to another of its tasks that it started with `start_task`: from the bot, never the
+   * person, with that task as where it was written. It starts a turn of its own there, after any
+   * already running or queued, and is one deeper than the turn that sent it. It carries the words
+   * of that turn.
+   */
+  "task.write"(state, command, newId) {
+    const { botId, taskId, text, from } = command.payload;
+    const by = (from ?? {}) as { taskId?: unknown; turnId?: unknown };
+    const target = typeof taskId === "string" ? state.task(taskId) : undefined;
+    const source = typeof by.turnId === "string" ? state.turn(by.turnId) : undefined;
+    if (typeof botId !== "string" || source === undefined || source.taskId !== by.taskId) {
+      return { refused: "A message names the turn that sent it." };
+    }
+    if (state.task(source.taskId)?.botId !== botId) return { refused: "That task is not yours." };
+    if (target === undefined) return { refused: WRITE_REFUSED.gone };
+    if (target.botId !== botId) return { refused: WRITE_REFUSED.otherBot };
+    if (target.id === source.taskId) return { refused: WRITE_REFUSED.here };
+    if (!startedWithTool(state, target)) return { refused: WRITE_REFUSED.notStarted };
+    if (target.archivedAt !== null) return { refused: WRITE_REFUSED.archived };
+    if (source.status !== "running" || source.stopRequested) {
+      return { refused: WRITE_REFUSED.stopped };
+    }
+    if (source.worksOn !== undefined && source.worksOn !== state.bot(botId)?.worksOn) {
+      return { refused: MOVED_DURING_RUN };
+    }
+    // A new message there would take the place of the retry the person asked for.
+    if (state.pendingRetries({ taskId: target.id }).length > 0) {
+      return { refused: WRITE_REFUSED.retrying };
+    }
+    const body = words(text);
+    if (body === undefined) return { refused: "A message needs text." };
+    const unrunnable = whyNotRunnable(state, target) ?? whyCommandRefused(state, botId, body);
+    if (unrunnable !== undefined) return { refused: unrunnable };
+    if (turnDepth(state, source) + 1 > MAX_TASK_CHAIN) return { refused: WRITE_CHAIN_FULL };
+    const checked = checkedMessage(state, target.id, { text: body });
+    if ("refused" in checked) return checked;
+    // The bot's own new work: refused at its weekly limit, as a task it starts is.
+    const bot = state.bot(botId);
+    const pastWeek =
+      bot && startPastWeek(state, bot, command.at, { fromBot: false, persons: false });
+    if (pastWeek !== undefined) return { refused: pastWeek };
+    return sendToTask(state, target.id, checked.body, newId, {
+      fromBot: botId,
+      fromTask: source.taskId,
+      ...carried(state, source.id),
+      firstMessageId: firstMessageOf(state, source),
+    });
+  },
+
+  /**
    * A check-in the bot schedules for itself from a task of its own: made by the bot, on, going to
    * that task unless it asks for a new task each run, with a line in the task saying when it runs.
-   * An `every` counts from now. Held to the bot's own limits: how many, and how often.
+   * An `every` counts from now. Held to the bot's own limits: how many, and how often; in work a
+   * routine's run led to, its first run no sooner than that minimum after that run.
    */
   "checkin.schedule"(state, command, newId) {
     const { botId, taskId, text, target } = command.payload;
@@ -321,6 +840,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "That task is not yours." };
     }
     if (task.archivedAt !== null) return { refused: "This task is archived." };
+    const turn = state.runningTurn(task.id);
+    if (turn?.worksOn !== undefined && turn.worksOn !== bot.worksOn)
+      return { refused: MOVED_DURING_RUN };
     // The tasks its runs make are started by this one, and held to the same chain.
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
@@ -348,10 +870,22 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         refused: `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`,
       };
     }
+    // In work a routine's run led to, a check-in that would run soon after it is that routine
+    // running again: held to the same minimum from that run.
+    const zone = lineZone(schedule);
+    const soonest = nextRun(schedule, command.at);
+    const soon = soonest === null ? undefined : soonAfterRun(state, bot.id, task.id, soonest, zone);
+    if (soonest !== null && soon !== undefined) {
+      return {
+        refused:
+          `That would run it first at ${clockTime(soonest, zone)}, ${soon.after}. A check-in you ` +
+          `schedule ${soon.within} runs no sooner than ${BOT_MIN_EVERY_MS / 60_000} minutes ` +
+          "after that run.",
+      };
+    }
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
-    const named = command.payload.name;
-    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+    const name = ownCheckInName(command.payload.name, body);
     const payload = { botId: bot.id, name, text: body, schedule, target };
     const created = createCheckIn(state, { ...command, payload }, newId, "bot");
     if ("refused" in created) return created;
@@ -362,8 +896,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       taskId: made.target === "one-task" ? task.id : null,
       startedByTask: task.id,
       chainDepth: depth,
+      askedFor: personBegan(state, state.runningTurn(task.id)),
     };
-    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn } }];
+    // Its runs carry the words of the turn that scheduled it.
+    const speaker = carried(state, turn?.id);
+    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn, ...speaker } }];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
       `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +
@@ -391,7 +928,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     };
   },
 
-  /** A file the endpoint has stored, handed over in the task as a bot's message. */
+  /**
+   * A file the endpoint has stored, handed over in the task as a bot's message. A `document` name
+   * says the file is one format of that document: the files the same turn hands with the same
+   * name share one id, which is all a client groups them by.
+   */
   "file.send"(state, command, newId) {
     const { taskId, name, type, size, hash, caption, path, linked } = command.payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
@@ -403,18 +944,56 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const messages = state.messages(task.id);
     // A task can hold two files with the same name. Keep the full path out of the hand-off.
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
+    // A page names the page of this task it revises; any other name is refused.
+    const { revises } = command.payload;
+    const revisedFile =
+      typeof revises === "string"
+        ? messages.find(
+            (each) =>
+              each.file?.id === revises &&
+              each.file.type === "application/vnd.clawtrate.page" &&
+              type === "application/vnd.clawtrate.page",
+          )?.file
+        : undefined;
+    const revised = revisedFile?.id;
+    if (revises !== undefined && revised === undefined)
+      return { refused: "That page isn't one of this conversation's pages." };
+    const page = revisedFile && firstPageVersion(messages, revisedFile);
     const previous =
-      linked === true && pathHash !== undefined ? state.handedAtPath(task.id, pathHash) : undefined;
+      revised ??
+      (linked === true && pathHash !== undefined
+        ? state.handedAtPath(task.id, pathHash)
+        : undefined);
+    const turnId = state.runningTurn(task.id)?.id ?? null;
+    const named =
+      typeof command.payload.document === "string"
+        ? oneLine(command.payload.document).slice(0, MAX_DOCUMENT_NAME_CHARS)
+        : "";
+    // Only within one turn and the ones it retries, whose formats it doesn't send again: a document
+    // sent again later is another delivery of it.
+    const turn = turnId === null ? undefined : state.turn(turnId);
+    const attempts = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
+    const same =
+      named === ""
+        ? undefined
+        : messages.find(
+            (each) =>
+              each.turnId != null &&
+              attempts.includes(each.turnId) &&
+              each.file?.document?.name === named,
+          )?.file?.document;
     const file = {
       id: newId(),
       name: String(name),
       type: String(type),
       size,
       ...(previous && { updates: previous }),
+      ...(page && { page }),
+      ...(named !== "" && { document: { id: same?.id ?? newId(), name: named } }),
     };
     const payload = {
       messageId: newId(),
-      turnId: state.runningTurn(task.id)?.id ?? null,
+      turnId,
       text: typeof caption === "string" ? caption : "",
       ordinal: (messages.at(-1)?.ordinal ?? 0) + 1,
       file,
@@ -425,31 +1004,75 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 };
 
+/**
+ * The first version of the page `file` is a version of: the one each of its revisions names as its
+ * `page`. A revision recorded before revisions named it is followed back by what it `updates`.
+ */
+function firstPageVersion(messages: readonly Message[], file: TaskFile): string {
+  let at = file;
+  const seen = new Set<string>();
+  while (at.page === undefined && at.updates !== undefined && !seen.has(at.id)) {
+    seen.add(at.id);
+    const before = messages.find((each) => each.file?.id === at.updates)?.file;
+    if (!before) break;
+    at = before;
+  }
+  return at.page ?? at.id;
+}
+
 export const TOOL_PROJECTORS: Record<string, Projector> = {
   "computer.changed"(db, { payload }) {
     const { botId, taskId, on } = payload;
+    // On View only a yes is for looking (2). One given for control before stays as it is (1).
+    const yes = `CASE WHEN ? = 0 THEN 0 WHEN can_use_mac = 1 THEN 1
+      ELSE 1 + (SELECT mac_view_only FROM bots WHERE id = ?) END`;
+    const given = [Number(on), String(botId)];
     if (typeof taskId === "string") {
-      db.prepare("UPDATE tasks SET can_use_mac = ? WHERE id = ?").run(Number(on), taskId);
+      db.prepare(`UPDATE tasks SET can_use_mac = ${yes} WHERE id = ?`).run(...given, taskId);
       return;
     }
-    db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
+    db.prepare(`UPDATE bots SET can_use_mac = ${yes} WHERE id = ?`).run(...given, String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
+  /**
+   * With `late: false`, a call waits for the reply again, and it no longer comes back by itself.
+   * With `back`, it comes back as a reply not waited for does, unless the run then ends without
+   * finishing.
+   */
   "handoff.late"(db, event) {
-    db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
-      String(event.payload.taskId),
+    const { taskId, late, back } = event.payload;
+    const change = late === false ? [0, 2, 2] : back === true ? [GAVE_UP, 0, 0] : [2, 0, GAVE_UP];
+    const [to, from, or] = change as [number, number, number];
+    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back IN (?, ?)").run(
+      to,
+      String(taskId),
+      from,
+      or,
     );
   },
   "task.origin"(db, event) {
+    // The task it was started from, then the tasks above that one as it keeps them: nearest first,
+    // so a task deleted later leaves the chain as it was. A routine's run starts under the chain
+    // the routine kept when it was scheduled, never a look-up of the task that scheduled it.
+    const from = String(event.payload.taskId);
+    const routine =
+      typeof event.payload.checkInId === "string"
+        ? db.prepare("SELECT chain_json FROM check_ins WHERE id = ?").get(event.payload.checkInId)
+        : undefined;
+    const chain =
+      routine?.chain_json != null
+        ? tidy(chainOf(routine.chain_json), event.taskId)
+        : chainFrom(db, event.taskId, from, String(event.payload.botId));
     const changed = db
       .prepare(
-        `UPDATE tasks SET started_by_bot = ?, started_by_task = ?, chain_depth = ?,
+        `UPDATE tasks SET started_by_bot = ?, started_by_task = ?, chain_depth = ?, chain_json = ?,
            updated_at = ?, last_sequence = ? WHERE id = ?`,
       )
       .run(
         String(event.payload.botId),
-        String(event.payload.taskId),
+        from,
         Number(event.payload.depth ?? 0),
+        chainText(chain),
         event.occurredAt,
         event.sequence,
         event.taskId,
@@ -468,8 +1091,14 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
-      replyBack === true ? 1 : 0,
+      replyBack === true ? 1 : event.payload.handoff === "task" ? TASK_ONLY : 0,
     );
+    const { firstMessageId } = event.payload;
+    if (typeof firstMessageId !== "string") return;
+    db.prepare(
+      `INSERT INTO message_starts (first_message_id, tasks) VALUES (?, 1)
+       ON CONFLICT (first_message_id) DO UPDATE SET tasks = tasks + 1`,
+    ).run(firstMessageId);
   },
   "file.linked"(db, event) {
     const { fileId, pathHash } = event.payload;
@@ -488,8 +1117,9 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       hash: string;
     };
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal,
+         from_task, person_id, allowed, unproven)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       messageId,
       event.taskId,
@@ -502,20 +1132,26 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       ),
       event.occurredAt,
       ordinal,
+      typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
+      ...speakerColumns(db, event.payload.speaker),
     );
-    db.prepare(
-      `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
+    if (event.payload.copies) {
+      copyFiles(db, event);
+    } else {
+      db.prepare(
+        `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      file.id,
-      event.taskId,
-      messageId,
-      file.name,
-      file.type,
-      file.size,
-      hash,
-      event.occurredAt,
-    );
+      ).run(
+        file.id,
+        event.taskId,
+        messageId,
+        file.name,
+        file.type,
+        file.size,
+        hash,
+        event.occurredAt,
+      );
+    }
     const changed = db
       .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
       .run(event.occurredAt, event.sequence, event.taskId);
@@ -555,7 +1191,9 @@ export const TOOL_READERS: Record<string, Reader> = {
       WHERE messages.task_id = ? AND messages.file_json IS NOT NULL`;
     const rows = db
       .prepare(
-        `SELECT files.id, files.name, files.type, files.size, files.created_at, messages.ordinal
+        `SELECT files.id, files.name, files.type, files.size, files.created_at, messages.ordinal,
+           json_extract(messages.file_json, '$.document.id') AS document_id,
+           json_extract(messages.file_json, '$.document.name') AS document_name
          ${handed} AND (? IS NULL OR messages.ordinal < ?)
          ORDER BY messages.ordinal DESC LIMIT ?`,
       )
@@ -568,6 +1206,10 @@ export const TOOL_READERS: Record<string, Reader> = {
       size: Number(row.size),
       at: Number(row.created_at),
       ordinal: Number(row.ordinal),
+      ...(typeof row.document_id === "string" &&
+        typeof row.document_name === "string" && {
+          document: { id: row.document_id, name: row.document_name },
+        }),
     }));
     const next = rows.length > size ? (files.at(-1)?.ordinal ?? null) : null;
     return { value: { files, total, next } };

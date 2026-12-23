@@ -4,17 +4,19 @@
 // steer unless a test asks, so a message sent while its turn runs waits, queued, behind it, as the
 // engine queues it. The mode word and its sheet, offering only what the engine will do, touch and
 // hold on Send, VoiceOver's actions, Edit and Cancel, Start as new task, where a choice acts, and
-// the composer's one row at the largest text size. Send now, and a waiting message's buttons
+// the composer's one row at the largest text size. Tell it now, and a waiting message's buttons
 // where another engine answers, are drawn over the engine client's fold of a task
 // (`fromSnapshot`, `transcriptOf`), whose turn the test says can steer or not. What the engine
 // does with a message sent into a running turn is in packages/engine-client and
 // e2e-engine/send-modes.spec.ts.
 
 import { AttachmentStore, toBase64, type BridgeCommand } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
+import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
+import { addQuote, quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import {
   chatScreen,
@@ -33,11 +35,16 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import { linkedOn } from "../src/engine.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
-import type { Picked, Pickers } from "../src/host/pickers.ts";
+import type { Picked } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS, waitWords } from "../src/presentation/composer.ts";
 import { CHAT_MIN } from "../src/presentation/panes.ts";
-import { MODE_WORD_MAX, SEND_MENU_WORDS, sendMenu } from "../src/presentation/send-menu.ts";
+import {
+  MODE_WORD_MAX,
+  SEND_MENU_WORDS,
+  sendMenu,
+  sendMenuNote,
+} from "../src/presentation/send-menu.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -87,10 +94,22 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
-vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/components/Markdown.tsx", () => ({
+  Markdown: "Markdown",
+  QuestionText: ({ text }: { text: string }) => text,
+}));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
@@ -107,8 +126,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SECRET = "device-token-7f3a9c2e";
 /** The bot's weather skill as the "/" menu lists it. */
@@ -131,9 +148,8 @@ beforeEach(() => {
   native.announced = [];
   native.app.currentState = "active";
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 /**
  * A task on an engine in this process whose history has your message, "Plan Saturday", and the
@@ -183,6 +199,7 @@ function fakePickers() {
     next: { status: "cancelled" } as Picked,
     written: [] as string[],
     files: async () => pickers.next,
+    pasted: () => () => {},
     photos: async (): Promise<Picked> => ({ status: "cancelled" }),
     camera: async (): Promise<Picked> => ({ status: "cancelled" }),
     /** A read waits for this, when the test sets it. */
@@ -235,7 +252,7 @@ async function draw(opened: Opened, storage = memoryStorage(), dark = false): Pr
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     drafts,
     questions: createQuestionDrafts(chat.me.client.store),
-    pickers: pickers as Pickers,
+    pickers,
     attached: createAttached(chat.files, pickers),
   });
   const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
@@ -280,11 +297,24 @@ async function attachNotes(drawn: Drawn) {
     status: "picked",
     files: [{ uri: NOTES_URI, name: "notes.txt", mimeType: "text/plain", bytes: NOTES.length }],
   };
-  await press(one(drawn, "attach"));
-  await choose("Files");
+  await act(async () =>
+    one(drawn, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
+  );
   await settle(() => all(drawn, "attached-file").length === 1);
 }
 const CHANGED = `${COMPOSER_WORDS.notSent}${COMPOSER_WORDS.changed}`;
+/** What the composer says of a message the engine refused for naming a task it doesn't hold. */
+const REFUSED = `${COMPOSER_WORDS.notSent}That task does not exist.`;
+/** The engine refuses the message of these words: it names a task the engine doesn't hold. */
+const refuse = (task: Opened, text: string) => {
+  task.chat.held.rewrite = (frame) => {
+    const payload = frame.payload as { taskId: string; text: string };
+    if (frame.kind === "message.send" && payload.text === text) payload.taskId = "gone";
+  };
+};
+/** The words of each message this client sent the engine, in order. */
+const engineSent = (task: Opened) =>
+  task.chat.sent("message.send").map((payload) => (payload as { text: string }).text);
 
 /** The turn the task runs now, if any. */
 const running = (opened: Opened) =>
@@ -420,7 +450,7 @@ async function waitingOnEngine({
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
-    pickers: pickers as Pickers,
+    pickers,
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), pickers),
   } as unknown as Runtime;
   const bot = {
@@ -466,49 +496,64 @@ describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15
 
   it("are the desktop's: during a run the mode marked, held while a question is pending, Send with no run; Start as new task only without files", () => {
     expect(labels({ menu: "run", mode: "steer" }, false)).toEqual([
-      "✓ Request a steer",
-      "Queue after this turn",
+      "✓ Tell it now",
+      "Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "run", mode: "queue" }, false)).toEqual([
-      "Request a steer",
-      "✓ Queue after this turn",
+      "Tell it now",
+      "✓ Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "hold", mode: "hold" }, false)).toEqual([
-      "✓ Hold until you answer",
-      "Queue after this turn",
+      "✓ Wait for my answer",
+      "Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "idle", mode: "send" }, false)).toEqual(["Send", "Start as new task"]);
     expect(labels({ menu: "idle", mode: "send" }, true)).toEqual(["Send"]);
     expect(labels({ menu: "run", mode: "steer" }, true)).toEqual([
-      "✓ Request a steer",
-      "Queue after this turn",
+      "✓ Tell it now",
+      "Send when it's done",
     ]);
   });
 
   it("on the engine, offer only what the engine will do with the message: a steer into a turn that takes one, else a queue", () => {
     expect(labels({ menu: "run", mode: "steer" }, false, "steer")).toEqual([
-      "✓ Request a steer",
+      "✓ Tell it now",
       "Start as new task",
     ]);
     expect(labels({ menu: "run", mode: "queue" }, false, "queue")).toEqual([
-      "✓ Queue after this turn",
+      "✓ Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "hold", mode: "hold" }, false, "steer")).toEqual([
-      "✓ Hold until you answer",
+      "✓ Wait for my answer",
       "Start as new task",
     ]);
     expect(labels({ menu: "hold", mode: "hold" }, true, "queue")).toEqual([
-      "✓ Hold until you answer",
-      "Queue after this turn",
+      "✓ Wait for my answer",
+      "Send when it's done",
     ]);
     expect(labels({ menu: "idle", mode: "send" }, false, null)).toEqual([
       "Send",
       "Start as new task",
     ]);
+  });
+
+  it("#4635: say why one of Tell it now and Send when it's done is left out", () => {
+    const M = SEND_MENU_WORDS;
+    const run = { menu: "run", stopping: false } as const;
+    expect(sendMenuNote(run, null, false, "Otto")).toBeNull();
+    expect(sendMenuNote(run, "queue", false, "Otto")).toBe(M.noSteer("Otto"));
+    expect(sendMenuNote({ ...run, stopping: true }, "queue", false, "Otto")).toBe(
+      M.stopping("Otto"),
+    );
+    expect(sendMenuNote(run, "steer", false, "Otto")).toBe(M.noQueue);
+    expect(sendMenuNote({ menu: "hold", stopping: false }, "queue", false, "Otto")).toBeNull();
+    expect(sendMenuNote({ menu: "idle", stopping: false }, null, false, "Otto")).toBeNull();
+    for (const view of [run, { menu: "idle", stopping: false } as const])
+      expect(sendMenuNote(view, "queue", true, "Otto")).toBe(M.behind);
   });
 });
 
@@ -525,7 +570,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(box.borderWidth).toBeUndefined();
   });
 
-  it("during a run whose turn takes a message, with something to send, reads Steer before Stop and Send, and opens the sheet with Request a steer marked and no Queue; VoiceOver has the items on it and on Send; Send steers the turn", async () => {
+  it("during a run whose turn takes a message, with something to send, reads Now before Stop and Send, and opens the sheet with Tell it now marked and Send when it's done; VoiceOver has the items on it and on Send; Send steers the turn", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
     await type(drawn, "Hello");
@@ -537,8 +582,8 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(all(drawn, "mode-word")).toHaveLength(0);
     await type(drawn, "Check the logs");
     const word = one(drawn, "mode-word");
-    expect(textOf(word)).toBe("Steer");
-    expect(word.props.accessibilityLabel).toBe("How to send: Steer");
+    expect(textOf(word)).toBe("Now");
+    expect(word.props.accessibilityLabel).toBe("How to send: Now");
     const order = one(drawn, "composer")
       .findAll(
         (node) =>
@@ -550,15 +595,21 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     await press(word);
     expect(sheet()).toMatchObject({
       title: "How to send",
-      options: ["✓ Request a steer", "Start as new task", "Cancel"],
-      cancelButtonIndex: 2,
+      options: ["✓ Tell it now", "Send when it's done", "Start as new task", "Cancel"],
+      cancelButtonIndex: 3,
     });
-    const items = ["Request a steer", "Start as new task"];
+    expect(sheet().message).toBeUndefined();
+    const items = ["Tell it now", "Send when it's done", "Start as new task"];
     expect(actionsOf(one(drawn, "mode-word"))).toEqual(items);
     expect(actionsOf(one(drawn, "send"))).toEqual(items);
     // Touch and hold on Send opens the same sheet.
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    expect(sheet().options).toEqual(["✓ Request a steer", "Start as new task", "Cancel"]);
+    expect(sheet().options).toEqual([
+      "✓ Tell it now",
+      "Send when it's done",
+      "Start as new task",
+      "Cancel",
+    ]);
     await choose("Cancel");
     await press(one(drawn, "send"));
     const sent = () =>
@@ -572,22 +623,25 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(texts(drawn, "outgoing-caption")).toEqual([]);
   });
 
-  it("during a run whose turn takes no message, reads Queue, and its sheet offers Queue after this turn marked and no steer: each message waits, Queued, with Edit and Cancel; the next turn takes the first, and is Queue again", async () => {
+  it("during a run whose turn takes no message, reads After, and its sheet offers Send when it's done marked and no Tell it now: each message waits, Sends when it's done, with Edit and Cancel; the next turn takes the first, and is After again", async () => {
     const task = await opened();
     const drawn = await draw(task);
     await working(drawn, task);
     await type(drawn, "Then the backups");
-    expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
-    expect(one(drawn, "send").props.accessibilityLabel).toBe("Queue after this turn");
+    expect(textOf(one(drawn, "mode-word"))).toBe("After");
+    expect(one(drawn, "send").props.accessibilityLabel).toBe("Send when it's done");
     await press(one(drawn, "mode-word"));
-    expect(sheet().options).toEqual(["✓ Queue after this turn", "Start as new task", "Cancel"]);
-    expect(actionsOf(one(drawn, "send"))).toEqual(["Queue after this turn", "Start as new task"]);
+    expect(sheet().options).toEqual(["✓ Send when it's done", "Start as new task", "Cancel"]);
+    expect(actionsOf(one(drawn, "send"))).toEqual(["Send when it's done", "Start as new task"]);
     await choose("Cancel");
     await press(one(drawn, "send"));
-    await settle(() => queued(task).length === 1);
-    expect(native.announced).toContain("Queued");
+    // VoiceOver says Sends when it's done once the engine answers the send, after the queue's own change or
+    // before it.
+    await settle(
+      () => queued(task).length === 1 && native.announced.includes("Sends when it's done"),
+    );
     await type(drawn, "And the logs");
-    expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
+    expect(textOf(one(drawn, "mode-word"))).toBe("After");
     await press(one(drawn, "send"));
     await settle(() => queued(task).length === 2);
     expect(of(drawn, "sendMessage")).toMatchObject([
@@ -595,18 +649,21 @@ describe("F-061 F-096: the mode word and the send menu", () => {
       { text: "Then the backups", mode: "queue" },
       { text: "And the logs", mode: "queue" },
     ]);
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Queued", "Queued"]);
+    expect(texts(drawn, "outgoing-caption")).toEqual([
+      "Sends when it's done",
+      "Sends when it's done",
+    ]);
     expect(all(drawn, "outgoing-takeBackMessage").map(textOf)).toEqual(["Edit", "Edit"]);
     expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel", "Cancel"]);
-    // The engine would refuse Send now next to a turn that takes no message.
+    // The engine would refuse Tell it now next to a turn that takes no message.
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
-    // The turn ends: the engine starts the first queued, and the mode is Queue again.
+    // The turn ends: the engine starts the first queued, and the mode is After again.
     await act(() => task.pace.next());
     await settle(() => queued(task).length === 1 && running(task) !== undefined);
     expect(queued(task)).toEqual(["And the logs"]);
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Queued"]);
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sends when it's done"]);
     await type(drawn, "One more");
-    expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
+    expect(textOf(one(drawn, "mode-word"))).toBe("After");
   });
 
   it("with no run, a touch and hold on Send offers Send and Start as new task, as VoiceOver's actions do; Send sends", async () => {
@@ -623,16 +680,16 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(field(drawn).props.value).toBe("");
   });
 
-  it("with files, Start as new task isn't offered, and the sheet says why", async () => {
+  it("with files, Start as new task isn't offered, and the sheet says why, after why Tell it now isn't", async () => {
     const task = await opened();
     const drawn = await draw(task);
     await working(drawn, task);
     await type(drawn, "With the map");
     await attachNotes(drawn);
     await press(one(drawn, "mode-word"));
-    expect(sheet().message).toBe(SEND_MENU_WORDS.noFiles);
-    expect(sheet().options).toEqual(["✓ Queue after this turn", "Cancel"]);
-    expect(actionsOf(one(drawn, "send"))).toEqual(["Queue after this turn"]);
+    expect(sheet().message).toBe(`${SEND_MENU_WORDS.noSteer("Otto")}\n${SEND_MENU_WORDS.noFiles}`);
+    expect(sheet().options).toEqual(["✓ Send when it's done", "Cancel"]);
+    expect(actionsOf(one(drawn, "send"))).toEqual(["Send when it's done"]);
   });
 
   it("a choice acts only with the chat on screen and in front", async () => {
@@ -693,7 +750,7 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     const first = running(task)!.id;
     await type(drawn, "With the map");
     await attachNotes(drawn);
-    expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
+    expect(textOf(one(drawn, "mode-word"))).toBe("Now");
     const read = deferred<void>();
     drawn.pickers.hold = read.promise;
     await press(one(drawn, "send"));
@@ -706,6 +763,476 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     expect(of(drawn, "sendMessage")).toHaveLength(1);
     expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
     expect(field(drawn).props.value).toBe("With the map");
+  });
+});
+
+describe("#4635: touch and hold on Send sends this message now or when it's done", () => {
+  const hold = (drawn: Drawn) =>
+    act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+  const sentRecord = (task: Opened, text: string) =>
+    task.chat.me.client.record(task.chat.key)!.messages.find((m) => m.text === text);
+
+  it("#4635: beside a turn that takes a message, opening and dismissing sends nothing and keeps the words, file and reply; Send when it's done sends this one to wait, with Tell it now and Cancel, and the mode stays Now", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    const parent = task.transcript().items.find((item) => item.role === "user")!.messageId!;
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await type(drawn, "Then the backups");
+    await attachNotes(drawn);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+
+    await hold(drawn);
+    expect(sheet().options).toEqual(["✓ Tell it now", "Send when it's done", "Cancel"]);
+    await choose("Cancel");
+    expect(of(drawn, "sendMessage")).toHaveLength(1);
+    expect(field(drawn).props.value).toBe("Then the backups");
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+
+    await hold(drawn);
+    await choose("Send when it's done");
+    await settle(() => queued(task).length === 1);
+    expect(of(drawn, "sendMessage").at(-1)).toMatchObject({
+      text: "Then the backups",
+      mode: "queue",
+      replyToId: parent,
+      attachmentIds: [expect.any(String)],
+    });
+    expect(sentRecord(task, "Then the backups")?.status).not.toBe("steered");
+    expect(field(drawn).props.value).toBe("");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sends when it's done"]);
+    // A file and a reply offer no Edit; the turn takes a message, so it can still go now.
+    expect(all(drawn, "outgoing-sendQueuedNow").map(textOf)).toEqual(["Tell it now"]);
+    expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel"]);
+
+    // The mode is as it was: a plain Send steers.
+    await type(drawn, "Use the new date");
+    expect(textOf(one(drawn, "mode-word"))).toBe("Now");
+    await press(one(drawn, "send"));
+    await settle(() => sentRecord(task, "Use the new date") !== undefined);
+    expect(sentRecord(task, "Use the new date")!.status).toBe("steered");
+    expect(queued(task)).toEqual(["Then the backups"]);
+  });
+
+  it("#4635: from VoiceOver's action on Send, Send when it's done sends this one to wait and says so; Edit brings it back", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await type(drawn, "And the logs");
+    await voiceOver(one(drawn, "send"), "queue");
+    await settle(() => queued(task).length === 1);
+    expect(of(drawn, "sendMessage").at(-1)).toMatchObject({ text: "And the logs", mode: "queue" });
+    expect(native.announced).toContain("Sends when it's done");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => queued(task).length === 0 && field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("And the logs");
+  });
+
+  it("#4635: on an engine from before `queue`, beside a turn that takes a message, Send's sheet offers Tell it now alone and says why", async () => {
+    const { commands, renderer } = await waitingOnEngine({ canSteer: true });
+    const drawn = { renderer, commands } as unknown as Drawn;
+    await type(drawn, "Also the logs");
+    await hold(drawn);
+    expect(sheet()).toMatchObject({
+      options: ["✓ Tell it now", "Start as new task", "Cancel"],
+      message: SEND_MENU_WORDS.noQueue,
+    });
+    await choose("Cancel");
+    expect(of(drawn, "sendMessage")).toEqual([]);
+  });
+
+  it("#4635: with a question open, Send when it's done from Send, or from VoiceOver's action on it, sends a message with a file to wait for the turn, never into it", async () => {
+    const asking: ScriptStep[] = [
+      {
+        type: "ask",
+        id: "route",
+        kind: "question",
+        prompt: "Which route should I plan?",
+        options: [{ id: "lake", label: "Lake loop" }],
+      },
+      { type: "say", pieces: ["Lake it is."] },
+    ];
+    const task = await opened([asking, WORKING, WORKING], true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await settle(() => task.transcript().questions.some((card) => card.status === "pending"));
+    // A file makes it a message, not the answer.
+    await type(drawn, "Then the logs");
+    await attachNotes(drawn);
+    expect(one(drawn, "send").props.accessibilityLabel).toBe("Wait for my answer");
+    await hold(drawn);
+    expect(sheet().options).toEqual(["✓ Wait for my answer", "Send when it's done", "Cancel"]);
+    await choose("Send when it's done");
+    await settle(() => queued(task).length === 1);
+    await type(drawn, "And the backups");
+    await attachNotes(drawn);
+    await voiceOver(one(drawn, "send"), "queue");
+    await settle(() => queued(task).length === 2);
+    expect(of(drawn, "sendMessage").slice(-2)).toMatchObject([
+      { text: "Then the logs", mode: "queue" },
+      { text: "And the backups", mode: "queue" },
+    ]);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    for (const text of ["Then the logs", "And the backups"])
+      expect(sentRecord(task, text)?.status).not.toBe("steered");
+    expect(task.transcript().questions.some((card) => card.status === "pending")).toBe(true);
+  });
+
+  it("#4635: a run ending while Send's sheet is open: Send when it's done sends nothing, and the words stay with why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await type(drawn, "Later");
+    await hold(drawn);
+    await act(() => task.pace.next());
+    await settle(() => running(task) === undefined);
+    await choose("Send when it's done");
+    expect(of(drawn, "sendMessage")).toHaveLength(1);
+    expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
+    expect(field(drawn).props.value).toBe("Later");
+  });
+
+  it("#4635: a message sent while the last one's file is still sending goes after it, to wait, never into its turn, from Sending to Working, and the sheet says why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    task.chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
+
+    await type(drawn, "Read them first");
+    await hold(drawn);
+    expect(sheet()).toMatchObject({
+      options: ["Send", "Start as new task", "Cancel"],
+      message: SEND_MENU_WORDS.behind,
+    });
+    await choose("Cancel");
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+    await act(() => sleep(50));
+    expect(engineSent(task)).toEqual(["Plan Saturday"]);
+
+    await act(() => task.chat.held.release());
+    await settle(() => running(task) !== undefined && queued(task).length === 1);
+    expect(of(drawn, "sendMessage").slice(-2)).toMatchObject([
+      { text: "Here are the notes", mode: "auto" },
+      { text: "Read them first", mode: "queue" },
+    ]);
+    expect(queued(task)).toEqual(["Read them first"]);
+    expect(sentRecord(task, "Read them first")?.status).not.toBe("steered");
+    // Its turn ends, and the one behind runs in a turn of its own.
+    await act(() => task.pace.next());
+    await settle(() => queued(task).length === 0 && running(task) !== undefined);
+    expect(sentRecord(task, "Read them first")?.status).not.toBe("steered");
+  });
+
+  it("#4635: a task linked to a message behind one still sending leaves the field at Send and goes with that message", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const { session, botId, key } = task.chat;
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    task.chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
+
+    await act(async () => drawn.drafts.set(draft, "With the map", null, [other.key]));
+    await press(one(drawn, "send"));
+    expect(drawn.drafts.taskKeys(draft)).toEqual([]);
+
+    await act(() => task.chat.held.release());
+    await settle(() => queued(task).length === 1);
+    expect(of(drawn, "sendMessage").at(-1)).toMatchObject({
+      mode: "queue",
+      linkKeys: [other.key],
+    });
+    expect(drawn.drafts.taskKeys(draft)).toEqual([]);
+  });
+
+  it("#4635: when the message ahead fails to send, the ones behind it don't go: all come back to the field in their order, with the files, and the first one's why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    refuse(task, "Here are the notes");
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    task.chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await type(drawn, "Then the summary");
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+
+    await act(() => task.chat.held.release());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first\nThen the summary");
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(texts(drawn, "composer-notice")).toEqual([REFUSED]);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+    expect(task.transcript().outbox).toEqual([]);
+  });
+});
+
+describe("#4719: a message pressed while the last one is still sending", () => {
+  /** "Here are the notes" with a file, sent while the engine's answers wait, so it stays Sending. */
+  async function stillSending(task: Opened, drawn: Drawn) {
+    await type(drawn, "Here are the notes");
+    await attachNotes(drawn);
+    task.chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sending"));
+  }
+  /** Quote `text` from Otto's answer, "Saturday looks dry.", where the composer keeps quotes. */
+  const quote = (task: Opened, text: string) =>
+    act(async () => {
+      const answer = task.transcript().items.find((item) => item.role === "assistant")!;
+      const at = "Saturday looks dry.".indexOf(text);
+      const added = addQuote(quotePlace(task), {
+        title: "Otto",
+        where: null,
+        text,
+        cut: false,
+        reply: { messageId: answer.messageId!, at, comment: "" },
+      });
+      expect(added).toBe("added");
+    });
+  const quotePlace = (task: Opened) => ({
+    gatewayId: task.chat.me.client.state.connection.gatewayId,
+    taskKey: task.chat.key,
+  });
+
+  it("#4719: shows at once as waiting, Sends when it's done, with Edit, Tell it now and Cancel; Edit brings its words back, Cancel takes it away, and neither reaches the engine", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => texts(drawn, "outgoing-caption").includes("Sends when it's done"));
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending", "Sends when it's done"]);
+    expect(texts(drawn, "outgoing-takeBackMessage")).toEqual(["Edit"]);
+    expect(texts(drawn, "outgoing-sendQueuedNow")).toEqual(["Tell it now"]);
+    expect(texts(drawn, "outgoing-cancelQueued")).toEqual(["Cancel"]);
+
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Read them first");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending"]);
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-cancelQueued").length === 1);
+    await press(one(drawn, "outgoing-cancelQueued"));
+
+    await settle(() => texts(drawn, "outgoing-caption").length === 1);
+
+    await act(() => task.chat.held.release());
+    await settle(() => running(task) !== undefined);
+    await act(() => sleep(50));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+  });
+
+  it("#4719: Tell it now on it sends it at once, without waiting for the one ahead", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-sendQueuedNow").length === 1);
+    await press(one(drawn, "outgoing-sendQueuedNow"));
+    await settle(() => engineSent(task).includes("Read them first"));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Read them first"]);
+    expect(task.chat.sent("message.send").at(-1)).not.toHaveProperty("queue");
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+  });
+
+  it("#4719: a reply goes only with the message it was chosen for: its bar goes as that message leaves the field, and the one pressed next replies to none", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const parent = task.transcript().items.find((item) => item.role === "user")!.messageId!;
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+    await stillSending(task, drawn);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(0);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    const [notes, next] = task.chat.sent("message.send").slice(-2);
+    expect(notes).toMatchObject({ text: "Here are the notes", replyTo: parent });
+    expect(next).toMatchObject({ text: "Read them first", queue: true });
+    expect(next).not.toHaveProperty("replyTo");
+  });
+
+  it("#4719: it goes with its own reply, quotes and linked task, though the one ahead has quotes too", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const { session, botId, key } = task.chat;
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    const parent = task.transcript().items.find((item) => item.role === "user")!.messageId!;
+    await quote(task, "Saturday");
+    await stillSending(task, drawn);
+
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await quote(task, "looks dry");
+    await act(async () => drawn.drafts.set(draft, "Read them first", null, [other.key]));
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "reply-bar-text")).toHaveLength(0);
+    expect(quotesAt(quotePlace(task))).toEqual([]);
+    expect(drawn.drafts.taskKeys(draft)).toEqual([]);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    expect(task.chat.sent("message.send").slice(-2)).toMatchObject([
+      { text: "Here are the notes", quotes: [{ text: "Saturday" }] },
+      {
+        text: expect.stringMatching(/^Read them first\n\n\[/),
+        queue: true,
+        replyTo: parent,
+        quotes: [{ text: "looks dry" }],
+        links: [other.key],
+      },
+    ]);
+  });
+
+  it("#4719: the one ahead refused, its reply, quotes and linked task come back with its words, after the one ahead's", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    const { session, botId, key } = task.chat;
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    refuse(task, "Here are the notes");
+    await quote(task, "Saturday");
+    await stillSending(task, drawn);
+
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await quote(task, "looks dry");
+    await act(async () => drawn.drafts.set(draft, "Read them first", null, [other.key]));
+    await press(one(drawn, "send"));
+    expect(field(drawn).props.value).toBe("");
+
+    await act(() => task.chat.held.release());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first");
+    expect(texts(drawn, "composer-notice")).toEqual([REFUSED]);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+    expect(quotesAt(quotePlace(task)).map((each) => each.text)).toEqual(["Saturday", "looks dry"]);
+    expect(drawn.drafts.taskKeys(draft)).toEqual([other.key]);
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+  });
+
+  it("#4719: a lost connection while the one ahead sends its file brings both back to the field, in their order, with its why", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-cancelQueued").length === 1);
+
+    task.chat.held.drop();
+    await act(async () => task.chat.me.sockets.at(-1)!.socket.terminate());
+    await act(() => task.chat.held.release());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first");
+    expect(texts(drawn, "composer-notice")).toHaveLength(1);
+    expect(all(drawn, "attached-file")).toHaveLength(1);
+    expect(engineSent(task)).toEqual(["Plan Saturday"]);
+    expect(task.transcript().outbox).toEqual([]);
+  });
+
+  it("#4719: the one ahead refused while its own file is still read, it never reaches the engine and comes back after the one ahead's words", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    refuse(task, "Here are the notes");
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await attachNotes(drawn);
+    const read = deferred<void>();
+    drawn.pickers.hold = read.promise;
+    await press(one(drawn, "send"));
+
+    await act(() => task.chat.held.release());
+    await settle(() => task.transcript().outbox.length === 0);
+    await act(() => sleep(50));
+    await act(async () => read.resolve());
+    await settle(() => field(drawn).props.value !== "");
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("Here are the notes\nRead them first");
+    expect(texts(drawn, "composer-notice")).toEqual([REFUSED]);
+    expect(all(drawn, "attached-file")).toHaveLength(2);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+  });
+
+  it("#4719: Cancel on it takes its file away with its words", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await type(drawn, "Read them first");
+    await attachNotes(drawn);
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-cancelQueued").length === 1);
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => texts(drawn, "outgoing-caption").length === 1);
+    await act(() => sleep(50));
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "attached-file")).toHaveLength(0);
+
+    await act(() => task.chat.held.release());
+    await settle(() => running(task) !== undefined);
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+  });
+
+  it("#4719: Edit on it with passages is refused in the engine's words, so none is lost, and it still goes with them", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    await quote(task, "looks dry");
+    await type(drawn, "Read them first");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-takeBackMessage").length === 1);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([
+      "Edit this message on a device that supports reply quotes.",
+    ]);
+    expect(field(drawn).props.value).toBe("");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending", "Sends when it's done"]);
+
+    await act(() => task.chat.held.release());
+    await settle(() => engineSent(task).length === 3);
+    expect(task.chat.sent("message.send").at(-1)).toMatchObject({
+      text: "Read them first",
+      quotes: [{ text: "looks dry" }],
+    });
+  });
+
+  it("#4719: a reply chosen again while the last one still sends stays once that one went", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    await stillSending(task, drawn);
+    await voiceOver(all(drawn, "turn-user")[0]!, "reply");
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
+
+    await act(() => task.chat.held.release());
+    await settle(() => task.transcript().outbox.length === 0);
+    await act(() => sleep(50));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
+    expect(all(drawn, "reply-bar-text")).toHaveLength(1);
   });
 });
 
@@ -754,8 +1281,36 @@ describe("F-282: Start as new task", () => {
   });
 });
 
+describe("#4175: Send while the engine is away", () => {
+  it("#4175: a writable engine connection that dropped turns Send off with why; a press sends nothing and the words stay", async () => {
+    const { client, commands, renderer } = await waitingOnEngine();
+    const drawn = { renderer, commands } as unknown as Drawn;
+    // What the engine's welcome granted a paired phone that may operate.
+    await act(async () =>
+      client.set((now) => ({
+        ...now,
+        connection: { ...now.connection, scopes: ["read", "operate"] },
+      })),
+    );
+    await type(drawn, "Also the logs");
+    expect(one(drawn, "send").props.accessibilityState).toBeUndefined();
+    await act(async () =>
+      client.set((now) => ({ ...now, connection: { ...now.connection, status: "reconnecting" } })),
+    );
+    const send = one(drawn, "send");
+    expect(send.props.accessibilityState).toEqual({ disabled: true });
+    expect(send.props.accessibilityHint).toBe("Waiting for Garden Mac. Your words stay here.");
+    // Nothing typed while it is away goes later: the field keeps its own words.
+    expect(field(drawn).props.placeholder).toBe("Ask Otto");
+    await press(send);
+    await act(() => sleep(50));
+    expect(of(drawn, "sendMessage")).toEqual([]);
+    expect(field(drawn).props.value).toBe("Also the logs");
+  });
+});
+
 describe("F-280 F-281 F-421: waiting messages' buttons", () => {
-  it("Send now goes once per press, next to a running turn that takes a message", async () => {
+  it("Tell it now goes once per press, next to a running turn that takes a message", async () => {
     const { commands, renderer } = await waitingOnEngine({ canSteer: true });
     const drawn = { renderer, commands } as unknown as Drawn;
     const now = one(drawn, "outgoing-sendQueuedNow");
@@ -769,7 +1324,7 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     ]);
   });
 
-  it("Send now isn't offered where the engine would refuse it: the running turn takes no message, or it stops; Edit and Cancel stay", async () => {
+  it("Tell it now isn't offered where the engine would refuse it: the running turn takes no message, or it stops; Edit and Cancel stay", async () => {
     for (const turn of [{ canSteer: false }, { canSteer: true, stopRequested: true }]) {
       const { commands, renderer } = await waitingOnEngine(turn);
       const drawn = { renderer, commands } as unknown as Drawn;
@@ -780,7 +1335,7 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     }
   });
 
-  it("Send now isn't offered on a queued message while a question is pending", async () => {
+  it("Tell it now isn't offered on a queued message while a question is pending", async () => {
     const { commands, renderer } = await waitingOnEngine({ canSteer: true, asking: true });
     const drawn = { renderer, commands } as unknown as Drawn;
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
@@ -823,7 +1378,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     const drawn = await draw(task);
     await working(drawn, task);
     const { session, botId, key } = task.chat;
-    const other = await session.apply({ type: "newTask", botId, label: "Trail map" });
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
     // Sent from another device, with a task it links.
     await act(async () => {
       await session.apply({
@@ -841,11 +1396,12 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await settle(() => queued(task).length === 2);
     expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(2);
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => queued(task).length === 1);
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    // The words come back with the engine's answer, after the queue's own change or before it.
+    await settle(() => queued(task).length === 1 && drawn.drafts.get(draft) !== "");
     expect(queued(task)).toEqual(["With the map"]);
     expect(of(drawn, "takeBackMessage")).toHaveLength(1);
     expect(field(drawn).props.value).toBe("Then the backups");
-    const draft = draftKey(task.chat.me.client.state.connection, key);
     expect(drawn.drafts.taskKeys(draft)).toEqual([other.key]);
     expect(all(drawn, "outgoing-note")).toHaveLength(0);
   });
@@ -884,7 +1440,9 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await settle(() => queued(task).length === 0 && running(task) !== undefined);
     await act(async () => edit({ nativeEvent: {} }));
     await settle(() => asked.length === 1);
-    await expect(asked[0]).rejects.toThrow("That message is not waiting.");
+    await act(async () => {
+      await expect(asked[0]).rejects.toThrow("That message is not waiting.");
+    });
     expect(field(drawn).props.value).toBe("");
     expect(all(drawn, "outgoing")).toHaveLength(0);
   });
@@ -918,7 +1476,9 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(2);
     // The one Edit is the plain message's.
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => queued(task).length === 1);
+    const draft = draftKey(task.chat.me.client.state.connection, key);
+    // The words come back with the engine's answer, after the queue's own change or before it.
+    await settle(() => queued(task).length === 1 && drawn.drafts.get(draft) !== "");
     expect(queued(task)).toEqual(["Which part?"]);
     expect(field(drawn).props.value).toBe("And the logs");
     expect(of(drawn, "takeBackMessage")).toHaveLength(1);
@@ -929,7 +1489,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(sent!.replyTo?.messageId).toBe(answer);
   });
 
-  it("F-067 F-280 F-281: on a queued reply, Send now and Cancel work, with no Edit", async () => {
+  it("F-067 F-280 F-281: on a queued reply, Tell it now and Cancel work, with no Edit", async () => {
     const { client, commands, renderer } = await waitingOnEngine({ canSteer: true, reply: true });
     const drawn = { renderer, commands } as unknown as Drawn;
     expect(client.state.transcripts["task-saturday"]!.outbox).toMatchObject([
@@ -989,7 +1549,9 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
       expect(box.minWidth + 2 * slop).toBeGreaterThanOrEqual(44);
       const label = word.findAll((node) => (node.type as unknown) === "Text")[0]!;
       expect(label.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
-      for (const id of ["attach", "stop", "send"]) {
+      // "+" is the system's menu button, its whole view the 44-point target.
+      expect(one(drawn, "attach").props.style.width).toBe(44);
+      for (const id of ["stop", "send"]) {
         const control = one(drawn, id);
         const round = control.props.style({ pressed: false });
         expect(round.width + 2 * (control.props.hitSlop as number), id).toBeGreaterThanOrEqual(44);

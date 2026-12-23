@@ -29,6 +29,7 @@ import {
   beyondWords,
   askedNote,
   pageLayout,
+  pageWindow,
   pagesNear,
   pageTop,
   pinchScale,
@@ -164,6 +165,19 @@ describe("#1370: moving through the document", () => {
     expect(pageAt(layout, second - view / 3 + 1, view)).toBe(1);
     expect(pageAt(layout, pageTop(layout, 19), view)).toBe(19);
     expect(pageAt(layout, layout.height, view)).toBe(39);
+  });
+
+  it("#3463: a PDF reuses its drawing window until a page crosses the viewport or buffer", () => {
+    const first = pageWindow(layout, 0, 300, false);
+    expect(first).toEqual({ current: 0, from: 0, to: 1, visibleFrom: 0, visibleTo: 0 });
+    expect(pageWindow(layout, 50, 300, false, first)).toBe(first);
+    const edge = layout.tops[1]! - 300;
+    expect(pageWindow(layout, edge, 300, false, first)).toBe(first);
+    const second = pageWindow(layout, edge + 0.5, 300, false, first);
+    expect(second).toEqual({ ...first, visibleTo: 1 });
+    expect(pageWindow(layout, layout.tops[2]! - 600, 300, false, second).to).toBe(2);
+    expect(pageWindow(layout, 0, 0, false).from).toBe(-1);
+    expect(pageWindow(layout, layout.height - 2000, 2000, true).current).toBe(39);
   });
 
   it("#1370: only the pages within one view above and below what is shown are drawn", () => {

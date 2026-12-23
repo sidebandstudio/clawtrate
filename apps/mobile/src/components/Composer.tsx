@@ -25,14 +25,19 @@
 // The menu closes on choosing, once the trigger is gone, on a tap outside the composer
 // (`outside`), on "+", on sending, with the chat, and while the connection is on another gateway
 // than the one the chat was opened on. During a run, with something to send, the mode word
-// ("Steer", "Queue" or "Hold") stands before Stop and opens the send menu in the system's sheet
+// ("Now", "After" or "Wait") stands before Stop and opens the send menu in the system's sheet
 // (presentation/send-menu.ts), as a touch and hold on Send does, which with no run offers Send
-// and Start as new task; VoiceOver has the items as actions on both. A mode chosen lasts for the
-// rest of the run, then Steer again; Queue sends with core's queue mode. On the engine nothing is
-// chosen: a message steers a running turn that takes one (`runningTurn`), else it waits, and the
-// mode word and the menu say which. Start as new task makes a task under the same bot with the
-// message, and this one stays open with its draft cleared. A choice acts only while the composer
-// is still where the sheet opened. Above it, under
+// and Start as new task; VoiceOver has the items as actions on both. A mode chosen from the mode
+// word lasts for the rest of the run, then Now again; After sends with core's queue mode. One
+// chosen from Send sends this message so, and leaves the mode as it was; opening or dismissing
+// the sheet sends nothing. On the engine a message waits beside a running turn that takes none
+// (`runningTurn`), and the sheet says why; an engine from before `queue` steers into one that
+// does, so there only Tell it now is offered. While this chat's last message is still on its way
+// (its files sent, say), the next one may be pressed: it shows at once as waiting, with Edit, Tell
+// it now and Cancel, goes after it, never into its turn, and comes back with it if that one's
+// words do (`ahead`). A reply goes only with the message it was chosen for. Start as new task makes
+// a task under the same bot with the message, and this one stays open with its draft cleared. A
+// choice acts only while the composer is still where the sheet opened. Above it, under
 // "Notifications", are the notices of what didn't go as asked (F-103, F-300), as the desktop's
 // shelf has them: why a send or a Stop didn't go, and a Stop the gateway refused, "Couldn't stop
 // Otto." with Try again, which asks again where the chat was opened, with write held, once per
@@ -42,6 +47,7 @@ import {
   atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
+  refusedWeekLimit,
   sameStamp,
   THREAD_LINK_WORDS,
   unansweredSend,
@@ -54,11 +60,13 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import { runningTurn } from "@clawtrate/engine-client";
+import { CameBack, runningTurn, Withdrawn } from "@clawtrate/engine-client";
+import * as Haptics from "expo-haptics";
 import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -75,7 +83,7 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { currentRun, sendName, unconfirmedNewTask } from "../../../../packages/ui/src/live.ts";
 import {
   chosenText,
@@ -95,7 +103,8 @@ import {
   yieldingFieldHeight,
   type SendWait,
 } from "../presentation/composer.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
+import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
@@ -105,6 +114,7 @@ import {
   MODE_WORD_MAX,
   SEND_MENU_WORDS as M,
   sendMenu,
+  sendMenuNote,
   sendsAs,
   sheetLabel,
   type Chosen,
@@ -117,13 +127,22 @@ import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { questionKey } from "../question-drafts.ts";
-import { bodyOf, named } from "../drafts.ts";
+import { bodyOf, named, type Drafts } from "../drafts.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { useComposerSkill } from "./useComposerSkill.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
+import { ComposerQuotes } from "./ReplyQuotes.tsx";
+import { QUOTE_WORDS } from "../reply-quotes.ts";
+import {
+  editQuote,
+  removeQuote,
+  takeQuotes,
+  useQuotes,
+  type HeldQuote,
+} from "../../../../packages/ui/src/quotes.ts";
 import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
 import { Button, secondaryLine, Txt } from "./ui.tsx";
 
@@ -186,8 +205,6 @@ type Menu = {
 const say = (words: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
 
-const FIELD_VERTICAL_PADDING = 10;
-
 /** Why a message with tasks waits: their links are made from the connected gateway's list. */
 export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 
@@ -198,6 +215,13 @@ const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {}
 // shortcut: forgotten when the app ends, so a Send after a relaunch makes another task; keep it
 // with the draft if that matters.
 const madeFor = new Map<string, string>();
+// Each task's messages still on their way, in the order pressed, by their draft's key, in the
+// drafts that hold their words. One pressed after another is handed to the engine client once that
+// one was (`handed`), and waits there, shown, until that one went; or it comes back with it. Those
+// pressed later come back first (`ended`), so the earlier one's words land in front. One coming
+// back after it was handed over says so (`back`) to one still reading its files.
+type Ahead = { handed: Promise<boolean>; ended: Promise<void>; back?: true };
+const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
@@ -230,6 +254,7 @@ export function Composer({
   notice: kept = null,
   onNotice,
   onSent,
+  onReply,
   onCreated,
   onStarted,
 }: (
@@ -251,7 +276,16 @@ export function Composer({
   /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
   connection: Pick<
     ConnectionState,
-    "gatewayId" | "target" | "sendLimits" | "hello" | "status" | "canWrite" | "engine" | "computer"
+    | "gatewayId"
+    | "target"
+    | "sendLimits"
+    | "hello"
+    | "status"
+    | "canOperate"
+    | "engine"
+    | "computer"
+    | "replyQuotes"
+    | "queueSends"
   >;
   /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
   opened: GatewayStamp;
@@ -268,6 +302,11 @@ export function Composer({
   replyToId?: string | null;
   /** A message went into the task's outbox, replying to this message or to none. */
   onSent?: (replyToId: string | null, messageId: string, quote: ReplyTarget | null) => void;
+  /**
+   * A reply left the field with its message, so the next one replies to none (`back` null); or it
+   * came back with the message's words (`back`).
+   */
+  onReply?: (replyToId: string, back: ReplyTarget | null) => void;
   /** What a reply's line in the outbox says it answers, kept from the press (`MessageActions`). */
   quote?: ReplyTarget | null;
   /** The first message created this task. */
@@ -295,6 +334,9 @@ export function Composer({
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
+  // Leave room for a drag above the answer bar even at the largest text size.
+  const fieldPadding = fieldLines === 1 ? S["space-1"] : 10;
+  const oneLine = fieldMaxHeight(fontScale, height, 1) + 2 * fieldPadding;
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const [fieldHeight, setFieldHeight] = useState(0);
   // Where its draft is (`Drafts.place`).
@@ -325,8 +367,12 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState(kept);
   useEffect(() => onNotice?.(notice), [onNotice, notice]);
-  // One send at a time: while one is handed over, another press does nothing.
+  // One send at a time: while one is handed over, another press does nothing. A task's message
+  // lets go once its words leave the field, and the next waits behind it (`ahead`).
   const sending = useRef(false);
+  const [, aheadChanged] = useReducer((n: number) => n + 1, 0);
+  const ahead = aheadIn.get(drafts) ?? new Map<string, readonly Ahead[]>();
+  aheadIn.set(drafts, ahead);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
   // Once the wait ends the tap is released, while rendering, and sent from an effect (`sentFor`).
   // The reply it was pressed with goes with them, and what Send said it would do (`as`); a press
@@ -339,6 +385,7 @@ export function Composer({
     files: readonly Chip[];
     chip: MenuRow | null;
     taskKeys: readonly string[];
+    quotes: readonly HeldQuote[];
     stopNow: boolean;
     as: SendAs;
   };
@@ -352,11 +399,14 @@ export function Composer({
   const sentFor = useRef<Pressed | null>(null);
   const replyTo = taskKey ? replyToId : null;
   // The mode chosen from the menu lasts for the run it was chosen in, then Steer again. On the
-  // engine the engine chooses, by its running turn.
+  // engine a running turn that takes no message makes it wait, as does a message of this chat still
+  // on its way; an engine from before `queue` steers into one that takes it.
   const run = currentRun(transcript);
   const [chosenMode, setChosenMode] = useState<Chosen | null>(null);
+  const steers = work && run && taskKey ? runningTurn(work.record(taskKey))?.steers === true : null;
+  const behind = connection.queueSends === true && ahead.has(draftKey);
   const decided: Chosen["mode"] | null =
-    work && run && taskKey ? (runningTurn(work.record(taskKey))?.steers ? "steer" : "queue") : null;
+    steers === null ? null : !steers || behind ? "queue" : connection.queueSends ? null : "steer";
   const chosen: Chosen | null =
     run && decided
       ? { run: run.id, mode: decided }
@@ -364,7 +414,16 @@ export function Composer({
         ? chosenMode
         : null;
   const name = bot ? bot.name : firstMessage.name;
-  const view = composerView(transcript, name, connected, answersHere, chosen?.mode ?? null);
+  // The engine keeps no message for later: while it is away, Send waits with the words here.
+  const engineAway = connection.engine === true && !connected;
+  const view = composerView(
+    transcript,
+    name,
+    connected,
+    answersHere,
+    chosen?.mode ?? null,
+    engineAway,
+  );
   const pending =
     connection.engine &&
     (transcript?.questions.some((card) => card.status === "pending") ||
@@ -397,10 +456,25 @@ export function Composer({
   // The answer bar keeps the question above the keyboard (F-704). With the keyboard down the card
   // shows it, so the bar would say it twice.
   const reply = answer && !focused ? null : replyPreview;
+  // Passages quoted from this task's replies (#3224), kept per engine and task as on the desktop;
+  // none on an engine that doesn't take them, in a new task, or while answering a question.
+  const quotePlace = {
+    gatewayId: connection.replyQuotes && taskKey && !answer ? connection.gatewayId : null,
+    taskKey: taskKey ?? "",
+  };
+  const quotes = useQuotes(quotePlace);
   const attachmentsShown =
-    !!reply || attach.view.rows.length > 0 || attach.line !== null || taskKeys.length > 0;
+    !!reply ||
+    attach.view.rows.length > 0 ||
+    attach.line !== null ||
+    taskKeys.length > 0 ||
+    quotes.length > 0;
   const hasContent =
-    text.trim() !== "" || attach.count > 0 || visibleChip !== null || taskKeys.length > 0;
+    text.trim() !== "" ||
+    attach.count > 0 ||
+    visibleChip !== null ||
+    taskKeys.length > 0 ||
+    quotes.length > 0;
   // A new task's draft emptied by the person lets go of the task its refused first message made.
   useEffect(() => {
     if (!taskKey && bot && !hasContent && !sending.current)
@@ -408,12 +482,13 @@ export function Composer({
   }, [taskKey, bot, hasContent, connection.gatewayId]);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
+  const machines = client.store.get().workMachines;
   const told = useRef<Map<string, string> | null>(null);
   told.current ??= new Map(
     autoFocus
       ? (transcript?.outbox ?? []).map((m) => [
           m.id,
-          spokenState(m, connected, null, false, answersHere, engineMachine(connection))!,
+          spokenState(m, connected, null, false, answersHere, engineMachine(connection), machines)!,
         ])
       : [],
   );
@@ -426,8 +501,9 @@ export function Composer({
         historyRead,
         answersHere,
         engineMachine(connection),
+        machines,
       );
-      if (now !== null && now !== said) say(now);
+      if (now !== null && now !== said) say(redact(now));
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);
       else told.current!.set(id, now);
     }
@@ -570,7 +646,7 @@ export function Composer({
     const state = client.store.get();
     const waits = sendWait(opened, state);
     if (waits) return setNotice({ title: W.stopNow, reason: waitWords(waits, state.connection) });
-    if (!canWrite(state.connection))
+    if (!canOperate(state.connection))
       return setNotice({ title: W.stopNow, reason: TASK_ACTION_WORDS.connectionChanged });
     asking.current = true;
     letGo(runId);
@@ -605,7 +681,11 @@ export function Composer({
             : null
         : skill.pendingChip
           ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
-          : (commandRefusal ?? attach.view.sendReason));
+          : engineAway
+            ? waitWords(wait ?? "waiting", connection)
+            : bot?.needsSubscription
+              ? redact(WORKS_ON_WORDS.needsSubscription(bot.name, machineName(connection)))
+              : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
     const state = client.store.get();
     if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;
@@ -629,6 +709,8 @@ export function Composer({
         questionId: card.id,
         answers: { [card.questions[0]!.id]: [words.trim()] },
       });
+      questions.update(entryKey, (now) => ({ ...now, sent: true }));
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       if (drafts.questionId(draftKey) === card.id && drafts.get(draftKey) === words)
         drafts.set(draftKey, "");
     } catch (error) {
@@ -657,6 +739,7 @@ export function Composer({
         files: attach.chips,
         chip,
         taskKeys,
+        quotes,
         stopNow,
         as,
       });
@@ -664,7 +747,9 @@ export function Composer({
     }
     setNotice(null);
     // Send does something else now than when it was pressed: nothing goes, and the words stay.
-    if (taskKey && !sendsAs(as, client.store.get().transcripts[taskKey]))
+    // Behind a message still on its way, it waits after it whatever Send said (`deliver`).
+    const behindNow = connection.queueSends === true && ahead.has(draftKey);
+    if (taskKey && !behindNow && !sendsAs(as, client.store.get().transcripts[taskKey]))
       return setNotice({ title: W.notSent, reason: W.changed });
     if (stopNow) {
       if (!view.stoppable) {
@@ -745,6 +830,13 @@ export function Composer({
       sending.current = false;
       return;
     }
+    // This task's last message still on its way: this one goes after it, to wait. An engine from
+    // before `queue` could steer it into that one's turn, so there it stays here.
+    const before = taskKey ? ahead.get(where)?.at(-1) : undefined;
+    if (before && !connection.queueSends) {
+      sending.current = false;
+      return setNotice({ title: W.notSent, reason: M.stillSending });
+    }
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
     // field and the chip empty, and how many files went with them is kept, in the same change.
     const held = drafts.hold(
@@ -755,6 +847,29 @@ export function Composer({
       token,
       replyTo ? chosen : null,
     );
+    if (replyTo) latest.current.onReply?.(replyTo, null);
+    let handed = (_ok: boolean) => {};
+    let ended = () => {};
+    const mine: Ahead | null = taskKey
+      ? {
+          handed: new Promise<boolean>((resolve) => (handed = resolve)),
+          ended: new Promise<void>((resolve) => (ended = resolve)),
+        }
+      : null;
+    if (mine) {
+      ahead.set(where, [...(ahead.get(where) ?? []), mine]);
+      sending.current = false;
+    }
+    /** It went, or came back: the one pressed after it no longer waits for it here. */
+    const settle = (ok: boolean) => {
+      if (!mine) return;
+      handed(ok);
+      const rest = ahead.get(where)?.filter((each) => each !== mine) ?? [];
+      if (rest.length > 0) ahead.set(where, rest);
+      else ahead.delete(where);
+      aheadChanged();
+    };
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const pressedOn = opened;
     const madeAt = `${connection.gatewayId}|${bot.id}`;
     const saved = madeFor.get(madeAt);
@@ -766,37 +881,58 @@ export function Composer({
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
     const first = !connected ? O.reconnect : O.sending;
+    let settleQuotes = (_went: boolean) => {};
     try {
       if (taskKey) {
+        // One send of the task's quotes at a time, or one behind it; one that doesn't go brings
+        // them back.
+        const quoted = takeQuotes(quotePlace, before !== undefined);
+        if (!quoted) throw new Error(QUOTE_WORDS.stillSending);
+        settleQuotes = quoted.settle;
+        const replies = quoted.quotes.flatMap(({ reply, text, cut }) =>
+          reply ? [{ ...reply, text, ...(cut && { cut }) }] : [],
+        );
+        // Behind the last one, its linked tasks leave the field now, with its words.
+        const links = before ? linkedBody(token, words, taken.length > 0) : null;
+        if (links) held.linked(links.keys, links.body);
         // The files leave the draft with the words, and come back with them if refused.
-        const { messageId } = await attached.send(where, (attachmentIds) => {
+        const { messageId } = await attached.send(where, async (attachmentIds) => {
+          // Behind the last one: once it was handed over, and only to wait, never into its turn.
+          if (before && (!(await before.handed) || before.back)) throw new CameBack();
           // Files take a moment to read: they go only if core says Send still goes now, to the
           // gateway it was pressed on, whether or not this chat is still on screen.
           const waits = sendWait(pressedOn, client.store.get());
           if (waits !== null) throw new Error(waitWords(waits, connection));
           // As it was pressed, or not at all: a run that started or ended meanwhile asks again.
-          const how = sendsAs(as, client.store.get().transcripts[taskKey]);
+          const how = before
+            ? { mode: "queue" as const }
+            : sendsAs(as, client.store.get().transcripts[taskKey]);
           if (!how) throw new Error(W.changed);
-          const { body, keys } = linkedBody(token, words, attachmentIds.length > 0);
+          const { body, keys } = links ?? linkedBody(token, words, attachmentIds.length > 0);
           held.linked(keys, body);
-          return send({
+          const going = send({
             type: "sendMessage",
             key: taskKey,
             text: body,
             mode: how.mode,
             attachmentIds,
             ...(replyTo ? { replyToId: replyTo } : {}),
+            ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),
           });
+          handed(true);
+          return going;
         });
+        settleQuotes(true);
+        settle(true);
         if (sample) held.release();
         else {
           held.sent(taskKey, messageId);
           const said =
-            as.mode === "hold"
-              ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
-              : as.mode === "queue"
-                ? O.queued
+            before || as.mode === "queue"
+              ? O.queued
+              : as.mode === "hold"
+                ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
                 : first;
           say(said);
           told.current!.set(messageId, said);
@@ -824,6 +960,16 @@ export function Composer({
               attachmentIds,
               ...linksOf(keys),
             });
+          } catch (error) {
+            // Nothing goes past the weekly limit until it changes: the task made for this message
+            // goes too, while nothing else is in it, so leaving New task leaves no empty chat.
+            const task = client.store.get().tasksByBot[bot.id]?.find((each) => each.key === key);
+            if (refusedWeekLimit(error) && task?.noMessages)
+              await send({ type: "deleteTask", key, stamp: pressedOn }).then(
+                () => madeFor.delete(madeAt),
+                () => {},
+              );
+            throw error;
           } finally {
             void send({ type: "closeSession", key }).catch(() => {});
           }
@@ -856,7 +1002,10 @@ export function Composer({
       // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
       // sent twice. A new task's files went only once its task was made, so that task opens, and
       // the files `attached.send` gave back to New task's draft don't go a second time.
+      // Sent with no answer, the quotes went with it; refused, they come back with the words.
+      if (unansweredSend(error) || error instanceof Withdrawn) settleQuotes(true);
       if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
+        settle(true);
         held.release();
         if (made !== undefined) {
           madeFor.delete(madeAt);
@@ -864,18 +1013,40 @@ export function Composer({
           onCreated?.(made);
         }
       }
+      // Cancelled, or taken back by Edit, while it waited behind the last one: nothing comes back.
+      else if (error instanceof Withdrawn) {
+        held.release();
+        for (const chip of taken) attached.remove(where, chip.key);
+      }
       // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
       // that Use another gateway overtook brings nothing back.
       else if (!held.tracked() && !(error instanceof Forgotten)) {
-        // The words come back first in the field, with their chip, in the same store change.
+        // Those pressed after it come back first, so its words land in front of theirs.
+        const list = ahead.get(where) ?? [];
+        const after = mine ? list.slice(list.indexOf(mine) + 1) : [];
+        if (mine) mine.back = true;
+        settle(false);
+        await Promise.all(after.map((each) => each.ended));
+        // The words come back first in the field, with their chip, in the same store change; their
+        // passages and reply with them.
+        settleQuotes(false);
         held.back();
-        setNotice({
-          title: taskKey ? W.notSent : W.notStarted,
-          reason: refusalWords(error, redact),
-        });
+        if (replyTo && chosen) latest.current.onReply?.(replyTo, chosen);
+        // Behind one that came back, they follow its words, and its notice says why.
+        if (!(error instanceof CameBack)) {
+          if (mounted.current)
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+          setNotice({
+            title: taskKey ? W.notSent : W.notStarted,
+            reason: refusalWords(error, redact),
+          });
+        }
       }
     } finally {
-      sending.current = false;
+      settleQuotes(false);
+      settle(false);
+      ended();
+      if (!mine) sending.current = false;
     }
     // Send goes with the words: the focus, VoiceOver's too, stays in the field.
     field.current?.focus();
@@ -899,7 +1070,9 @@ export function Composer({
       released.files === attach.chips &&
       released.chip === chip &&
       released.taskKeys === taskKeys &&
+      released.quotes === quotes &&
       !skill.pendingChip &&
+      !bot?.needsSubscription &&
       attach.view.sendReason === null &&
       !sending.current &&
       !released.stopNow &&
@@ -915,7 +1088,15 @@ export function Composer({
    * takes none, so the menu doesn't offer it with files.
    */
   const startNewTask = async () => {
-    if (!bot || !hasContent || sending.current || skill.pendingChip || attach.count > 0) return;
+    if (
+      !bot ||
+      bot.needsSubscription ||
+      !hasContent ||
+      sending.current ||
+      skill.pendingChip ||
+      attach.count > 0
+    )
+      return;
     if (wait !== null)
       return setNotice({ title: M.notStarted, reason: waitWords(wait, connection) });
     sending.current = true;
@@ -935,6 +1116,7 @@ export function Composer({
     // Refused for certain, now or once core has checked, the words come back to this draft; while
     // core still finds out whether the task was made, they stay with that creation.
     held.backIfRefused();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     try {
       const linked = linkedBody(token, words, false);
       body = linked.body;
@@ -974,6 +1156,8 @@ export function Composer({
       // Not asked of the gateway: back first in the field. Refused, they already are.
       else if (!held.tracked()) {
         held.back();
+        if (mounted.current)
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
       } else {
         // Its answer didn't come: core checks whether it was made, and the words wait with it, so
@@ -1026,7 +1210,9 @@ export function Composer({
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
-    !questionId && !sample && taskKey !== null ? sendMenu(view, attach.count > 0, decided) : [];
+    !questionId && !sample && taskKey !== null && !bot?.needsSubscription
+      ? sendMenu(view, attach.count > 0, decided)
+      : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
   useEffect(() => {
@@ -1036,10 +1222,24 @@ export function Composer({
       dismissSheet(owner);
     };
   }, [owner]);
-  /** A choice: a mode for the rest of this run, Send, or Start as new task. */
-  const pick = (choice: SendChoice) => {
+  // Why the sheet leaves out Tell it now or Send when it's done; and why it has no new task.
+  const note = [sendMenuNote(view, decided, behind, name), attach.count > 0 ? M.noFiles : null]
+    .filter((line) => line !== null)
+    .join("\n");
+  /**
+   * A choice: Send, Start as new task, or a mode for the rest of this run; or, from Send (`sent`),
+   * this message as that mode, pressed in the run the sheet opened in, and the mode left as it was.
+   */
+  const pick = (choice: SendChoice, sent?: { run: string | null }) => {
     if (choice === "new-task") return void startNewTask();
     if (choice === "send") return submit({ mode: "send", chosen: null, run: run?.id ?? null });
+    if (sent) {
+      const chosen =
+        choice === "hold" || sent.run === null ? null : { run: sent.run, mode: choice };
+      // While a question holds Send, Send when it's done goes as held does, chosen to wait.
+      const mode = choice === "queue" && view.mode === "hold" ? "hold" : choice;
+      return submit({ mode, chosen, run: sent.run });
+    }
     if ((choice === "steer" || choice === "queue") && run)
       setChosenMode({ run: run.id, mode: choice });
     // Hold sends nothing now, so it only takes back a Queue chosen for this run.
@@ -1048,18 +1248,19 @@ export function Composer({
   };
   // Where the composer is now, and what a choice does now, for a sheet opened before: a choice
   // acts as a press would now, whether it may send included (`wait`).
-  const latest = useRef({ draftKey, opened, pick });
+  const latest = useRef({ draftKey, opened, pick, onReply });
   useLayoutEffect(() => {
-    latest.current = { draftKey, opened, pick };
+    latest.current = { draftKey, opened, pick, onReply };
   });
-  const sendMenuOf: Menu = {
+  /** The send menu from the mode word, or from Send (`sends`), whose choice sends this message. */
+  const menuOf = (sends: boolean): Menu => ({
     open: () => {
-      const at = { draftKey, opened };
+      const at = { draftKey, opened, run: run?.id ?? null };
       showSheet(
         owner,
         {
           title: M.title,
-          ...(attach.count > 0 ? { message: M.noFiles } : {}),
+          ...(note ? { message: note } : {}),
           options: [...items.map(sheetLabel), M.cancel],
           cancelButtonIndex: items.length,
           userInterfaceStyle: scheme,
@@ -1070,16 +1271,17 @@ export function Composer({
           // Only while the composer is still on screen, in front and where it was opened.
           if (!item || !mounted.current || AppState.currentState !== "active") return;
           if (now.draftKey !== at.draftKey || !sameStamp(now.opened, at.opened)) return;
-          now.pick(item.choice);
+          now.pick(item.choice, sends ? { run: at.run } : undefined);
         },
       );
     },
     actions: items.map((item) => ({ name: item.choice, label: item.label })),
     onAction: ({ nativeEvent }) => {
       const item = items.find((each) => each.choice === nativeEvent.actionName);
-      if (item) pick(item.choice);
+      if (item) pick(item.choice, sends ? { run: run?.id ?? null } : undefined);
     },
-  };
+  });
+  const modeMenu = menuOf(false);
   const skillCommand = skill.state?.insert;
   const skillQueued =
     !!skillCommand &&
@@ -1225,7 +1427,20 @@ export function Composer({
         line={attach.line}
         onRemove={attach.remove}
         onHeight={setAttachmentsHeight}
-        reply={reply}
+        reply={
+          quotes.length > 0 ? (
+            <>
+              {reply}
+              <ComposerQuotes
+                quotes={quotes}
+                onRemove={(id) => removeQuote(quotePlace, id)}
+                onEdit={(id, comment) => editQuote(quotePlace, id, comment)}
+              />
+            </>
+          ) : (
+            reply
+          )
+        }
         tasks={taskKeys.map((key) => (
           <DraftTaskChip
             key={key}
@@ -1262,18 +1477,20 @@ export function Composer({
           <View
             style={
               stacked(fontScale) && {
-                height: fieldMaxHeight(fontScale, height, 1) + 2 * FIELD_VERTICAL_PADDING,
+                height: oneLine,
                 justifyContent: "center",
               }
             }
           >
             <AttachButton
-              onPress={() => {
-                setClosed(true);
-                if (answering) return;
-                onSeparate?.();
-                attach.open();
-              }}
+              menu={
+                answering
+                  ? { menu: { offer: 0, rows: [] }, choose: () => {} }
+                  : attach.menu(() => {
+                      setClosed(true);
+                      onSeparate?.();
+                    })
+              }
             />
           </View>
         )}
@@ -1310,13 +1527,13 @@ export function Composer({
             // A long draft gives way before Jump to latest leaves the chat above.
             maxHeight: yieldingFieldHeight(
               fieldMaxHeight(fontScale, height, fieldLines) +
-                (fieldLines === undefined ? 0 : 2 * FIELD_VERTICAL_PADDING),
-              fieldMaxHeight(fontScale, height, 1) + 2 * FIELD_VERTICAL_PADDING,
+                (fieldLines === undefined ? 0 : 2 * fieldPadding),
+              oneLine,
               fieldHeight,
               fieldShortfall,
             ),
-            paddingTop: FIELD_VERTICAL_PADDING,
-            paddingBottom: FIELD_VERTICAL_PADDING,
+            paddingTop: fieldPadding,
+            paddingBottom: fieldPadding,
             fontFamily: FONTS.regular,
             fontSize: TOUCH.bodyText,
             color: c.text,
@@ -1327,10 +1544,10 @@ export function Composer({
             testID="mode-word"
             accessibilityRole="button"
             accessibilityLabel={M.modeWord(view.modeWord!)}
-            accessibilityActions={sendMenuOf.actions}
-            onAccessibilityAction={sendMenuOf.onAction}
+            accessibilityActions={modeMenu.actions}
+            onAccessibilityAction={modeMenu.onAction}
             hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-            onPress={() => sendMenuOf.open()}
+            onPress={() => modeMenu.open()}
             style={({ pressed }) => ({
               height: TOUCH.roundButton,
               minWidth: TOUCH.roundButton,
@@ -1383,7 +1600,7 @@ export function Composer({
             fill="bg-inverse"
             disabled={sendReason}
             onPress={() => submit()}
-            menu={items.length > 0 ? sendMenuOf : null}
+            menu={items.length > 0 ? menuOf(true) : null}
           >
             <ArrowUpIcon color={c[sendReason === null ? "text-inverse" : "text-faint"]} />
           </Round>

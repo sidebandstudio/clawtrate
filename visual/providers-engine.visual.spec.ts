@@ -1,9 +1,10 @@
 // On the engine, what a bot runs on, dark, at 1440 and at phone width: its Runs on row with the
-// tightest limit, the sheet that moves it in one press, Settings › Providers with each
+// tightest limit, the sheet that moves it in one press, Settings › Subscriptions with each
 // subscription's plan and bots (and amber when signed out) and the one new bots start on, and one
 // subscription's page, where a name is changed, new bots are started on it, and it is removed with
-// its bots moved, each in one write. The subscriptions are made up, as the engine's client folds them
-// (packages/engine-client/src/fold).
+// its bots moved, each in one write. Add a subscription, where the engine can start the sign-in,
+// adds a named one from its own page; a long name wraps whole in the Runs on sheet. The
+// subscriptions are made up, as the engine's client folds them (packages/engine-client/src/fold).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
@@ -24,7 +25,7 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 
 /**
  * Otto on Claude Code's own (Max, 62% left), Marlow on an added Claude Code "Work" (Team, 94%
- * left), Pip on Codex's own (Plus, 12% left); an added Codex "Side project" with no bot. New
+ * left), Pip on Codex's own (Plus, 12% left), every other bot on Claude Code's own; an added Codex "Side project" with no bot. New
  * bots start on Claude Code's own.
  * `signedOut`: Codex's own is signed out, and the engine's agent rows say so. `none`: no subscription at all. `changed`: Work's folder
  * has moved or changed, on the owner's own app. An added one carries the engine's longest name, as
@@ -133,7 +134,7 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
           models: ["claude", "codex"].map((provider) => ({
             provider,
             id: "default",
-            name: provider === "claude" ? "Claude Code's default" : "Codex's default",
+            name: provider === "claude" ? "Claude Code picks" : "Codex picks",
             available: true,
             levels: [],
             defaultLevel: null,
@@ -143,6 +144,10 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
             bound("otto", "claude:claude"),
             bound("marlow", "claude:work"),
             bound("pip", "codex:codex"),
+            // Every bot the engine has runs on one.
+            ...state.bots
+              .filter((bot) => !["otto", "marlow", "pip"].includes(bot.id))
+              .map((bot) => bound(bot.id, "claude:claude")),
           ],
         },
         usage: {
@@ -180,7 +185,9 @@ async function keepCommands(page: Page, held = false) {
     kept.commands = [];
     fixture.invoke = (command) => {
       kept.commands.push(command);
-      return held ? new Promise(() => {}) : Promise.resolve();
+      return held
+        ? new Promise(() => {})
+        : Promise.resolve(command.type === "readBotChanges" ? [] : undefined);
     };
   }, held);
 }
@@ -261,8 +268,34 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
   await expect(line).toHaveText(sentence);
   await expect(line).toHaveClass("b-hint");
 }
+/** The commands kept, but reads of who changed a bot, and of the bots' jobs, which `jobReads` counts. */
 const commands = (page: Page) =>
-  page.evaluate(() => (window as unknown as { commands: Record<string, unknown>[] }).commands);
+  page.evaluate(() =>
+    (window as unknown as { commands: Record<string, unknown>[] }).commands.filter(
+      (each) => each.type !== "readBotJob" && each.type !== "readBotChanges",
+    ),
+  );
+/** How many times each bot's job was read since the commands were kept, by bot id. */
+const jobReads = (page: Page) =>
+  page.evaluate(() => {
+    const reads: Record<string, number> = {};
+    for (const each of (window as unknown as { commands: { type: string; botId?: string }[] })
+      .commands)
+      if (each.type === "readBotJob") reads[each.botId!] = (reads[each.botId!] ?? 0) + 1;
+    return reads;
+  });
+/** Each bot on Providers' list, `times` times: what `jobReads` says once each was read so often. */
+const eachBot = async (page: Page, times: number) =>
+  Object.fromEntries(
+    (
+      await settingsPage(page)
+        .getByTestId("providers-bots")
+        .locator('[data-testid^="providers-bot-"]')
+        .evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute("data-testid")!.slice("providers-bot-".length)),
+        )
+    ).map((id) => [id, times]),
+  );
 
 /**
  * Otto's chat, its last turn stopped by Claude Code's own usage limit, which resets at 7:20 PM
@@ -532,15 +565,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await providers(page);
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row).toHaveAccessibleName(
-        "Runs on, Claude Code · Max, 62% left, resets in 2 h 14 min. Open.",
+        "Runs on, Claude Code, 62% left, resets in 2 h 14 min. Open.",
       );
       await expect(row.locator('.agent-tile[data-logo="claude-code"] svg')).toBeVisible();
-      // "Runs on", then what it runs on, then the limit last, top to bottom.
-      const top = (selector: string) =>
-        row.locator(selector).evaluate((each) => each.getBoundingClientRect().top);
-      const title = await top(".b-row-main");
-      const value = await top(".b-open-value");
-      const limit = await top(".b-runs-on-line");
+      // "Runs on", then what it runs on, beside it or under it, then the limit last. By their
+      // bottoms: beside it, the logo's tile stands taller than the title.
+      const bottom = (selector: string) =>
+        row.locator(selector).evaluate((each) => each.getBoundingClientRect().bottom);
+      const title = await bottom(".b-row-main");
+      const value = await bottom(".b-open-value");
+      const limit = await bottom(".b-runs-on-line");
       expect(value).toBeGreaterThanOrEqual(title);
       expect(limit).toBeGreaterThan(value);
       await picture(page, `providers-runs-on-dark-${size.name}.png`);
@@ -569,7 +603,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-runs-on-sheet-dark-${size.name}.png`);
 
       await keepCommands(page);
-      await sheet.getByRole("radio", { name: /^Work/ }).click();
+      await sheet.getByRole("radio", { name: /^Claude Code\s·\sWork/ }).click();
       await expect(sheet).toHaveCount(0);
       // One press, one write: the subscription chosen, with the bot's model kept.
       expect(await commands(page)).toEqual([
@@ -584,25 +618,181 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
-    test("Settings › Providers: each subscription, its plan and its bots", async ({ page }) => {
+    test("Settings › Subscriptions: each subscription, its plan and its bots", async ({ page }) => {
       const settings = await openProviders(page);
       const rows = settings.getByTestId("providers").locator(".b-choice");
       await expect(rows).toHaveText([
-        "Claude Code · Max1 bot · New bots start here",
-        "Claude Code · WorkTeam · 1 bot",
-        "Codex · Plus1 bot",
-        "Codex · Side projectNo bots yet",
+        "Claude CodeDefaultClaude MaxSigned in+1",
+        "Claude Code · WorkClaude Team",
+        "CodexChatGPT PlusSigned in",
+        "Codex · Side projectNo bots",
       ]);
-      await expect(settings.getByText("New bots start here")).toHaveCount(1);
+      await expect(
+        settings.getByTestId("providers").getByText("Default", { exact: true }),
+      ).toHaveCount(1);
       for (const gone of ["See usage", "Add a subscription", "Sign in"])
         await expect(settings.getByText(gone)).toHaveCount(0);
       await picture(page, `providers-list-dark-${size.name}.png`);
     });
 
-    test("Settings › Providers: a signed-out one is amber, its bot waiting", async ({ page }) => {
+    test("#4119: Add a subscription: its agent, its name, and the new folder it makes", async ({
+      page,
+    }) => {
+      // The engine's agent rows say both can be signed in on this Mac.
+      const settings = await openProviders(page, true);
+      const open = settings.locator('[data-page="add-subscription"]');
+      await expect(open).toHaveText("Add account");
+      await open.click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Add a subscription");
+      const add = settings.getByTestId("add-subscription");
+      await expect(add.getByRole("radio")).toHaveText([
+        "Claude CodeClaude plan",
+        "CodexChatGPT plan",
+      ]);
+      await expect(add.getByRole("radio", { checked: true })).toHaveText("Claude CodeClaude plan");
+      // Focus goes to the Name box, inside a group named by the page's title.
+      await expect(add).toHaveAttribute("role", "group");
+      await expect(add).toHaveAccessibleName("Add a subscription");
+      const name = add.getByRole("textbox", { name: "Name" });
+      await expect(name).toBeFocused();
+      await expect(name).toHaveAttribute("placeholder", "Work");
+      await expect(name).toHaveAccessibleDescription(
+        "You sign in next. Your other subscriptions stay as they are.",
+      );
+      const button = add.locator('[data-bs="add-subscription"]');
+      await expect(button).toHaveText("Add");
+      await expect(button).toBeDisabled();
+      await add.getByRole("radio", { name: "Codex" }).click();
+      await name.fill("Personal 2");
+      await expect(button).toBeEnabled();
+      await picture(page, `providers-add-dark-${size.name}.png`);
+
+      // One press, one write; the engine's answer names the new one, whose page opens.
+      await page.evaluate(() => {
+        const held = window as unknown as Removals & { commands: { type: string }[] };
+        held.commands = [];
+        held.clawtrateFixture.invoke = (command) => {
+          held.commands.push(command);
+          if (command.type !== "addSubscription") return Promise.resolve(undefined);
+          held.clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: [
+                ...state.accounts.accounts,
+                {
+                  ...state.accounts.accounts.find((each) => each.id === "codex:side")!,
+                  id: "codex:new",
+                  subscription: "new",
+                  label: "Personal 2",
+                },
+              ],
+            },
+          }));
+          return Promise.resolve({ profileId: "codex:new" });
+        };
+      });
+      await button.click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Codex · Personal 2");
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({ type: "addSubscription", agent: "codex", name: "Personal 2" }),
+      ]);
+      // Adding moves no bot and leaves where new bots start.
+      await expect(settings.getByTestId("subscription")).toContainText("None yet");
+      await expect(settings.getByRole("switch", { name: "New bots start here" })).not.toBeChecked();
+    });
+
+    test("#4119: Add a subscription says a name that is taken, or the engine's own refusal, in the grey line's place", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      await settings.locator('[data-page="add-subscription"]').click();
+      const add = settings.getByTestId("add-subscription");
+      const name = add.getByRole("textbox", { name: "Name" });
+      await name.fill("work");
+      await page.evaluate(() => {
+        (window as unknown as Removals).clawtrateFixture.invoke = () =>
+          Promise.reject(new Error("Another subscription of that agent has that name."));
+      });
+      await add.locator('[data-bs="add-subscription"]').click();
+      const taken = "You already have Claude Code · Work.";
+      await expect(add.getByRole("alert")).toHaveText(taken);
+      await expect(name).toHaveAccessibleDescription(taken);
+      await expect(name).toHaveAttribute("aria-invalid", "true");
+      await expect(add.getByText("You sign in next.")).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Add a subscription");
+      await picture(page, `providers-add-refused-dark-${size.name}.png`);
+      // Any other refusal is in the engine's words, though the list has that name.
+      await page.evaluate(() => {
+        (window as unknown as Removals).clawtrateFixture.invoke = () =>
+          Promise.reject(new Error("The subscription's folder couldn't be made."));
+      });
+      await add.locator('[data-bs="add-subscription"]').click();
+      await expect(add.getByRole("alert")).toHaveText(
+        "The subscription's folder couldn't be made.",
+      );
+      // Another name, and the grey line is back; its refusal is the engine's too.
+      await name.fill("Shop");
+      await expect(add.getByRole("alert")).toHaveCount(0);
+      await expect(add.getByText("You sign in next.")).toBeVisible();
+      await page.evaluate(() => {
+        (window as unknown as Removals).clawtrateFixture.invoke = () =>
+          Promise.reject(new Error("Its folder couldn't be made."));
+      });
+      await add.locator('[data-bs="add-subscription"]').click();
+      await expect(add.getByRole("alert")).toHaveText("Its folder couldn't be made.");
+      // Back leads to the list, on the row that opened the page.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await expect(settings.locator('[data-page="add-subscription"]')).toBeFocused();
+    });
+
+    test("#4119: Add a subscription is offered only where the engine can start the sign-in", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      await expect(settings.locator('[data-page="add-subscription"]')).toHaveCount(1);
+      // A Windows engine starts no sign-in: its agent rows say so, and nothing is offered.
+      await page.evaluate(() => {
+        (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+          ...state,
+          engineAgents: (state.engineAgents ?? []).map((each) => ({ ...each, canSignIn: false })),
+        }));
+      });
+      await expect(settings.locator('[data-page="add-subscription"]')).toHaveCount(0);
+    });
+
+    test("#4119: a long subscription name wraps whole in the Runs on sheet and New bot", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await providers(page);
+      const long = "Side project for the spring catalogue and the shop";
+      await page.evaluate((long) => {
+        (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:side" ? { ...each, label: long } : each,
+            ),
+          },
+        }));
+      }, long);
+      await page.getByTestId("bot-settings").locator('[data-bs="subscription"]').click();
+      const sheet = page.getByRole("dialog", { name: "Otto runs on" });
+      const name = sheet.locator('[data-account="codex:side"] .b-choice-name');
+      await expect(name).toHaveText(`Codex · ${long}`);
+      // Whole: nothing of it is cut off at its end.
+      expect(await name.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      await picture(page, `providers-runs-on-long-name-dark-${size.name}.png`);
+    });
+
+    test("Settings › Subscriptions: a signed-out one is amber, its bot waiting", async ({
+      page,
+    }) => {
       const settings = await openProviders(page, true);
       const row = settings.locator('[data-account="codex:codex"]');
-      await expect(row).toHaveText("Codex · PlusSigned out. Its bot waits.");
+      await expect(row).toHaveText("CodexSigned out. Its bot waits.");
       await expect(row.getByText("Signed out. Its bot waits.")).toHaveAttribute(
         "data-tone",
         "warn",
@@ -618,7 +808,74 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-signed-out-dark-${size.name}.png`);
     });
 
-    test("Settings › Providers: a subscription whose program isn't on this Mac says so in amber", async ({
+    test("#4119: a named subscription signed out opens on its sign-in, which waits for the page there", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      // Side project's own look found it signed out; this is the owner's app.
+      await page.evaluate(() => {
+        const held = window as unknown as Removals & { commands: { type: string }[] };
+        held.commands = [];
+        held.clawtrateFixture.invoke = (command) => {
+          held.commands.push(command);
+          return command.type === "signInAgent"
+            ? Promise.resolve({ result: "started", id: "side-1" })
+            : Promise.resolve(undefined);
+        };
+        held.clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:side" ? { ...each, ownSignIn: "not-signed-in" as const } : each,
+            ),
+          },
+        }));
+      });
+      const row = settings.locator('li:has([data-account="codex:side"])');
+      await expect(row.locator('[data-bs="sign-in"]')).toHaveText("Sign in");
+      await row.locator('[data-bs="sign-in"]').click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Codex · Side project");
+      const card = settings.getByTestId("subscription-sign-in");
+      await expect(card.locator("p.b-hint")).toHaveText(
+        "Sign in with the account for Side project.",
+      );
+      await expect(card.locator(".fr-title")).toHaveText("Sign in");
+      await expect(card.locator(".fr-line")).toHaveText(
+        "Codex opens its sign-in page in your browser. Clawtrate never sees your sign-in.",
+      );
+      // First on the page, before what it has.
+      await expect(
+        settings.getByTestId("subscription").locator(":scope > *").first(),
+      ).toHaveAttribute("data-testid", "subscription-sign-in");
+      await picture(page, `providers-named-sign-in-dark-${size.name}.png`);
+
+      // Pressed: its own sign-in, by its account, and the card waits until the engine says.
+      await card.getByRole("button", { name: "Sign in", exact: true }).click();
+      expect(await commands(page)).toEqual([
+        { type: "signInAgent", agent: "codex", profileId: "codex:side" },
+      ]);
+      await page.evaluate(() => {
+        (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:side" ? { ...each, ownSigningIn: true as const } : each,
+            ),
+          },
+        }));
+      });
+      await expect(card.locator(".fr-title")).toHaveText("Codex is signing you in");
+      await expect(card.locator(".fr-line")).toHaveText(
+        "Finish there. This page shows Signed in when you're done.",
+      );
+      await expect(card.getByRole("status")).toHaveText("Waiting for Codex");
+      await picture(page, `providers-named-signing-in-dark-${size.name}.png`);
+    });
+
+    test("Settings › Subscriptions: a subscription whose program isn't on this Mac says so in amber", async ({
       page,
     }) => {
       const settings = await openProviders(page);
@@ -637,7 +894,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await providers(page);
       await notFound(page, "claude:claude");
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
-      await expect(row).toHaveAccessibleName("Runs on, Claude Code · Max, Not on this Mac. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Claude Code, Not on this Mac. Open.");
       await expect(row.getByText("Not on this Mac")).toBeVisible();
       await picture(page, `providers-runs-on-not-found-dark-${size.name}.png`);
     });
@@ -657,7 +914,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect((await commands(page)).map((each) => each.type)).toEqual(["importHomes"]);
     });
 
-    test("Sign in from Providers: once the record shows it signed in, back on Providers", async ({
+    test("Sign in from Subscriptions: once the record shows it signed in, back on Subscriptions", async ({
       page,
     }) => {
       const settings = await openProviders(page, true);
@@ -686,12 +943,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(firstRun).toHaveCount(0);
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await expect(settings.locator('[data-account="codex:codex"]')).toHaveText(
-        "Codex · Plus1 bot",
+        "CodexChatGPT PlusSigned in",
       );
       await expect(settings.locator('[data-bs="sign-in"]')).toHaveCount(0);
     });
 
-    test("Sign in from Providers, then Done or Esc: back on Providers", async ({ page }) => {
+    test("Sign in from Subscriptions, then Done or Esc: back on Subscriptions", async ({
+      page,
+    }) => {
       const settings = await openProviders(page, true);
       const firstRun = page.getByTestId("first-run");
       const signIn = settings.locator('li:has([data-account="codex:codex"]) [data-bs="sign-in"]');
@@ -734,7 +993,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
     });
 
-    test("with no subscriptions, first run from Providers comes back to Providers", async ({
+    test("with no subscriptions, first run from Subscriptions comes back to Subscriptions", async ({
       page,
     }) => {
       const settings = await openProviders(page, false, true);
@@ -757,9 +1016,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           })),
         }));
       });
-      await settings.locator('[data-page="agents"]').click();
+      await settings.getByRole("button", { name: "Set up Codex" }).click();
       const firstRun = page.getByTestId("first-run");
       await expect(firstRun).toBeVisible();
+      // At Codex: its steps are open, and no other agent's.
+      await expect(firstRun.locator('[data-agent="codex"].fr-agent .fr-steps')).toBeVisible();
+      await expect(firstRun.locator(".fr-steps")).toHaveCount(1);
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(firstRun).toHaveCount(0);
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
@@ -899,9 +1161,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await usedUp(page, ["claude:claude"]);
       const card = page.getByTestId("used-up");
-      await expect(card.locator(".fr-name")).toHaveText(
-        "Claude Code · Max is used up until 7:20 PM.",
-      );
+      await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
       const move = card.getByTestId("move-to");
       await expect(move).toHaveText("Move to Claude Code · Work");
       await expect(card.getByRole("button")).toHaveText([
@@ -955,7 +1215,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Claude Code · Work is used up until 7:20 PM.",
       );
       const move = card.getByTestId("move-to");
-      await expect(move).toHaveText("Move to Claude Code · Default");
+      await expect(move).toHaveText("Move to Claude Code");
       await keepCommands(page, true);
       await move.click();
       await expect(move).toBeDisabled();
@@ -998,8 +1258,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const card = page.getByTestId("used-up");
         const [from, to, target] =
           label === "claude:claude"
-            ? ["Claude Code · Default", "Claude Code · Max", "claude:work"]
-            : ["Claude Code · Max", "Claude Code · Default", "claude:claude"];
+            ? ["Claude Code", "Claude Code · Max", "claude:work"]
+            : ["Claude Code · Max", "Claude Code", "claude:claude"];
         await expect(card.locator(".fr-name")).toHaveText(`${from} is used up until 7:20 PM.`);
         const move = card.getByTestId("move-to");
         await expect(move).toHaveText(`Move to ${to}`);
@@ -1082,7 +1342,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("used up with no reset time: used up for now, and Move to", async ({ page }) => {
       await usedUp(page, ["claude:claude"], { forNow: true });
       const card = page.getByTestId("used-up");
-      await expect(card.locator(".fr-name")).toHaveText("Claude Code · Max is used up for now.");
+      await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up for now.");
       await expect(card.getByTestId("move-to")).toHaveText("Move to Claude Code · Work");
       await expect(card.getByRole("button", { name: "View in Providers" })).toHaveAttribute(
         "data-account",
@@ -1173,9 +1433,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await usedUp(page, ["claude:claude", "claude:work"]);
       const card = page.getByTestId("used-up");
-      await expect(card.locator(".fr-name")).toHaveText(
-        "Claude Code · Max is used up until 7:20 PM.",
-      );
+      await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
       await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
       await picture(page, `used-up-dark-${size.name}.png`);
     });
@@ -1199,11 +1457,43 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       const card = page.getByTestId("used-up");
-      await expect(card.locator(".fr-name")).toHaveText(
-        "Claude Code · Max is used up until 7:20 PM.",
-      );
+      await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
       await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
+    });
+
+    test("#3828: a busy service names the agent and puts Try again first", async ({ page }) => {
+      await openFixture(page, `scene=run-failed&access=admin&${OTTO_DISK}`);
+      const card = page.getByTestId("turn-error");
+      await expect(card).toBeVisible();
+      await providers(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const error = {
+          kind: "busy",
+          message: "Claude Code is busy right now",
+          detail: "Overloaded",
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) => (run.error ? { ...run, error } : run)),
+              },
+            ]),
+          ),
+        }));
+      });
+      await expect(card.locator(".turn-error-title")).toHaveText("Claude Code is busy right now");
+      const first = card.locator(".turn-error-actions button").first();
+      await expect(first).toHaveText("Try again");
+      await expect(first).toHaveAttribute("data-variant", "primary");
+      await picture(card, `agent-busy-dark-${size.name}.png`);
     });
 
     test("F-480: a refused model names the model, keeps the program's words in Details, and Change model opens the bot's model menu", async ({
@@ -1261,9 +1551,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".turn-error-reason")).toHaveText(
         "The agent wouldn't run Quill 9 for this turn.",
       );
-      await expect(card.locator(".turn-error-actions .button")).toHaveText([
+      await expect(card.locator(".turn-error-actions button")).toHaveText([
         "Change model",
         "Try again",
+        "Get help",
         "Details",
       ]);
       await card.getByRole("button", { name: "Details" }).click();
@@ -1285,15 +1576,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:claude");
       const settings = settingsPage(page);
-      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
-      // What Settings sends of its own as it opens, opened the usual way first.
+      // Settings opened the usual way opens on Usage first, whose read is its own.
+      const kinds = async () =>
+        (await commands(page))
+          .map((each) => each.type)
+          .filter((type) => type !== "readUsageHistory")
+          .sort();
+      // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
       await expect(settings.first()).toBeVisible();
-      await expect.poll(kinds).not.toEqual([]);
-      const settingsOwn = await kinds();
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await settings
+        .getByRole("button", { name: /^Providers/ })
+        .first()
+        .click();
+      // One pane shows the list first, so Usage isn't opened and asks nothing.
+      if (!size.phone) await expect.poll(kinds).toContain("readUsageLimits");
+      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
+      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
+      await expect.poll(own).not.toEqual([]);
+      const settingsOwn = await own();
+      await escapeSettings(page);
       await frames(page);
 
       await keepEveryCommand(page);
@@ -1325,15 +1628,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
       const settings = settingsPage(page);
-      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
-      // What Settings sends of its own as it opens, opened the usual way first.
+      // Settings opened the usual way opens on Usage first, whose read is its own.
+      const kinds = async () =>
+        (await commands(page))
+          .map((each) => each.type)
+          .filter((type) => type !== "readUsageHistory")
+          .sort();
+      // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
       await expect(settings.first()).toBeVisible();
-      await expect.poll(kinds).not.toEqual([]);
-      const settingsOwn = await kinds();
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await settings
+        .getByRole("button", { name: /^Providers/ })
+        .first()
+        .click();
+      // Less Usage's read of the limits: the press doesn't open Usage, so it must not send that.
+      const own = async () => (await kinds()).filter((kind) => kind !== "readUsageLimits");
+      await expect.poll(own).not.toEqual([]);
+      const settingsOwn = await own();
+      await escapeSettings(page);
       await frames(page);
 
       await keepEveryCommand(page);
@@ -1348,7 +1661,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     // Where the keyboard goes when View in Providers opens Settings (#2712): once, on the page's own
-    // heading, as Providers' own pages take it; every element that takes focus is recorded.
+    // heading, as Subscriptions' own pages take it; every element that takes focus is recorded.
     const focusMoves = (page: Page) =>
       page.evaluate(() => {
         const moves: string[] = [];
@@ -1409,7 +1722,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(settings.locator(`[data-account="${account}"]`).first()).toBeFocused();
       });
 
-    test("used up: View in Providers for a subscription gone meanwhile puts the keyboard on the Providers heading (#2712)", async ({
+    test("used up: View in Providers for a subscription gone meanwhile puts the keyboard on the Subscriptions heading (#2712)", async ({
       page,
     }) => {
       await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
@@ -1439,7 +1752,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator("#b-section-title")).toBeFocused();
     });
 
-    // An update while Settings is open swaps Work's page and the Providers list: the keyboard on the
+    // An update while Settings is open swaps Work's page and the Subscriptions list: the keyboard on the
     // heading that went goes to the one that came, once; anywhere else, it stays where it is.
     const setWork = (page: Page, shown: boolean) =>
       page.evaluate((shown) => {
@@ -1481,7 +1794,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ["admin", "admin"],
       ["read only", "read"],
     ] as const) {
-      test(`used up, ${grant}: Work removed while its page's heading has the keyboard, it goes to the Providers heading, once (#2712)`, async ({
+      test(`used up, ${grant}: Work removed while its page's heading has the keyboard, it goes to the Subscriptions heading, once (#2712)`, async ({
         page,
       }) => {
         await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
@@ -1522,7 +1835,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       // A control made here, not what a real engine is shown to do: Settings opens on the list while
       // Work is not read yet, and its page arrives after.
-      test(`used up, ${grant}: Work's page arriving after Settings opened on the list takes the keyboard from the Providers heading, never via Close (#2712)`, async ({
+      test(`used up, ${grant}: Work's page arriving after Settings opened on the list takes the keyboard from the Subscriptions heading, never via Close (#2712)`, async ({
         page,
       }) => {
         await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
@@ -1564,7 +1877,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
-    test("Settings opened the usual way puts the keyboard on Providers: its heading, or at phone width its place in the list (#2712)", async ({
+    test("Settings opened the usual way puts the keyboard on Subscriptions: its heading, or at phone width its place in the list (#2712)", async ({
       page,
     }) => {
       await usedUp(page, ["claude:claude"]);
@@ -1578,7 +1891,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ).toBeFocused();
     });
 
-    // A row of Providers' list removed while it has the keyboard (#2720), in Settings opened the
+    // A row of Subscriptions' list removed while it has the keyboard (#2720), in Settings opened the
     // usual way: the keyboard goes to the section's heading, once. Anywhere else, the keyboard stays.
     // What opened Settings, given the keyboard back once it closes: a control of the page at each
     // width, there for both grants.
@@ -1669,10 +1982,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await movesNow(page)).toEqual([]);
     });
 
-    // Providers' own moves give the keyboard a frame later: a row pressed opens its page, Cancel
+    // Subscriptions' own moves give the keyboard a frame later: a row pressed opens its page, Cancel
     // returns to Remove, a confirmed Remove goes back to the list. None of them passes by Close on
     // the way (#2720). Every element that takes focus is recorded, Close by name.
-    test("admin: a row opened by a click and by Enter, Remove cancelled, Remove confirmed: the keyboard goes where Providers puts it, never by Close (#2720)", async ({
+    test("admin: a row opened by a click and by Enter, Remove cancelled, Remove confirmed: the keyboard goes where Subscriptions puts it, never by Close (#2720)", async ({
       page,
     }) => {
       const settings = await listWithKeyboard(page, "admin");
@@ -1754,7 +2067,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const reason = page
           .getByTestId("turn-error")
           .getByText("This turn hit a usage limit.", { exact: true });
-        // A millisecond before: still used up, the way to Providers there.
+        // A millisecond before: still used up, the way to Subscriptions there.
         await page.clock.runFor(12_344);
         await expect(active).toHaveCount(1);
         await expect(view).toHaveCount(1);
@@ -1879,8 +2192,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         })),
       );
       const rows = settings.getByTestId("providers").locator(".b-choice");
-      await expect(rows).toHaveText(["Claude Code · Max1 bot", "Codex · Plus1 bot"]);
-      await expect(settings.getByText("New bots start here")).toHaveCount(0);
+      await expect(rows).toHaveText([
+        "Claude CodeClaude MaxSigned in+1",
+        "CodexChatGPT PlusSigned in",
+      ]);
+      await expect(settings.getByText("Default", { exact: true })).toHaveCount(0);
       await picture(page, `providers-one-each-dark-${size.name}.png`);
       await settings.locator('[data-account="claude:claude"]').click();
       await expect(settings.getByTestId("subscription")).toBeVisible();
@@ -1920,7 +2236,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const page8 = settings.getByTestId("subscription");
       const remove = page8.locator('[data-bs="remove-subscription"]');
       await expect(remove).toHaveText("Remove…");
-      await expect(remove).toHaveAccessibleDescription("Marlow moves to Claude Code · Max.");
+      await expect(remove).toHaveAccessibleDescription("Marlow moves to Claude Code.");
       await picture(page, `providers-remove-dark-${size.name}.png`);
 
       // Asked once; Cancel sends nothing.
@@ -1928,13 +2244,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await remove.click();
       const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Claude Code · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+        "Marlow moves to Claude Code. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
       await ask.getByRole("button", { name: "Cancel" }).click();
       await expect(ask).toHaveCount(0);
       expect(await commands(page)).toEqual([]);
+      // Its page reads no bot's job.
+      expect(await jobReads(page)).toEqual({});
 
       // A refusal, only in a race: the engine's sentence, grey.
       await refuseCommands(
@@ -1961,6 +2279,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           moveBotsTo: "claude:claude",
         }),
       ]);
+      // The list, open again, reads each bot's job once.
+      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
     });
 
     test("a moved folder: amber in its row, with one Confirm, off while it's sent", async ({
@@ -2010,14 +2330,43 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expectGreyRefusal(page8, "That path leads to another folder now.");
     });
 
-    test("a chat's moved-folder line opens Providers on the subscription the turn was to run on", async ({
+    test("#4124: a moved folder on this Mac's background bots says they can't confirm it yet", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, false, false, true);
+      await settings.locator('[data-account="claude:work"]').click();
+      const top = settings.getByTestId("subscription").getByTestId("home-changed");
+      await expect(top).toHaveText("Its folder has moved or changed.Confirm");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            scopes: ["read", "operate", "manage"],
+            backgroundEngine: { state: "open", app: "on" },
+          },
+        }));
+      });
+      await expect(top).toHaveText(
+        "Its folder has moved or changed, and bots that run in the background can't confirm it yet. Choose another subscription for the bots on it.",
+      );
+      await expect(top.getByRole("button")).toHaveCount(0);
+      await picture(page, `providers-home-changed-background-dark-${size.name}.png`);
+    });
+
+    test("a chat's moved-folder line opens Subscriptions on the subscription the turn was to run on", async ({
       page,
     }) => {
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await expect(page.getByTestId("turn-error")).toBeVisible();
       await providers(page, false, false, true);
       const line =
-        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+        "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
       // Otto runs on Claude Code's own now; the turn names Work, which it was to run on.
       const fail = (kind: string) =>
         page.evaluate(
@@ -2276,9 +2625,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(gap).toBe(12);
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
-      const ask = page.getByRole("alertdialog", { name: "Remove Codex · Side project?" });
+      const ask = page.getByRole("alertdialog", {
+        name: "Remove Codex · Side project?",
+      });
       await expect(ask).toHaveAccessibleDescription(
-        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);
@@ -2293,7 +2644,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 }
 
-test.describe("Providers beside the other sections, on the engine, at 1440", () => {
+test.describe("Subscriptions beside the other sections, on the engine, at 1440", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 
   // Beside the sections' list, so another can be chosen while a subscription's page is open.
@@ -2315,12 +2666,14 @@ test.describe("Providers beside the other sections, on the engine, at 1440", () 
     await expect(settings.getByRole("textbox", { name: "Name" })).toHaveCount(0);
   });
 
-  test("one grey line, and first run's page a press away", async ({ page }) => {
+  test("#4654: with no subscriptions, Claude Code and Codex each with Set up", async ({ page }) => {
     const settings = await openProviders(page, false, true);
-    await expect(settings.getByTestId("no-subscriptions")).toHaveText("No subscriptions yet.");
+    const none = settings.getByTestId("no-subscriptions");
+    await expect(none.locator(".sp-title")).toHaveText(["Claude Code", "Codex"]);
+    await expect(none.getByRole("button", { name: "Set up Claude Code" })).toBeVisible();
+    await expect(settings.getByText("No subscriptions yet.")).toHaveCount(0);
     await expect(settings.getByTestId("providers")).toHaveCount(0);
-    const agents = settings.locator('[data-page="agents"]');
-    await expect(agents).toHaveText("What your bots run on");
+    await expect(none.getByRole("button", { name: "Set up Codex" })).toBeVisible();
     await picture(page, "providers-none-dark-1440.png");
   });
 });

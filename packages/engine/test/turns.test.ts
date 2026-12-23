@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentEvent,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createTurnRunner,
@@ -58,7 +63,7 @@ function engine(agent: AgentAdapter, path = recordPath()) {
   const worker = record.startWorker({ handlers, now: clock.now });
   onTestFinished(() => runner.close());
   const handled = (kind: string) => new Promise<void>((resolve) => done.set(kind, resolve));
-  return { record, live, clock, worker, handled };
+  return { record, live, clock, worker, handled, runner };
 }
 
 /** Resolves with the first committed event that matches. */
@@ -86,6 +91,67 @@ const answer = (record: EngineRecord, turnId: string, requestId: string, optionI
 
 /** The id of the turn a sent message started. */
 const turnOf = (result: ReturnType<typeof send>) => String(result.events[0]?.payload.startsTurn);
+
+/** A pause of the scripted bot's that lasts until the test lets it go on (#4540). */
+const PAUSE = 60_000;
+
+/** A reply's last piece, that makes it whole. */
+const wholeReply = (event: AgentEvent) => event.type === "message" && !event.streaming;
+
+/**
+ * A scripted bot whose `PAUSE` waits until `go`, `paused` resolving as it begins; its other pauses
+ * take the clock's time. A whole reply said before `go` waits for it too, as a bot's last words
+ * after a pause. What `unsaid` picks never comes.
+ */
+function pausing(
+  turns: readonly (readonly ScriptStep[])[],
+  unsaid: (event: AgentEvent) => boolean = () => false,
+) {
+  let pause = () => {};
+  const paused = new Promise<void>((resolve) => (pause = resolve));
+  let gone = false;
+  let resolveGate = () => {};
+  const gate = new Promise<void>((resolve) => (resolveGate = resolve));
+  const go = () => {
+    gone = true;
+    resolveGate();
+  };
+  let clock: ReturnType<typeof engine>["clock"] | undefined;
+  const agent = new ScriptedAgent({
+    turns,
+    clock: {
+      sleep: async (ms) => {
+        if (ms !== PAUSE) return clock?.advance(ms);
+        pause();
+        return gate;
+      },
+    },
+  });
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    async openSession(input) {
+      const session = await agent.openSession(input);
+      return {
+        subscribe: (listener) =>
+          session.subscribe((event) => {
+            if (unsaid(event)) return;
+            if (gone || !wholeReply(event)) return listener(event);
+            void gate.then(() => listener(event));
+          }),
+        startTurn: (turn) => session.startTurn(turn),
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const made = engine(adapter);
+  clock = made.clock;
+  onTestFinished(go);
+  return { ...made, paused, go, taskId: taskIdOf(createTask(made.record)) };
+}
 
 describe("turns", () => {
   it("answers a message once, whole, with its pieces live in order and a bounded log", async () => {
@@ -123,6 +189,284 @@ describe("turns", () => {
       .filter((event) => event.kind === "bot.message");
     expect(writes.length).toBeLessThanOrEqual(2 + (pieces.length * 100) / STREAM_WRITE_MS);
     expect(record.eventsAfter(0, { taskId }).length).toBeLessThan(40);
+  });
+
+  it("#4389: a thought sent piece by piece is stored at most every two seconds while it goes on, and whole once it ends", async () => {
+    const pieces = Array.from({ length: 50 }, (_, index) => `step ${index}. `);
+    const soFar = (count: number) => pieces.slice(0, count).join("");
+    const thought = { type: "work", id: "thought", kind: "thinking", title: "Thinking" } as const;
+    let clock: ReturnType<typeof engine>["clock"];
+    // Each piece arrives 100 ms after the one before.
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          ...pieces.flatMap((_, index) => [
+            { ...thought, detail: soFar(index + 1) },
+            { type: "pause", ms: 100 } as const,
+          ]),
+          { ...thought, detail: soFar(pieces.length), status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+      clock: { sleep: async (ms) => clock.advance(ms) },
+    });
+    const { record, worker, ...made } = engine(agent);
+    clock = made.clock;
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    const stored = record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.kind === "item.changed")
+      .map(({ payload }) => [payload.status, payload.detail]);
+    // The newest piece so far is written as each two seconds end (#4540), before the next comes.
+    expect(stored).toEqual([
+      ["running", soFar(1)],
+      ["running", soFar(20)],
+      ["running", soFar(40)],
+      ["completed", soFar(50)],
+    ]);
+  });
+
+  describe("#4540: the last piece of a reply or a thought that pauses", () => {
+    const REPLY = ["One. ", "Two. ", "Three. ", "Four."];
+    const replySoFar = (count: number) => REPLY.slice(0, count).join("");
+    const thought = { type: "work", id: "thought", kind: "thinking", title: "Thinking" } as const;
+    const THOUGHT = ["Step one. ", "Step two. ", "Step three. "];
+    const thoughtSoFar = (count: number) => THOUGHT.slice(0, count).join("");
+    const writes = (record: EngineRecord, taskId: string) =>
+      record
+        .eventsAfter(0, { taskId })
+        .filter((event) => event.kind === "bot.message")
+        .map((event) => event.payload.text);
+    /**
+     * A reply's pieces half a second apart, then a pause until the test lets it go on, as the bot
+     * of `pausing` says them; with no whole reply, its run ends or is ended with a piece held.
+     * `shown` is each piece the chat showed live.
+     */
+    const replyThenPause = (pieces = REPLY, apart = 500, whole = true) => {
+      const made = pausing(
+        [
+          [
+            { type: "say", pieces },
+            { type: "pause", ms: PAUSE },
+          ],
+        ],
+        whole ? undefined : wholeReply,
+      );
+      const shown: string[] = [];
+      made.live.follow(made.taskId, (piece) => {
+        shown.push(piece.text);
+        made.clock.advance(apart);
+      });
+      return { ...made, shown };
+    };
+    /** From now on nothing more is written for the task, however long it waits. */
+    const nothingAfter = (
+      record: EngineRecord,
+      taskId: string,
+      clock: { advance(ms: number): void },
+    ) => {
+      const ended = record.snapshot(taskId).sequence;
+      clock.advance(10 * STREAM_WRITE_MS);
+      expect(record.eventsAfter(ended, { taskId })).toEqual([]);
+    };
+
+    it("#4540: a reply that grew twice within two seconds and then paused is read whole by a chat opened after them", async () => {
+      const { record, clock, worker, paused, go, taskId } = replyThenPause();
+      send(record, taskId);
+      const drained = worker.drain();
+      await paused;
+      expect(record.snapshot(taskId).messages[1]?.text).toBe(replySoFar(1));
+
+      clock.advance(STREAM_WRITE_MS);
+      // A device that opens the chat now.
+      const opened = record.snapshot(taskId).messages[1];
+      expect(opened).toMatchObject({ role: "bot", text: replySoFar(3) });
+      expect(opened?.status).not.toBe("whole");
+
+      go();
+      await drained;
+      expect(record.snapshot(taskId).messages[1]).toMatchObject({
+        text: replySoFar(4),
+        status: "whole",
+      });
+    });
+
+    it("#4540: a thought that grew twice within two seconds and then paused is read whole by a chat opened after them", async () => {
+      const { record, clock, worker, paused, go, taskId } = pausing([
+        [
+          { ...thought, detail: thoughtSoFar(1) },
+          { type: "pause", ms: 500 },
+          { ...thought, detail: thoughtSoFar(2) },
+          { type: "pause", ms: 500 },
+          { ...thought, detail: thoughtSoFar(3) },
+          { type: "pause", ms: PAUSE },
+          { ...thought, detail: thoughtSoFar(3), status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ]);
+      send(record, taskId);
+      const drained = worker.drain();
+      await paused;
+      expect(record.snapshot(taskId).items[0]?.detail).toBe(thoughtSoFar(1));
+
+      clock.advance(STREAM_WRITE_MS);
+      expect(record.snapshot(taskId).items).toMatchObject([
+        { status: "running", detail: thoughtSoFar(3) },
+      ]);
+
+      go();
+      await drained;
+      const details = record
+        .eventsAfter(0, { taskId })
+        .filter((event) => event.kind === "item.changed")
+        .map((event) => [event.payload.status, event.payload.detail]);
+      expect(details).toEqual([
+        ["running", thoughtSoFar(1)],
+        ["running", thoughtSoFar(3)],
+        ["completed", thoughtSoFar(3)],
+      ]);
+    });
+
+    it("#4540: many pieces within two seconds are written once, the newest, when the two seconds are over", async () => {
+      const pieces = Array.from({ length: 15 }, (_, index) => `word${index} `);
+      // A tenth of a second apart.
+      const { record, clock, worker, paused, taskId } = replyThenPause([...pieces, "end."], 100);
+      send(record, taskId);
+      void worker.drain();
+      await paused;
+      expect(writes(record, taskId)).toEqual([pieces[0]]);
+
+      clock.advance(STREAM_WRITE_MS);
+      expect(writes(record, taskId)).toEqual([pieces[0], pieces.join("")]);
+      clock.advance(10 * STREAM_WRITE_MS);
+      expect(writes(record, taskId)).toHaveLength(2);
+    });
+
+    it("#4540: nothing held is written once the reply is whole", async () => {
+      const { record, live, clock, worker } = engine(
+        new ScriptedAgent({ turns: [[{ type: "say", pieces: REPLY }]] }),
+      );
+      const taskId = taskIdOf(createTask(record));
+      live.follow(taskId, () => clock.advance(500));
+      send(record, taskId);
+      await worker.drain();
+      clock.advance(10 * STREAM_WRITE_MS);
+      expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(4)]);
+    });
+
+    /** The kinds written for the task, in order, from its first piece of a reply or a thought. */
+    const kinds = (record: EngineRecord, taskId: string) =>
+      record
+        .eventsAfter(0, { taskId })
+        .map((event) => event.kind)
+        .filter((kind) => ["bot.message", "item.changed", "turn.ended"].includes(kind));
+
+    it("#4567: a reply stopped within two seconds of its last write keeps every word shown live, written before its end", async () => {
+      const { record, clock, worker, paused, taskId, shown } = replyThenPause(REPLY, 500, false);
+      const turnId = turnOf(send(record, taskId));
+      const drained = worker.drain();
+      await paused;
+      expect(writes(record, taskId)).toEqual([replySoFar(1)]);
+      command(record, "turn.stop", { turnId });
+      await drained;
+
+      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "stopped" }]);
+      // A device that opens the chat now reads all it was shown.
+      expect(shown.at(-1)).toBe(replySoFar(3));
+      expect(record.snapshot(taskId).messages[1]?.text).toBe(replySoFar(3));
+      expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(3)]);
+      expect(kinds(record, taskId)).toEqual(["bot.message", "bot.message", "turn.ended"]);
+      nothingAfter(record, taskId, clock);
+    });
+
+    it("#4567: a reply whose run failed keeps every word shown live, written before its end", async () => {
+      const failed = { kind: "other", message: "Could not finish." } as const;
+      const made = pausing(
+        [
+          [
+            { type: "say", pieces: REPLY },
+            { type: "end", outcome: "failed", failure: failed },
+          ],
+        ],
+        wholeReply,
+      );
+      const { record, clock, worker, taskId } = made;
+      const shown: string[] = [];
+      made.live.follow(taskId, (piece) => {
+        shown.push(piece.text);
+        clock.advance(500);
+      });
+      send(record, taskId);
+      await worker.drain();
+
+      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "failed" }]);
+      expect(shown.at(-1)).toBe(replySoFar(3));
+      expect(record.snapshot(taskId).messages[1]?.text).toBe(replySoFar(3));
+      expect(kinds(record, taskId)).toEqual(["bot.message", "bot.message", "turn.ended"]);
+      nothingAfter(record, taskId, clock);
+    });
+
+    it("#4567: a thought whose run was stopped keeps all of it, written before its end", async () => {
+      // As a program that never says its thought ended.
+      const { record, clock, worker, paused, taskId } = pausing(
+        [
+          [
+            { ...thought, detail: thoughtSoFar(1) },
+            { type: "pause", ms: 500 },
+            { ...thought, detail: thoughtSoFar(2) },
+            { type: "pause", ms: 500 },
+            { ...thought, detail: thoughtSoFar(3) },
+            { type: "pause", ms: PAUSE },
+          ],
+        ],
+        (event) => event.type === "work_item" && event.status !== "running",
+      );
+      const turnId = turnOf(send(record, taskId));
+      const drained = worker.drain();
+      await paused;
+      command(record, "turn.stop", { turnId });
+      await drained;
+
+      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "stopped" }]);
+      expect(record.snapshot(taskId).items[0]?.detail).toBe(thoughtSoFar(3));
+      expect(kinds(record, taskId)).toEqual(["item.changed", "item.changed", "turn.ended"]);
+      nothingAfter(record, taskId, clock);
+    });
+
+    it("#4567: a whole reply is kept as it is when its run ends right after it", async () => {
+      const { record, clock, worker, paused, go, taskId } = replyThenPause();
+      send(record, taskId);
+      const drained = worker.drain();
+      await paused;
+      // Its last words, and then its end, come within two seconds of a piece held.
+      go();
+      await drained;
+
+      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "finished" }]);
+      expect(record.snapshot(taskId).messages[1]).toMatchObject({
+        text: replySoFar(4),
+        status: "whole",
+      });
+      expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(4)]);
+      nothingAfter(record, taskId, clock);
+    });
+
+    it("#4567: a reply going on as the engine closes keeps every word shown live", async () => {
+      const { record, clock, worker, runner, paused, taskId, shown } = replyThenPause(
+        REPLY,
+        500,
+        false,
+      );
+      send(record, taskId);
+      void worker.drain();
+      await paused;
+      await runner.close();
+      expect(record.snapshot(taskId).messages[1]?.text).toBe(shown.at(-1));
+      expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(3)]);
+      nothingAfter(record, taskId, clock);
+    });
   });
 
   it("runs two tasks' turns at once and a task's own turns one after the other", async () => {
@@ -889,7 +1233,8 @@ describe("migration 38", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM items").all()).toEqual(
-      // And from 52, no item from before is a call of the engine's own.
+      // And from 52, no item from before is a call of the engine's own; from 62, none found its
+      // item already there; from 86, none says which given files it read.
       before.map((row) => ({
         ...row,
         started_at: null,
@@ -897,8 +1242,29 @@ describe("migration 38", () => {
         changes_json: null,
         engine_tool: null,
         engine_title: null,
+        engine_existed: null,
+        files_read_json: null,
       })),
     );
+  });
+});
+
+describe("migration 82", () => {
+  it("#4211: keeps the work item an approval is for, in its event and in the record", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "rm -rf /srv/media/cache/thumbs" },
+          { type: "ask", id: "a1", kind: "approval", prompt: "rm", options: YES_NO, itemId: "w1" },
+        ],
+      ],
+    });
+    const { record } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    send(record, taskId);
+    expect((await waiting).payload).toMatchObject({ requestId: "a1", itemId: "w1" });
+    expect(record.snapshot(taskId).requests).toMatchObject([{ id: "a1", itemId: "w1" }]);
   });
 });
 

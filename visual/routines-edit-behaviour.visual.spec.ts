@@ -6,10 +6,11 @@
 import type { ClawtrateState, ConnectionState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, moveTarget, NOW, openFixture, sentStamp, SIZES } from "./fixture.ts";
+import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 import { onEngine } from "./routines-helpers.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
-const READ = "scene=main&routines=on";
+const READ = "scene=main&routines=on&access=read";
 const size = (name: string) => SIZES.find((each) => each.name === name)!;
 const view = (page: Page) => page.getByTestId("routines-view");
 const editor = (page: Page) => page.getByTestId("routine-editor");
@@ -147,7 +148,7 @@ const created = (page: Page) =>
   );
 
 async function setAdmin(page: Page, admin: boolean) {
-  await setConnection(page, { canAdmin: admin });
+  await setConnection(page, { canManage: admin });
 }
 
 test.describe("1440", () => {
@@ -169,7 +170,7 @@ test.describe("1440", () => {
     await expect(view(page).locator('button[data-variant="primary"]')).toHaveCount(1);
     const templates = view(page).getByTestId("routine-templates");
     await expect(templates.getByRole("heading")).toHaveText("Create your first routine");
-    await expect(templates.getByRole("button")).toHaveCount(3);
+    await expect(templates.getByRole("button")).toHaveCount(2);
   });
 
   test("F-191: the bot filter's arrow sits inside it", async ({ page }) => {
@@ -279,11 +280,19 @@ test.describe("1440", () => {
     expect((await view(page).innerText()).match(/New York/g)).toHaveLength(1);
   });
 
-  test("F-189 F-354: a new routine is made in the form, and its page says it waits for its first time", async ({
+  test("F-189 F-354: a new routine takes the time set on the slider and waits for its first run", async ({
     page,
   }) => {
     await open(page);
     await fillNew(page);
+    const slider = editor(page).getByRole("slider", { name: "Time of day" });
+    const time = editor(page).getByLabel("Time", { exact: true });
+    await slider.click();
+    await expect(time).toHaveValue("12:00");
+    await time.fill("08:17");
+    await expect(slider).toHaveAttribute("aria-valuetext", "8:17 AM");
+    await slider.press("ArrowLeft");
+    await expect(time).toHaveValue("08:15");
     // From Weekdays, Choose days starts on the five; Monday and Friday stay.
     await repeats(page, "Choose days");
     for (const day of ["Tuesday", "Wednesday", "Thursday"])
@@ -291,7 +300,7 @@ test.describe("1440", () => {
     // Pip has one routine in London and one in New York: a tie starts in this device's zone, so
     // no other time is shown beside it.
     await expect(editor(page).getByTestId("preview")).toHaveText(
-      "Next run · Fri Nov 20 at 8:00 AM",
+      "Next run · Fri Nov 20 at 8:15 AM",
     );
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
@@ -835,7 +844,7 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
       "Morning digest",
     );
-    await expect(page.getByTestId("b-announcer")).toHaveText("Paused Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest”");
     await row(page, "Morning digest").locator(".r-row-main").click();
     await page
       .getByTestId("routine-editor")
@@ -857,6 +866,18 @@ test.describe("1440", () => {
       "aria-checked",
       "true",
     );
+  });
+
+  test("#4560: a routine queued twice is said twice, however late the page is drawn", async ({
+    page,
+  }) => {
+    await openPage(page, "Morning digest");
+    await watchLiveRegions(page);
+    for (const times of [1, 2]) {
+      if (times === 2) await framesAtOnce(page);
+      await view(page).getByRole("button", { name: "Run now" }).click();
+      await expect.poll(() => timesSaid(page, "Queued Morning digest")).toBe(times);
+    }
   });
 
   test("F-351: Run now runs it; one in progress or refused says so", async ({ page }) => {

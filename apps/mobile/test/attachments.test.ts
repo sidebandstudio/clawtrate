@@ -1,29 +1,25 @@
 // Files from "+" on iPhone (#54: F-284, F-285, F-286), rendered: the real chat and its composer
 // over a real engine in this process (fixtures/engine-chat.ts), with the phone's file store and the
-// limits its engine client checks a message against, as the app makes them. A message written
-// offline (F-287) stays on core's in-memory gateway: on the engine a chat that is reconnecting
-// draws no composer. The system's pickers are a fake that hands back files of the test's own;
-// their native side has checks of its own here, over Expo's modules as stand-ins. Files under a
-// message are drawn by `SentFiles`, which has tests of its own (own-pictures.test.ts), so here it
-// is a host element that keeps its props.
+// limits its engine client checks a message against, as the app makes them. The system's pickers
+// are a fake that hands back files of the test's own; their native side has checks of its own
+// here, over Expo's modules as stand-ins. Files above a message's words are drawn by `SentFiles`,
+// which has tests of its own (own-pictures.test.ts), so here it is a host element that keeps its
+// props.
 
 import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
-  createBridgeSession,
   fromBase64,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   toBase64,
   type Task,
 } from "@clawtrate/core";
 import { ENGINE_ATTACHMENTS, ENGINE_SEND_LIMITS } from "@clawtrate/engine-client";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KEY, openTask, sentTexts } from "../../../packages/core/test/client-harness.ts";
-import type { FakeGateway } from "../../../packages/core/test/fake-gateway.ts";
+import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { mount, stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttached, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
@@ -95,7 +91,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
@@ -211,8 +216,6 @@ vi.mock("expo-file-system", () => {
   return { File, Directory, Paths: { cache: { uri: CACHE } } };
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const BOT = {
   id: "otto",
   name: "Otto",
@@ -221,16 +224,6 @@ const BOT = {
   theme: null,
   model: null,
   isDefault: false,
-};
-const TASK: Task = {
-  key: KEY,
-  botId: "otto",
-  sessionId: null,
-  title: "Disk space",
-  preview: null,
-  updatedAt: null,
-  status: "idle",
-  unread: false,
 };
 const MIB = 1024 * 1024;
 /** A credential this device holds: never shown, a file's name included. */
@@ -243,9 +236,8 @@ beforeEach(() => {
   native.hasCamera = true;
   native.sizes = new Map();
   native.exists = new Set();
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 /** The system's pickers, as the test sets them: what each gives, and each read and delete. */
 type FakePickers = Pickers & {
@@ -338,23 +330,21 @@ type Drawn = {
   update: (screen: Screen) => Promise<void>;
 };
 
-/** The chat of a task, drawn from the client's state, over a session with core's file store. */
+/** The chat of a task, drawn from the client's state, over the engine's session and file store. */
 async function draw(
-  client: ClawtrateClient,
-  screen: Screen = {},
+  client: EngineChat["me"]["client"],
+  screen: Screen,
   options: {
     drafts?: Drafts;
     refuse?: (command: BridgeCommand) => Error | null;
     /** What a command waits for before it is answered or refused. */
     wait?: (command: BridgeCommand) => Promise<void> | null;
-    /** The engine whose session and file store answer the screens, in place of core's own. */
-    engine?: EngineChat;
-  } = {},
+    engine: EngineChat;
+  },
 ): Promise<Drawn> {
   const pickers = fakePickers();
-  let ids = 0;
-  const store = options.engine?.files ?? new AttachmentStore({ newId: () => `held-${(ids += 1)}` });
-  const session = options.engine?.session ?? createBridgeSession(client, { attachments: store });
+  const store = options.engine.files;
+  const session = options.engine.session;
   const drafts = options.drafts ?? createDrafts(memoryStorage(), client.store);
   const commands: BridgeCommand[] = [];
   const attached = createAttached(store, pickers);
@@ -384,11 +374,9 @@ async function draw(
           bot: BOT,
           task:
             task ??
-            (options.engine
-              ? state.tasksByBot[options.engine.botId]!.find(
-                  (each) => each.key === options.engine!.key,
-                )!
-              : TASK),
+            state.tasksByBot[options.engine.botId]!.find(
+              (each) => each.key === options.engine.key,
+            )!,
           now: 0,
           onBack: () => {},
           onRead: () => {},
@@ -401,10 +389,7 @@ async function draw(
       { value: runtime },
       createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live, each)),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree(screen), { createNodeMock });
-  });
+  const renderer = await mount(tree(screen), { createNodeMock });
   return {
     renderer,
     commands,
@@ -433,13 +418,14 @@ const type = (drawn: Drawn, text: string) =>
   act(async () => one(drawn, "composer-field").props.onChangeText(text));
 const settle = (check: () => boolean) => act(() => until(check));
 
+/** Choose an item in "+"'s system menu, as iOS sends it. */
+const pick = (drawn: Drawn, which: "photos" | "camera" | "files") =>
+  one(drawn, "attach").props.onChoose({ nativeEvent: { id: `attach:${which}`, offer: 0 } });
 /** Open "+" and choose its item `index` (Photos, Camera, Files), with what the picker gives. */
 async function choose(drawn: Drawn, which: "photos" | "camera" | "files", picked: Picked | Error) {
   drawn.pickers.next[which] = picked;
-  await press(one(drawn, "attach"));
-  const sheet = native.sheets.at(-1)!;
   await act(async () => {
-    sheet.pick(["photos", "camera", "files"].indexOf(which));
+    pick(drawn, which);
     await sleep(0);
   });
 }
@@ -465,38 +451,6 @@ const filesShown = (drawn: Drawn) =>
   drawn.renderer.root
     .findAll((node) => (node.type as unknown) === "SentFiles")
     .map((node) => (node.props.files as Array<{ fileName: string }>).map((f) => f.fileName));
-
-type Sent = {
-  message: string;
-  attachments?: Array<{ type: string; mimeType: string; fileName: string; content: string }>;
-};
-const sends = (gateway: FakeGateway) => gateway.calls("chat.send") as Sent[];
-
-// Still on core's in-memory gateway: a message written offline waits in core's outbox and goes on
-// reconnect. On the engine a chat that is reconnecting draws no composer, so there is nowhere to
-// write one (as composer.test.ts's F-287 says).
-describe("a message with files written offline, on a gateway (F-287)", () => {
-  it("F-287: written offline, files and words are marked to send after reconnect and sent exactly once", async () => {
-    const { client, gateway, transcript } = await openTask();
-    const drawn = await draw(client);
-    gateway.refuseConnections = true;
-    gateway.dropAll();
-    await settle(() => client.state.connection.status !== "connected");
-    await type(drawn, "While you were away");
-    await choose(drawn, "files", files(chosen(drawn.pickers, "notes.txt", "text/plain", NOTES)));
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox.length === 1);
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Sends when reconnected"]);
-    expect(filesShown(drawn)).toEqual([["notes.txt"]]);
-    expect(sends(gateway)).toEqual([]);
-    gateway.refuseConnections = false;
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    await act(() => sleep(60));
-    expect(sentTexts(gateway)).toEqual(["While you were away"]);
-    expect(sends(gateway)[0]!.attachments!.map((each) => each.fileName)).toEqual(["notes.txt"]);
-    client.stop();
-  });
-});
 
 describe("more files than a message can carry (F-285)", () => {
   it("F-285: more files than a message can carry, however they came, says so under them in the desktop's words", () => {
@@ -781,7 +735,7 @@ async function onEngine(
     files: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     fileLimits: ENGINE_SEND_LIMITS,
   });
-  const client = chat.me.client as unknown as ClawtrateClient;
+  const client = chat.me.client;
   const drafts = typeof options.drafts === "function" ? await options.drafts(chat) : options.drafts;
   const drawn = await draw(client, screen, {
     engine: chat,
@@ -809,26 +763,29 @@ async function onEngine(
 }
 
 describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
-  it('F-284: "+" at the left of the bar opens Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
+  it('F-284 #3417: "+" at the left of the bar opens a system menu of Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
     const { drawn } = await onEngine();
     // "+" comes first in the bar, a round 40-point button with a 44-point target.
     const bar = one(drawn, "composer");
     const first = bar.findAll(
       (node) => typeof node.type === "string" && node !== bar && node.props.testID,
     )[0]!;
+    // #3417: the system's menu button, its symbol "plus", with a 44-point target.
     expect(first.props).toMatchObject({
       testID: "attach",
-      accessibilityRole: "button",
-      accessibilityLabel: "Attach files",
-      hitSlop: 2,
+      symbol: "plus",
+      buttonLabel: "Attach files",
+      style: { width: 44, height: 44, margin: -2 },
     });
-    await press(one(drawn, "attach"));
-    expect(native.sheets.at(-1)!.options).toEqual({
-      options: ["Photos", "Camera", "Files", "Cancel"],
-      cancelButtonIndex: 3,
+    expect(first.props.menu).toEqual({
+      offer: 0,
+      rows: [
+        { id: "attach:photos", title: "Photos", symbol: "photo.on.rectangle" },
+        { id: "attach:camera", title: "Camera", symbol: "camera" },
+        { id: "attach:files", title: "Files", symbol: "folder" },
+      ],
     });
-    // Cancel adds nothing, and asks no picker.
-    await act(async () => native.sheets.at(-1)!.pick(3));
+    // Opening the menu asks no picker.
     expect(drawn.pickers.rooms).toEqual([]);
     expect(all(drawn, "attached")).toHaveLength(0);
     await choose(
@@ -1100,6 +1057,41 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(sent().at(-1)!.key).not.toBe(gone);
   });
 
+  it("#4899: a new task's message with files refused at the bot's weekly limit takes its empty task away; Send again makes another", async () => {
+    const atLimit = "Otto has used its 1,000 tokens this week. New work can start on Monday.";
+    const weekLimit = {
+      botId: BOT.id,
+      botName: "Otto",
+      tokens: 1000,
+      resetsAt: 0,
+      mayChange: true,
+    };
+    let refusals = 1;
+    const { drawn, client, sent } = await onEngine(
+      { newTask: true },
+      {
+        refuse: (command) =>
+          command.type === "sendMessage" && refusals-- > 0
+            ? Object.assign(new Error(atLimit), { weekLimit })
+            : null,
+      },
+    );
+    const tasks = () => client.store.get().tasksByBot[BOT.id]!.map((each) => each.key);
+    const before = tasks();
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(texts(drawn, "composer-notice")).toEqual([`Couldn't start this task.${atLimit}`]);
+    expect(one(drawn, "composer-field").props.value).toBe("Here is the disk report");
+    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    await settle(() => tasks().length === before.length);
+    expect(tasks()).toEqual(before);
+    await press(one(drawn, "send"));
+    await settle(() => sent().length === 1 && tasks().length === before.length + 1);
+    expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(2);
+  });
+
   it("F-708 F-284: a new task's first message with no answer opens its task and leaves its files out of New task", async () => {
     let unanswered = 1;
     const { drawn } = await onEngine(
@@ -1321,11 +1313,11 @@ describe("a file the engine won't take (F-285)", () => {
 });
 
 describe("a message with files on its way to the engine (F-286)", () => {
-  /** The files `SentFiles` is given under your message on its way, and that message's key. */
+  /** The files `SentFiles` is given above your words on their way, and that message's key. */
   const underOutgoing = (drawn: Drawn) =>
     one(drawn, "outgoing").findAll((node) => (node.type as unknown) === "SentFiles");
 
-  it("F-286: shows Sending with its files under it while it goes, then the engine's row with them, shown once", async () => {
+  it("F-286: shows Sending with its files above its words while it goes, then the engine's row with them, shown once", async () => {
     const { chat, drawn, kept, outbox } = await onEngine();
     await type(drawn, "Here is the shelf");
     await choose(drawn, "photos", files(chosen(drawn.pickers, "shelf.png", "image/png", SHOT)));
@@ -1497,11 +1489,13 @@ describe("a message with files that doesn't go, on the engine", () => {
 describe("files follow their draft, on the engine", () => {
   it("another task shows its own files and none of these; back in the first, they are there", async () => {
     const { chat, drawn, sent } = await onEngine();
-    const { key: other } = await chat.session.apply({
-      type: "newTask",
-      botId: chat.botId,
-      label: "Backups",
-    });
+    const { key: other } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Backups",
+      }),
+    );
     await settle(() => chat.me.client.state.tasksByBot[chat.botId]!.some((t) => t.key === other));
     const task = (key: string) =>
       chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
@@ -1515,18 +1509,19 @@ describe("files follow their draft, on the engine", () => {
 
   it("files a picker gives after the screen moved on go to the draft it was opened for", async () => {
     const { chat, drawn } = await onEngine();
-    const { key: other } = await chat.session.apply({
-      type: "newTask",
-      botId: chat.botId,
-      label: "Backups",
-    });
+    const { key: other } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Backups",
+      }),
+    );
     await settle(() => chat.me.client.state.tasksByBot[chat.botId]!.some((t) => t.key === other));
     const task = (key: string) =>
       chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
     const picked = deferred<Picked>();
     drawn.pickers.files = () => picked.promise;
-    await press(one(drawn, "attach"));
-    await act(async () => native.sheets.at(-1)!.pick(2));
+    await act(async () => pick(drawn, "files"));
     await drawn.update({ task: task(other) });
     await act(async () =>
       picked.resolve(files(chosen(drawn.pickers, "a.txt", "text/plain", NOTES))),

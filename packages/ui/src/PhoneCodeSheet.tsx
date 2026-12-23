@@ -5,13 +5,20 @@
 // computer's sheet and a machine's page draw the same sheet. Drawn inside a `Dialog`.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toQR } from "toqr";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 
 /** The QR code as one SVG path, with a quiet zone of four modules, drawn here on the device. */
-export function PhoneQr({ text }: { text: string }) {
+export function PhoneQr({
+  text,
+  label = "QR code of the setup code",
+}: {
+  text: string;
+  label?: string;
+}) {
   const path = useMemo(() => {
     const modules = toQR(text);
     const size = Math.round(Math.sqrt(modules.length));
@@ -25,7 +32,7 @@ export function PhoneQr({ text }: { text: string }) {
       className="phone-qr"
       viewBox={`0 0 ${path.view} ${path.view}`}
       role="img"
-      aria-label="QR code of the setup code"
+      aria-label={label}
       shapeRendering="crispEdges"
     >
       <path d={path.d} fill="currentColor" />
@@ -51,7 +58,7 @@ export type ShownPhoneCode = {
 export type JoinedPhone = { deviceId: string; name: string };
 
 /** The time, kept whole on a narrow line: no break between its numbers and its AM or PM. */
-const clock = (ms: number) =>
+export const clock = (ms: number) =>
   new Date(ms)
     .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     .replace(/\s/g, "\u00a0");
@@ -90,11 +97,19 @@ export const PHONE_SHEET_WORDS = {
 const W = PHONE_SHEET_WORDS;
 
 /** The sheet's title between an empty corner and Close, as the design draws it. */
-export function PhoneSheetHead({ onClose }: { onClose: () => void }) {
+export function PhoneSheetHead({
+  title = W.title,
+  id = "phone-sheet-title",
+  onClose,
+}: {
+  title?: string;
+  id?: string;
+  onClose: () => void;
+}) {
   return (
     <div className="other-sheet-head">
-      <h2 id="phone-sheet-title" tabIndex={-1}>
-        {W.title}
+      <h2 id={id} tabIndex={-1}>
+        {title}
       </h2>
       <button
         type="button"
@@ -291,7 +306,10 @@ export function JoinedPanel({
   );
 }
 
-/** Panel 6: Remove asks first, because it can't be undone. */
+/**
+ * Panel 6: Remove asks first, because it can't be undone. Drawn beside the sheet, not inside it: the
+ * sheet is out of sight while this is open.
+ */
 function RemoveAsk({
   name,
   onCancel,
@@ -301,7 +319,7 @@ function RemoveAsk({
   onCancel: () => void;
   onRemove: () => void;
 }) {
-  return (
+  return createPortal(
     <Dialog
       kind="confirm"
       labelledBy="phone-remove-title"
@@ -324,6 +342,25 @@ function RemoveAsk({
           </button>
         </div>
       </div>
-    </Dialog>
+    </Dialog>,
+    document.body,
   );
+}
+
+/**
+ * Settings › Your iPhone, on a Connect a phone row: for each `ask` (a count, 0 for none), makes a
+ * code once, only while the row offers Make a code and asks nothing (`ready`), then calls
+ * `onAsked`. A row that is busy or stopped is only shown, and says why itself: the ask is dropped
+ * either way, so nothing the row does later makes a code without a fresh press.
+ */
+export function usePressOnAsk(ask: number, ready: boolean, make: () => void, onAsked: () => void) {
+  // React runs a mount's effect twice in development: the second must not make another.
+  const done = useRef(0);
+  useEffect(() => {
+    if (ask === 0 || done.current === ask) return;
+    done.current = ask;
+    if (ready) make();
+    onAsked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask]);
 }

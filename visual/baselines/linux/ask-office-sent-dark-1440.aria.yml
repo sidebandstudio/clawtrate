@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Studio, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -72,6 +72,10 @@
     - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
@@ -80,22 +84,18 @@
     - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
-    - status: The gateway didn't hand this file over, so it can't be saved.
-    - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
-      - button "More for Otto's message"
-    - group: Worked 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
-    - button "Save route.csv": Save
-    - status
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
     - group "You":
       - paragraph: Send the trail report, the crew rota, last month's minutes and the site notes.
     - toolbar "Actions for your message":
@@ -107,6 +107,10 @@
     - button "trail-report.docx, Word document, 178 KB. Open in the Work pane.": trail-report.docx Word document · 178 KB
     - button "Save trail-report.docx": Save
     - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
     - button "Save crew-rota.docx": Save
     - status
@@ -116,10 +120,6 @@
     - button "site-notes.docx, Word document, 5.1 KB. Open in the Work pane.": site-notes.docx Word document · 5.1 KB
     - button "Save site-notes.docx": Save
     - status
-    - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
-      - button "More for Otto's message"
     - blockquote:
       - paragraph: trail-report.docx · under What we found
       - paragraph: "•Ridge top: the trail sign is gone."
@@ -133,7 +133,7 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status: Otto is working
 - complementary "Work":
   - separator "Work pane width"
@@ -144,9 +144,7 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
     - heading "trail-report.docx" [level=3]
@@ -160,80 +158,82 @@
     - button "Previous file"
     - text: File 5 of 8
     - button "Next file"
-    - heading "Trail maintenance report" [level=1]
-    - paragraph:
-      - text: Prepared for the volunteer crew after the spring walk of the ridge loop.
-      - strong: Two bridges
-      - text: need work before summer, and
-      - emphasis: one sign
-      - text: is missing. The old start time of 06:30 is now 07:30.
-      - superscript: "1"
-    - heading "What we found" [level=1]
-    - list:
-      - listitem:
-        - text: "• Fern gully bridge: two boards cracked."
+    - region "trail-report.docx":
+      - group "Page 1 of 2":
+        - heading "Trail maintenance report" [level=1]
+        - paragraph:
+          - text: Prepared for the volunteer crew after the spring walk of the ridge loop.
+          - strong: Two bridges
+          - text: need work before summer, and
+          - emphasis: one sign
+          - text: is missing. The old start time of 06:30 is now 07:30.
+          - superscript: "1"
+        - heading "What we found" [level=1]
         - list:
-          - listitem: ◦ The left rail is loose.
-      - listitem: "• Ridge top: the trail sign is gone."
-      - listitem: "• Old mill: the path is clear."
-    - heading "Work, in order" [level=1]
-    - list:
-      - listitem:
-        - text: 1. Replace the cracked boards.
+          - listitem:
+            - text: "• Fern gully bridge: two boards cracked."
+            - list:
+              - listitem: ◦ The left rail is loose.
+          - listitem: "• Ridge top: the trail sign is gone."
+          - listitem: "• Old mill: the path is clear."
+        - heading "Work, in order" [level=1]
         - list:
-          - listitem: 1.a) Order two boards of the same width.
-          - listitem: 1.b) Fix the rail at the same visit.
-      - listitem: 2. Put up a new sign at the ridge top.
-    - heading "Costs" [level=2]
-    - table:
-      - rowgroup:
-        - row "Item Count Cost":
-          - columnheader "Item":
-            - paragraph:
-              - strong: Item
-          - columnheader "Count":
-            - paragraph:
-              - strong: Count
-          - columnheader "Cost":
-            - paragraph:
-              - strong: Cost
-        - row "Boards 2 64.00":
-          - cell "Boards":
-            - paragraph: Boards
-          - cell "2":
-            - paragraph: "2"
-          - cell "64.00":
-            - paragraph: "64.00"
-        - row "Rail screws 12 9.60":
-          - cell "Rail screws":
-            - paragraph: Rail screws
-          - cell "12":
-            - paragraph: "12"
-          - cell "9.60":
-            - paragraph: "9.60"
-        - row "Sign 1 38.00":
-          - cell "Sign":
-            - paragraph: Sign
-          - cell "1":
-            - paragraph: "1"
-          - cell "38.00":
-            - paragraph: "38.00"
-    - paragraph: "The bridge after the storm:"
-    - paragraph:
-      - button "The fern gully bridge, with its two cracked boards":
-        - img "The fern gully bridge, with its two cracked boards"
-      - button "More"
-      - status
-    - paragraph:
-      - text: The crew's notes are kept with the club; see
-      - link "the trail page":
-        - /url: https://trails.example/ridge-loop
-      - text: for the map.
-    - separator
-    - heading "Next walk" [level=1]
-    - paragraph: The next walk is on the first Saturday of June.
-    - list "Notes":
-      - listitem:
-        - paragraph: The time changed at the club meeting in March.
+          - listitem:
+            - text: 1. Replace the cracked boards.
+            - list:
+              - listitem: 1.a) Order two boards of the same width.
+              - listitem: 1.b) Fix the rail at the same visit.
+          - listitem: 2. Put up a new sign at the ridge top.
+        - heading "Costs" [level=2]
+        - table:
+          - rowgroup:
+            - row "Item Count Cost":
+              - columnheader "Item":
+                - paragraph:
+                  - strong: Item
+              - columnheader "Count":
+                - paragraph:
+                  - strong: Count
+              - columnheader "Cost":
+                - paragraph:
+                  - strong: Cost
+            - row "Boards 2 64.00":
+              - cell "Boards":
+                - paragraph: Boards
+              - cell "2":
+                - paragraph: "2"
+              - cell "64.00":
+                - paragraph: "64.00"
+            - row "Rail screws 12 9.60":
+              - cell "Rail screws":
+                - paragraph: Rail screws
+              - cell "12":
+                - paragraph: "12"
+              - cell "9.60":
+                - paragraph: "9.60"
+            - row "Sign 1 38.00":
+              - cell "Sign":
+                - paragraph: Sign
+              - cell "1":
+                - paragraph: "1"
+              - cell "38.00":
+                - paragraph: "38.00"
+        - paragraph: "The bridge after the storm:"
+        - paragraph:
+          - button "The fern gully bridge, with its two cracked boards":
+            - img "The fern gully bridge, with its two cracked boards"
+          - button "More"
+          - status
+        - paragraph:
+          - text: The crew's notes are kept with the club; see
+          - link "the trail page":
+            - /url: https://trails.example/ridge-loop
+          - text: for the map.
+      - group "Page 2 of 2":
+        - heading "Next walk" [level=1]
+        - paragraph: The next walk is on the first Saturday of June.
+        - list "Notes":
+          - listitem:
+            - paragraph: The time changed at the club meeting in March.
   - status: Quoted trail-report.docx in your message
 - status

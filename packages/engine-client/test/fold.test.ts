@@ -2,10 +2,15 @@
 import {
   callFromStep,
   cutRow,
+  engineRowTitle,
+  firstUnseen,
+  jsonTextLength,
   HELD_MARK,
   initialState,
   isPersonsOwn,
+  kindPhrase,
   lineOf,
+  MAX_PLUGIN_DETAIL_CHARS,
   recentActions,
   replyRow,
   retryPlan,
@@ -24,7 +29,16 @@ import {
   type StoredEvent,
   type WorkItem,
 } from "@clawtrate/engine/wire";
+import {
+  CARD_TEXT_MAX_CHARS,
+  cardText,
+  type AgentEvent,
+  type WorkItemEvent,
+} from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
+import { TurnUpdates } from "../../agents/src/acp/updates.ts";
+import { Translator } from "../../agents/src/claude/events.ts";
+import { Secrets } from "../../agents/src/codex/scrub.ts";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
 import {
@@ -229,6 +243,103 @@ describe("the task record", () => {
       ["i4", undefined, undefined],
       ["i5", "read_task", undefined],
     ]);
+    // Its step and call carry the record as kept, and nothing for a call it does not name.
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ engineTool, engineTitle }) => [engineTool, engineTitle])).toEqual([
+      ["read_task", "Harbour notes"],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+      ["read_task", undefined],
+    ]);
+  });
+
+  it("#3546: keeps that an engine call found its item already there, only with its tool", () => {
+    const remember = (itemId: string, more: Record<string, unknown>) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId,
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: remember",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      remember("i1", { engineTool: "remember", engineTitle: "Likes tea." }),
+      // Marked once it answered: a later change that says so adds it.
+      remember("i1", { engineTool: "remember", engineTitle: "Likes tea.", engineExisted: true }),
+      remember("i2", { engineTool: "remember", engineTitle: "Likes tea." }),
+      remember("i3", { engineExisted: true }),
+    ]);
+    expect(record.items.map(({ id, existed }) => [id, existed])).toEqual([
+      ["i1", true],
+      ["i2", undefined],
+      ["i3", undefined],
+    ]);
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ existed }) => existed)).toEqual([true, undefined, undefined]);
+  });
+
+  it("#3190: hides what the display filter hides in the title of the record an engine call acted on", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "i1",
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: read_task",
+        engineTool: "read_task",
+        engineTitle: "Harbour notes",
+      }),
+    ]);
+    // Only the record's title names what is hidden: the item is shown with it hidden all the same.
+    const shown = shownRecord(record, (text) => text.replaceAll("Harbour", "Maple"));
+    expect(shown.items[0]).not.toBe(record.items[0]);
+    expect(shown.items[0]!.engineTitle).toBe("Maple notes");
+    const step = transcriptOf("t1", shown, 10).runs[0]!.steps[0]!;
+    expect(step.engineTitle).toBe("Maple notes");
+    // Nothing to hide: the same item.
+    expect(shownRecord(record, (text) => text).items[0]).toBe(record.items[0]);
+  });
+
+  it("#3190: gives a step the title its row shows, within the step's bound, from the longest the engine sends", () => {
+    for (const raw of ["x".repeat(MAX_ENGINE_TITLE_CHARS), '"'.repeat(MAX_ENGINE_TITLE_CHARS)]) {
+      const item: WorkItem = {
+        id: "i1",
+        turnId: "u1",
+        taskId: "t1",
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: read_task",
+        detail: null,
+        ordinal: 1,
+        engineTool: "read_task",
+        engineTitle: raw,
+      };
+      const title = stepOf(item).engineTitle!;
+      expect(title).toBe(engineRowTitle(raw));
+      expect(title).toHaveLength(60);
+      expect(title.endsWith("…")).toBe(true);
+      expect(jsonTextLength(title)).toBeLessThanOrEqual(128);
+    }
   });
 
   it("keeps the command a client's message was sent by, the same live as in a snapshot", () => {
@@ -476,6 +587,43 @@ describe("streamed text after a drop", () => {
     expect(ended.live).toEqual({});
     expect(transcriptOf("t1", ended, 1).live).toBeNull();
   });
+
+  it("#157: goes with a task a snapshot says is gone, as with task.deleted, and a later piece is not kept", () => {
+    const queued = event("message.sent", {
+      messageId: "m4",
+      role: "person",
+      text: "Hi",
+      ordinal: 1,
+      startsTurn: "u4",
+    });
+    const began = event("turn.began", { turnId: "u4", canSteer: false });
+    const piece = { taskId: "t1", turnId: "u4", messageId: "b4", text: "Hel" };
+    const streaming = applyLive(applyEvents(empty, [queued, began]), piece);
+    expect(transcriptOf("t1", streaming, 1).live?.text).toBe("Hel");
+
+    const deleted = applyEvents(streaming, [event("task.deleted", { botId: "ada" })]);
+    const gone = fromSnapshot(
+      {
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: deleted.sequence,
+        task: null,
+        messages: [],
+        turns: [],
+        items: [],
+        requests: [],
+        earlier: false,
+      },
+      streaming,
+    );
+    for (const record of [deleted, gone]) {
+      expect(record.task).toBeNull();
+      expect(record.live).toEqual({});
+      expect(transcriptOf("t1", record, 1).live).toBeNull();
+      // A piece sent before the task went and read after it stays out.
+      expect(applyLive(record, { ...piece, text: "Hello" })).toBe(record);
+    }
+  });
 });
 
 describe("the transcript", () => {
@@ -575,6 +723,169 @@ describe("F-721: an approval's action and when it was answered", () => {
   });
 });
 
+it("#4211: a call waiting for approval is its waiting card, then runs again once answered", () => {
+  const command = "rm -rf /srv/media/cache/thumbs";
+  let record = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Clear the thumbnails",
+      ordinal: 1,
+      startsTurn: "u4",
+    }),
+    event("turn.began", { turnId: "u4", canSteer: false }),
+    event("item.changed", {
+      turnId: "u4",
+      itemId: "exec-1",
+      kind: "command",
+      status: "running",
+      title: command,
+    }),
+    event("request.changed", {
+      turnId: "u4",
+      requestId: "0",
+      kind: "approval",
+      prompt: command,
+      options: [
+        { id: "accept", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ],
+      status: "open",
+      action: { kind: "command", command },
+      itemId: "exec-1",
+    }),
+  ]);
+  let shown = transcriptOf("t1", record, 5);
+  const run = shown.runs[0]!;
+  expect(run.steps).toMatchObject([{ status: "waiting", approvalId: "u4:0" }]);
+  expect(shown.approvals).toMatchObject([{ id: "u4:0", status: "pending", toolCallId: "exec-1" }]);
+  expect(lineOf(callFromStep(run.steps[0]!, run))).toMatchObject({
+    outcome: "waiting",
+    spoken: `Wants to run ${command}, waiting for you`,
+  });
+
+  record = applyEvents(record, [
+    event("request.answered", { turnId: "u4", requestId: "0", answer: { optionId: "accept" } }),
+  ]);
+  shown = transcriptOf("t1", record, 5);
+  // Still linked, so its card can say which approval it waited on.
+  expect(shown.runs[0]!.steps).toMatchObject([{ status: "running", approvalId: "u4:0" }]);
+});
+
+describe("#4144: a bot's card asking to turn its Ask before changes off", () => {
+  const ids = { turnId: "u1", requestId: "asking-1" };
+  const card = {
+    ...ids,
+    kind: "approval",
+    prompt: "Let Ada work without asking you first?",
+    options: [
+      { id: "stop_asking", label: "Allow" },
+      { id: "decline", label: "Don't allow" },
+    ],
+  };
+  const opened = () =>
+    applyEvents(empty, [
+      event("turn.began", { turnId: ids.turnId, canSteer: false }),
+      event("request.changed", { ...card, status: "open", stopAsking: "asked" }),
+    ]);
+  const shown = (record: TaskRecord) => transcriptOf("t1", record, 5);
+
+  it("#4144: is drawn live as an approval with Allow and Don't allow, never always, each its own option", () => {
+    const record = opened();
+    expect(shown(record).questions).toEqual([]);
+    expect(shown(record).approvals).toMatchObject([
+      { status: "pending", stopAsking: "asked", allowedDecisions: ["allow-once", "deny"] },
+    ]);
+    const request = record.requests[0]!;
+    expect(optionFor(request, "allow-once")).toBe("stop_asking");
+    expect(optionFor(request, "deny")).toBe("decline");
+    expect(optionFor(request, "allow-always")).toBeUndefined();
+    // The same options on a request without the engine's mark are a question's.
+    const { stopAsking: _, ...plain } = request;
+    expect(drawnAs(plain)).toBe("question");
+  });
+
+  it("#4144: once settled, it says what the record holds: allowed, denied, or closed by a change", () => {
+    const answered = (optionId: string) =>
+      shown(applyEvents(opened(), [event("request.answered", { ...ids, answer: { optionId } })]))
+        .approvals;
+    expect(answered("stop_asking")).toMatchObject([{ status: "allowed", decision: "allow-once" }]);
+    expect(answered("decline")).toMatchObject([{ status: "denied", decision: "deny" }]);
+    const waiting = opened();
+    const changed = { ...card, status: "dismissed", stopAsking: "changed" };
+    const closed = applyEvents(waiting, [event("request.changed", changed)]);
+    expect(shown(closed).approvals).toMatchObject([{ status: "closed", stopAsking: "changed" }]);
+  });
+
+  it("#4144: its line is drawn from its fields, with no device where the engine named none", () => {
+    const said = (line: Record<string, unknown>) =>
+      shown(
+        applyEvents(empty, [
+          event("message.sent", {
+            messageId: "m1",
+            role: "system",
+            text: "Turned off.",
+            ordinal: 1,
+            line: { kind: "asking-turned-off", botId: "ada", ...line },
+          }),
+        ]),
+      ).items.map((item) => item.engineLine);
+    expect(said({ by: "device", device: "Kitchen iPad" })).toEqual([
+      { kind: "asking-turned-off", botId: "ada", by: "device", device: "Kitchen iPad" },
+    ]);
+    expect(said({ by: "device" })).toEqual([
+      { kind: "asking-turned-off", botId: "ada", by: "device" },
+    ]);
+  });
+});
+
+it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
+  const ids = { turnId: "u1", requestId: "mac" };
+  const action = {
+    kind: "access",
+    computer: "consent",
+    installClawtrate: true,
+    reinstallFor: "Ada",
+    macAccess: "checking",
+  };
+  const opened = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Write a note",
+      ordinal: 1,
+      startsTurn: ids.turnId,
+    }),
+    event("turn.began", { turnId: ids.turnId, canSteer: false }),
+    event("request.changed", {
+      ...ids,
+      kind: "approval",
+      prompt: "Ada wants to use this Mac",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Stop" },
+      ],
+      status: "open",
+      action,
+    }),
+  ]);
+  const answered = event("request.answered", { ...ids, answer: { optionId: "allow_once" } });
+  const record = applyEvents(opened, [answered]);
+  const closed = event("request.closed", ids);
+  const result = event("request.changed", {
+    ...ids,
+    status: "answered",
+    action: { ...action, macAccess: "granted" },
+  });
+  expect(transcriptOf("t1", record, 5).approvals[0]?.action).toEqual(action);
+  const installed = applyEvents(record, [result]);
+  expect(installed.requests[0]?.answeredAt).toBe(answered.occurredAt);
+  expect(transcriptOf("t1", installed, 5).approvals[0]?.action?.macAccess).toBe("granted");
+  const stopped = applyEvents(record, [closed, result]);
+  expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.macAccess).toBe("checking");
+  expect(applyEvents(empty, [result]).requests).toEqual([]);
+});
+
 describe("steps", () => {
   const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
     id: "i1",
@@ -617,6 +928,73 @@ describe("steps", () => {
     });
     expect([running.status, running.partial]).toEqual(["running", "1 passing"]);
   });
+
+  it("#4209: reads Claude Code's Read as reading its file, named by the path it holds", () => {
+    const path = "/var/log/backup/backup-2026-11-15.log";
+    const running = callFromStep(stepOf(item("tool_call", "Read", "running", path)), {
+      ...ended,
+      state: "running",
+    });
+    expect(kindPhrase(running)).toBe("Reading files");
+    expect(lineOf(running).running).toBe("Reading backup-2026-11-15.log");
+    expect(running.partial).toBeNull();
+    const done = lineOf(callFromStep(stepOf(item("tool_call", "Read", "completed", path)), ended));
+    expect([done.verb, done.object, done.detail]).toEqual(["Read", "backup-2026-11-15.log", ""]);
+    // A failed one holds its error instead: the file is not known.
+    const failed = callFromStep(stepOf(item("tool_call", "Read", "failed", "No such file")), ended);
+    expect([lineOf(failed).kind, failed.args, failed.text]).toEqual(["read", {}, "No such file"]);
+  });
+
+  /** The last item an adapter's events report, as the engine records it. */
+  const recorded = (events: readonly AgentEvent[]): WorkItem => {
+    const event = events.findLast((each): each is WorkItemEvent => each.type === "work_item")!;
+    return { ...item(event.kind, event.title, event.status, event.detail), id: event.id };
+  };
+  const working = { ...ended, state: "running" } as const;
+
+  it("#4222: reads Claude Code's Grep and Glob as the file searches they are, by their pattern", () => {
+    const translator = new Translator(new Secrets([]));
+    const use = (name: string, input: unknown) =>
+      recorded(
+        translator.events(
+          {
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: { id: `msg_${name}`, content: [{ type: "tool_use", id: name, name, input }] },
+          } as unknown as Parameters<Translator["events"]>[0],
+          "u",
+        ),
+      );
+    const grep = callFromStep(stepOf(use("Grep", { pattern: "TODO", path: "src" })), working);
+    expect([kindPhrase(grep), lineOf(grep).running]).toEqual(["Using tools", "Using grep"]);
+    expect(grep.partial).toBeNull();
+    const glob = lineOf(callFromStep(stepOf(use("Glob", { pattern: "**/*.md" })), working));
+    expect([glob.kind, glob.object, glob.detail]).toEqual(["tool", "glob", "**/*.md"]);
+  });
+
+  it("#4222: reads an ACP agent's read as reading the file it names", () => {
+    const updates = new TurnUpdates("u");
+    const read = updates.apply({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "Read a.ts",
+      kind: "read",
+      status: "in_progress",
+      locations: [{ path: "/work/src/a.ts" }],
+    });
+    const running = callFromStep(stepOf(recorded(read)), working);
+    expect([kindPhrase(running), lineOf(running).running]).toEqual([
+      "Reading files",
+      "Reading a.ts",
+    ]);
+    const done = updates.apply({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "c1",
+      status: "completed",
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
+    expect([line.verb, line.object]).toEqual(["Read", "a.ts"]);
+  });
 });
 
 describe("approvals", () => {
@@ -639,12 +1017,7 @@ describe("approvals", () => {
 
   it("offers only the decisions an agent's own options have, and sends that option", () => {
     const codex = ask(o("accept", "acceptForSession", "decline", "cancel"));
-    expect(approvalCard(codex, null).allowedDecisions).toEqual([
-      "allow-once",
-      "allow-always",
-      "deny",
-    ]);
-    expect(optionFor(codex, "allow-always")).toBe("acceptForSession");
+    expect(approvalCard(codex, null).allowedDecisions).toEqual(["allow-once", "deny"]);
     const older = ask(o("approved", "approved_for_session", "denied", "abort"));
     expect(optionFor(older, "deny")).toBe("denied");
     const elicitation = ask(o("accept", "decline", "cancel"));
@@ -654,6 +1027,48 @@ describe("approvals", () => {
       "allow-once",
       "deny",
     ]);
+  });
+
+  it("#3705: a connector approval from an older engine offers only Allow once and Deny", () => {
+    const request = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "tool", tool: "mcp__mail__send", exact: true },
+    });
+    expect(approvalCard(request, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(request, "allow-always")).toBeUndefined();
+    expect(optionFor(request, "allow-once")).toBe("allow_once");
+    expect(optionFor(request, "deny")).toBe("decline");
+  });
+
+  it("#3705: offers Always allow, the engine's own, only for an exact action, sent as the option that allows once", () => {
+    const action = { kind: "command" as const, command: "git status", exact: true as const };
+    const exact = ask(o("accept", "acceptForSession", "decline", "cancel"), { action });
+    expect(approvalCard(exact, null).allowedDecisions).toEqual([
+      "allow-once",
+      "allow-always",
+      "deny",
+    ]);
+    expect(optionFor(exact, "allow-always")).toBe("accept");
+    expect(
+      optionFor(ask(o("allow_once", "always_allow", "decline"), { action }), "allow-always"),
+    ).toBe("allow_once");
+    const loose = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "command", command: "ls" },
+    });
+    expect(approvalCard(loose, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    // Answered "Always allow", and answered by the engine from the list without a card.
+    const answered = ask(o("accept", "decline"), {
+      action,
+      status: "answered",
+      answer: { optionId: "accept", always: true },
+    });
+    expect(approvalCard(answered, null).decision).toBe("allow-always");
+    const standing = ask(o("accept", "decline"), {
+      action,
+      status: "answered",
+      answer: { optionId: "accept", standing: true },
+    });
+    const record: TaskRecord = { ...empty, requests: [standing] };
+    expect(transcriptOf("t1", record, 1).approvals).toEqual([]);
   });
 
   it("shows allowed or denied from the option chosen", () => {
@@ -687,6 +1102,43 @@ describe("approvals", () => {
         options.map((option) => option.label),
       );
     }
+  });
+
+  it("#4168: an engine tool's card carries the whole text the engine kept, and says when it was cut", () => {
+    const text = "Water the beds.\nThen the pots.";
+    expect(approvalCard(ask(o("accept", "decline"), { text }), null).plugin).toMatchObject({
+      detail: text,
+    });
+    expect(approvalCard(ask(o("accept", "decline")), null).plugin).toMatchObject({
+      detail: null,
+    });
+    expect(approvalCard(ask(o("accept", "decline")), null).plugin).not.toHaveProperty("detailCut");
+    const cut = ask(o("accept", "decline"), { text: "x".repeat(20_000), textCut: true });
+    expect(approvalCard(cut, null).plugin).toMatchObject({ detailCut: true });
+    // A card holds all the engine keeps.
+    expect(MAX_PLUGIN_DETAIL_CHARS).toBe(CARD_TEXT_MAX_CHARS);
+  });
+
+  it("#4168: a card carries a message of any length whenever the app would write part of it as a code", () => {
+    for (const char of [
+      "\u0007",
+      "\u00AD",
+      "\u034F",
+      "\u200B",
+      "\u200D\u200D",
+      "\u202E",
+      "\u2028",
+      "\u2800",
+      "\u3164",
+      "\uFE0F\uFE0F",
+      "\u{E0041}",
+      "\u{E0100}\u{E0100}",
+    ]) {
+      const message = `Hi${char}Bo`;
+      expect(firstUnseen(message)).toBeDefined();
+      expect(cardText("message_bot", { bot: "Bo", message })).toEqual({ text: message });
+    }
+    expect(cardText("message_bot", { bot: "Bo", message: "Hi Bo" })).toBeUndefined();
   });
 });
 
@@ -723,6 +1175,23 @@ describe("the shell and the connection", () => {
   });
   const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
 
+  it("#4315: carries when each action was allowed beside the actions, and nothing from an engine that keeps no times", () => {
+    const frame = shell("Garden");
+    const allowed = [{ kind: "command" as const, command: "git status" }];
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ allowed, allowedAt: [5] })).toMatchObject({ allowed, allowedAt: [5] });
+    expect(folded({ allowed })).not.toHaveProperty("allowedAt");
+  });
+
+  it("#4315: carries which programs may keep an always of their own, and nothing where none does", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ keptAlways: ["claude"] }).keptAlways).toEqual(["claude"]);
+    expect(folded({})).not.toHaveProperty("keptAlways");
+  });
+
   it("keeps every part the shell did not change", () => {
     const first = foldShell(initialState, shell("Garden"), read);
     expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([
@@ -732,6 +1201,29 @@ describe("the shell and the connection", () => {
     const renamed = foldShell(first, shell("Beds"), read);
     expect(renamed.bots).toBe(first.bots);
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
+  });
+
+  it("#3612: the shell leaves a missed routine's literal preview out of Markdown cleanup", () => {
+    const preview = 'The routine "A_B" was missed at 2026-12-07 07:30 (America/New_York).';
+    const frame = shell("Garden");
+    const missedRun = {
+      kind: "routine-missed" as const,
+      routineId: "c1",
+      name: "A_B",
+      timeZone: "America/New_York",
+      dueAt: Date.UTC(2026, 11, 7, 12, 30),
+      wallAt: Date.UTC(2026, 11, 7, 7, 30),
+    };
+    const state = foldShell(
+      initialState,
+      {
+        ...frame,
+        tasks: frame.tasks.map((task) => ({ ...task, preview, previewPlain: true, missedRun })),
+      },
+      read,
+    );
+    expect(state.tasksByBot.ada?.[0]?.preview).toBe(preview);
+    expect(state.tasksByBot.ada?.[0]?.missedRun).toEqual(missedRun);
   });
 
   it("F-017 lists a task's preview as plain text, without its Markdown marks", () => {
@@ -805,10 +1297,11 @@ describe("the shell and the connection", () => {
     expect(JSON.stringify(on)).not.toContain("tailscale serve");
     // The same again keeps the state.
     expect(foldShell(on, { ...shell("Garden"), tunnel }, read)).toBe(on);
-    // A paired device never holds it, nor any connection without the owner's grant.
-    expect(
-      foldShell(initialState, { ...shell("Garden"), tunnel }, read).connection,
-    ).not.toHaveProperty("tunnel");
+    // A paired device, or any connection without the owner's grant, holds only whether it serves
+    // the engine and could.
+    const paired = foldShell(initialState, { ...shell("Garden"), tunnel }, read);
+    expect(paired.connection.tunnel).toEqual({ on: true, available: true });
+    expect(JSON.stringify(paired)).not.toContain(name);
     // Off: whose entry it was goes with it. A reason this app doesn't know is only `failed`.
     const off = { looking: false, working: false, available: true, on: false, ours: true, command };
     expect(foldShell(on, { ...shell("Garden"), tunnel: off }, read).connection.tunnel).toEqual({
@@ -833,6 +1326,55 @@ describe("the shell and the connection", () => {
     expect(gone.connection.lan).toEqual(lan);
   });
 
+  it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
+    const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
+    const with$ = (
+      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      from = initialState,
+    ) =>
+      foldShell(
+        from,
+        {
+          ...shell("Garden"),
+          ...(tunnel && { tunnel: { looking: false, working: false, command: "", ...tunnel } }),
+        },
+        read,
+      );
+    // Not looked yet: neither there nor missing.
+    expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
+    const missing = with$({ on: false, available: false, reason: "not-found" });
+    expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    const ready = with$({ on: false, available: true }, missing);
+    expect(tunnelOf(ready)).toEqual({ on: false, available: true });
+    expect(with$({ on: false, available: true }, ready)).toBe(ready);
+    // A look that failed says nothing of it, and an engine that can't look gives none.
+    const failed = with$({ on: false, available: false, reason: "failed" }, ready);
+    expect(failed.connection).not.toHaveProperty("tunnel");
+    expect(with$(undefined, ready).connection).not.toHaveProperty("tunnel");
+  });
+
+  it("F-713 #2535: carries whether this computer joined another engine, and its move there", () => {
+    const moving = {
+      joined: true,
+      computer: "office.local",
+      move: {
+        id: "move-1",
+        bots: [{ id: "wren", name: "Wren" }],
+        moved: 0,
+        state: "moving" as const,
+        waitsForAllow: true as const,
+      },
+    };
+    const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
+    expect(on.engineWork).toEqual(moving);
+    expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
+    const moved = { ...moving, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    delete (moved.move as { waitsForAllow?: true }).waitsForAllow;
+    expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
+    // An engine that moves no bots of this computer, as another computer's, gives no `work`.
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
   it("says what the engine let this device do, or why it refused", () => {
     const welcome = {
       t: "welcome",
@@ -850,14 +1392,46 @@ describe("the shell and the connection", () => {
     expect(connection).toMatchObject({
       status: "connected",
       gatewayId: "engine",
-      canWrite: true,
-      canAdmin: false,
+      canOperate: true,
+      canManage: false,
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
+      routineRestore: false,
+      macComputer: false,
     });
+    const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
+    expect(manager.macComputer).toBe(true);
+    const grants = welcomed(
+      manager,
+      { ...welcome, scopes: ["manage"], macComputer: true, macAccessOnly: true },
+      11,
+    );
+    expect(grants.macAccessOnly).toBe(true);
+    expect(
+      welcomed(grants, { ...welcome, scopes: ["manage"], macComputer: true }, 12).macAccessOnly,
+    ).toBe(false);
+    const screen = welcomed(
+      connection,
+      { ...welcome, scopes: ["manage"], virtualScreen: true },
+      10,
+    );
+    expect(screen.virtualScreen).toBe(true);
+    expect(welcomed(screen, { ...welcome, scopes: ["manage"] }, 11).virtualScreen).toBe(false);
+    expect(
+      welcomed(screen, { ...welcome, scopes: ["read"], virtualScreen: true }, 11).virtualScreen,
+    ).toBe(false);
+    expect(welcomed(manager, { ...welcome, scopes: ["manage"] }, 11).macComputer).toBe(false);
+    expect(
+      welcomed(manager, { ...welcome, scopes: ["read"], macComputer: true }, 11).macComputer,
+    ).toBe(false);
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
+    ).toBe(true);
+    // An engine that keeps a deleted routine to put back says so; one from before says nothing.
+    expect(
+      welcomed(initialState.connection, { ...welcome, scopes: [], routineRestore: true }, 9)
+        .routineRestore,
     ).toBe(true);
     expect(refusal("protocol")).toMatchObject({
       code: "PROTOCOL_MISMATCH",
@@ -1431,6 +2005,22 @@ describe("F-616: what a turn gave the person with no message of its own", () => 
     expect(lineUnder(ended(["command", "steer", "command"]))).toBe("s1");
   });
 
+  it("#3888: a run another bot's message started, ended with no reply, has the line under that message", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Sort the photos",
+        ordinal: 1,
+        startsTurn: "u1",
+        fromBot: "pip",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    ]);
+    expect(lineUnder(record)).toBe("m1");
+  });
+
   it("F-616: a call read from a snapshot, whose place against the steer is not known, counts: no line", () => {
     const record = ended(["messaged", "steer"]);
     const snapshot = fromSnapshot({
@@ -1476,6 +2066,41 @@ describe("who wrote a message", () => {
       message.senderAgentId,
       message.sourceSessionKey,
     ]);
+
+  it("#4033: a streaming update keeps unchanged transcript lists and tools", () => {
+    const record = applyEvents(started, [
+      sent("m1", "u1", 1, { fromBot: "pip" }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      sent("m2", "u2", 2),
+    ]);
+    const before = transcriptOf("t1", record, 5);
+    const writing = applyEvents(record, [
+      event("bot.message", {
+        messageId: "b1",
+        turnId: "u1",
+        text: "Hello",
+        status: "streaming",
+        ordinal: 3,
+      }),
+    ]);
+    const after = transcriptOf("t1", writing, 6, undefined, [], {}, before);
+    expect(after.live?.text).toBe("Hello");
+    expect(after.items).toBe(before.items);
+    expect(after.outbox).toBe(before.outbox);
+    expect(after.interSession).toBe(before.interSession);
+    expect(after.mcpTools).toBe(before.mcpTools);
+
+    const edited = { ...record, messages: record.messages.map((m) => ({ ...m, text: "Edited" })) };
+    const previous = { ...after, mcpTools: { read: { server: "files", tool: "read" } } };
+    const changed = transcriptOf("t1", edited, 7, undefined, [], {}, previous);
+    expect(changed.items).not.toBe(after.items);
+    expect(changed.items[0]?.blocks[0]).toMatchObject({ text: "Edited" });
+    expect(changed.outbox).not.toBe(after.outbox);
+    expect(changed.outbox[0]?.text).toBe("Edited");
+    expect(changed.interSession).not.toBe(after.interSession);
+    expect(changed.interSession[0]?.text).toBe("Edited");
+    expect(changed.mcpTools).toEqual({});
+  });
 
   it("F-125: another bot's message is that bot's, live; the person's after it stays theirs", () => {
     const record = applyEvents(started, [
@@ -2089,6 +2714,19 @@ describe("a task a bot started with start_task", () => {
       ]);
     });
 
+    it("#4476: with the brief removed, the person's message there is theirs, live and in a snapshot", () => {
+      const sent = (messageId: string, ordinal: number, more: Record<string, unknown> = {}) =>
+        event("message.sent", { messageId, role: "person", text: "Hi", ordinal, ...more });
+      const theirs = [["m2", false, "person", true]];
+      const live = applyEvents(record([]), [
+        sent("m1", 1, { startsTurn: "u1" }),
+        event("turn.cancelled", { turnId: "u1", messageId: "m1" }),
+        sent("m2", 2, { byClient: true }),
+      ]);
+      expect(whose(live)).toEqual(theirs);
+      expect(whose(record(live.messages as Message[]))).toEqual(theirs);
+    });
+
     it("F-565: never waits in the person's outbox while its turn is queued", () => {
       const queued = applyEvents(record([]), [
         event("message.sent", {
@@ -2185,12 +2823,12 @@ describe("a routine's message", () => {
     expect(transcript.interSession).toEqual([]);
   });
 
-  it("F-616: a routine's turn that ended with no reply has no line; the person's own has one", () => {
+  it("F-616 #3888: a routine's turn that ended with no reply has the line the person's own has", () => {
     const transcript = transcriptOf("t1", applyEvents(empty, routines), 5);
     expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
-      null,
-      null,
-      null,
+      "byBot",
+      "byPerson",
+      "runNow",
       "mine",
     ]);
   });
@@ -2245,6 +2883,58 @@ describe("a routine's message", () => {
       null,
       { kind: "text", text: "m3 words", replyToId: null },
     ]);
+  });
+
+  it("#3612: a missed run remains structured even when the reader cannot use its zone or instant", () => {
+    const wallAt = Date.UTC(2026, 11, 7, 7, 30);
+    const events = [
+      { timeZone: "Unknown/Zone", dueAt: Date.UTC(2026, 11, 7, 12, 30) },
+      { timeZone: "UTC", dueAt: -1 },
+      { timeZone: "UTC" },
+    ].map((fields, i) =>
+      event("message.sent", {
+        messageId: `s${i}`,
+        ordinal: i + 1,
+        role: "system",
+        checkInId: "c1",
+        status: "whole",
+        text: "Earlier words",
+        missedRun: { kind: "routine-missed", name: "A_B", wallAt, ...fields },
+      }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual(
+      events.map(() => expect.objectContaining({ name: "A_B", wallAt })),
+    );
+  });
+
+  it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {
+    const missedRun = {
+      kind: "routine-missed",
+      name: "Daily check",
+      dueAt: Date.UTC(2026, 11, 7, 12, 30),
+      timeZone: "America/New_York",
+      wallAt: Date.UTC(2026, 11, 7, 7, 30),
+    };
+    const row = { role: "system", checkInId: "c1", status: "whole", text: "Earlier words" };
+    const record = applyEvents(empty, [
+      event("message.sent", { ...row, messageId: "s1", ordinal: 1, missedRun }),
+      event("message.sent", { ...row, messageId: "s2", ordinal: 2 }),
+    ]);
+    const [current, old] = transcriptOf("t1", record, 5).items;
+    expect(current).toMatchObject({
+      role: "system",
+      blocks: [{ kind: "text", text: row.text }],
+      missedRun: { ...missedRun, routineId: "c1" },
+    });
+    expect(old?.blocks).toEqual([{ kind: "text", text: row.text }]);
+    expect(current?.engineLine).toBeUndefined();
+    expect(old?.missedRun).toBeUndefined();
+    const shown = shownRecord(record, (text) => text.replace("Daily", "Morning"));
+    expect(transcriptOf("t1", shown, 5).items[0]?.missedRun).toMatchObject({
+      name: "Daily check",
+    });
+    expect(record.messages[0]?.missedRun?.name).toBe("Daily check");
   });
 
   it("leaves a missed run's line as it was", () => {
@@ -2479,6 +3169,48 @@ describe("a bot's questions and the person's answers", () => {
     expect(transcript.questions.map((card) => [card.status, card.answers])).toEqual([
       ["pending", null],
     ]);
+  });
+
+  it("#3617: a question open again no longer says who answered it", () => {
+    const answered = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+    ]);
+    const requests = answered.requests.map((each) => ({ ...each, answeredBy: { name: "sam" } }));
+    const cancelled = event("turn.cancelled", { turnId: "u2", messageId: "a1" });
+    const [open] = applyEvents({ ...answered, requests }, [cancelled]).requests;
+    expect(open).toMatchObject({ status: "open", answer: null });
+    expect(open).not.toHaveProperty("answeredBy");
+  });
+
+  it("#4331: an answer an archive set aside stays with its question, answered, and waits on no turn", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+      event("turn.cancelled", { turnId: "u2", messageId: "a1", answerKept: true }),
+    ]);
+    expect(record.turns.map((turn) => turn.id)).toEqual(["u1"]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(rows(transcript).at(-1)).toEqual([
+      "a1",
+      "user",
+      "Tulips",
+      { id: "u1:q1", question: ROSES },
+    ]);
+    expect(transcript.outbox).toEqual([]);
+    expect(transcript.questions.map((card) => card.status)).toEqual(["answered"]);
   });
 
   it("draws every bot message as its words alone, short or long, whatever its turn", () => {

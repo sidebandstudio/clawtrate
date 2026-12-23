@@ -13,3 +13,20 @@ export async function openBotSettings(page: Page): Promise<void> {
   if (await gear.isVisible()) await gear.click();
   await expect(title).toBeVisible();
 }
+
+/**
+ * One of the open bot's instruction files, from its Settings' first section (#3599): How it works
+ * (AGENTS.md) or Personality (SOUL.md). Returns the Settings region the editor is drawn in.
+ */
+export async function openInstructions(
+  page: Page,
+  row: "How it works" | "Personality" = "How it works",
+) {
+  await openBotSettings(page);
+  const settings = page.getByTestId("work-panel").getByRole("region", { name: "Bot settings" });
+  const back = settings.getByRole("button", { name: "Back to settings" });
+  if (await back.isVisible()) await back.click();
+  await settings.getByRole("button", { name: new RegExp(`^${row}`) }).click();
+  await expect(settings.getByRole("heading", { name: row, exact: true })).toBeVisible();
+  return settings;
+}

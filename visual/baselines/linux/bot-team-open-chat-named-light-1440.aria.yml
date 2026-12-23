@@ -1,0 +1,116 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats"
+          - button "Otto, working, 15 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Pip's chats" [expanded]
+          - button "Pip, a run failed, 4 tasks, planning": Pip planning
+          - button "New task with Pip"
+          - list "Pip's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Real estate"
+              - button "Settle Real estate"
+            - listitem:
+              - button "Trip to the coast in March, last run failed": Trip to the coast in March
+              - button "Settle Trip to the coast in March"
+            - listitem:
+              - button "Birthday dinner"
+              - button "Settle Birthday dinner"
+            - listitem:
+              - button "Show 1 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, 1 task, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Real estate, Pip leads. Who can see this?": Real estate
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Real estate" [level=1]
+    - text: Today 5:10 PM
+    - group "You":
+      - paragraph: Is 14 Willow Lane worth a tour?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: Pip asked Otto and Marlow
+    - article "Marlow":
+      - heading "Marlow 5:11 PM 4 actions by Marlow. Open in Marlow" [level=2]:
+        - text: Marlow
+        - time: 5:11 PM
+        - button "4 actions by Marlow. Open in Marlow": 4 actions
+      - paragraph:
+        - strong: Thursday at 5:30 PM or Saturday at 10:00 AM.
+        - text: Both are open for a tour of 30 minutes.
+      - paragraph: Friday is taken all day.
+    - article "Otto":
+      - heading "Otto 5:12 PM 9 actions by Otto. Open in Otto" [level=2]:
+        - text: Otto
+        - time: 5:12 PM
+        - button "9 actions by Otto. Open in Otto": 9 actions
+      - paragraph:
+        - strong: $608,000 to $624,000 is a fair range.
+        - text: The asking price of $620,000 is near its top.
+      - paragraph: "Three homes on the same street sold since August: $598,000, $611,000 and $627,000. The last one has a second bathroom."
+    - article "Pip":
+      - heading "Pip 5:12 PM" [level=2]:
+        - text: Pip
+        - time: 5:12 PM
+      - group "Pip":
+        - paragraph: It's worth a tour. Offer less than they ask.
+        - paragraph: The price is near the top of its range, and the home that sold for more has a second bathroom.
+        - list:
+          - listitem: Take Saturday at 10:00 AM. There's daylight, and time to see the street.
+          - listitem: Ask when the roof was last done.
+          - listitem: Start at $608,000.
+      - toolbar "Actions for Pip's message":
+        - button "Add a reaction to Pip's message"
+        - button "Reply in a thread to Pip's message"
+        - button "More for Pip's message"
+      - text: Also answered
+      - button "Go to Otto's answer": Otto
+      - button "Go to Marlow's answer": Marlow
+    - status
+  - status: Only Otto answers. Everyone on the team can read it.
+  - list "Goes to":
+    - listitem:
+      - text: Otto
+      - button "Send to Pip instead"
+  - button "Attach files"
+  - textbox "Message Otto": How many bathrooms does it have?
+  - button "Send to Otto"
+  - status: Only Otto answers. Everyone on the team can read it.
+- status

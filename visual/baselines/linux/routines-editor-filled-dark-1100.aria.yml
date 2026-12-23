@@ -139,15 +139,12 @@
         - button "More for Inbox tidy-up"
   - region "Start from a template":
     - heading "Start from a template" [level=2]
-    - button "Use the Morning briefing template":
-      - strong: Morning briefing
-      - text: A plan for the day ahead.
     - button "Use the Reading roundup template":
       - strong: Reading roundup
-      - text: Highlights from saved articles.
-    - button "Use the Weekly review template":
-      - strong: Weekly review
-      - text: What changed and what’s next.
+      - text: This week's best writing on your work.
+    - button "Use the Weekly tidy-up template":
+      - strong: Weekly tidy-up
+      - text: Your bot cleans up its memory and skills.
   - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
   - dialog "New routine":
@@ -179,6 +176,7 @@
         - option "Once"
       - text: Time New York
       - textbox "Time": 08:00
+      - slider "Time of day": "480"
       - group "Day of the week":
         - button "Monday": Mo
         - button "Tuesday": Tu

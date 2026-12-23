@@ -78,6 +78,22 @@ describe("what a press's outcome says", () => {
       expect(text).not.toMatch(/^Removed|^Renamed|Nothing changed|Here is the list/);
     }
   });
+
+  it("#4146: a device not marked, or still marked, says so, and an outcome not known never claims either", () => {
+    const refused = { kind: "failed", reason: "other" } as const;
+    expect(say(refused, "mark", "Phone", "homelab")?.text).toBe(
+      "Clawtrate couldn't mark Phone as yours. Nothing changed.",
+    );
+    expect(say(refused, "unmark", "Phone", "homelab")?.text).toBe(
+      "Phone is still marked as yours. Clawtrate couldn't change it.",
+    );
+    expect(say({ kind: "unknown" }, "mark", "Phone", "homelab", "listed")?.text).toBe(
+      "Clawtrate couldn't confirm whether Phone is marked as yours.",
+    );
+    expect(say({ kind: "unknown" }, "unmark", "Phone", "homelab", "listed")?.text).toBe(
+      "Clawtrate couldn't confirm whether Phone is still marked as yours.",
+    );
+  });
 });
 
 describe("a device's name, as the window checks it before sending", () => {
@@ -107,8 +123,8 @@ describe("where Paired devices is drawn", () => {
     gatewayUrl: "ws://127.0.0.1:1/ws",
     gatewayId: "gw",
     connectedAt: 100,
-    canWrite: true,
-    canAdmin: true,
+    canOperate: true,
+    canManage: true,
     engine: true,
     computer: "this Mac",
   };
@@ -142,7 +158,13 @@ describe("where Paired devices is drawn", () => {
           other: connection.otherComputer ?? null,
           onDetails: null,
           onRemove: () => {},
+          onConnectAgain: () => {},
+          onInstall: () => {},
+          onTurnedAway: () => {},
+          onGone: () => {},
           onClose: () => {},
+          phoneAsk: 0,
+          onPhoneAsked: () => {},
         }),
       }),
     ).replaceAll("&#x27;", "'");
@@ -161,7 +183,7 @@ describe("where Paired devices is drawn", () => {
   });
 
   it("without manage there: says where it can be done, with nothing to press", () => {
-    const html = page(onBox({ canAdmin: false }));
+    const html = page(onBox({ canManage: false }));
     expect(html).toContain('data-testid="paired-devices-not-allowed"');
     expect(html).toContain(
       "This device doesn't have permission to view, rename or remove paired devices on homelab.",
@@ -190,14 +212,14 @@ describe("devices of the same name told apart", () => {
       second: "2-digit",
     });
 
-  it("by when each paired, to the minute when the minutes differ", () => {
+  it("by when each joined, to the minute when the minutes differ", () => {
     const details = pairedDetails([
       device("a-1111", "iPhone", at),
       device("b-2222", "iPhone", at + 3 * 86_400_000),
       device("c-3333", "iPad", at),
     ]);
-    expect(details.get("a-1111")).toBe(`Paired ${fullDate(at)}`);
-    expect(details.get("b-2222")).toBe(`Paired ${fullDate(at + 3 * 86_400_000)}`);
+    expect(details.get("a-1111")).toBe(`Joined ${fullDate(at)}`);
+    expect(details.get("b-2222")).toBe(`Joined ${fullDate(at + 3 * 86_400_000)}`);
     // A name of its own needs nothing.
     expect(details.has("c-3333")).toBe(false);
   });
@@ -209,8 +231,8 @@ describe("devices of the same name told apart", () => {
       device("a-1111", "iPhone", at),
       device("b-2222", "iPhone", later),
     ]);
-    expect(details.get("a-1111")).toBe(`Paired ${seconds(at)}`);
-    expect(details.get("b-2222")).toBe(`Paired ${seconds(later)}`);
+    expect(details.get("a-1111")).toBe(`Joined ${seconds(at)}`);
+    expect(details.get("b-2222")).toBe(`Joined ${seconds(later)}`);
     expect(details.get("a-1111")).not.toBe(details.get("b-2222"));
   });
 
@@ -219,8 +241,8 @@ describe("devices of the same name told apart", () => {
       device("device-a1f3", "iPhone", at),
       device("device-9c2e", "iPhone", at + 400),
     ]);
-    expect(details.get("device-a1f3")).toBe(`Paired ${seconds(at)} · ID ending a1f3`);
-    expect(details.get("device-9c2e")).toBe(`Paired ${seconds(at)} · ID ending 9c2e`);
+    expect(details.get("device-a1f3")).toBe(`Joined ${seconds(at)} · ID ending a1f3`);
+    expect(details.get("device-9c2e")).toBe(`Joined ${seconds(at)} · ID ending 9c2e`);
     for (const detail of details.values()) expect(detail).not.toContain("device-");
   });
 });

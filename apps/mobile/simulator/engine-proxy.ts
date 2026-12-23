@@ -1,8 +1,7 @@
 // A loopback proxy to the check's engine socket, which a check cuts (every socket closed, nothing
-// listening) and restores at the same port. It passes WebSockets only: each connection's one
-// request is the socket's upgrade, whose head names the engine's address, in its Host and Origin,
-// instead of the proxy's, since the engine lets in only its own; after it come frames. A connection
-// that asks for anything else is closed unanswered. A check can hold what the engine sends the app.
+// listening) and restores at the same port. A pairing code names the proxy, so the engine must
+// receive that address. Tests using the engine's own session instead need its own address and
+// record the messages for their assertions. Both modes accept WebSocket upgrades only.
 import { createServer, Socket, type Server } from "node:net";
 
 export class EngineProxy {
@@ -11,7 +10,14 @@ export class EngineProxy {
   /** Each connection's way from the engine to the app. */
   readonly #links = new Set<[Socket, Socket]>();
   #holding = false;
-  readonly #target: number;
+  /** The kind of the app's message that starts the hold, while one is asked for. */
+  #holdAt: string | null = null;
+  /** The engine's sockets of the connections whose app's message waits here. */
+  readonly #corked = new Set<Socket>();
+  readonly #target: URL;
+  readonly #record: boolean;
+  /** When each connection that requested a WebSocket upgrade opened. */
+  readonly upgrades: number[] = [];
   port = 0;
   /**
    * Each connection's first request head, as the app sent it, in the order they came. Only that
@@ -24,14 +30,15 @@ export class EngineProxy {
   /** Hold the next earlier page and everything behind it until the check lets them through together. */
   holdHistory: Promise<void> | null = null;
 
-  constructor(target: number) {
-    this.#target = target;
+  constructor(url: string, mode: "pair" | "record") {
+    this.#target = new URL(url);
+    this.#record = mode === "record";
   }
 
-  /** Listens, and resolves with the engine's address `url` as the app reaches it through here. */
-  async start(url: string): Promise<string> {
+  /** Listens, and resolves with the engine's address as the app reaches it through here. */
+  async start(): Promise<string> {
     await this.#listen(0);
-    const through = new URL(url);
+    const through = new URL(this.#target);
     through.port = String(this.port);
     return through.toString();
   }
@@ -48,16 +55,27 @@ export class EngineProxy {
     return this.#listen(this.port);
   }
 
-  /** What the engine sends the app waits here, in order, until `release`; the app's frames go. */
-  hold() {
-    this.#holding = true;
-    for (const [upstream, client] of this.#links) upstream.unpipe(client);
+  /**
+   * From the app's next message of `kind` on, everything waits here, in order, until `release`:
+   * that message and what follows it, and what the engine sends the app. Until that message comes
+   * the connection stays live, however long the app takes to send it.
+   */
+  holdFrom(kind: string) {
+    this.#holdAt = kind;
+  }
+
+  /** Whether the message `holdFrom` named has come and waits here. */
+  get holding() {
+    return this.#holding;
   }
 
   release() {
+    this.#holdAt = null;
     if (!this.#holding) return;
     this.#holding = false;
     for (const [upstream, client] of this.#links) upstream.pipe(client);
+    for (const upstream of this.#corked) upstream.uncork();
+    this.#corked.clear();
   }
 
   /**
@@ -101,6 +119,14 @@ export class EngineProxy {
         if (text) {
           const message = Buffer.concat(parts).toString("utf8");
           this.sent.push(message);
+          if (this.#holdAt !== null && JSON.parse(message).kind === this.#holdAt) {
+            this.#holdAt = null;
+            this.#holding = true;
+            // This reads each chunk before the pipe writes it, so the message's own end waits too.
+            upstream.cork();
+            this.#corked.add(upstream);
+            for (const [engine, app] of this.#links) engine.unpipe(app);
+          }
           if (this.holdHistory && JSON.parse(message).kind === "task.history") {
             upstream.pause();
             void this.holdHistory.then(() => upstream.resume());
@@ -115,6 +141,7 @@ export class EngineProxy {
 
   #listen(port: number) {
     const server = createServer((client) => {
+      const openedAt = Date.now();
       const upstream = new Socket();
       for (const socket of [client, upstream]) {
         this.#sockets.add(socket);
@@ -124,23 +151,28 @@ export class EngineProxy {
           upstream.destroy();
         });
       }
-      upstream.connect(this.#target, "127.0.0.1");
-      // The upgrade's head goes upstream naming the engine's address, then the frames as they come.
+      upstream.connect(Number(this.#target.port), "127.0.0.1");
       let held = Buffer.alloc(0);
-      const rename = (chunk: Buffer) => {
+      const upgrade = (chunk: Buffer) => {
         held = Buffer.concat([held, chunk]);
         const end = held.indexOf("\r\n\r\n");
         if (end < 0 && held.length < 16_384) return;
-        client.off("data", rename);
+        client.off("data", upgrade);
         const at = end < 0 ? held.length : end;
         const sent = held.subarray(0, at).toString("latin1");
-        this.heads.push(sent);
+        if (this.#record) this.heads.push(sent);
         if (!/\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i.test(`${sent}\r\n`)) {
           client.destroy();
           upstream.destroy();
           return;
         }
-        const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target}`);
+        this.upgrades.push(openedAt);
+        if (!this.#record) {
+          upstream.write(held);
+          client.pipe(upstream);
+          return;
+        }
+        const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target.port}`);
         upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
         if (end >= 0) {
           const read = this.#messages(upstream);
@@ -149,7 +181,7 @@ export class EngineProxy {
         }
         client.pipe(upstream);
       };
-      client.on("data", rename);
+      client.on("data", upgrade);
       const link: [Socket, Socket] = [upstream, client];
       this.#links.add(link);
       client.on("close", () => this.#links.delete(link));

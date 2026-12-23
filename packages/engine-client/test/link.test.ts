@@ -7,9 +7,11 @@ import {
   engineUrl,
   isEngineLink,
   isLoopback,
+  isNewerLink,
   parseEngineLink,
   PIN_PATTERN,
   savedEngineUrl,
+  wayOf,
 } from "../src/index.ts";
 
 const CODE = "ABCDEFGHIJKLMNOPQRST";
@@ -59,6 +61,37 @@ describe("an engine's link", () => {
     expect(isEngineLink("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toBe(false);
   });
 
+  it("#4364: a link for a newer Clawtrate is told by its start alone", () => {
+    for (const newer of [
+      "clawtrate://enroll?",
+      "clawtrate://enroll?v=9&anything=at%20all#x",
+      `clawtrate://enroll?host=studio.example.com&code=${CODE}`,
+      "  CLAWTRATE://Enroll?%zz\n",
+    ]) {
+      expect(isNewerLink(newer), newer).toBe(true);
+      // It is none of today's links.
+      expect(isEngineLink(newer), newer).toBe(false);
+      expect(parseEngineLink(newer), newer).toBeNull();
+    }
+    for (const other of [
+      pairLink("studio.example.com:443", CODE),
+      "clawtrate://enroll",
+      "clawtrate://enroll/x?a=b",
+      "clawtrate://enrolled?a=b",
+      "clawtrate://chat?bot=ada",
+      "https://example.com/?next=clawtrate://enroll?",
+      "",
+    ])
+      expect(isNewerLink(other), other).toBe(false);
+  });
+
+  it("#4216: a long pasted link still checks the last field for a repeated pin", () => {
+    const pin = Buffer.alloc(32, 0xa7).toString("base64url");
+    const link = pairLink("garden.example.com:4410", CODE, pin) + "&extra=x".repeat(10_000);
+    expect(parseEngineLink(link)?.pin).toBe(pin);
+    expect(parseEngineLink(`${link}&p%69n=${pin}`)).toBeNull();
+  });
+
   it("carries the engine's pin for the local network, exactly as the engine writes one", () => {
     // 32 bytes as base64url without padding: what the engine's pin is.
     const pin = Buffer.alloc(32, 0xa7).toString("base64url");
@@ -86,6 +119,26 @@ describe("an engine's link", () => {
     }
     // Given twice, it is refused, even the same twice.
     expect(parseEngineLink(`${pairLink(lan, CODE, pin)}&pin=${pin}`)).toBeNull();
+  });
+
+  it("#4551: names the engine's key on any link, exactly as the engine writes one", () => {
+    const key = Buffer.alloc(32, 0xa7).toString("base64url");
+    for (const [host, pin] of [
+      ["box.tailnet.example"],
+      ["127.0.0.1:4410"],
+      ["studio:51234", key],
+    ]) {
+      const link = pairLink(host!, CODE, pin, key);
+      expect(parseEngineLink(link)).toMatchObject({ host, key, ...(pin && { pin }) });
+      expect(engineLink(host!, CODE, pin, key)).toBe(link);
+    }
+    const tunnel = pairLink("box.tailnet.example", CODE, undefined, key);
+    // Never taken for the pin, which is another connection's to check.
+    expect(parseEngineLink(tunnel)).not.toHaveProperty("pin");
+    expect(parseEngineLink(pairLink("box.tailnet.example", CODE))).not.toHaveProperty("key");
+    for (const bad of [key.slice(1), `${key}A`, `${key.slice(0, 42)}B`, ""])
+      expect(parseEngineLink(pairLink("studio", CODE, undefined, bad)), bad).toBeNull();
+    expect(parseEngineLink(`${tunnel}&key=${key}`)).toBeNull();
   });
 
   it("takes only 127.0.0.1, localhost and [::1] as this device, and dials any other spelling encrypted, as written", () => {
@@ -162,5 +215,19 @@ describe("an engine's link", () => {
   it("is written as the engine writes it", () => {
     for (const host of ["box.tailnet.example", "127.0.0.1:4410", "[::1]:4410"])
       expect(engineLink(host, CODE)).toBe(pairLink(host, CODE));
+  });
+
+  it("#4124: a link says how a device that uses it reaches the engine", () => {
+    const way = (host: string, pin?: string) =>
+      wayOf(parseEngineLink(engineLink(host, CODE, pin))!);
+    expect(way("127.0.0.1:4410")).toBe("here");
+    expect(way(dotted(192, 0, 2, 10) + ":4411", "A".repeat(43))).toBe("lan");
+    // Its own name on Tailscale, or one its owner typed: the link can't tell.
+    expect(way(dotted("Studio.example", "ts", "net"))).toBeUndefined();
+    expect(way(dotted("studio.example", "ts", "net") + ":8443")).toBeUndefined();
+    // The engine gives out no other address by itself.
+    expect(way("studio.example.com")).toBe("own-address");
+    expect(way(dotted("studio", "ts", "net", "example.com") + ":8443")).toBe("own-address");
+    expect(way(dotted(100, 64, 0, 1) + ":8443")).toBe("own-address");
   });
 });

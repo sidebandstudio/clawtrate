@@ -74,7 +74,7 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group:
-      - text: Not answered Delete /srv/media/cache/thumbs?
+      - text: Closed Delete /srv/media/cache/thumbs?
       - time
     - paragraph:
       - text: Otto stopped when Clawtrate restarted.

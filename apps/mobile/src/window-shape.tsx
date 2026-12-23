@@ -14,7 +14,12 @@ import {
   type ScrollHeaderGuideProps,
 } from "./components/VerticalBar.tsx";
 import { ChatBackdropHost, type ChatBackdropProps } from "./components/ChatBackdrop.tsx";
-import { ChatMenuHost, type ChatMenuButton } from "./components/ChatMenuButton.tsx";
+import { KeyboardRoomHost } from "./components/KeyboardRoom.tsx";
+import {
+  ChatMenuHost,
+  type ChatMenuButton,
+  type ContextMenuProps,
+} from "./components/ChatMenuButton.tsx";
 import type { WindowShape } from "./presentation/panes.ts";
 
 const LayoutView = requireNativeView<
@@ -26,9 +31,15 @@ const ScrollHeaderGuide = requireNativeView<ScrollHeaderGuideProps>(
   "ClawtrateScrollHeaderGuide",
 );
 
+const KeyboardRoomView = requireNativeView<ViewProps>("ClawtrateLayout", "ClawtrateKeyboardRoom");
+
 const BarView = requireNativeView<BarProps>("ClawtrateBar");
 const ChatBackdrop = requireNativeView<ChatBackdropProps>("ClawtrateChatBackdrop");
 const MenuButton = requireNativeView<ComponentProps<typeof ChatMenuButton>>("ClawtrateMenuButton");
+const ContextMenu = requireNativeView<ContextMenuProps>(
+  "ClawtrateMenuButton",
+  "ClawtrateContextMenu",
+);
 
 const ShapeContext = createContext<WindowShape | null>(null);
 
@@ -46,7 +57,11 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
       />
       <VerticalBarHost.Provider value={{ shape, insets, BarView, ScrollHeaderGuide }}>
         <ChatBackdropHost.Provider value={{ BackdropView: ChatBackdrop }}>
-          <ChatMenuHost.Provider value={{ MenuButton }}>{children}</ChatMenuHost.Provider>
+          <ChatMenuHost.Provider value={{ MenuButton, ContextMenu }}>
+            <KeyboardRoomHost.Provider value={{ RoomView: KeyboardRoomView }}>
+              {children}
+            </KeyboardRoomHost.Provider>
+          </ChatMenuHost.Provider>
         </ChatBackdropHost.Provider>
       </VerticalBarHost.Provider>
     </ShapeContext.Provider>

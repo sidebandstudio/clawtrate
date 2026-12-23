@@ -1,0 +1,43 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Connected
+  - button "Switch to box": Switch
+  - button "Remove Clawtrate from box…"
+  - alertdialog "Remove Clawtrate from box?":
+    - heading "Remove Clawtrate from box?" [level=2]
+    - button "Close"
+    - alert: Couldn't confirm that box was removed.
+    - button "Try again"
+    - button "Only remove it from This Mac"
+    - button "About Only remove it from This Mac"
+  - status
+- status

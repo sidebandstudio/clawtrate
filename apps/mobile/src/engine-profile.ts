@@ -9,22 +9,53 @@ import {
   sameStamp,
   type AccountsState,
   type CatalogModel,
-  type ClawtrateClient,
+  type FastMode,
   type GatewayStamp,
   type InstructionFile,
   type ModelRef,
 } from "@clawtrate/core";
 import { AGENT_NAMES, DEFAULT_MODEL, type EngineClient } from "@clawtrate/engine-client";
 
-export type ProfileReads = Pick<
-  ClawtrateClient,
-  | "refreshProfileBot"
-  | "readProfileSettings"
-  | "readProfileInstruction"
-  | "readProfileSkills"
-  | "readProfileSkillCard"
-  | "readProfileModel"
->;
+/** A text as the profile shows it: cut at its bound, and saying so. */
+export type Shown = { text: string; cut: boolean };
+
+type SkillRow = {
+  key: string;
+  name: Shown;
+  description: Shown;
+  enabled: boolean | null;
+  hasCard: boolean;
+  path: string | null;
+};
+
+export type ProfileReads = {
+  refreshProfileBot(
+    botId: string,
+    stamp: GatewayStamp,
+    purpose?: "display" | "edit",
+  ): Promise<void>;
+  readProfileSettings(
+    botId: string,
+    stamp: GatewayStamp,
+  ): Promise<{
+    model: Shown;
+    hasOwnModel: boolean;
+    fast: FastMode | null;
+    gatewayFast: FastMode | null;
+    effort: Shown;
+  }>;
+  readProfileInstruction(
+    botId: string,
+    stamp: GatewayStamp,
+    name: InstructionFile,
+  ): Promise<Shown | null>;
+  readProfileSkills(
+    botId: string,
+    stamp: GatewayStamp,
+  ): Promise<{ rows: SkillRow[]; truncated: boolean }>;
+  readProfileSkillCard(botId: string, stamp: GatewayStamp, key: string): Promise<Shown>;
+  readProfileModel(botId: string, stamp: GatewayStamp, ref: ModelRef): Promise<CatalogModel | null>;
+};
 
 /** The longest instruction text the profile shows, as a gateway's read is cut. */
 const TEXT_MAX = 64 * 1024;
@@ -37,7 +68,6 @@ function shown(text: string, max = TEXT_MAX) {
 }
 
 type Skill = { name: string; kind: string; description?: string; source?: string };
-type SkillRow = Awaited<ReturnType<ClawtrateClient["readProfileSkills"]>>["rows"][number];
 
 /**
  * The skills `bot.commands` lists, by name and description; one in the bot's own folder has a card,

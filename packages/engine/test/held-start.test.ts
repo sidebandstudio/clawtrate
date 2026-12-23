@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
@@ -40,6 +40,7 @@ import {
   ATTEMPT_FILE,
   backFromNewer,
   CLOSED_MS,
+  HOME_LOCK,
   markOpened,
   MAX_FAILED_STARTS,
   NewerVersionError,
@@ -59,7 +60,7 @@ import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.t
 import { runStatus } from "../src/serve.ts";
 import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
 import { sendBack } from "../src/update.ts";
-import { BEFORE_ENGINE_CALLS } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
 import { manualClock, owner, SECRET } from "./socket.ts";
 
 const CHILD = fileURLToPath(new URL("./held-start-child.ts", import.meta.url));
@@ -115,7 +116,7 @@ function oldHome(): { home: string; record: string; before: Record<string, strin
   writeFileSync(record, "", { mode: 0o600 });
   openDatabase(record).close();
   const db = new DatabaseSync(record);
-  db.exec(`${BEFORE_ENGINE_CALLS} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
+  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
     INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');`);
   db.close();
   return { home, record, before: rowsAt(record) };
@@ -249,8 +250,8 @@ describe("a start that migrates", () => {
   it("puts the record back when its start fails in a way it catches, and three in a row hold it", async () => {
     const { home, record, before } = oldHome();
     const taken = createServer();
-    const port = await freePort();
-    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
       await expect(
         startEngine(options(home, { clock: manualClock(), ...heldTo(port) })),
@@ -330,8 +331,8 @@ describe("a start that migrates", () => {
   it("held when run by its service, says the command that makes it try again", async () => {
     const { home } = oldHome();
     const taken = createServer();
-    const port = await freePort();
-    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
     onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
       await expect(
@@ -377,8 +378,8 @@ describe("a port only suggested", () => {
   it("gives way to a free one when it is taken, and counts no failure", async () => {
     const { home, record } = oldHome();
     const taken = createServer();
-    const port = await freePort();
-    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
     onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
     const clock = manualClock();
     const starting = startEngine(options(home, { clock, port }));
@@ -823,4 +824,41 @@ describe("a restore stopped after it carried things over, before it replaced the
     removeCopies(home);
     expect(readFileSync(join(home, temp.name), "utf8")).toBe("another file");
   });
+});
+
+describe("the connections a start and a restore open on the record without migrating it", () => {
+  it.each([
+    ["on a Mac into the drive itself, checkpoints too (fullfsync)", "darwin", 1],
+    ["elsewhere as before", "linux", 0],
+  ] as const)(
+    "#4368: flush what they write, and what their close folds in from the write-ahead file, %s",
+    (_, platform, full) => {
+      const { home, lock } = endedBeforeCommit();
+      lock();
+      // As the engine runs, without the unit tests' CLAWTRATE_TEST_NO_FULLFSYNC.
+      vi.stubGlobal(
+        "process",
+        Object.create(process, { platform: { value: platform }, env: { value: {} } }),
+      );
+      const { close, prepare } = DatabaseSync.prototype;
+      const closed: unknown[] = [];
+      vi.spyOn(DatabaseSync.prototype, "close").mockImplementation(function (this: DatabaseSync) {
+        if (!this.location()!.endsWith(HOME_LOCK)) {
+          closed.push({
+            ...prepare.call(this, "PRAGMA fullfsync").get(),
+            ...prepare.call(this, "PRAGMA checkpoint_fullfsync").get(),
+          });
+        }
+        close.call(this);
+      });
+      onTestFinished(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+      });
+      // The version it came from looks at the record, then puts the copy back.
+      expect(backAt(home, { version: "1.0.0", now: 2, reads: BEFORE })).toBe("restored");
+      expect(closed).not.toEqual([]);
+      expect(closed).toEqual(closed.map(() => ({ fullfsync: full, checkpoint_fullfsync: full })));
+    },
+  );
 });

@@ -57,10 +57,21 @@ const DEVICE_NAME: Record<NotificationsSnapshot["platform"], string> = {
   other: "this device",
 };
 
-/** The label of the device-wide notifications switch in Settings › General. */
+/** This computer as a heading over its notifications: "This Mac". */
+export function notificationsDeviceHeading(platform: NotificationsSnapshot["platform"]): string {
+  const name = DEVICE_NAME[platform];
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** The label of the device-wide notifications switch in Settings › Notifications. */
 export function notificationsDeviceLabel(platform: NotificationsSnapshot["platform"]): string {
   return `Notifications on ${DEVICE_NAME[platform]}`;
 }
+
+/** That label on every kind of device: Settings' search finds the switch by each. */
+export const NOTIFICATIONS_DEVICE_LABELS = Object.values(DEVICE_NAME).map(
+  (name) => `Notifications on ${name}`,
+);
 
 /** The announcement when the device-wide switch changes. */
 export function notificationsDeviceAnnouncement(
@@ -88,7 +99,7 @@ export function notificationsNote(
 }
 
 /** The grey line under "Notifications on this Mac". */
-export const DEVICE_NOTIFY_LINE = "System alerts for every bot and task.";
+export const DEVICE_NOTIFY_LINE = "Get an alert when a bot needs you or finishes.";
 
 /** What the "i" beside "Notifications on this Mac" says. */
 export const DEVICE_NOTIFY_NOTE =
@@ -270,16 +281,19 @@ export function noticeOpening(
   return task && task.sessionId === target.sessionId ? target : null;
 }
 
-// The task whose waiting card a chosen notification brings into view once it is open, once.
-let cardArrival: string | null = null;
+/** The task whose waiting card a chosen notification brings into view, and on the engine that card's id. */
+export type CardArrival = { taskKey: string; requestId?: string };
 
-export function arriveAtCard(taskKey: string): void {
-  cardArrival = taskKey;
+let cardArrival: CardArrival | null = null;
+
+export function arriveAtCard(taskKey: string, requestId?: string): void {
+  cardArrival = requestId === undefined ? { taskKey } : { taskKey, requestId };
 }
 
-/** Whether a chosen notification asked for `taskKey`'s waiting card: true once. */
-export function takeCardArrival(taskKey: string): boolean {
-  if (cardArrival !== taskKey) return false;
+/** What a chosen notification asked of `taskKey`'s waiting card: once, else null. */
+export function takeCardArrival(taskKey: string): CardArrival | null {
+  if (cardArrival?.taskKey !== taskKey) return null;
+  const taken = cardArrival;
   cardArrival = null;
-  return true;
+  return taken;
 }

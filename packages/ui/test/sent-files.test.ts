@@ -1,6 +1,7 @@
 // The files a person sent, on their own message (#451): which is drawn as a
 // picture, which is a named file, and each state of a picture: loading, shown,
-// and each line for one that can't be shown (#469), in the order sent.
+// and each line for one that can't be shown (#469), in the order sent and above
+// the words.
 
 import type { ClawtrateBridge, SentAttachment } from "@clawtrate/core";
 import { createElement } from "react";
@@ -16,22 +17,43 @@ import {
 
 const shot: SentAttachment = { fileName: "shot.png", mimeType: "image/png", sizeBytes: 2_048 };
 const notes: SentAttachment = { fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 10 };
+/** Over 5 MB: drawn from a copy this device makes. */
 const large: SentAttachment = {
   fileName: "large.png",
   mimeType: "image/png",
   sizeBytes: 5_242_881,
+};
+/** Over the most a person can send: no picture drawn. */
+const huge: SentAttachment = {
+  fileName: "huge.png",
+  mimeType: "image/png",
+  sizeBytes: 33_554_433,
 };
 const drawing: SentAttachment = {
   fileName: "drawing.svg",
   mimeType: "image/svg+xml",
   sizeBytes: 900,
 };
+const clip: SentAttachment = { fileName: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4_096 };
+const report: SentAttachment = {
+  fileName: "report.pdf",
+  mimeType: "application/pdf",
+  sizeBytes: 3_072,
+};
 
-function render(files: SentAttachment[], messageKey: string | null): HTMLLikeResult {
+function render(
+  files: SentAttachment[],
+  messageKey: string | null,
+  words?: string,
+): HTMLLikeResult {
   const html = renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: {} as ClawtrateBridge,
-      children: createElement(SentFiles, { taskKey: "agent:pip:a", messageKey, files }),
+      children: createElement(
+        SentFiles,
+        { taskKey: "agent:pip:a", messageKey, files },
+        words === undefined ? null : createElement("div", { className: "bubble" }, words),
+      ),
     }),
   );
   return {
@@ -44,13 +66,34 @@ function render(files: SentAttachment[], messageKey: string | null): HTMLLikeRes
 type HTMLLikeResult = { html: string; kinds: string[] };
 
 describe("F-557: your files on your message", () => {
-  it("F-557: a picture this app may hold is asked for; a file, one over 5 MB and a type not drawn are named with their size, in order", () => {
-    const { html, kinds } = render([shot, notes, large, drawing], "m1:user");
-    expect(kinds).toEqual(["sent-picture:loading", "sent-file", "sent-file", "sent-file"]);
+  it("F-557: a picture this app may hold is asked for, one over 5 MB too; a file, one over 32 MB and a type not drawn are named with their size, in order", () => {
+    const { html, kinds } = render([shot, notes, large, huge, drawing], "m1:user");
+    expect(kinds).toEqual([
+      "sent-picture:loading",
+      "sent-file",
+      "sent-picture:loading",
+      "sent-file",
+      "sent-file",
+    ]);
     expect(html.indexOf("notes.txt")).toBeLessThan(html.indexOf("large.png"));
-    expect(html.indexOf("large.png")).toBeLessThan(html.indexOf("drawing.svg"));
-    expect(html).toContain("5.0 MB");
+    expect(html.indexOf("huge.png")).toBeLessThan(html.indexOf("drawing.svg"));
+    expect(html).toContain("32.0 MB");
     expect(html).not.toContain("<img");
+  });
+
+  it("#4640: every file sits above your words in the order sent, a video, a picture, a PDF and another file alike, each once", () => {
+    const names = ["clip.mp4", "shot.png", "report.pdf", "notes.txt"];
+    const { html, kinds } = render([clip, shot, report, notes], "m1:user", "Look at these");
+    expect(kinds).toEqual(["sent-file", "sent-picture:loading", "sent-file", "sent-file"]);
+    const at = [...names, "Look at these"].map((text) => html.indexOf(text));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    for (const name of names) expect(html.split(name)).toHaveLength(2);
+    expect(html.match(/data-testid="sent-files"/g)).toHaveLength(1);
+  });
+
+  it("#4640: words with no files are drawn as they are", () => {
+    expect(render([], "m1:user", "Just words").html).toBe('<div class="bubble">Just words</div>');
   });
 
   it("F-557: with no message to ask for, a picture says plainly that this connection can't load it", () => {

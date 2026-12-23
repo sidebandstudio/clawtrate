@@ -36,9 +36,13 @@ function jsonLdBlocks(html: string): unknown[] {
 describe("clawtrate.dev technical SEO metadata", () => {
   const PAGES = [
     ["index.html", "https://clawtrate.dev/"],
+    ["integrations/index.html", "https://clawtrate.dev/integrations/"],
+    ["pricing/index.html", "https://clawtrate.dev/pricing/"],
     ["use-cases/index.html", "https://clawtrate.dev/use-cases/"],
+    ["privacy/index.html", "https://clawtrate.dev/privacy/"],
     ["docs/index.html", "https://clawtrate.dev/docs/"],
     ["download/mac/index.html", "https://clawtrate.dev/download/mac/"],
+    ["download/windows/index.html", "https://clawtrate.dev/download/windows/"],
   ] as const;
 
   it.each(PAGES)(
@@ -57,7 +61,10 @@ describe("clawtrate.dev technical SEO metadata", () => {
       expect(metaContent(html, "name", "twitter:card")).toBe("summary_large_image");
       expect(metaContent(html, "name", "twitter:title")).toBeTruthy();
       expect(metaContent(html, "name", "twitter:description")).toBeTruthy();
-      expect(metaContent(html, "name", "twitter:image")).toBe("https://clawtrate.dev/social.png");
+      const image = metaContent(html, "property", "og:image");
+      expect(image).toMatch(/^https:\/\/clawtrate\.dev\/(media\/)?social[\w-]*\.png$/);
+      expect(metaContent(html, "name", "twitter:image")).toBe(image);
+      expect(existsSync(new URL(new URL(image!).pathname.slice(1), SITE))).toBe(true);
 
       const blocks = jsonLdBlocks(html);
       expect(blocks.length).toBeGreaterThan(0);
@@ -102,13 +109,17 @@ describe("clawtrate.dev technical SEO metadata", () => {
     expect(existsSync(new URL("sitemap.xml", SITE))).toBe(false);
   });
 
-  it("generates sitemap.xml for the four indexable pages and omits /download/ and 404.html", () => {
+  it("generates sitemap.xml for the indexable pages and omits /download/ and 404.html", () => {
     const xml = sitemapXml(fileURLToPath(SITE), "2026-12-14");
     const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]!);
     expect(locs).toEqual([
       "https://clawtrate.dev/",
       "https://clawtrate.dev/docs/",
       "https://clawtrate.dev/download/mac/",
+      "https://clawtrate.dev/download/windows/",
+      "https://clawtrate.dev/integrations/",
+      "https://clawtrate.dev/pricing/",
+      "https://clawtrate.dev/privacy/",
       "https://clawtrate.dev/use-cases/",
     ]);
   });
@@ -144,15 +155,150 @@ describe("clawtrate.dev technical SEO metadata", () => {
 
   it("explains a missing page and links home even without the illustration or scripts", () => {
     const main = /<main\b[^>]*>([\s\S]*?)<\/main>/.exec(read("404.html"))![1]!;
-    const content = main.replace(/<svg\b[\s\S]*?<\/svg>/g, "");
+    const content = main.replace(/<svg\b[\s\S]*?<\/svg\s*>/g, "");
     const heading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(content)![1]!;
     expect(heading.replace(/<[^>]+>/g, "")).toMatch(/404.*page not found/i);
-    expect(content).toMatch(/<a\b[^>]*href="\/"[^>]*>\s*Back home\s*<\/a>/i);
+    expect(content).toMatch(/<a\b[^>]*href="\/"[^>]*>\s*Back home\s*<\/a\s*>/i);
   });
 
   it("keeps the mobile hero image lighter than the desktop hero image", () => {
-    const mobile = statSync(new URL("media/studio-small.webp", SITE)).size;
-    const desktop = statSync(new URL("media/studio.webp", SITE)).size;
-    expect(mobile).toBeLessThan(desktop);
+    const home = read("index.html");
+    for (const theme of ["session", "session-day"]) {
+      const file = "media/" + theme;
+      expect(home).toContain(file + "-small.webp 800w");
+      expect(home).toContain(file + ".webp 1402w");
+      const mobile = statSync(new URL(file + "-small.webp", SITE)).size;
+      const desktop = statSync(new URL(file + ".webp", SITE)).size;
+      expect(mobile).toBeLessThan(desktop);
+    }
+  });
+});
+
+it("#3718: the iPhone policy names the providers, notification storage, removal and a contact", () => {
+  const section =
+    read("privacy/index.html").match(/<section id="iphone">([\s\S]+?)<\/section>/)?.[1] ?? "";
+  const words = section.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  for (const detail of [
+    "OpenAI",
+    "Anthropic",
+    "Keychain",
+    "device token",
+    "Forget this computer",
+    "Apple Push Notification service",
+    "identifiers for the run and the approval request",
+    "sample bots",
+  ])
+    expect(words).toContain(detail);
+  expect(section).toContain('href="https://sideband.studio/contact"');
+});
+
+it("#3641: the Mac guide, downloads and waitlist lead to the current privacy page", () => {
+  const page = read("privacy/index.html");
+  for (const [path, prefix] of [
+    ["index.html", ""],
+    ["use-cases/index.html", "../"],
+    ["integrations/index.html", "../"],
+    ["pricing/index.html", "../"],
+    ["docs/index.html", "../"],
+    ["download/mac/index.html", "../../"],
+  ] as const) {
+    expect(read(path).replace(/<\/a\s+>/g, "</a>"), path).toContain(
+      `href="${prefix}privacy/">Privacy</a>`,
+    );
+  }
+  expect(read("index.html")).toContain('id="waitlist" data-moved href="pricing/#waitlist"');
+  const waitlist = read("pricing/index.html").match(
+    /<section\b[^>]*id="waitlist"[\s\S]*?<\/section>/,
+  )![0];
+  expect(waitlist).toContain('href="../privacy/#waitlist"');
+  expect(page).toContain('id="waitlist"');
+  expect(page).toContain('href="../pricing/#waitlist"');
+  expect(page.replace(/\s+/g, " ")).toContain("Remove me");
+  for (const [, ref] of page.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
+    if (ref!.startsWith("https:")) continue;
+    const url = new URL(ref!, new URL("privacy/index.html", SITE));
+    if (url.pathname.endsWith("/")) url.pathname += "index.html";
+    expect(existsSync(url), ref).toBe(true);
+    if (url.hash) expect(readFileSync(url, "utf8"), ref).toContain(`id="${url.hash.slice(1)}"`);
+  }
+});
+
+const SERVICES = {
+  slack: "Slack",
+  discord: "Discord",
+  gmail: "Gmail",
+  calendar: "Google Calendar",
+};
+
+describe("#4796: services no released build has yet", () => {
+  // The rule in public.css is the one list of what is still coming.
+  const rule = /\.soon:not\(([^{]*)\)\s*\{\s*display: none;/.exec(read("public.css"))?.[1] ?? "";
+  const coming = [...rule.matchAll(/data-service="([a-z]+)"/g)].map(
+    (match) => match[1] as keyof typeof SERVICES,
+  );
+  const names = coming.map((service) => SERVICES[service]);
+  const home = read("index.html");
+  const integrations = read("integrations/index.html");
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const labels = (html: string) =>
+    [...html.matchAll(/<span class="soon" data-service="([a-z]+)">Coming soon<\/span>/g)].map(
+      (match) => match[1],
+    );
+  const chat = coming.filter((service) => service === "slack" || service === "discord");
+
+  it("#4796: each of the four names carries its own Coming soon", () => {
+    expect(names).not.toEqual([]);
+    const demo = /<section\s+id="demo"[\s\S]*?<\/section>/.exec(home)![0];
+    const channels = /<section class="channels"[\s\S]*?<\/section>/.exec(home)![0];
+    expect(labels(demo)).toEqual(expect.arrayContaining(chat));
+    expect(labels(channels)).toEqual(expect.arrayContaining(chat));
+    expect(labels(integrations)).toEqual(expect.arrayContaining(coming));
+    // What is free on a Mac today is all that Pricing lists.
+    for (const name of names) expect(text(read("pricing/index.html"))).not.toContain(name);
+  });
+
+  it("#4796: the home page's example opens on the Mac, which works today", () => {
+    const tabs = /data-switch="task"[\s\S]*?data-key="([a-z]+)"/.exec(home);
+    expect(tabs?.[1]).toBe("mac");
+  });
+
+  it("#4796: what a search result or a first line promises works today", () => {
+    expect(names).not.toEqual([]);
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+    const first = [
+      metaContent(home, "name", "description")!,
+      metaContent(home, "property", "og:description")!,
+      metaContent(home, "name", "twitter:description")!,
+      JSON.stringify(jsonLdBlocks(home)),
+      text(/<p class="standfirst">[\s\S]*?<\/p>/.exec(home)![0]),
+      metaContent(integrations, "property", "og:title")!,
+      metaContent(integrations, "property", "og:image:alt")!,
+      readme.split("## Get started")[0]!,
+    ].join("\n");
+    for (const name of names) expect(first).not.toContain(name);
+  });
+
+  it("#4796: llms.txt and the integrations page say the same services are coming", () => {
+    expect(names).not.toEqual([]);
+    const list = new Intl.ListFormat("en-GB").format(names);
+    expect(read("llms.txt")).toContain(`Coming soon: ${list}. No released build has them yet.`);
+    expect(metaContent(integrations, "name", "description")).toContain(`${list} are coming soon.`);
+  });
+
+  it("#4796: the site keeps what Google's check of the app looks for", () => {
+    expect(home).not.toMatch(/http-equiv="refresh"/i);
+    expect(home).toContain('<a href="privacy/">Read about privacy</a>');
+    const privacy = text(read("privacy/index.html"));
+    expect(privacy).toContain("For Gmail and Calendar, the owner chooses what each bot can read");
+    expect(privacy).toContain("The person who connected the email account reviews each send");
+    expect(read("google880fdb09ef1dd331.html").trim()).toBe(
+      "google-site-verification: google880fdb09ef1dd331.html",
+    );
+    for (const words of [
+      "prepare Gmail drafts for one account you allow",
+      "The account holder will approve each send on their paired device.",
+      "read your calendar",
+    ])
+      expect(text(integrations)).toContain(words);
   });
 });

@@ -13,6 +13,11 @@ export function holdableTimers() {
       if (held) held.push({ run, due });
       else setTimeout(() => (held ? held.push({ run, due }) : run()), ms);
     },
+    /** An answer given at once, or once released if a test holds answers then. */
+    atOnce(run: () => void) {
+      if (held) held.push({ run, due: performance.now() });
+      else run();
+    },
     hold() {
       held ??= [];
     },

@@ -1,0 +1,190 @@
+// A bot's skills in its Settings on the engine (#3651), at 1440 and at phone width, light and dark:
+// the Skills group after More and before Manage, its own skills and its agent program's, each
+// saying whose it is; Add skill's page; a skill's page with its description, its text to edit,
+// Save and Remove; and Remove's Undo. The fixture's engine keeps the skills in memory
+// (apps/desktop/src/fixture/skills.ts); its agent program's skills are added here, as reported.
+import { test, type Page } from "@playwright/test";
+import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+
+const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`;
+
+/** The agent program's skills, as its agent reported them; null: not reported yet. */
+async function agentReports(page: Page, agent: { name: string; description: string }[] | null) {
+  await page.evaluate((agent) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      }
+    ).clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      const answer = await invoke(command);
+      return command.type === "listBotSkills" ? { ...(answer as object), agent } : answer;
+    };
+  }, agent);
+}
+
+const skillsOf = (page: Page) => page.getByTestId("bot-skills");
+
+const skillSizes = SIZES.filter((each) => each.name === "1440" || each.phone);
+
+for (const size of skillSizes)
+  for (const theme of THEMES)
+    test.describe(`bot skills ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#3651: Skills sits after More and before Manage, the bot's own skills and its agent's each saying whose, and a new skill opens on its page", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        await agentReports(page, [
+          { name: "pdf", description: "Read and fill in PDF files" },
+          { name: "review", description: "Review a change before it lands" },
+        ]);
+        const settings = page.getByRole("region", { name: "Bot settings" });
+        const headings = await settings
+          .getByRole("heading", { level: 3 })
+          .evaluateAll((all) => all.map((each) => each.textContent));
+        expect(headings.slice(headings.indexOf("More"))).toEqual(["More", "Skills", "Manage"]);
+
+        await skillsOf(page).getByRole("button", { name: "Add skill" }).click();
+        const add = page.getByTestId("skill-add");
+        await expect(add.getByRole("textbox", { name: "Name" })).toBeFocused();
+        await add.getByRole("textbox", { name: "Name" }).fill("tide-table");
+        await add
+          .getByRole("textbox", { name: "Description" })
+          .fill("Read the harbour's tide table");
+        await add
+          .getByRole("textbox", { name: "Instructions" })
+          .fill("1. Open the tide table.\n2. Say when the next high tide is.");
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`bot-skills-add-${theme}-${size.name}.png`);
+
+        await add.getByRole("button", { name: "Add skill" }).click();
+        const skill = page.getByTestId("skill-page");
+        await expect(skill.getByRole("heading", { name: "tide-table" })).toBeVisible();
+        await expect(skill.getByRole("textbox", { name: "Description" })).toHaveValue(
+          "Read the harbour's tide table",
+        );
+        await expect(skill.getByRole("textbox", { name: "Instructions" })).toHaveValue(
+          "1. Open the tide table.\n2. Say when the next high tide is.\n",
+        );
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`bot-skills-page-${theme}-${size.name}.png`);
+
+        await skill.getByRole("button", { name: "Back to settings" }).click();
+        const rows = skillsOf(page);
+        await expect(rows.getByRole("button", { name: /^tide-table/ })).toContainText("Otto's own");
+        await expect(rows.locator("[data-skill-source='agent']")).toHaveText([
+          /^pdf.*Codex's own$/,
+          /^review.*Codex's own$/,
+        ]);
+        await expect(rows.getByRole("button", { name: /^(pdf|review)/ })).toHaveCount(0);
+        await rows.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`bot-skills-section-${theme}-${size.name}.png`);
+      });
+
+      test("#3651: Remove archives one of the bot's own skills with Undo, which puts it back, and before the agent has reported the group says so", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        await agentReports(page, null);
+        await skillsOf(page).getByRole("button", { name: "Add skill" }).click();
+        const add = page.getByTestId("skill-add");
+        await add.getByRole("textbox", { name: "Name" }).fill("tide-table");
+        await add.getByRole("textbox", { name: "Description" }).fill("Tides");
+        await add.getByRole("button", { name: "Add skill" }).click();
+        const skill = page.getByTestId("skill-page");
+        await skill.getByRole("button", { name: "Back to settings" }).click();
+        // Read again, before its agent has reported a list: the bot's own skill, and the group says so.
+        await expect(skillsOf(page)).toContainText(
+          "Codex hasn't listed its skills yet. They show here after Otto's next run.",
+        );
+        await skillsOf(page)
+          .getByRole("button", { name: /^tide-table/ })
+          .click();
+
+        const text = skill.getByRole("textbox", { name: "Instructions" });
+        await expect(skill.getByRole("button", { name: "Save" })).toBeDisabled();
+        await text.fill("Read the tides.");
+        await skill.getByRole("button", { name: "Save" }).click();
+        await expect(skill.getByRole("button", { name: "Save" })).toBeDisabled();
+        await expect(text).toHaveValue("Read the tides.\n");
+
+        await skill.getByRole("button", { name: "Remove" }).click();
+        const removed = skillsOf(page)
+          .getByRole("status")
+          .filter({ hasText: "Removed tide-table" });
+        await expect(removed).toContainText("Removed tide-table. It's in Otto's archive.");
+        await expect(skillsOf(page).getByRole("button", { name: /^tide-table/ })).toHaveCount(0);
+        await removed.getByRole("button", { name: "Undo" }).click();
+        await expect(skillsOf(page).getByRole("button", { name: /^tide-table/ })).toBeVisible();
+        await expect(removed).toHaveCount(0);
+      });
+    });
+
+for (const size of skillSizes)
+  for (const theme of THEMES)
+    test.describe(`a shared skill that didn't reach the bot ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#4860: the bot's own page lists a shared skill that didn't reach it, and why", async ({
+        page,
+      }) => {
+        await openFixture(page, `${PANE}&skills=left`, theme);
+        await onEngine(page);
+        const row = skillsOf(page).locator(".b-row", { hasText: "tide-table" });
+        await expect(row).toContainText("The next run tries again.");
+        await expect(row).toContainText("Shared");
+        await expect(
+          skillsOf(page).getByRole("button", {
+            name: /^backup-check This bot has its own skill .* Otto's own$/,
+          }),
+        ).toBeVisible();
+        // Whole in its row: neither the sentence nor whose the skill is runs past the list's edge.
+        const past = await skillsOf(page)
+          .locator(".facts")
+          .evaluate((list) => {
+            const edge = list.getBoundingClientRect().right;
+            return [...list.querySelectorAll("*")].filter(
+              (each) => each.getBoundingClientRect().right > edge + 1,
+            ).length;
+          });
+        expect(past).toBe(0);
+        await skillsOf(page).scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(skillsOf(page)).toHaveScreenshot(`bot-skills-left-${theme}-${size.name}.png`);
+      });
+    });
+
+for (const size of skillSizes)
+  test.describe(`new skill at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#3702: a late frame leaves typing in the chosen skill field", async ({ page }) => {
+      await openFixture(page, PANE, "dark");
+      await onEngine(page);
+      await holdFrames(page);
+      await skillsOf(page).getByRole("button", { name: "Add skill" }).click();
+      const add = page.getByTestId("skill-add");
+      const name = add.getByRole("textbox", { name: "Name" });
+      const description = add.getByRole("textbox", { name: "Description" });
+      await expect(name).toBeFocused();
+      await name.fill("tide-table");
+      await description.focus();
+      await releaseFrames(page);
+      await page.keyboard.type("Read the tides");
+      await expect(description).toBeFocused();
+      await expect(description).toHaveValue("Read the tides");
+      await expect(name).toHaveValue("tide-table");
+      await expect(add).toHaveScreenshot(`bot-skills-typing-${size.name}.png`);
+    });
+  });

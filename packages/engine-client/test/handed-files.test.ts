@@ -1,22 +1,35 @@
 // The files a bot hands over in a task, against a real engine in this process: its scripted agent's
 // turn waits while the test calls the engine's `send_file` tool as that turn, then the client folds
 // them, reads them back and lists them for "Sent in chat", as a gateway's are.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { type AgentAdapter, ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import {
+  chatDocument,
+  DOCUMENT_ID_CHARS,
+  MAX_DOCUMENT_NAME_CHARS,
   fromBase64,
   CHANGED_WHILE_CHOOSING,
   type ChatFile,
   type ChatPicture,
   type FileTransferStart,
 } from "@clawtrate/core";
-import type { HandedFile, Message } from "@clawtrate/engine/wire";
+import {
+  FILE_GONE,
+  type FilesRefused,
+  type HandedFile,
+  type Message,
+} from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
 import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
+import { filesRefusedLine } from "../src/fold/files-refused.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import type { Viewer } from "../src/session.ts";
+import { bigPicture } from "../../core/test/big-picture-fixture.ts";
+import { isHandedPicture } from "../src/fold/transcript.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { entryName, sentEntries, sentList } from "../../ui/src/work/sent-in-chat.ts";
 
 /** A 1×1 PNG. */
 const PNG = Buffer.from(
@@ -30,9 +43,14 @@ const SVG = Buffer.from(
 
 /**
  * A task whose bot hands over `files` (paths in its folder) in its first turn, then finishes; with
- * `page`, a task opened holds only its newest `page` messages.
+ * `page`, a task opened holds only its newest `page` messages; `documents` names the document a
+ * path is a format of.
  */
-async function handedOver(files: Record<string, Buffer>, page?: number) {
+async function handedOver(
+  files: Record<string, Buffer>,
+  page?: number,
+  documents: Record<string, string> = {},
+) {
   let release = () => {};
   const waiting = new Promise<void>((resolve) => (release = resolve));
   const { address, agent } = await engine([[{ type: "pause", ms: 1 }]], {
@@ -71,7 +89,10 @@ async function handedOver(files: Record<string, Buffer>, page?: number) {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "send_file", arguments: { path } },
+        params: {
+          name: "send_file",
+          arguments: { path, ...(documents[path] && { document: documents[path] }) },
+        },
       }),
     });
     const { result } = (await answer.json()) as { result: { isError?: boolean } };
@@ -111,7 +132,7 @@ describe("a file a bot hands over, on the engine", () => {
       stamp: stamp(me.client),
     });
     expect(read).toMatchObject({ status: "content", kind: "image", mimeType: "image/png" });
-    if (read.status !== "content") throw new Error(read.message);
+    if (read.status !== "content") throw new Error(read.status);
     expect(bytesOf(read.transfer)).toEqual(PNG);
   });
 
@@ -134,6 +155,18 @@ describe("a file a bot hands over, on the engine", () => {
     expect(read).toMatchObject({ status: "content", mimeType: "text/plain", bytes: TEXT.length });
     if (read.status !== "content") throw new Error("not read");
     expect(bytesOf(read.transfer)).toEqual(TEXT);
+  });
+
+  it("folds the document a bot named into each of its formats' files, and none into another", async () => {
+    const { me, key } = await handedOver(
+      { "report.pdf": Buffer.from("%PDF-1.4"), "report.md": TEXT, "rota.md": TEXT },
+      undefined,
+      { "report.pdf": "Trail report", "report.md": "Trail report" },
+    );
+    const [pdf, md, rota] = files(me, key);
+    expect(pdf!.document).toEqual({ id: expect.any(String), name: "Trail report" });
+    expect(md!.document).toEqual(pdf!.document);
+    expect(rota).not.toHaveProperty("document");
   });
 
   it("F-635: Sent in chat lists pictures and other files newest first, with SVG kept as text", async () => {
@@ -251,6 +284,74 @@ describe("a file a bot hands over, on the engine", () => {
   });
 });
 
+/** The task's messages, all turns ended, then opened again: it holds only its newest page. */
+async function reopened(me: Peer, key: string, after: string[]) {
+  for (const text of after) {
+    await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  }
+  await until(me.client, () =>
+    me.client
+      .record(key)
+      ?.turns.every((turn) => turn.status !== "running" && turn.status !== "queued"),
+  );
+  await me.apply({ type: "closeSession", key });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, () => (me.client.record(key)?.messages.length ?? 0) > 0);
+}
+
+/** What the Library lists for the task: a document by its name, a file by its own. */
+async function libraryNames(me: Peer, key: string) {
+  const listed = await me.apply({ type: "listHandedFiles", key, stamp: stamp(me.client) });
+  return sentEntries(sentList(me.client.state.transcripts[key], listed).rows).map(entryName);
+}
+
+describe("a document a bot sent in several formats, in Sent in chat", () => {
+  const REPORT = { "report.pdf": Buffer.from("%PDF-1.4"), "report.md": TEXT };
+  const NAMED = { "report.pdf": "Trail report", "report.md": "Trail report" };
+
+  it("stays one document when its messages are older than the ones held", async () => {
+    const { me, key } = await handedOver(REPORT, 2, NAMED);
+    expect(
+      sentEntries(sentList(me.client.state.transcripts[key], null).rows).map(entryName),
+    ).toEqual(["Trail report"]);
+    await reopened(me, key, ["Thanks", "And again"]);
+    expect(files(me, key)).toEqual([]);
+    expect(await libraryNames(me, key)).toEqual(["Trail report"]);
+  });
+
+  it("stays one document when one format is held and the other is older", async () => {
+    const { me, key } = await handedOver(REPORT, 1, NAMED);
+    await reopened(me, key, []);
+    expect(files(me, key).map((file) => file.name)).toEqual(["report.md"]);
+    expect(await libraryNames(me, key)).toEqual(["Trail report"]);
+  });
+
+  it("keeps a picture that is one of its formats in the document, drawn as any picture", async () => {
+    const { me, key } = await handedOver(
+      { "chart.pdf": Buffer.from("%PDF-1.4"), "chart.png": PNG },
+      undefined,
+      { "chart.pdf": "My chart", "chart.png": "My chart" },
+    );
+    expect(pictures(me, key)).toEqual([
+      expect.objectContaining({
+        alt: "chart.png",
+        document: expect.objectContaining({ name: "My chart" }),
+      }),
+    ]);
+    expect(await libraryNames(me, key)).toEqual(["My chart"]);
+  });
+
+  it("keeps only a document of the engine's shape: an id of its size and a name of at most 120", () => {
+    const id = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
+    expect(chatDocument({ id, name: "Report" })).toEqual({ id, name: "Report" });
+    expect(chatDocument({ id, name: "x".repeat(500) })?.name).toHaveLength(MAX_DOCUMENT_NAME_CHARS);
+    expect(chatDocument({ id: "x".repeat(DOCUMENT_ID_CHARS), name: "Report" })).toBeUndefined();
+    expect(chatDocument({ id: `${id}0`, name: "Report" })).toBeUndefined();
+    expect(chatDocument({ id, name: "" })).toBeUndefined();
+    expect(chatDocument("Report")).toBeUndefined();
+  });
+});
+
 describe("Sent in chat before a task's record arrives", () => {
   it("F-635: lists each task's own files, and a task's newer ones once its record arrives", async () => {
     const connection = { gatewayId: "engine-a", target: 1 };
@@ -294,6 +395,268 @@ describe("Sent in chat before a task's record arrives", () => {
   });
 });
 
+describe("#4325: the files of a message between bots", () => {
+  const PLAN = Buffer.from("Beds: tomatoes, beans.\n");
+  /**
+   * Ada asks to send June each list of `calls`, files of her folder, in a message of its own; `me` has Ada's task open, and shows files when `showsFiles`.
+   */
+  async function asking(
+    permissions: "ask" | "full",
+    {
+      calls = [["out/plan.txt", "bed.png"]],
+      showsFiles = true,
+      agents,
+      prepare,
+    }: {
+      calls?: string[][];
+      showsFiles?: boolean;
+      agents?: (turns: ScriptStep[][]) => ReadonlyMap<string, AgentAdapter>;
+      prepare?: (home: string, ada: string, june: string) => void;
+    } = {},
+  ) {
+    const turns: ScriptStep[][] = [
+      calls.map((files, n) => ({
+        type: "tool" as const,
+        id: `send-${n}`,
+        tool: "message_bot",
+        input: { bot: "June", message: "Plant these.", files },
+      })),
+    ];
+    const { address, home } = await engine(turns, agents && { agents: agents(turns) });
+    const me = await peer(address, { showsFiles });
+    const ada = await bot(me, "Ada", undefined, permissions === "full" ? "full" : undefined);
+    const june = await bot(me, "June");
+    const folder = join(home, "bots", ada);
+    mkdirSync(join(folder, "out"), { recursive: true });
+    for (const path of calls.flat()) writeFileSync(join(folder, path), PLAN);
+    writeFileSync(join(folder, "bed.png"), PNG);
+    prepare?.(home, ada, june);
+    const { key } = await me.apply({
+      type: "createTask",
+      botId: ada,
+      text: "Tell June",
+      label: null,
+    });
+    await me.apply({ type: "openSession", key });
+    return { me, address, june, key };
+  }
+  const messaged = (me: Peer, key: string) =>
+    me.client.state.transcripts[key]?.runs.flatMap((run) => run.steps).find((step) => step.messaged)
+      ?.messaged;
+  const listed = [
+    { artifactId: expect.any(String), name: "plan.txt", mimeType: "text/plain", sizeBytes: 23 },
+    {
+      artifactId: expect.any(String),
+      name: "bed.png",
+      mimeType: "image/png",
+      sizeBytes: PNG.length,
+    },
+  ];
+  /** The first file of `sent`, read and saved from the task `key`. */
+  async function opens(me: Peer, key: string, artifactId: string) {
+    const read = await me.apply({ type: "readChatFile", key, artifactId, stamp: stamp(me.client) });
+    if (read.status !== "content") throw new Error(read.status);
+    expect(bytesOf(read.transfer)).toEqual(PLAN);
+    const save = handedForSave(me.client, stamp(me.client), key, artifactId);
+    const got: Uint8Array[] = [];
+    for await (const piece of save.pieces()) got.push(piece);
+    expect(save.size).toBe(PLAN.length);
+    expect(Buffer.concat(got)).toEqual(PLAN);
+  }
+
+  it("#4325: both bots' cards list them, live and read again, and open and save each from their own task", async () => {
+    const { me, address, june, key } = await asking("full");
+    const sent = await until(me.client, () => {
+      const card = messaged(me, key);
+      return card?.taskId === undefined || card.files?.[0]?.artifactId == null ? undefined : card;
+    });
+    expect(sent).toMatchObject({ botId: june, asked: "Plant these.", files: listed });
+    await opens(me, key, sent.files![0]!.artifactId!);
+
+    const later = await peer(address);
+    await later.apply({ type: "openSession", key });
+    expect((await until(later.client, () => messaged(later, key))).files).toEqual(sent.files);
+
+    await me.apply({ type: "openSession", key: sent.taskId! });
+    const received = await until(
+      me.client,
+      (state) => state.transcripts[sent.taskId!]?.interSession[0],
+    );
+    expect(received.files).toEqual(sent.files);
+    await opens(me, sent.taskId!, received.files![0]!.artifactId!);
+  });
+
+  it("#4325: the full exchange lists a message's files as its card does, and each opens and saves from either, with the other bot's task not open", async () => {
+    const { me, june, key } = await asking("full", { calls: [["out/plan.txt", "bed.png"]] });
+    const { taskId = "", files = [] } = await until(me.client, () => {
+      const card = messaged(me, key);
+      return card?.files?.[0]?.artifactId == null ? undefined : card;
+    });
+    const asked = async () => {
+      const command = { type: "readExchange" as const, key, botId: june, stamp: stamp(me.client) };
+      const page = await me.apply(command);
+      if (page.status !== "page") throw new Error(page.status);
+      return page.messages[0]!;
+    };
+    const message = await asked();
+    expect(message.taskKey).toBe(taskId);
+    expect(message.files.map(({ sentAt: _, ...file }) => file)).toEqual(files);
+    expect(me.session.openTasks().has(taskId)).toBe(false);
+    for (const from of [key, message.taskKey]) await opens(me, from, files[0]!.artifactId!);
+    const picture = await me.apply({
+      type: "readChatPicture",
+      key: message.taskKey,
+      artifactId: files[1]!.artifactId!,
+      stamp: stamp(me.client),
+    });
+    expect(picture.status).toBe("content");
+
+    // Gone with June's task, they are only their names.
+    await me.apply({ type: "deleteTask", key: taskId, stamp: stamp(me.client) });
+    expect((await asked()).files).toMatchObject([
+      { artifactId: null, name: "plan.txt", sizeBytes: null },
+      { artifactId: null, name: "bed.png", sizeBytes: null },
+    ]);
+  });
+
+  it("#4325: the card that asks lists each by name and size, with nothing to open yet", async () => {
+    const { me, address, key } = await asking("ask");
+    const card = (peer: Peer) =>
+      until(peer.client, (state) => state.transcripts[key]?.approvals[0]?.plugin);
+    const asked = await card(me);
+    expect(asked.title).toBe("Message June with 2 files: Plant these.");
+    expect(asked.files).toEqual([
+      { artifactId: null, name: "plan.txt", mimeType: null, sizeBytes: 23 },
+      { artifactId: null, name: "bed.png", mimeType: null, sizeBytes: PNG.length },
+    ]);
+    const later = await peer(address, { showsFiles: true });
+    await later.apply({ type: "openSession", key });
+    expect(await card(later)).toEqual(asked);
+  });
+
+  it("#4325: an app that doesn't say it lists files is sent their names and sizes in words, and no yes when they don't fit", async () => {
+    const approval = (peer: Peer, key: string) =>
+      until(peer.client, (state) => state.transcripts[key]?.approvals[0]);
+    const few = await asking("ask", { showsFiles: false });
+    const asked = await approval(few.me, few.key);
+    expect(asked.plugin?.title).toBe(
+      'Files to send: "plan.txt" (1 KB), "bed.png" (1 KB). ' +
+        "Message June with 2 files: Plant these.",
+    );
+    expect(asked.plugin).not.toHaveProperty("files");
+    expect(asked.allowedDecisions).toEqual(["allow-once", "deny"]);
+
+    const names = Array.from({ length: 10 }, (_, n) => `${n}${"x".repeat(240)}.md`);
+    const many = await asking("ask", { calls: [names], showsFiles: false });
+    expect((await approval(many.me, many.key)).allowedDecisions).toEqual(["deny"]);
+    const lists = await peer(many.address, { showsFiles: true });
+    await lists.apply({ type: "openSession", key: many.key });
+    const whole = await approval(lists, many.key);
+    expect(whole.allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(whole.plugin?.files?.map(({ name }) => name)).toEqual(names);
+  });
+
+  it("#4325: a character of a name that wouldn't show is its code on the card, in the list and in words", async () => {
+    const { me, address, key } = await asking("ask", { calls: [["plan\u3164.txt"]] });
+    const plugin = (peer: Peer) =>
+      until(peer.client, (state) => state.transcripts[key]?.approvals[0]?.plugin);
+    expect((await plugin(me)).files).toMatchObject([{ name: "plan[U+3164].txt" }]);
+    const words = await peer(address);
+    await words.apply({ type: "openSession", key });
+    expect((await plugin(words)).title).toContain('Files to send: "plan[U+3164].txt" (1 KB).');
+  });
+
+  /** What each refused call's card says to the person, and what the bot was told. */
+  const refusals = (me: Peer, key: string, count: number) =>
+    until(me.client, (state) => {
+      const steps = state.transcripts[key]?.runs.flatMap((run) => run.steps) ?? [];
+      const refused = steps.filter((step) => step.messaged?.outcome === "refused");
+      return refused.length < count
+        ? undefined
+        : refused.map((step) => ({ person: step.messaged!.refusal, bot: step.result?.text }));
+    });
+
+  it("#4325: a refused message says why to the person in words of their own, by the engine's mark, live and read again", async () => {
+    const many = Array.from({ length: 11 }, (_, n) => `f${n}.txt`);
+    const { me, address, key } = await asking("full", {
+      calls: [
+        ["gone.txt"],
+        ["../notes.txt"],
+        many,
+        ["bed.png", "bed.png"],
+        ["film.mov"],
+        ["to\u202Egnp.txt"],
+      ],
+      prepare(home, ada) {
+        rmSync(join(home, "bots", ada, "gone.txt"));
+        truncateSync(join(home, "bots", ada, "film.mov"), 32 * 1024 * 1024 + 1);
+      },
+    });
+    const said = await refusals(me, key, 6);
+    expect(said.map(({ person }) => person)).toEqual([
+      "gone.txt isn't in Ada's folder, so nothing was sent.",
+      "Ada can only send files from its own folder or ones you gave it, so nothing was sent.",
+      "A message can carry 10 files at most, so nothing was sent.",
+      "bed.png is listed twice, so nothing was sent.",
+      "film.mov is too big to send, so nothing was sent.",
+      "to[U+202E]gnp.txt has a name that can't be sent, so nothing was sent.",
+    ]);
+    expect(said[0]!.bot).toBe("gone.txt isn't in your folder. Nothing was sent.");
+    const later = await peer(address);
+    await later.apply({ type: "openSession", key });
+    expect(await refusals(later, key, 6)).toEqual(said);
+  });
+
+  it("#4325: a message to a bot that can't be given files says so by that bot's name", async () => {
+    const blocked = await asking("full", {
+      prepare: (home, _ada, june) => writeFileSync(join(home, "bots", june, "received"), "mine"),
+    });
+    expect(await refusals(blocked.me, blocked.key, 1)).toMatchObject([
+      { person: "Files can't be put in June's folder, so nothing was sent." },
+    ]);
+  });
+
+  it("#4325: a bot whose program asks by its own settings sends no files", async () => {
+    const { me, key } = await asking("full", {
+      agents: (turns) => {
+        const scripted = new ScriptedAgent({ turns });
+        const asksItself: AgentAdapter = {
+          kind: "codex",
+          capabilities: () => ({ ...scripted.capabilities(), ownPermissions: true }),
+          openSession: (input) => scripted.openSession(input),
+        };
+        return new Map([["codex", asksItself]]);
+      },
+    });
+    expect(await refusals(me, key, 1)).toEqual([
+      {
+        person: "Files can't go with a message from this bot yet.",
+        bot: "Files can't go with a message from this bot yet. Nothing was sent.",
+      },
+    ]);
+  });
+
+  it("#4325: every reason has its sentence, a long name is cut, and one this app doesn't know has none", () => {
+    const say = (why: string, name = "budget.xlsx") =>
+      filesRefusedLine({ why, name } as FilesRefused, { from: "Otto", to: "Fern" });
+    expect(say("changed")).toBe("budget.xlsx changed after you were asked, so nothing was sent.");
+    expect(say("given-changed")).toBe(
+      "budget.xlsx changed since you gave it to Otto, so nothing was sent.",
+    );
+    expect(say("too-big-together")).toBe(
+      "These files are too big to send together, so nothing was sent.",
+    );
+    expect(say("from-elsewhere")).toBe(
+      "Otto works on another computer. Files can't go with a message from there yet.",
+    );
+    expect(say("changed", `${"é".repeat(200)}.pdf`)).toMatch(/^é+…\.pdf changed after/u);
+    expect(say("to-elsewhere")).toBe(
+      "Fern works on another computer. Files can't go with a message there yet.",
+    );
+    expect(say("some-later-reason")).toBeUndefined();
+  });
+});
+
 describe("a handed file read for a save, a piece at a time", () => {
   /** Every piece of a save's read, in order. */
   const all = async (pieces: AsyncGenerator<Uint8Array>) => {
@@ -311,7 +674,7 @@ describe("a handed file read for a save, a piece at a time", () => {
     const [file] = files(me, key);
     const before = fileReads(me).length;
     const save = handedForSave(me.client, stamp(me.client), key, file!.artifactId!);
-    expect(save.size).toBe(big.length);
+    expect(save).toMatchObject({ name: file!.name, size: big.length });
     const got = await all(save.pieces());
     expect(got.map((piece) => piece.length)).toEqual([512 * 1024, 512 * 1024, 4321]);
     expect(Buffer.concat(got)).toEqual(big);
@@ -379,6 +742,65 @@ describe("a handed file read for a save, a piece at a time", () => {
     await expect(all(save.pieces())).rejects.toThrow("The file didn't load.");
   });
 
+  /** A client whose task holds one email card with a file of 6 bytes, the card as `card` says. */
+  function mailCard(card: { status: string; answer?: unknown; state: string }) {
+    const connection = { gatewayId: "engine-a", target: 1 };
+    const asked: unknown[] = [];
+    const file = { id: "m1", name: "Disk use.csv", type: "text/csv", size: 6 };
+    const request = {
+      id: "mail-1",
+      status: card.status,
+      answer: card.answer ?? null,
+      action: { kind: "access", mail: { state: card.state, files: [file] } },
+    };
+    const client = {
+      state: { connection },
+      record: () => ({ messages: [], requests: [request] }),
+      read: async (kind: string, payload: unknown) => {
+        asked.push({ kind, payload });
+        return piece(0, [1, 2, 3, 4, 5, 6], true);
+      },
+    } as unknown as EngineClient;
+    return { client, connection, asked };
+  }
+
+  it.each([
+    ["waiting for an answer", { status: "open", state: "waiting" }],
+    [
+      "answered Send, its email not yet on its way",
+      { status: "answered", answer: { optionId: "send" }, state: "waiting" },
+    ],
+    ["sent", { status: "answered", answer: { optionId: "send" }, state: "sent" }],
+    ["not confirmed", { status: "answered", answer: { optionId: "send" }, state: "unconfirmed" }],
+  ])(
+    "#4176: an email's file on a card %s is saved whole from the engine's copy",
+    async (_, card) => {
+      const { client, connection, asked } = mailCard(card);
+      const save = handedForSave(client, { ...connection }, "t1", "m1");
+      expect(save).toMatchObject({ name: "Disk use.csv", size: 6 });
+      expect(Buffer.concat(await all(save.pieces()))).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
+      expect(asked).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["just declined", { status: "answered", answer: { optionId: "decline" }, state: "waiting" }],
+    ["declined", { status: "answered", answer: { optionId: "decline" }, state: "declined" }],
+    ["not sent", { status: "answered", answer: { optionId: "send" }, state: "not-sent" }],
+    [
+      "that can't be sent any more",
+      { status: "answered", answer: { optionId: "send" }, state: "voided" },
+    ],
+    ["closed with its run", { status: "closed", state: "waiting" }],
+  ])(
+    "#4176: an email's file on a card %s says the file is gone, and nothing is read",
+    (_, card) => {
+      const { client, connection, asked } = mailCard(card);
+      expect(() => handedForSave(client, { ...connection }, "t1", "m1")).toThrow(FILE_GONE);
+      expect(asked).toHaveLength(0);
+    },
+  );
+
   it("reads nothing more once another engine is connected", async () => {
     const { save, connection, asked } = holding([piece(0, [1, 2, 3], false), piece(3, [4], true)]);
     const pieces = save.pieces();
@@ -386,5 +808,38 @@ describe("a handed file read for a save, a piece at a time", () => {
     connection.gatewayId = "engine-b";
     await expect(pieces.next()).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("a picture a bot hands over that is larger than a viewer is handed whole", () => {
+  it("#3358: is folded as a picture, never a file, and read back a piece at a time as its own bytes", async () => {
+    const banner = Buffer.from(bigPicture("small"));
+    const { me, key } = await handedOver({ "out/banner.png": banner });
+    expect(files(me, key)).toEqual([]);
+    const [picture] = pictures(me, key);
+    expect(picture).toMatchObject({ mimeType: "image/png", sizeBytes: banner.length });
+    const parts: Buffer[] = [];
+    for (let offset = 0; ;) {
+      const read = await me.apply({
+        type: "readChatPicture",
+        key,
+        artifactId: picture!.artifactId,
+        stamp: stamp(me.client),
+        ...(offset === 0 ? {} : { offset }),
+      });
+      if (read.status !== "piece") throw new Error(`not a piece: ${read.status}`);
+      expect(read).toMatchObject({ bytes: banner.length, offset });
+      parts.push(Buffer.from(read.data, "base64"));
+      offset += parts.at(-1)!.byteLength;
+      if (read.done) break;
+    }
+    expect(Buffer.concat(parts)).toEqual(banner);
+  });
+
+  it("#3358: is a picture up to the most a person can send, and a file past it", () => {
+    const at = (size: number) => isHandedPicture({ type: "image/png", size } as never);
+    expect(at(5 * 1024 * 1024)).toBe(true);
+    expect(at(32 * 1024 * 1024)).toBe(true);
+    expect(at(32 * 1024 * 1024 + 1)).toBe(false);
   });
 });

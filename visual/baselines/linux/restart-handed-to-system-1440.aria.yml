@@ -1,13 +1,15 @@
 - region "Updates":
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
-  - group "Update status": Clawtrate 0.1.0 Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
-  - text: Update track
+  - group "Update status": Clawtrate Version 0.1.0 · Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
+  - text: Update track Use this track for the next check.
   - radiogroup "Update track":
     - radio "Stable" [checked] [disabled]
     - text: Stable
     - radio "Beta" [disabled]
     - text: Beta
-  - group: Build details
-  - button "Credits and licenses"
+  - group: Build details Stable
   - status: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "This Mac": This Mac Engine 0.1.0

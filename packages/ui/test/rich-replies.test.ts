@@ -4,16 +4,76 @@ import { MAX_DRAWN_PAGE_BYTES, MAX_MARKDOWN_NESTING } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Markdown } from "../src/Markdown.tsx";
+import { createReplyCache, Markdown, ReplyCache } from "../src/Markdown.tsx";
 import { fileLinkPath, isFileLink, labelHasPath } from "../src/ReplyFiles.tsx";
 import { personalityExcerpt } from "../src/bots/Personality.tsx";
 import { replyPageOf } from "../src/reply-markup.ts";
 import { replyBlockOf } from "../src/work/CodeBlock.tsx";
+import { codeExcerpt, linesOf } from "../src/work/code-lines.ts";
 
 const draw = (text: string, reply = true) =>
   renderToStaticMarkup(createElement(Markdown, { text, reply }));
 const fence = (language: string, code: string, mark = "~~~") =>
   [mark + language, code, mark].join("\n");
+
+it("#3965: a folded block sends only the first 15 lines for colouring as more lines arrive", () => {
+  const first = "let sample = 2;\n".repeat(14) + "\n";
+  for (const text of [
+    "",
+    "\n",
+    "a\n\n",
+    first,
+    first + "last",
+    first + "\n",
+    first + "x\n".repeat(2200),
+  ]) {
+    const { source, foldedCount } = codeExcerpt(text, false);
+    const lines = linesOf(text);
+    expect(linesOf(source)).toEqual(lines.slice(0, 15));
+    expect(source).toBe(lines.length > 15 ? first : text);
+    expect(foldedCount).toBe(lines.length > 15 ? lines.length : null);
+    expect(codeExcerpt(text, true)).toEqual({ source: text, foldedCount: null });
+  }
+});
+
+describe("#3464: returning to a chat", () => {
+  const drawWith = (value: ReturnType<typeof createReplyCache>, text: string, reply = true) =>
+    renderToStaticMarkup(
+      createElement(ReplyCache.Provider, { value }, createElement(Markdown, { text, reply })),
+    );
+
+  it("#3464: reuses a reply's parse without reusing its links or applying reply rules to a file", () => {
+    const cache = createReplyCache();
+    const text =
+      "Press <kbd>Enter</kbd>. **Ready**. [More](https://example.org).\n\n" +
+      "| One | Two |\n| --- | --- |\n| X | Y |\n\n" +
+      fence("html", "<p>Sample</p>");
+    const first = drawWith(cache, text);
+    const parsed = cache.read(text);
+    expect(parsed).toBeDefined();
+    expect(first).toBe(draw(text));
+    expect(drawWith(cache, text)).toBe(first);
+    expect(cache.read(text)).toBe(parsed);
+    expect(drawWith(cache, text, false)).toBe(draw(text, false));
+    expect(drawWith(cache, text, false)).not.toBe(first);
+    expect(createReplyCache().read(text)).toBeUndefined();
+  });
+
+  it("#3464: keeps recent replies within a budget and skips a single very large reply", () => {
+    const cache = createReplyCache();
+    const reply = (index: number) => "Reply " + index + " " + "x".repeat(12_000);
+    drawWith(cache, reply(0));
+    for (let i = 1; i <= 24; i++) {
+      drawWith(cache, reply(i));
+      expect(cache.read(reply(0))).toBeDefined();
+    }
+    expect(cache.read(reply(1))).toBeUndefined();
+    const large = "y".repeat(40_000);
+    drawWith(cache, large);
+    expect(cache.read(large)).toBeUndefined();
+    expect(cache.read(reply(24))).toBeDefined();
+  });
+});
 
 describe("Files named in a bot's words", () => {
   it("F-115: a path the engine didn't hand keeps its label and shows the path in code, with no link or card", () => {

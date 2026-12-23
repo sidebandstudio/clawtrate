@@ -5,10 +5,11 @@
 // rests on the name. Under reduced motion every state is a still frame that says the same.
 // The canvases are decoration; the words are real text.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CloseIcon } from "../../icons.tsx";
-import { ScenePreview, usePreviewPhoto } from "../ScenePreview.tsx";
-import type { ThemeColours, ThemeDesignerHost } from "./host.ts";
+import { hasScene } from "../scene.ts";
+import { ScenePreview, StillLight, usePreviewPhoto, useThemeLight } from "../ScenePreview.tsx";
+import type { ThemeDesignerHost } from "./host.ts";
 import {
   blend,
   drawLight,
@@ -18,10 +19,7 @@ import {
   SHIFT_SECONDS,
   sizeCanvas,
   startingLight,
-  STILL_MOMENT,
-  STILL_SEED,
   swatchesOf,
-  themeLight,
   type LightColours,
 } from "./light.ts";
 import { elapsedText, statusOf, type DesignerProgress } from "./progress.ts";
@@ -53,32 +51,7 @@ function useReducedMotion(): boolean {
   return quiet;
 }
 
-/** Six colours' light, the same object while the colours are the same. */
-function useThemeLight(six: ThemeColours): LightColours {
-  const key = JSON.stringify(six);
-  return useMemo(() => themeLight(JSON.parse(key) as ThemeColours), [key]);
-}
-
 const STARTING = startingLight();
-
-/** One frame of the light, drawn again only when its colours or its size change. */
-function StillLight({ colours }: { colours: LightColours }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    const node = canvas.current;
-    const g = node?.getContext("2d", { alpha: false });
-    if (!node || !g) return;
-    const draw = () => {
-      if (sizeCanvas(node))
-        drawLight(g, node.width, node.height, STILL_MOMENT, colours, false, STILL_SEED);
-    };
-    const watch = new ResizeObserver(draw);
-    watch.observe(node);
-    draw();
-    return () => watch.disconnect();
-  }, [colours]);
-  return <canvas className="td-still" ref={canvas} aria-hidden="true" />;
-}
 
 /**
  * The moving light for one run: it fades in from `opening`, turns to `target` once that is given,
@@ -365,7 +338,7 @@ export function DesignerHeader({
                   : "center",
           }}
         />
-      ) : preview && !preview.wallpaper ? (
+      ) : preview && !preview.wallpaper && hasScene(preview) ? (
         <ScenePreview key={selection} theme={preview} mode={mode} />
       ) : (
         <StillLight colours={base} />

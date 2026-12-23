@@ -1,0 +1,50 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Computer use"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Allowed without asking":
+  - heading "Allowed without asking" [level=3]
+  - paragraph: Answered with Always allow. Remove one and that bot asks again.
+  - heading "Otto" [level=4]
+  - list "Otto":
+    - listitem:
+      - text: Use this Mac
+      - 'button "Remove from Otto: Use this Mac"': Remove
+    - listitem:
+      - text: Run a command git status Nov 8
+      - 'button "Remove from Otto: Run a command: git status"': Remove
+    - listitem:
+      - text: Change notes.md /bots/otto/notes.md Oct 12, 2025
+      - 'button "Remove from Otto: Change notes.md: /bots/otto/notes.md"': Remove
+  - paragraph:
+    - button "Marlow"
+    - text: and
+    - button "Pip"
+    - text: "never ask: Ask before changes is off for them."
+  - status
+- status

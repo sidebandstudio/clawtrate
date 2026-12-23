@@ -1,16 +1,20 @@
-// A queued message sent ahead of its turn, and what a follower of its task sees of it.
+// A queued message sent ahead of its turn, and what a follower of its task sees of it; a message
+// sent to wait beside a turn that could take it.
 import { randomUUID } from "node:crypto";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createTurnRunner,
+  ENGINE_PROTOCOL,
   Live,
   type BotSetup,
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import type { TaskFiles } from "../src/turns/files.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, serve, type Frame } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 
@@ -20,7 +24,8 @@ const command = (record: EngineRecord, kind: string, payload: Record<string, unk
 
 /** A record whose turns wait until `run` starts its runner and worker. */
 function engine(options: { canSteer: boolean }) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
   let release = () => {};
@@ -37,18 +42,19 @@ function engine(options: { canSteer: boolean }) {
     const sent = command(record, "message.send", { taskId, text }).events[0]?.payload;
     return { messageId: String(sent?.messageId), turnId: String(sent?.startsTurn) };
   };
-  const run = () => {
+  const run = (files?: TaskFiles) => {
     const runner = createTurnRunner({
       record,
       agents: new Map([["scripted", agent]]),
       resolveBot: async () => BOT,
       live: new Live(),
       clock,
+      ...(files && { files }),
     });
     onTestFinished(() => runner.close());
     return record.startWorker({ handlers: runner.handlers, now: clock.now });
   };
-  return { record, clock, agent, taskId, send, run, release };
+  return { path, record, clock, agent, taskId, send, run, release };
 }
 
 const taskOf = (result: { events: StoredEvent[] }) => String(result.events[0]?.taskId);
@@ -114,6 +120,42 @@ describe("queued.send-now", () => {
     await worker.drain();
     expect(e.agent.steered).toEqual(["Also check the changelog"]);
     expect(e.record.snapshot(e.taskId).turns).toHaveLength(1);
+  });
+
+  it("#4325: files a bot was given with a message count as given when it is sent now again", async () => {
+    const e = engine({ canSteer: true });
+    e.send("Plan the release");
+    const second = e.send("Here is the plan.");
+    // Another bot sent it, with a file.
+    const db = new DatabaseSync(e.path);
+    const plan = { id: "plan", name: "plan.txt", type: "text/plain", size: 1 };
+    db.prepare("UPDATE messages SET from_bot = 'nova', files_json = ? WHERE id = ?").run(
+      JSON.stringify([plan]),
+      second.messageId,
+    );
+    db.close();
+    // The program takes no steer, so the message waits again though it was given.
+    const open = e.agent.openSession.bind(e.agent);
+    vi.spyOn(e.agent, "openSession").mockImplementation(async (input) =>
+      Object.assign(await open(input), {
+        steerTurn: () => Promise.reject(new Error("Not now")),
+      }),
+    );
+    const receive = vi.fn<TaskFiles["receive"]>(() => []);
+    const files = { receive, give: () => [], folder: () => "/files", close: () => {} };
+    const began = until(e.record, (event) => event.kind === "turn.began");
+    const worker = e.run(files);
+    await began;
+    for (const givenBefore of [false, true]) {
+      const waits = until(e.record, (event) => event.kind === "turn.queued");
+      const { messageId } = second;
+      expect(command(e.record, "queued.send-now", { messageId }).receipt.status).toBe("accepted");
+      await waits;
+      expect(receive).toHaveBeenLastCalledWith(e.taskId, "bot-1", ["plan"], givenBefore);
+    }
+    expect(receive).toHaveBeenCalledTimes(2);
+    e.release();
+    await worker.drain();
   });
 
   it("makes a queued message's turn the next to start when none is running", async () => {
@@ -223,5 +265,50 @@ describe("queued.send-now", () => {
       status: "refused",
       error: "Only a message you wrote can be sent now.",
     });
+  });
+});
+
+describe("#4635: a message sent to wait", () => {
+  it("#4635: waits for a turn of its own beside a running turn that takes a message, runs after it in order, and Send now still steers it", async () => {
+    const e = engine({ canSteer: true });
+    const first = e.send("Plan the release");
+    const began = until(e.record, (event) => event.kind === "turn.began");
+    const worker = e.run();
+    await began;
+    const { taskId } = e;
+    const sent = (payload: Record<string, unknown>) =>
+      command(e.record, "message.send", { taskId, ...payload }).events[0]?.payload;
+
+    const later = sent({ text: "Then the changelog", queue: true });
+    const after = sent({ text: "And the tests", queue: true });
+    expect(later).not.toHaveProperty("status");
+    expect(later?.startsTurn).toBeTypeOf("string");
+    // Any other value is a message as before: it steers the turn that takes one.
+    expect(sent({ text: "Use the new date", queue: "yes" })).toMatchObject({
+      status: "steered",
+      turnId: first.turnId,
+    });
+    expect(e.record.snapshot(taskId).turns.map((turn) => [turn.id, turn.status])).toEqual([
+      [first.turnId, "running"],
+      [later?.startsTurn, "queued"],
+      [after?.startsTurn, "queued"],
+    ]);
+
+    const now = command(e.record, "queued.send-now", { messageId: String(after?.messageId) });
+    expect(now.receipt.status).toBe("accepted");
+    e.release();
+    await worker.drain();
+    expect(e.agent.steered).toEqual(["Use the new date", "And the tests"]);
+    expect(e.agent.started.map((turn) => turn.text)).toEqual([
+      "Plan the release",
+      "Then the changelog",
+    ]);
+  });
+
+  it("#4635: the welcome says the engine takes `queue`", async () => {
+    const { port } = await serve(testRecord());
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", queueSends: true });
   });
 });

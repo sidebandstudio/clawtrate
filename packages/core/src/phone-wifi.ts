@@ -12,11 +12,23 @@ export type LanState = {
   listening: boolean;
   /**
    * To the engine's owner only, while it is on and does not listen: why (its port taken by another
-   * program, its certificate missing, or anything else), and the port it keeps there.
+   * program, its key gone, its key unreadable, or anything else), and the port it keeps there.
    */
-  reason?: "port-taken" | "no-certificate" | "failed";
+  reason?: "port-taken" | "no-certificate" | "key-unreadable" | "failed";
   port?: number;
 };
+
+/**
+ * No code can be made, nor the local network turned on: the engine's own key, which devices check,
+ * is gone, or is there and can't be read. Only `engineKeyRenew` makes another.
+ */
+export type KeyMissing = { kind: "no-key"; why: "gone" | "unreadable" };
+
+/** Make a new key: made; `by-hand`, the command that moves the old one, which the engine can't. */
+export type EngineKeyRenewal =
+  | { kind: "made" }
+  | { kind: "by-hand"; command: string }
+  | { kind: "failed" };
 
 /**
  * A code for the local network: its link carries the address, the port and the engine's pin, and
@@ -29,6 +41,7 @@ export type PhoneWifiCode =
   | { kind: "port-taken"; port: number }
   /** The engine listens, and this computer has no private address. */
   | { kind: "no-network" }
+  | KeyMissing
   | { kind: "failed" };
 
 /** Turn off sharing: every device out, and the local network off. */
@@ -48,7 +61,10 @@ export type PhoneRemoval = { kind: "removed" } | { kind: "failed" };
 export type WifiOn = { kind: "on" } | Exclude<PhoneWifiCode, { kind: "made" }>;
 
 /** A code for a secure address the person typed: its link names that address, with no pin. */
-export type PhoneAddressCode = Extract<PhoneWifiCode, { kind: "made" }> | { kind: "failed" };
+export type PhoneAddressCode =
+  | Extract<PhoneWifiCode, { kind: "made" }>
+  | KeyMissing
+  | { kind: "failed" };
 
 /** The longest typed address the host reads. */
 export const MAX_PHONE_ADDRESS_CHARS = 300;
@@ -64,20 +80,21 @@ export type TunnelLookReason =
   | "failed";
 
 /**
- * Tailscale on this computer, as the engine last looked at it and tells its owner alone: absent
- * from an engine that has no tunnel. Never its name, its address or its command.
+ * Tailscale on this computer, as the engine last looked at it: absent from an engine that has no
+ * tunnel. Anyone sees `on` and `available`; the rest is its owner's alone. Never its name, its
+ * address or its command.
  */
 export type TunnelState = {
-  /** Until the first look ends, and while a look runs. */
-  looking: boolean;
-  /** While the engine turns its entry on or off. */
-  working: boolean;
+  /** To the owner: until the first look ends, and while a look runs. */
+  looking?: boolean;
+  /** To the owner: while the engine turns its entry on or off. */
+  working?: boolean;
   available: boolean;
-  /** While it isn't available, why, when the look said. */
+  /** To the owner: while it isn't available, why, when the look said. */
   reason?: TunnelLookReason;
   /** While an entry in Tailscale serves the engine. */
   on: boolean;
-  /** With `on`: whether the engine added that entry; one it didn't is removed only by hand. */
+  /** To the owner, with `on`: whether the engine added that entry; one it didn't is removed only by hand. */
   ours?: boolean;
 };
 
@@ -97,10 +114,12 @@ export type TailscaleProblem =
 
 /**
  * With Tailscale: the engine's entry turned on, when it isn't, and a code made for the address
- * Tailscale serves it at, once the engine has seen that entry. Or why not, as a kind.
+ * Tailscale serves it at, once the engine has seen that entry. Or why not, as a kind: with the
+ * engine's key gone or unreadable, its entry may be on and no code is made.
  */
 export type PhoneTailscaleCode =
   | Extract<PhoneWifiCode, { kind: "made" }>
+  | KeyMissing
   | { kind: "failed"; reason: TailscaleProblem };
 
 /**

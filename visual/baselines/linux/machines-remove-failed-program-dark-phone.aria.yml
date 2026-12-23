@@ -1,0 +1,27 @@
+- status
+- region "homelab Your bots":
+  - button "Back to Computers"
+  - heading "homelab Your bots" [level=3]
+  - text: Connected · over SSH
+  - button "What your bots run on"
+  - button "Bring your bots over None found on homelab yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connect a phone Makes a setup code for homelab.
+  - button "Make a code"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Connected · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - button "Remove Clawtrate from homelab…"
+  - alertdialog "Remove Clawtrate from homelab?":
+    - heading "Remove Clawtrate from homelab?" [level=2]
+    - button "Close"
+    - alert: Clawtrate was stopped on homelab but couldn't be deleted. Bots there aren't running.
+    - button "Try again"
+    - button "Only remove it from this Mac"
+    - button "About Only remove it from this Mac"
+  - status
+- status

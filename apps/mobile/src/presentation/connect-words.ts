@@ -6,6 +6,10 @@ import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your agents, orchestrated.";
+export const PRIVACY_POLICY = {
+  label: "Privacy policy",
+  url: "https://clawtrate.dev/privacy/#iphone",
+} as const;
 
 export const CONNECT_WORDS = {
   connecting: "Connecting…",
@@ -13,11 +17,14 @@ export const CONNECT_WORDS = {
   retrying: "Retrying…",
 } as const;
 
+/** Under each end of a wait for a yes: the code was given, so it is used up. */
+const CODE_USED = "That code is used up. Make a new one on your computer.";
+
 export const SETUP_CODE_WORDS = {
   title: "Connect to your computer",
   scan: "Scan a setup code",
   paste: "Paste a setup code",
-  hint: "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+  hint: "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
   /** For someone with only the phone: the site's name is the link to the Mac download. */
   getMac: "Get Clawtrate for your Mac at ",
   macSite: "clawtrate.dev",
@@ -31,13 +38,17 @@ export const SETUP_CODE_WORDS = {
   noCamera: "This device has no camera. Paste a setup code instead.",
   cameraOff: "The camera is off for Clawtrate. Paste a setup code instead.",
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
-  connect: "Connect",
+  destination: "Your messages and files go to this computer.",
+  sharing:
+    "Allow its bots to share them and task results with their AI provider, such as OpenAI or Anthropic?",
+  connect: "Allow and connect",
   address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
   /** The review's line for an address that is this device's own. */
   addressHere: (address: string) => `This code leads to ${address}, on this device.`,
-  connectTo: (host: string) => `Connect to ${host}?`,
+  connectTo: "Connect to your computer?",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
+    newer: "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
     "unsafe-address":
       "That address can't be used safely. Clawtrate needs an encrypted address that isn't this phone's own.",
     expired: "This code has expired. Make a new one in Clawtrate on your computer.",
@@ -46,6 +57,10 @@ export const SETUP_CODE_WORDS = {
     unreachable: "Could not reach this computer from your iPhone.",
     "join-dropped":
       "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
+    "join-declined": `The request to connect was turned down.\n${CODE_USED}`,
+    "join-expired": `No one answered in time.\n${CODE_USED}`,
+    "join-closed": `The connection closed before anyone answered.\n${CODE_USED}`,
+    "join-cancelled": CODE_USED,
     unavailable: "Setup codes aren't available in this version.",
     // Also a join that threw before the engine answered: say only what it confirmed.
     failed: "Couldn't complete the setup connection.",
@@ -83,19 +98,44 @@ export const ENGINE_CODE_WORDS = {
 /** On the engine, the connection screens' words, naming the machine (`phoneMachine`). */
 export const ENGINE_CONNECT_WORDS = {
   connecting: (name: string) => `Connecting to ${name}…`,
-  useAnother: "Use another machine",
-  anotherTitle: "Connect to another machine",
+  useAnother: "Use another computer",
+  anotherTitle: "Connect to another computer",
   cantReach: (name: string) => `Can't reach ${name}`,
-  cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
+  cantReachLine: "Clawtrate keeps trying.",
   check: (name: string, tailscale: boolean) =>
     tailscale
-      ? `Check that ${name} is on and connected to Tailscale.`
+      ? `Check that ${name} is on and connected to your private network (Tailscale).`
       : `Check that your phone is on the same Wi-Fi as ${name}.`,
   tryNow: "Try now",
   versions: (name: string) => `This iPhone and ${name} are on different versions`,
   versionsLine: "Update Clawtrate on both, then press Try again.",
   version: (version: string, name: string) => `Clawtrate ${version} on ${name}`,
 } as const;
+
+/**
+ * A code given on the engine's own computer waits for a yes from a device already connected
+ * (`JoinWait`); the devices that wait are asked about there (`join-requests.ts`).
+ */
+export const JOIN_WORDS = {
+  waiting: "Waiting for your yes on another device.",
+  noOther: "No other device? Run this in Terminal on your bots' computer:",
+  copy: "Copy command",
+  copied: "Copied command",
+  cancel: "Cancel",
+  title: "Let a new device in?",
+  asked: (name: string, computer: string, time: string) =>
+    `It calls itself “${name}”. It asked on ${computer} at ${time}. If that wasn't you, say no.`,
+  letIn: "Let it in",
+  no: "No",
+  elsewhere: "To let it in, answer on another device.",
+  failed: "Couldn't send your answer. Try again.",
+} as const;
+
+/**
+ * A command as drawn, where it may wrap only between its words (design rule 25): never after a
+ * hyphen or a slash, which a word joiner holds to what follows. Copy and VoiceOver take it as sent.
+ */
+export const shownCommand = (command: string): string => command.replace(/[-/]/g, "$&\u2060");
 
 /** What a setup code's problem says, naming the engine's host where the code gave one. */
 export function codeProblemWords(problem: SetupCodeProblem, engineHost?: string): string {

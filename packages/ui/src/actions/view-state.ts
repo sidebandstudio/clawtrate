@@ -52,7 +52,11 @@ export function useView<T extends Value>(
   key: string,
   fallback: T,
 ): [T, (value: T) => void] {
-  useSyncExternalStore(subscribe, () => version);
+  useSyncExternalStore(
+    subscribe,
+    () => version,
+    () => version,
+  );
   const value = (readView(task, key) as T | undefined) ?? fallback;
   const set = useCallback((next: T) => writeView(task, key, next), [task, key]);
   return [value, set];

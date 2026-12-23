@@ -4,8 +4,8 @@
   - paragraph: Couldn't finish checking the downloaded update.
   - paragraph: "The update checker stopped while checking this app's signature: it couldn't read a signature."
   - button "Copy details"
-  - group "Update status": Clawtrate 0.1.0 Clawtrate 0.2.0 is downloaded and checked. It can't be installed from this screen.
-  - text: Update track
+  - group "Update status": Clawtrate Version 0.1.0 · Clawtrate 0.2.0 is downloaded and checked. It can't be installed from this screen.
+  - text: Update track Use this track for the next check.
   - radiogroup "Update track":
     - radio "Stable" [checked]
     - text: Stable
@@ -13,6 +13,8 @@
     - text: Beta
   - text: Download updates in the background Downloads each newer build as soon as it's found.
   - switch "Download updates in the background"
-  - group: Build details
-  - button "Credits and licenses"
+  - group: Build details Stable
   - status: Clawtrate 0.2.0 is downloaded and checked. It can't be installed from this screen. Couldn't finish checking the downloaded update.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "This Mac": This Mac Engine 0.1.0

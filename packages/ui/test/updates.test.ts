@@ -64,6 +64,7 @@ function render(
         restart: async () => {},
         download: async () => {},
         setBackgroundDownload: async () => {},
+        setIdleInstall: async () => {},
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -74,9 +75,9 @@ function render(
   };
 }
 const cases: Array<[DesktopUpdateState, string, string[], boolean]> = [
-  [{ kind: "not-checked" }, "Not checked yet.", ["Check for Updates"], false],
+  [{ kind: "not-checked" }, "Not checked yet.", ["Check for updates"], false],
   [{ kind: "checking" }, "Checking stable.example…", [], false],
-  [{ kind: "nothing-newer" }, "Up to date.", ["Check for Updates"], false],
+  [{ kind: "nothing-newer" }, "Up to date.", ["Check for updates"], false],
   [
     { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "opaque" },
     "Clawtrate 1.1.0 is available.",
@@ -99,13 +100,13 @@ const cases: Array<[DesktopUpdateState, string, string[], boolean]> = [
   [
     { kind: "handoff-failed", version: "1.1.0", reason: "mac-updater-refused" },
     "The macOS updater refused the update before receiving it. Nothing was installed.",
-    ["Check for Updates"],
+    ["Check for updates"],
     true,
   ],
   [
     { kind: "handoff-failed", version: "1.1.0", reason: "installer-failed" },
     "Couldn't hand the update to the installer.",
-    ["Check for Updates"],
+    ["Check for updates"],
     true,
   ],
   [
@@ -129,7 +130,7 @@ const failures = {
   "not-configured": "This copy can't check for updates: no update source is set up for it.",
   "no-updater": "This copy can't check for updates: no update source is set up for it.",
   "no-file-for-this-system": "The update source has no file for this system.",
-  "invalid-version": "This build's version couldn't be read. It can't check for updates.",
+  "invalid-version": "This build can't check for updates.",
   "unsupported-system": "This build can't check for updates on this system.",
   "artifact-changed": null,
   unreachable: null,
@@ -139,6 +140,7 @@ const failures = {
   "redirect-refused": null,
   "too-large": null,
   "malformed-feed": null,
+  "feed-signature-refused": null,
   "wrong-track": null,
   "size-mismatch": null,
   "hash-mismatch": null,
@@ -157,7 +159,7 @@ it.each(Object.keys(failures) as DesktopUpdateFailure[])(
     ].includes(reason);
     expect(result.html).toContain(failures[reason] ?? "Couldn't check for updates.");
     expect(result.actions).toEqual(
-      unsupported ? [] : [reason === "no-file-for-this-system" ? "Check for Updates" : "Try again"],
+      unsupported ? [] : [reason === "no-file-for-this-system" ? "Check for updates" : "Try again"],
     );
     expect(result.footer).toBe(!unsupported);
     if (unsupported) expect(result.html).not.toContain("radio");
@@ -170,7 +172,7 @@ it.each(Object.keys(failures) as DesktopUpdateFailure[])(
         "write-failed": "Couldn't save the update on this device.",
       };
       expect(dl.html).toContain(downloadErrors[reason] ?? "Couldn't download the update.");
-      expect(dl.actions).toEqual(["Check for Updates"]);
+      expect(dl.actions).toEqual(["Check for updates"]);
       expect(dl.footer).toBe(true);
     }
   },
@@ -295,7 +297,7 @@ it.each([restartFailures[0], restartFailures[1], restartFailures[2]])(
         install: { kind: "unavailable-in-this-build", reason },
       },
     );
-    expect(offer.actions).toEqual(["Check for Updates"]);
+    expect(offer.actions).toEqual(["Check for updates"]);
     expect(offer.html).toContain("Clawtrate 1.1.0 is available.");
     expect(offer.html).toContain(line);
     expect(offer.html).not.toContain("Downloads Clawtrate");
@@ -306,11 +308,11 @@ const verified = { kind: "verified", offerId: "shown", version: "1.1.0", size: 1
 it.each(restartFailures)("F-231: explains the installer refusal %s", (reason, line) => {
   const failed = render({ kind: "handoff-failed", version: "1.1.0", reason });
   expect(failed.html).toContain(line);
-  expect(failed.actions).toEqual(["Check for Updates"]);
+  expect(failed.actions).toEqual(["Check for updates"]);
   expect(failed.footer).toBe(true);
   if (reason === "attempt-not-saved" || reason === "installer-failed") return;
   const unavailable = render(verified, { install: { kind: "unavailable-in-this-build", reason } });
-  expect(unavailable.actions).toEqual(reason === "artifact-changed" ? ["Check for Updates"] : []);
+  expect(unavailable.actions).toEqual(reason === "artifact-changed" ? ["Check for updates"] : []);
   expect(unavailable.html).toContain(line);
   const spoken = unavailable.html.match(/role="status">([^<]*)</)?.[1];
   expect(spoken?.split(line)).toHaveLength(2);
@@ -360,7 +362,7 @@ it.each([
     "1.5.0",
     "Clawtrate 1.5.0 is running. Clawtrate couldn't confirm that it restarted into 2.0.0.",
   ],
-  ["unconfirmed", null, "Clawtrate couldn't read the running version."],
+  ["unconfirmed", null, "Clawtrate couldn't confirm that it restarted into 2.0.0."],
 ] as const)("F-231: reports the observed %s version %s", (kind, running, line) => {
   expect(
     render(
@@ -451,7 +453,7 @@ it("F-231: a failed inspection says where it stopped, under the message it expla
   expect(failed.html.indexOf("checking this app's signature")).toBeGreaterThan(
     failed.html.indexOf("Couldn't finish checking the downloaded update."),
   );
-  expect(failed.actions).toEqual(["Copy details", "Check for Updates"]);
+  expect(failed.actions).toEqual(["Copy details", "Check for updates"]);
   // Without a record, nothing more is said.
   const bare = render(verified, {
     install: { kind: "unavailable-in-this-build", reason: "inspection-failed" },
@@ -607,19 +609,20 @@ const beta: Partial<DesktopUpdateSnapshot> = {
   selectedTrack: "nightly",
   tracks: [{ track: "nightly", source: "beta.example" }],
 };
-it("F-561: a three-number Beta build shows Beta beside its number, and a dated one as before", () => {
+it("F-561: a Beta build says Beta in Build details, under its version", () => {
   expect(versionLabel("0.2.3", "nightly")).toBe("Beta · 0.2.3");
   expect(versionLabel("0.2.3", "stable")).toBe("0.2.3");
   expect(versionLabel("0.2.3", null)).toBe("0.2.3");
   expect(versionLabel("0.1.1-beta.20261124.2", "nightly")).toBe("0.1.1-beta.20261124.2");
   const short = render({ kind: "not-checked" }, beta).html;
-  expect(short).toContain("Clawtrate Beta · 0.2.3");
-  expect(short).not.toContain("This copy is a Beta build.");
+  expect(short).toContain("Version 0.2.3</span>");
+  expect(short).toContain('<span class="build-details-value">Beta</span></summary>');
+  expect(short).toContain("This copy is a Beta build.");
   const dated = render(
     { kind: "not-checked" },
     { ...beta, runningVersion: "0.1.1-beta.20261124.2" },
   ).html;
-  expect(dated).toContain("Clawtrate 0.1.1-beta.20261124.2</span>");
+  expect(dated).toContain("Version 0.1.1-beta.20261124.2</span>");
   expect(dated).toContain("This copy is a Beta build.");
 });
 it("F-561: every line that names a Beta build's three-number version names Beta beside it", () => {
@@ -759,7 +762,7 @@ it("F-231: offers background downloads only where Download itself is offered", (
     ).not.toContain(label);
 });
 
-it("Settings › Updates as cards: one card, this build and its action first, Credits and licenses last", () => {
+it("Settings › Updates as cards: one card, this build and its action first; Credits and licenses are in Advanced (#3888)", () => {
   const html = renderToStaticMarkup(
     withBridge(
       createElement(Updates, {
@@ -779,32 +782,29 @@ it("Settings › Updates as cards: one card, this build and its action first, Cr
         restart: async () => {},
         download: async () => {},
         setBackgroundDownload: async () => {},
-        last: createElement("div", { id: "last-row" }, "Credits and licenses"),
+        setIdleInstall: async () => {},
       }),
     ),
   ).replaceAll("&#x27;", "'");
-  expect(html.match(/class="facts settings-card updates-card"/g)).toHaveLength(1);
+  expect(html.match(/class="sp-card updates-card"/g)).toHaveLength(1);
   const at = (needle: string) => {
     const index = html.indexOf(needle);
     expect(index, needle).toBeGreaterThan(-1);
     return index;
   };
   const order = [
-    'data-testid="update-version">Clawtrate 1.0.0',
+    'data-testid="update-version">Version 1.0.0',
     ">Download</button>",
     ">Update track<",
     ">Download updates in the background<",
     "What's new in 1.1.0",
     ">Build details",
     "What's new in this build",
-    'id="last-row"',
   ].map(at);
   expect(order).toEqual([...order].sort((a, b) => a - b));
   // The card's label stands alone: no line under it.
   expect(html).not.toContain("Applies on this device.");
-  expect(html.slice(at('id="last-row"'))).toMatch(
-    /^id="last-row">Credits and licenses<\/div><\/div>/,
-  );
+  expect(html).not.toContain("Credits and licenses");
 });
 
 /** A download that can be installed now, for the offer "o". */
@@ -814,7 +814,7 @@ const RESTART_READY = { kind: "restart-available", offerId: "o" } as const;
 const firstRow = (html: string) => {
   const start = html.indexOf('class="update-result');
   const rest = html.slice(start + 1);
-  const next = rest.search(/class="(settings-card-row|b-disclosure|b-open)/);
+  const next = rest.search(/class="(sp-row|settings-card-row|b-disclosure|b-open)/);
   return html.slice(start, next === -1 ? undefined : start + 1 + next);
 };
 const greyLines = (row: string) => (row.match(/<small[ >]/g) ?? []).length;
@@ -848,7 +848,7 @@ it("the first row carries one grey line, the state, in each state; the standing 
   expect(details).toContain("This copy is a Beta build.");
   expect(details).toContain("Checks beta.example for a newer build.");
   // Check for Updates is still described by where it checks.
-  expect(dated).toMatch(/aria-describedby="update-source-fact"[^>]*>Check for Updates</);
+  expect(dated).toMatch(/aria-describedby="update-source-fact"[^>]*>Check for updates</);
 });
 
 it("the two lines in plain words, and the size and checksum in Build details when a download is ready", () => {
@@ -892,7 +892,7 @@ it('the background switch\'s line says what the switch does, never "only when yo
 it("one filled button on the page: Restart to Update, else Download, else Update OpenClaw", () => {
   expect(filledUpdate("Restart to Update")).toBe("app");
   expect(filledUpdate("Download")).toBe("app");
-  for (const quiet of ["Check for Updates", "Try again", null] as const)
+  for (const quiet of ["Check for updates", "Try again", null] as const)
     expect(filledUpdate(quiet)).toBe("openclaw");
   const offer = { version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" };
   const filled = (html: string) =>

@@ -1,6 +1,8 @@
 - region "Updates":
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
-  - group "Update status": Clawtrate This build's version couldn't be read. It can't check for updates.
-  - button "Credits and licenses"
-  - status: This build's version couldn't be read. It can't check for updates.
+  - group "Update status": Clawtrate Version 0.1.0 · This build can't check for updates.
+  - status: This build can't check for updates.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "This Mac": This Mac Engine 0.1.0

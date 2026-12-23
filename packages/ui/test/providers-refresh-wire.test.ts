@@ -18,8 +18,6 @@ type Renderer = { update(element: unknown): void; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as { create(element: unknown): Renderer; act(work: () => Promise<void> | void): Promise<void> };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // Settings reads where focus is and looks for its controls; there is no page here.
 const hadDocument = "document" in globalThis;
 beforeAll(() => {
@@ -108,14 +106,18 @@ async function engineWithWork() {
   /** The socket drops; the same engine welcomes the client again. */
   const reconnect = async (whileShown: boolean) => {
     const hello = me.client.state.connection.hello;
-    me.sockets.at(-1)!.socket.close();
-    await until(me.client, ({ connection }) => connection.status === "reconnecting");
+    await act(async () => {
+      me.sockets.at(-1)!.socket.close();
+      await until(me.client, ({ connection }) => connection.status === "reconnecting");
+    });
     if (whileShown) await redraw();
-    me.clock.advance(RETRY_FIRST_MS);
-    await until(
-      me.client,
-      ({ connection }) => connection.status === "connected" && connection.hello > hello,
-    );
+    await act(async () => {
+      me.clock.advance(RETRY_FIRST_MS);
+      await until(
+        me.client,
+        ({ connection }) => connection.status === "connected" && connection.hello > hello,
+      );
+    });
     if (whileShown) await redraw();
     await settle();
   };
@@ -151,16 +153,20 @@ describe("Settings › Providers on the engine: one look at the agents per openi
   it("opened while the engine is away: nothing while away, then the one look once it is back", async () => {
     const at = await engineWithWork();
     const hello = at.me.client.state.connection.hello;
-    at.me.sockets.at(-1)!.socket.close();
-    await until(at.me.client, ({ connection }) => connection.status === "reconnecting");
+    await act(async () => {
+      at.me.sockets.at(-1)!.socket.close();
+      await until(at.me.client, ({ connection }) => connection.status === "reconnecting");
+    });
     const from = sentCount(at.me);
     await at.open();
     expect(looksSince(at.me, from)).toEqual({ plain: 0, named: 0 });
-    at.me.clock.advance(RETRY_FIRST_MS);
-    await until(
-      at.me.client,
-      ({ connection }) => connection.status === "connected" && connection.hello > hello,
-    );
+    await act(async () => {
+      at.me.clock.advance(RETRY_FIRST_MS);
+      await until(
+        at.me.client,
+        ({ connection }) => connection.status === "connected" && connection.hello > hello,
+      );
+    });
     await at.redraw();
     await settle();
     expect(looksSince(at.me, from)).toEqual({ plain: 1, named: 1 });

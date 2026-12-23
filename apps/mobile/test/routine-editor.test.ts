@@ -7,20 +7,19 @@ import {
   type ClawtrateState,
   type Routine,
 } from "@clawtrate/core";
-import { createElement, type ReactElement } from "react";
-import {
-  act,
-  create,
-  type ReactTestInstance,
-  type ReactTestRenderer,
-  type TestRendererOptions,
-} from "react-test-renderer";
+import { selectionAsync } from "expo-haptics";
+import { createElement } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
-import { Keyboard } from "react-native";
+import { deferred } from "./fixtures/waits.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 
+const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -29,13 +28,22 @@ vi.mock("react-native", async () => ({
     announceForAccessibilityWithOptions: vi.fn(),
     isReduceMotionEnabled: async () => true,
   },
-  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  AppState: {
+    currentState: "active",
+    addEventListener: () => ({ remove: () => {} }),
+  },
   Keyboard: {
-    addListener: () => ({ remove: () => {} }),
+    addListener: (event: string, listener: () => void) => {
+      if (event === "keyboardDidHide") keyboard.hidden.add(listener);
+      return { remove: () => keyboard.hidden.delete(listener) };
+    },
     dismiss: vi.fn(),
     metrics: () => undefined,
   },
-  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
+  Easing: {
+    linear: (value: number) => value,
+    bezier: () => (value: number) => value,
+  },
   Modal: "Modal",
   Text: "Text",
   TextInput: "TextInput",
@@ -44,9 +52,41 @@ vi.mock("react-native", async () => ({
   Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
 }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
-vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
-vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
+vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(async () => {}) }));
+vi.mock("react-native-gesture-handler", () => ({
+  GestureHandlerRootView: "GestureHandlerRootView",
+  GestureDetector: "GestureDetector",
+  useTapGesture: (tap: object) => tap,
+  usePanGesture: (pan: object) => pan,
+  useCompetingGestures: (pan: object, tap: object) => ({ pan, tap }),
+}));
+vi.mock("react-native-reanimated", async (load) => ({
+  ...(await load<object>()),
+  default: { View: "View", createAnimatedComponent: (component: unknown) => component },
+  useAnimatedProps: (read: () => { text: string }) => ({
+    get text() {
+      return read().text;
+    },
+  }),
+  clamp: (value: number, min: number, max: number) => Math.max(min, Math.min(value, max)),
+}));
+vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
+vi.mock("react-native-svg", () => ({
+  default: "Svg",
+  Circle: "Circle",
+  Path: "Path",
+}));
+vi.mock("../src/components/Top.tsx", () => ({
+  BackButton: "BackButton",
+  Top: "Top",
+}));
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({
     send,
@@ -56,8 +96,6 @@ vi.mock("../src/runtime.ts", () => ({
     engine: true,
   }),
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const NOW = Date.UTC(2026, 10, 29, 12);
 const secrets = createSecrets();
@@ -94,7 +132,7 @@ function fixture(options: { admin?: boolean; routines?: Routine[] } = {}): Clawt
       engine: true,
       computer: "this Mac",
       scopes: admin ? ["operator.admin"] : ["operator.read"],
-      canAdmin: admin,
+      canManage: admin,
       target: 7,
       connectedAt: NOW,
       gatewayId: "engine-alder",
@@ -125,28 +163,28 @@ afterEach(async () => {
   onTask.mockReset();
 });
 
-async function render(
-  state: ClawtrateState,
-  id: string | null = null,
-  options?: TestRendererOptions,
-) {
+async function render(state: ClawtrateState, id: string | null = null, shape?: WindowShape) {
   latest = state;
   const content = createElement(
-    ThemeContext.Provider,
-    { value: themeFor("dark") },
-    createElement(Routines, {
-      state,
-      bot: alder,
-      id,
-      now: NOW,
-      onBack,
-      onRoutine,
-      onTask,
-    }),
+    VerticalBarHost.Provider,
+    { value: { shape: shape ?? null, BarView: () => null } },
+    createElement(
+      ThemeContext.Provider,
+      { value: themeFor("dark") },
+      createElement(Routines, {
+        state,
+        bot: alder,
+        id,
+        now: NOW,
+        onBack,
+        onRoutine,
+        onTask,
+      }),
+    ),
   );
   await act(async () => {
     if (view) view.update(content);
-    else view = create(content, options);
+    else view = create(content);
   });
 }
 
@@ -161,17 +199,29 @@ const allById = (testID: string) =>
 const press = async (testID: string) =>
   act(async () => {
     const node = view!.root.find(
-      (each) => each.type === nativeType("Pressable") && each.props.testID === testID,
+      (each) =>
+        (each.type === nativeType("Pressable") || each.type === nativeType("Button")) &&
+        each.props.testID === testID,
     );
     await node.props.onPress({ nativeEvent: {} });
   });
+// Typing puts the words in the system field, then tells the editor. The time is React Native's.
 const typeText = async (testID: string, value: string) =>
   act(async () => {
-    const node = view!.root.find(
-      (each) => each.type === nativeType("TextInput") && each.props.testID === testID,
-    );
-    node.props.onChangeText(value);
+    const field = byId(testID);
+    if (field.props.onChangeText) return field.props.onChangeText(value);
+    field.props.text.set(value);
+    field.props.onTextChange(value);
   });
+const fieldText = (testID: string) => byId(testID).props.text.value;
+const pick = async (testID: string, value: unknown) =>
+  act(async () => byId(testID).props.onSelectionChange(value));
+const expand = async (testID: string) =>
+  act(async () => byId(testID).props.onIsExpandedChange(true));
+const title = () => modifierOf(byId("routine-editor").props, "navigationTitle");
+const off = (testID: string) => modifierOf(byId(testID).props, "disabled");
+const sheet = () => view!.root.findByType(nativeType("Modal"));
+const stack = () => view!.root.findByType(nativeType("NavigationStack"));
 
 const EMPTY_RUNS = { runs: [], nextOffset: null };
 
@@ -199,45 +249,29 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   expect(allById("new-routine-empty")).toHaveLength(1);
 
   await press("new-routine");
-  expect(byId("routine-editor-title").props.children).toBe("New routine");
-  expect(byId("routine-editor-body").props.keyboardDismissMode).toBe("on-drag");
+  expect(title()).toBe("New routine");
 
-  // Pick another bot.
-  await press("routine-bot-picker");
-  await press(`routine-bot-${pip.id}`);
+  await pick("routine-bot-picker", pip.id);
 
   // Fill name, instruction, and an interval under the 5-minute floor.
   await typeText("routine-name", "Evening check");
   await typeText("routine-instruction", "Check the garden notes.");
-  await press("routine-when-every");
+  await pick("routine-when", "every");
+  expect(allById("routine-time")).toHaveLength(0);
   await typeText("routine-count", "3");
+  expect(textOf(byId("routine-when-error"))).toBe("Routines run at least 5 minutes apart.");
+  expect(off("routine-editor-save")).toBe(true);
   await press("routine-editor-save");
-
-  expect(tree()).toContain("Routines run at least 5 minutes apart.");
   expect(send).not.toHaveBeenCalled();
 
   // Fix to 15 minutes and save.
   await typeText("routine-count", "15");
+  expect(allById("routine-when-error")).toHaveLength(0);
   expect(textOf(byId("routine-preview"))).toMatch(
     /^Runs every 15 minutes\. Next: .+, then .+:\d{2}.*, .+:\d{2}.*\.$/u,
   );
-  // Selected unit stands out with the inverse fill; unselected stays on the quiet bubble fill.
-  const dark = themeFor("dark").c;
-  const minutesStyle = byId("routine-unit-minutes").props.style({ pressed: false });
-  const hoursStyle = byId("routine-unit-hours").props.style({ pressed: false });
-  expect(minutesStyle.backgroundColor).toBe(dark["bg-inverse"]);
-  expect(hoursStyle.backgroundColor).toBe(dark["bg-bubble"]);
-
-  // Tapping the sheet title outside any field puts the keyboard away.
-  const dismiss = vi.mocked(Keyboard.dismiss);
-  dismiss.mockClear();
-  let titlePress = byId("routine-editor-title").parent;
-  while (titlePress && titlePress.type !== nativeType("Pressable")) titlePress = titlePress.parent;
-  expect(titlePress).not.toBeNull();
-  await act(async () => {
-    titlePress!.props.onPress({ nativeEvent: {} });
-  });
-  expect(dismiss).toHaveBeenCalledTimes(1);
+  expect(byId("routine-unit").props.selection).toBe("minutes");
+  expect(off("routine-editor-save")).toBe(false);
 
   await press("routine-editor-save");
 
@@ -273,15 +307,15 @@ it("F-189: edits an existing routine from its detail screen and sends original a
   expect(allById("routine-edit")).toHaveLength(1);
   await press("routine-edit");
 
-  expect(byId("routine-editor-title").props.children).toBe("Edit routine");
-  expect(byId("routine-name").props.value).toBe("Morning notes");
-  expect(byId("routine-instruction").props.value).toBe("Summarise yesterday's notes.");
+  expect(title()).toBe("Edit routine");
+  expect(fieldText("routine-name")).toBe("Morning notes");
+  expect(fieldText("routine-instruction")).toBe("Summarise yesterday's notes.");
 
   await typeText("routine-name", "Morning summary");
   await typeText("routine-instruction", "List three priorities.");
-  await press("routine-when-every");
+  await pick("routine-when", "every");
   await typeText("routine-count", "1");
-  await press("routine-unit-hours");
+  await pick("routine-unit", "hours");
   await press("routine-editor-save");
 
   const calls = send.mock.calls.filter(([c]) => c.type === "updateRoutine");
@@ -314,7 +348,7 @@ it("F-189: a refused save explains why, scrubs secrets, and keeps everything typ
   await press("new-routine");
   await typeText("routine-name", "Keep this name");
   await typeText("routine-instruction", "Keep this instruction too.");
-  await press("routine-when-daily");
+  await pick("routine-when", "daily");
   await typeText("routine-time", "09:30");
   await press("routine-editor-save");
 
@@ -325,8 +359,8 @@ it("F-189: a refused save explains why, scrubs secrets, and keeps everything typ
   expect(refused).toContain(`Scheduler refused ${REDACTED}`);
   expect(tree()).not.toContain(secret);
   // Everything typed stays in the form.
-  expect(byId("routine-name").props.value).toBe("Keep this name");
-  expect(byId("routine-instruction").props.value).toBe("Keep this instruction too.");
+  expect(fieldText("routine-name")).toBe("Keep this name");
+  expect(fieldText("routine-instruction")).toBe("Keep this instruction too.");
   expect(byId("routine-time").props.value).toBe("09:30");
 });
 
@@ -350,9 +384,8 @@ it("F-189: keeps a locked schedule untouched while editing name and instruction,
   await render(fixture({ admin: true, routines: [locked] }), locked.id);
   await press("routine-edit");
   expect(allById("routine-locked")).toHaveLength(1);
-  expect(textOf(byId("routine-locked"))).toContain(
-    "This schedule can't be changed in this editor.",
-  );
+  expect(allById("routine-time")).toHaveLength(0);
+  expect(tree()).toContain("This schedule can't be changed in this editor.");
 
   await typeText("routine-name", "Monthly audit");
   await press("routine-editor-save");
@@ -363,10 +396,10 @@ it("F-189: keeps a locked schedule untouched while editing name and instruction,
   );
 
   await press("routine-editor-show-theirs");
-  expect(byId("routine-name").props.value).toBe("Monthly check (remote)");
-  await press("routine-your-version");
+  expect(fieldText("routine-name")).toBe("Monthly check (remote)");
+  await expand("routine-your-version");
   await press("routine-use-mine");
-  expect(byId("routine-name").props.value).toBe("Monthly audit");
+  expect(fieldText("routine-name")).toBe("Monthly audit");
 });
 
 it("F-352: deleting a routine asks first, cancels cleanly, and deletes on confirmation", async () => {
@@ -425,66 +458,231 @@ it("F-352: a refused delete shows the scrubbed reason and stays open", async () 
   expect(onBack).not.toHaveBeenCalled();
 });
 
-it("F-189: renders the Bot field as a tappable picker even with a single bot", async () => {
+it("F-189: offers the Bot as a system choice even with a single bot", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
   await render({ ...fixture({ admin: true, routines: [] }), bots: [alder] }, null);
   await press("new-routine");
   const picker = byId("routine-bot-picker");
-  expect(picker.props.accessibilityRole).toBe("button");
-  expect(picker.props.accessibilityLabel).toBe("Bot, Alder");
-  expect(picker.findAllByType(nativeType("Svg"))).toHaveLength(1);
-  await press("routine-bot-picker");
+  expect(picker.type).toBe(nativeType("Picker"));
+  expect(picker.props).toMatchObject({ label: "Bot", selection: alder.id });
   expect(allById(`routine-bot-${alder.id}`)).toHaveLength(1);
+  expect(modifierOf(byId(`routine-bot-${alder.id}`).props, "tag")).toBe(alder.id);
 });
 
-it("F-195: choosing a When option scrolls its added fields and preview into view above the footer without focusing", async () => {
+it("#3473: New and Edit open as a system sheet with its own bar, titled for what they do, with their fields", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
-  const frames: Array<() => void> = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
-    frames.push(run);
-    return frames.length;
-  });
-  vi.stubGlobal("cancelAnimationFrame", vi.fn());
-  const scrollTo = vi.fn();
-  const focus = vi.fn();
-  const measure =
-    (y: number, height: number) => (cb: (x: number, y: number, w: number, h: number) => void) =>
-      cb(0, y, 390, height);
-  await render(fixture({ admin: true, routines: [] }), null, {
-    createNodeMock: (element: ReactElement) => {
-      const testID = (element.props as { testID?: string }).testID;
-      if (testID === "routine-editor-body") return { measureInWindow: measure(115, 652), scrollTo };
-      if (testID === "routine-when-fields") return { measureInWindow: measure(768, 78) };
-      if (testID === "routine-preview-row") return { measureInWindow: measure(862, 39) };
-      if (element.type === "TextInput")
-        return { focus, isFocused: () => false, measureInWindow: measure(798, 48) };
-      return null;
-    },
-  });
+  await render(fixture({ admin: true }), null);
   await press("new-routine");
-  // Simulate scrolled form before picking "Every few hours or minutes".
+  expect(sheet().props.presentationStyle).toBe("pageSheet");
+  expect(title()).toBe("New routine");
+  expect(modifierOf(byId("routine-editor").props, "navigationBarTitleDisplayMode")).toBe("inline");
+  const items = view!.root.findAllByType(nativeType("ToolbarItem"));
+  expect(
+    items.map((item) => [item.props.placement, item.findByType(nativeType("Button")).props.label]),
+  ).toEqual([
+    ["keyboard", "Done"],
+    ["cancellationAction", "Cancel"],
+    ["confirmationAction", "Save"],
+  ]);
+  // The form keeps the app's page colour and tint; Cancel takes the label colour and Save the accent.
+  const dark = themeFor("dark").c;
+  expect(modifierOf(byId("routine-editor").props, "background")).toBe(dark.bg);
+  expect(modifierOf(byId("routine-editor").props, "tint")).toBe(dark.accent);
+  expect(modifierOf(stack().props, "tint")).toBe(dark.text);
+  expect(modifierOf(byId("routine-editor-save").props, "tint")).toBe(dark.accent);
+  expect(byId("routine-name").props.placeholder).toBe("Morning check-in");
+  expect(byId("routine-instruction").props.placeholder).toBe("What should Alder do each time?");
+  expect(byId("routine-when").props.selection).toBe("weekdays");
+  expect(byId("routine-time").props.accessibilityLabel).toBe("At");
+  expect(byId("routine-time-scale").props.accessibilityLabel).toBe("Time of day");
+  expect(byId("routine-tz-picker").props.value).toBe("zones");
+  expect(byId("routine-more").props.label).toBe("More");
+  expect(tree()).toContain("It runs first at its next time; creating it doesn't run it.");
+  // Untouched, the empty name and instruction ask for nothing yet.
+  expect(allById("routine-name-error")).toHaveLength(0);
+  expect(allById("routine-instruction-error")).toHaveLength(0);
+
+  await press("routine-editor-cancel");
+  await act(async () => view!.unmount());
+  view = undefined;
+  await render(fixture({ admin: true }), initialRoutine.id);
+  await press("routine-edit");
+  expect(title()).toBe("Edit routine");
+  expect(allById("routine-bot-picker")).toHaveLength(0);
+  expect(tree()).toContain("To run it on another bot, make a new routine.");
+  expect(fieldText("routine-name")).toBe("Morning notes");
+  expect(byId("routine-when").props.selection).toBe("weekdays");
+  expect(byId("routine-time").props.value).toBe("08:00");
+});
+
+it("#3473: Cancel closes the sheet and sends nothing", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ admin: true }), null);
+  await press("new-routine");
+  await typeText("routine-name", "Never sent");
+  await press("routine-editor-cancel");
+  expect(allById("routine-editor")).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Modal"))).toHaveLength(0);
+  expect(send.mock.calls.filter(([c]) => c.type === "createRoutine")).toHaveLength(0);
+
+  // Swiped down, the sheet closes the same way.
+  await press("new-routine");
+  await act(async () => sheet().props.onRequestClose());
+  expect(allById("routine-editor")).toHaveLength(0);
+});
+
+it("#3473: Save waits until the routine can be saved, then sends what it sent before", async () => {
+  const created = makeRoutine({ id: "r-new", name: "Garden notes" });
+  send.mockImplementation(async (command) =>
+    command.type === "createRoutine" ? { status: "saved", routine: created } : EMPTY_RUNS,
+  );
+  await render(fixture({ admin: true }), null);
+  await press("new-routine");
+  expect(off("routine-editor-save")).toBe(true);
+  await typeText("routine-name", "Garden notes");
+  expect(off("routine-editor-save")).toBe(true);
+  await typeText("routine-instruction", "Check the greenhouse.");
+  expect(off("routine-editor-save")).toBe(false);
+  // Emptied again, the name says what it needs.
+  await typeText("routine-name", "  ");
+  expect(textOf(byId("routine-name-error"))).toBe("Give it a name.");
+  expect(off("routine-editor-save")).toBe(true);
+  await typeText("routine-name", "Garden notes");
+  await press("routine-editor-save");
+  expect(send.mock.calls.filter(([c]) => c.type === "createRoutine")).toEqual([
+    [
+      {
+        type: "createRoutine",
+        input: {
+          botId: alder.id,
+          name: "Garden notes",
+          text: "Check the greenhouse.",
+          schedule: expect.objectContaining({
+            kind: "cron",
+            expr: "0 8 * * 1-5",
+            tz: "America/New_York",
+          }),
+          target: "isolated",
+          delivery: "none",
+        },
+        key: expect.any(String),
+        stamp: { gatewayId: "engine-alder", target: 7 },
+      },
+    ],
+  ]);
+});
+
+it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOver adjusts it by a quarter hour", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "updateRoutine" ? { status: "saved", routine: initialRoutine } : EMPTY_RUNS,
+  );
+  await render(fixture(), initialRoutine.id);
+  await press("routine-edit");
+  await typeText("routine-time", "8:17");
+  await act(async () => byId("routine-time").props.onBlur());
+  const scale = () => byId("routine-time-scale").props;
+  const time = () => byId("routine-time").props.value;
+  const adjust = (actionName: string) =>
+    act(async () => scale().onAccessibilityAction({ nativeEvent: { actionName } }));
+  await act(async () => scale().onLayout({ nativeEvent: { layout: { width: 352 } } }));
+  expect(scale().accessibilityValue.text).toBe("08:17");
+  expect(time()).toBe("08:17");
+  const { pan, tap } = view!.root.findByType(nativeType("GestureDetector")).props.gesture;
+  vi.mocked(selectionAsync).mockClear();
+  const preview = textOf(byId("routine-preview"));
+  await act(async () => pan.onActivate({ x: 176 }));
+  expect(byId("routine-time").props.animatedProps.text).toBe("12:00");
+  expect(time()).toBe("08:17");
+  expect(textOf(byId("routine-preview"))).toBe(preview);
+  await act(async () => pan.onUpdate({ x: 177 }));
+  expect(selectionAsync).toHaveBeenCalledTimes(1);
+  for (let step = 0; step < 96; step++) {
+    pan.onUpdate({ x: 16 + (320 * step) / 96 });
+    const minutes = step * 15;
+    const expected = new Date(minutes * 60_000).toISOString().slice(11, 16);
+    expect(byId("routine-time").props.animatedProps.text).toBe(expected);
+  }
+  await act(async () => pan.onDeactivate({ canceled: true }));
+  expect(byId("routine-time").props.animatedProps.text).toBe("08:17");
+  await adjust("increment");
+  expect(time()).toBe("08:30");
+  await typeText("routine-time", "08:17");
+  await adjust("decrement");
+  expect(time()).toBe("08:15");
+  await act(async () => tap.onActivate({ x: 0 }));
+  await adjust("decrement");
+  expect(time()).toBe("00:00");
   await act(async () => {
-    byId("routine-editor-body").props.onScroll({ nativeEvent: { contentOffset: { y: 200 } } });
+    pan.onActivate({ x: 155 });
+    pan.onDeactivate({ x: 400, canceled: false });
   });
-  expect(scrollTo).not.toHaveBeenCalled();
+  expect(time()).toBe("23:45");
+  await typeText("routine-time", "23:59");
+  await adjust("increment");
+  expect(time()).toBe("23:59");
+  await adjust("decrement");
+  expect(time()).toBe("23:45");
+  expect(textOf(byId("routine-preview"))).not.toBe(preview);
+  await press("routine-editor-save");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "updateRoutine",
+      edit: expect.objectContaining({
+        schedule: expect.objectContaining({ expr: "45 23 * * 1-5", tz: "America/New_York" }),
+      }),
+    }),
+  );
+});
 
-  await press("routine-when-every");
-  while (frames.length > 0) {
-    const next = frames.shift()!;
-    await act(async () => next());
+it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard hides, on the same page", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const folded: WindowShape = {
+    width: 382,
+    height: 644,
+    hasHinge: true,
+    sizeClass: "compact",
+    verticalBarEdge: "none",
+    safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
+    regions: [],
+  };
+  for (const shape of [undefined, folded]) {
+    if (view) await act(async () => view!.unmount());
+    view = undefined;
+    await render(fixture({ admin: true }), null, shape);
+    await press("new-routine");
+    await act(async () => stack().props.onPathChange(["zones"]));
+    const before = stack();
+    await act(async () => keyboard.hidden.forEach((hide) => hide()));
+    expect(stack() === before).toBe(shape === undefined);
+    expect(stack().props.path).toEqual(["zones"]);
   }
+});
 
-  // Body bottom is 767, preview bottom is 901; with 12pt gap, shift is 146 -> y = 346.
-  expect(scrollTo).toHaveBeenCalledWith({ y: 346, animated: true });
-  expect(focus).not.toHaveBeenCalled();
+it("#3473: a failed save shows its banner, and the sheet can't be closed while saving", async () => {
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "updateRoutine" ? pending.promise : Promise.resolve(EMPTY_RUNS),
+  );
+  await render(fixture({ admin: true }), initialRoutine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Morning summary");
+  await press("routine-editor-save");
 
-  // Switching to another When choice ("Some days of the week") also reveals its fields.
-  scrollTo.mockClear();
-  await press("routine-when-days");
-  while (frames.length > 0) {
-    const next = frames.shift()!;
-    await act(async () => next());
-  }
-  expect(scrollTo).toHaveBeenCalledWith({ y: 346, animated: true });
-  expect(focus).not.toHaveBeenCalled();
+  expect(byId("routine-editor-save").props.label).toBe("Saving…");
+  expect(off("routine-editor-save")).toBe(true);
+  expect(off("routine-editor-cancel")).toBe(true);
+  expect(sheet().props.allowSwipeDismissal).toBe(false);
+  await press("routine-editor-cancel");
+  await act(async () => sheet().props.onRequestClose());
+  expect(allById("routine-editor")).toHaveLength(1);
+
+  await act(async () => pending.resolve({ status: "refused", error: "The scheduler is busy." }));
+  expect(textOf(byId("routine-editor-refused"))).toBe(
+    "This Mac didn't save this. The scheduler is busy.",
+  );
+  expect(byId("routine-editor-save").props.label).toBe("Save");
+  expect(off("routine-editor-cancel")).toBe(false);
+  expect(sheet().props.allowSwipeDismissal).toBe(true);
+  await press("routine-editor-cancel");
+  expect(allById("routine-editor")).toHaveLength(0);
 });

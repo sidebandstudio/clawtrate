@@ -120,6 +120,9 @@ function VisiblePicture({
       const cached = inlinePictures.get(key);
       if (cached) return { key, ...cached };
       const read = await send({ type: "readChatPicture", key: taskKey, artifactId, stamp });
+      // Over 5 MB, read a piece at a time: this iPhone doesn't draw one yet.
+      if (read.status === "piece")
+        return { error: "This iPhone couldn't verify the picture's size and frames for display." };
       if (read.status !== "content") return { error: read.message };
       const bytes = await collectPicture(send, read.transfer, read.bytes, () => !current());
       if (!bytes || !current()) return { error: "The picture's content could not be read." };
@@ -146,6 +149,7 @@ function VisiblePicture({
     inlinePictures,
     slot,
     client,
+    engine,
     send,
     previews,
     taskKey,

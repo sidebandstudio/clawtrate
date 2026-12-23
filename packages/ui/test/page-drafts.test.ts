@@ -1,0 +1,196 @@
+// What is typed on a page of a bot's Settings and not saved (#4228), kept as a message's draft is:
+// in the browser's storage beside the message drafts, for its engine and bot, until it is saved or
+// the bot is deleted. Drawn through the real hook, mounted again from a fresh copy of its modules
+// as a reload starts over. Every name is made up.
+import { createRequire } from "node:module";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import type * as PageDrafts from "../src/bots/page-drafts.ts";
+
+// The renderer the phone app's tests use, taken from where it is installed.
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): { unmount(): void };
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+
+const storage = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => void storage.set(key, value),
+  removeItem: (key: string) => void storage.delete(key),
+  key: (at: number) => [...storage.keys()][at] ?? null,
+  get length() {
+    return storage.size;
+  },
+});
+afterAll(() => vi.unstubAllGlobals());
+
+type Words = { text: string; file: string | null };
+const KIND: PageDrafts.DraftKind<Words> = {
+  page: "knowledge",
+  blank: { text: "", file: null },
+  typed: ({ text }) => text !== "",
+  inMemory: ({ file }) => file !== null,
+  parse: ({ text }) => (typeof text === "string" ? { text, file: null } : null),
+};
+
+let modules: typeof PageDrafts;
+let tree: { unmount(): void } | null = null;
+let draft: Words;
+let change: (next: (was: Words) => Words) => void;
+
+const reload = async () => {
+  await close();
+  vi.resetModules();
+  modules = await import("../src/bots/page-drafts.ts");
+};
+const close = async () => {
+  if (tree) await act(async () => tree!.unmount());
+  tree = null;
+};
+async function open(engineId = "engine-a", botId = "pip") {
+  await close();
+  const connection = { engine: true, gatewayId: engineId, gatewayUrl: null } as never;
+  function Page() {
+    [draft, change] = modules.usePageDraft(KIND, connection, botId);
+    return null;
+  }
+  await act(async () => void (tree = create(createElement(Page))));
+}
+const type = (next: Partial<Words>) => act(async () => change((was) => ({ ...was, ...next })));
+
+beforeEach(async () => {
+  storage.clear();
+  await reload();
+});
+afterEach(close);
+
+it("#4228: a page's draft is kept beside the message drafts, for its engine and bot, across a reload", async () => {
+  await open();
+  await type({ text: "Ferry at 8." });
+  expect([...storage.keys()]).toEqual(["clawtrate.draft.engine:engine-a|knowledge:pip"]);
+  await reload();
+  await open();
+  expect(draft.text).toBe("Ferry at 8.");
+  await open("engine-b");
+  expect(draft.text).toBe("");
+  await open("engine-a", "wren");
+  expect(draft.text).toBe("");
+  // Emptied, nothing of it stays.
+  await open();
+  await type({ text: "" });
+  expect(storage.size).toBe(0);
+});
+
+it("#4228: what a picked file holds stays in memory only, and takes the kept text's place", async () => {
+  await open();
+  await type({ text: "Pasted." });
+  await type({ text: "From the file.", file: "ferry.txt" });
+  expect(storage.size).toBe(0);
+  await open();
+  expect(draft).toEqual({ text: "From the file.", file: "ferry.txt" });
+  await reload();
+  await open();
+  expect(draft.text).toBe("");
+});
+
+it("#4228: a draft given after its page closed is gone when the page is back, and one typed since stays", async () => {
+  await open();
+  await type({ text: "Ferry at 8." });
+  const given = change;
+  await close();
+  given((was) => (was.text === "Ferry at 8." ? KIND.blank : was));
+  await open();
+  expect(draft.text).toBe("");
+  expect(storage.size).toBe(0);
+  await type({ text: "Ferry at 9." });
+  await act(async () => given((was) => (was.text === "Ferry at 8." ? KIND.blank : was)));
+  expect(draft.text).toBe("Ferry at 9.");
+});
+
+it("#4228: a deleted bot's drafts are dropped, and what this page didn't write is no draft", async () => {
+  await open();
+  await type({ text: "Ferry at 8." });
+  await close();
+  modules.forgetPageDrafts("engine-a", "pip");
+  expect(storage.size).toBe(0);
+  await open();
+  expect(draft.text).toBe("");
+  for (const value of ["not JSON", "[]", "null", '{"text":1}']) {
+    storage.set("clawtrate.draft.engine:engine-a|knowledge:wren", value);
+    await reload();
+    await open("engine-a", "wren");
+    expect(draft).toEqual(KIND.blank);
+  }
+});
+
+it("#4321: a deleted bot's skills lose what was typed over them too, also from before a reload, and no other bot's do", async () => {
+  for (const id of ["pip/tide", "pip/moon", "pippa/tide"]) {
+    await open("engine-a", id);
+    await type({ text: "Ferry at 8." });
+  }
+  await reload();
+  await open("engine-a", "pip/tide");
+  await close();
+  modules.forgetPageDrafts("engine-a", "pip");
+  expect([...storage.keys()]).toEqual(["clawtrate.draft.engine:engine-a|knowledge:pippa/tide"]);
+  await open("engine-a", "pip/tide");
+  expect(draft.text).toBe("");
+});
+
+it("#4228: another window with nothing typed never lets go of the text this one keeps", async () => {
+  await open();
+  await type({ text: "Ferry at 8." });
+  // The other window: its own copy of the page over the same storage, opened before the text.
+  const kept = new Map(storage);
+  storage.clear();
+  await reload();
+  await open();
+  for (const [key, value] of kept) storage.set(key, value);
+  // Another choice pressed there, still with nothing typed.
+  await type({ file: null });
+  expect(new Map(storage)).toEqual(kept);
+  // What it typed itself, it lets go of.
+  await type({ text: "Ferry at 9." });
+  await type({ text: "" });
+  expect(storage.size).toBe(0);
+});
+
+it("#4228: a page opened again waits for its give still out, and learns once it is answered", async () => {
+  let gives: ReturnType<typeof modules.usePageGives>[0];
+  let begin: () => () => void;
+  const show = async (botId: string) => {
+    await close();
+    const connection = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+    function Page() {
+      [gives, begin] = modules.usePageGives("knowledge", connection, botId);
+      return null;
+    }
+    await act(async () => void (tree = create(createElement(Page))));
+  };
+  await show("pip");
+  expect(gives!).toEqual({ out: false, answered: 0 });
+  let answered: () => void;
+  await act(async () => void (answered = begin()));
+  expect(gives!.out).toBe(true);
+  await show("wren");
+  expect(gives!.out).toBe(false);
+  await show("pip");
+  expect(gives!).toEqual({ out: true, answered: 0 });
+  await act(async () => answered());
+  expect(gives!).toEqual({ out: false, answered: 1 });
+});
+
+it("#4321: a page that keeps a draft is drawn to text as in the window, with what was typed", async () => {
+  await open();
+  await type({ text: "Ferry at 8." });
+  await reload();
+  const connection = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+  const Page = ({ botId }: { botId: string }) =>
+    createElement("p", null, modules.usePageDraft(KIND, connection, botId)[0].text);
+  expect(renderToStaticMarkup(createElement(Page, { botId: "pip" }))).toBe("<p>Ferry at 8.</p>");
+  expect(renderToStaticMarkup(createElement(Page, { botId: "wren" }))).toBe("<p></p>");
+});

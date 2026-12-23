@@ -1,10 +1,9 @@
 - region "Otto wants to run a command. Needs approval.":
   - heading "Otto wants to run a command" [level=2]
-  - text: Needs approval
   - paragraph:
     - code: rm -rf ~/Downloads/old-receipts
-  - group: Show full request
+  - group: Details
   - button "Allow"
-  - button "Deny"
+  - button "Don't allow"
   - paragraph: Expires in 28 minutes; the action is not run if it does.
   - button "Raw"

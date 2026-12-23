@@ -10,7 +10,6 @@ import {
   listedBots,
   randomId,
   type ClawtrateState,
-  type HostInfo,
   type Routine,
   type RoutineFields,
   type RoutineWrite,
@@ -44,7 +43,9 @@ import {
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
+import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
+import { TimeScale } from "./TimeScale.tsx";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -119,14 +120,13 @@ function Field({
 
 export function Editor({
   state,
-  info,
   target,
   onClose,
   onSaved,
   onDetails,
+  onUnsaved,
 }: {
   state: ClawtrateState;
-  info: HostInfo;
   target: EditorTarget;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
@@ -135,12 +135,14 @@ export function Editor({
    * the person, the task it runs in, and Pause, Run now and Delete are.
    */
   onDetails?: () => void;
+  /** Told whether the editor holds changes that aren't saved, and that it doesn't as it closes. */
+  onUnsaved?: (unsaved: boolean) => void;
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
-  const admin = connection.status === "connected" && connection.canAdmin && !info.readOnly;
+  const admin = connection.status === "connected" && connection.canManage;
   // The machine the routine runs on.
   const on = machineName(connection);
   const who = atStart(on);
@@ -576,45 +578,16 @@ export function Editor({
   // and changeable under it before Save (F-196). Every has no zone and Once is read in this
   // device's: without a typed expression, neither shows one.
   const zoned = draft.cron.trim() !== "" || AT_A_TIME.has(draft.when);
-  const zones = [
-    ...new Set(
-      store.routines
-        .filter((each) => each.botId === draft.botId && each.schedule.tz)
-        .map((each) => each.schedule.tz!),
-    ),
-  ];
-  const allZones = Intl.supportedValuesOf("timeZone");
   const tzField = zoned && (
     <Field id="e-tz" label="Time zone" error={undefined}>
-      <select
+      <ZoneSelect
         className="b-select"
         id="e-tz"
         value={draft.tz}
-        onChange={(event) => set({ tz: event.target.value, tzChosen: true })}
-      >
-        <option value="auto">Auto-detect ({zoneCity(viewerZone())})</option>
-        {zones.length > 0 && (
-          <optgroup label={`${botName}'s routines`}>
-            {zones.map((zone) => (
-              <option key={zone} value={zone}>
-                {zoneCity(zone)}
-              </option>
-            ))}
-          </optgroup>
-        )}
-        <optgroup label="Every zone">
-          {allZones
-            .filter((zone) => !zones.includes(zone))
-            .map((zone) => (
-              <option key={zone} value={zone}>
-                {zoneCity(zone)}
-              </option>
-            ))}
-          {draft.tz !== "auto" && !allZones.includes(draft.tz) && !zones.includes(draft.tz) && (
-            <option value={draft.tz}>{zoneCity(draft.tz)}</option>
-          )}
-        </optgroup>
-      </select>
+        botName={botName}
+        zones={botZones(store.routines, draft.botId)}
+        onChange={(tz) => set({ tz, tzChosen: true })}
+      />
       {draft.tz === "auto" && (
         <p className="r-hint">This routine stays on {zoneCity(viewerZone())} time if you travel.</p>
       )}
@@ -731,6 +704,9 @@ export function Editor({
             </div>
           )}
         </div>
+        {draft.when !== "every" && (
+          <TimeScale time={draft.time} onChange={(time) => set({ time })} />
+        )}
         {draft.when === "once" && (
           <div className="r-field">
             <label htmlFor="e-date">Date</label>
@@ -842,6 +818,12 @@ export function Editor({
   // Where the editor goes once the person discards: closed, or the routine's page.
   const [asking, setAsking] = useState<(() => void) | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(opening);
+  const unsaved = dirty && !deleted;
+  useEffect(() => {
+    if (!unsaved) return;
+    onUnsaved?.(true);
+    return () => onUnsaved?.(false);
+  }, [unsaved, onUnsaved]);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const leave = (then: () => void) => {
     if (saving) return;
@@ -954,9 +936,11 @@ export function Editor({
                 {...described("text")}
               />
             </Field>
-            {when}
-            {!draft.locked && tzField}
-            {more}
+            <div className="r-timing">
+              {when}
+              {!draft.locked && tzField}
+              {more}
+            </div>
           </fieldset>
           {mine && (
             <details className="b-disclosure" data-testid="your-version">

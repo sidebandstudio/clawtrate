@@ -2,8 +2,9 @@
 // a PDF's pages, a script coloured by language, a Markdown report rendered and as its source,
 // the whole window, and each state that can't show a preview (loading, couldn't load, no
 // content at the gateway, at an address elsewhere, too large, not handed over, and a recording
-// this device can't play). Dark, at 1440 and phone width. The scene is in the gateway's own
-// shapes (apps/desktop/src/fixture/bot-files.ts); the live check, on the engine, is
+// this device can't play). Dark, at 1440 and phone width. The scene is the engine's record
+// (apps/desktop/src/fixture/bot-files.ts); no content, elsewhere and not handed over are only a
+// gateway's, so they open on one (`gateway=on`). The live check, on the engine, is
 // e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
 import {
@@ -11,17 +12,24 @@ import {
   expect,
   hold,
   openFixture,
+  openRunActions,
   OTTO_DISK,
+  pressRowSettled,
   release,
   settle,
+  settleRow,
   SIZES,
 } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 
-const open = (page: Page) =>
-  openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
+const open = (page: Page, gateway = false) =>
+  openFixture(
+    page,
+    `${gateway ? "gateway=on&" : ""}scene=artifact-pane&${OTTO_DISK}&panel=closed`,
+    "dark",
+  );
 const opener = (page: Page, name: string) =>
   page
     .getByTestId("bot-file")
@@ -31,8 +39,7 @@ const reader = (page: Page) => page.getByTestId("artifact-reader");
 
 /** Open `name` in the pane and wait for its body or state, with nothing hovered or focused. */
 async function show(page: Page, name: string, state: string, body?: string) {
-  await opener(page, name).scrollIntoViewIfNeeded();
-  await opener(page, name).click();
+  await pressRowSettled(opener(page, name));
   await expect(reader(page)).toHaveAttribute("data-state", state);
   if (body) await expect(reader(page)).toHaveAttribute("data-body", body);
   if (body === "code" || (body === "markdown" && state === "content"))
@@ -80,6 +87,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await open(page);
+      await settleRow(opener(page, "reviews.txt"));
       await hold(page);
       await show(page, "reviews.txt", "loading");
       await expect(page).toHaveScreenshot(`artifact-loading-dark-${size.name}.png`);
@@ -89,14 +97,14 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`artifact-failed-dark-${size.name}.png`);
     });
 
-    for (const [name, state, picture] of [
-      ["cleanup.log", "unsupported", "no-content"],
-      ["lending-faq.pdf", "elsewhere", "elsewhere"],
-      ["trail-photos.zip", "too-large", "too-large"],
-      ["gps-track.bin", "not-handed-over", "not-handed-over"],
+    for (const [name, state, picture, gateway] of [
+      ["cleanup.log", "unsupported", "no-content", true],
+      ["lending-faq.pdf", "elsewhere", "elsewhere", true],
+      ["trail-photos.zip", "too-large", "too-large", false],
+      ["gps-track.bin", "not-handed-over", "not-handed-over", true],
     ] as const) {
       test(`F-307: ${picture} matches its baseline`, async ({ page }) => {
-        await open(page);
+        await open(page, gateway);
         await show(page, name, state);
         await expect(page).toHaveScreenshot(`artifact-${picture}-dark-${size.name}.png`);
       });
@@ -115,6 +123,39 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+test.describe("artifact pane, the chat behind it", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("#4730: a chat opens at its end with no Jump to latest, which shows once a file a screen up is scrolled to, and the file stays in its place as the pane opens and closes", async ({
+    page,
+  }) => {
+    await open(page);
+    const chat = page.getByTestId("transcript");
+    const jump = page.getByTestId("jump-latest");
+    const fromEnd = () =>
+      chat.evaluate((each) => each.scrollHeight - each.scrollTop - each.clientHeight);
+    await expect.poll(fromEnd).toBeLessThan(1);
+    await settle(page);
+    expect(await fromEnd()).toBeLessThan(1);
+    await expect(jump).toHaveCount(0);
+
+    const file = opener(page, "reviews-draft.pdf");
+    await settleRow(file);
+    expect(await fromEnd()).toBeGreaterThanOrEqual(
+      await chat.evaluate((each) => each.clientHeight),
+    );
+    await expect(jump).toBeVisible();
+    const at = (await file.boundingBox())!.y;
+    await file.click();
+    await expect(reader(page)).toHaveAttribute("data-state", "content");
+    const work = page.getByRole("dialog", { name: "Work" });
+    await work.getByRole("button", { name: "Close work panel" }).click();
+    await expect(work).toBeHidden();
+    await settle(page);
+    expect(Math.abs((await file.boundingBox())!.y - at)).toBeLessThan(1);
+  });
+});
 
 test.describe("artifact pane limits 1440", () => {
   test.use(contextFor(WIDE, "dark"));
@@ -192,6 +233,7 @@ test.describe("artifact pane behaviour", () => {
     await page.getByRole("button", { name: "Close work panel" }).click();
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
     // The bot's write step names the PDF it wrote in its workspace: Open file opens that.
+    await openRunActions(page);
     const step = page.locator('.transcript [data-call="call_write_1"]');
     await step.locator(":scope > summary").click();
     await step.getByRole("button", { name: "Open reviews-draft.pdf in the Work pane" }).click();

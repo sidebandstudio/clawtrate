@@ -1,0 +1,15 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - paragraph:
+    - text: Removed from this computer. Google may still list Clawtrate for this account.
+    - link "Open your Google connections":
+      - /url: https://myaccount.google.com/connections
+  - text: Account disconnected No bot has access to desk@example.com. Other accounts are unchanged.
+  - button "Sign in again"
+  - status: Removed from this computer. Google may still list Clawtrate for this account.
+- status

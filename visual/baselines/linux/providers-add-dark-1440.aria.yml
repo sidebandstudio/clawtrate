@@ -1,0 +1,46 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Add a subscription":
+  - button "Back to Providers"
+  - heading "Add a subscription" [level=3]
+  - group "Add a subscription":
+    - radiogroup "Agent":
+      - listitem:
+        - radio "Claude Code Claude plan"
+      - listitem:
+        - radio "Codex ChatGPT plan" [checked]
+    - term: Name
+    - definition:
+      - textbox "Name":
+        - /placeholder: Work
+        - text: Personal 2
+    - paragraph: You sign in next. Your other subscriptions stay as they are.
+    - button "Add"
+  - status
+- status

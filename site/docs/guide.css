@@ -1,0 +1,113 @@
+/* The site's bar, the page's opening and its short cuts. */
+.docs-page .mast {
+  position: sticky;
+  top: 0;
+  z-index: 7;
+  background: var(--bg-rail);
+  color: var(--text);
+}
+.docs-page .mastin {
+  width: min(100% - 2 * var(--pad), 1500px);
+  min-height: 68px;
+}
+.docs-page .mast .navget {
+  color: var(--bg-rail);
+}
+.docs-page .mast .navget:hover {
+  color: var(--accent-ink);
+}
+.docs-page .mast .symbol {
+  height: 32px;
+  width: 32px;
+}
+.docs-page .mast .theme-switch,
+.docs-page .mast .navtoggle,
+.docs-page .mast .search-doc,
+.docs-page .mast .gitlink {
+  color: var(--text);
+}
+.docs-page .mast .search-doc {
+  display: none;
+}
+.docs-page .mast .lockup {
+  line-height: 1;
+}
+.docs-page .mast .lockup:hover,
+.docs-page .mast #links a:hover {
+  text-decoration: none;
+}
+.docs-page .lead h1 {
+  font-size: clamp(46px, 5.6vw, 84px);
+  letter-spacing: -0.059em;
+}
+.docs-page .lead-say {
+  font-size: clamp(19px, 1.8vw, 25px);
+  max-width: 38ch;
+  color: var(--text-muted);
+  letter-spacing: -0.024em;
+}
+.docs-page .stage .chapter-say {
+  font-size: clamp(17px, 1.55vw, 22px);
+  color: var(--text-muted);
+}
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin: 28px 0 10px;
+}
+.quick a {
+  display: inline-flex;
+  gap: 9px;
+  align-items: center;
+  background: var(--bg-bubble);
+  color: var(--text);
+  padding: 11px 16px;
+  border-radius: 40px;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 560;
+}
+.quick a:hover {
+  background: var(--bg-hover);
+  color: var(--accent-line);
+}
+.docs-page .stage :where(h1, h2, h3, h4) {
+  line-height: 1.13;
+}
+.docs-page .stage :where(div, section, article)[id] {
+  scroll-margin-top: 0;
+}
+.docs-page .mast .ico,
+.quick .ico {
+  width: 19px;
+  height: 19px;
+}
+.docs-page .rail,
+.docs-page .stage,
+.docs-page .find {
+  font-family: Figtree, sans-serif;
+}
+@media (max-width: 1100px) {
+  .docs-page .mast .search-doc {
+    display: inline-flex;
+  }
+  .docs-page .mastin {
+    min-height: 68px;
+  }
+  .docs-page .mast #links {
+    background: var(--bg-rail);
+  }
+}
+@media (max-width: 500px) {
+  .docs-page .mast .navget {
+    display: none;
+  }
+  .quick {
+    gap: 7px;
+  }
+  .quick a {
+    padding: 10px 13px;
+    font-size: 15px;
+  }
+}

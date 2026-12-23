@@ -1,4 +1,26 @@
 import type { Page } from "@playwright/test";
+import { fullDesign } from "../packages/ui/test/studio-design.ts";
+
+export const MIDNIGHT = {
+  ...fullDesign,
+  name: "Midnight Gold",
+  light: {
+    background: "#f7f3ea",
+    sidebar: "#ece4d3",
+    accent: "#9a6b12",
+    messages: "#e8dcc0",
+    text: "#1d2433",
+    secondary: "#53689c",
+  },
+  dark: {
+    background: "#101828",
+    sidebar: "#0b1220",
+    accent: "#d4a84b",
+    messages: "#26334d",
+    text: "#f2ede1",
+    secondary: "#7d93c7",
+  },
+};
 
 export const THEME_ENDINGS = {
   "timed-out-first-reply":

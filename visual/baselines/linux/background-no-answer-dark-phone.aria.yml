@@ -1,0 +1,19 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status:
+    - heading "Your bots on this Mac aren't responding" [level=2]
+    - paragraph: Clawtrate keeps trying. If this goes on, restart this Mac.
+  - button "Try now"
+  - button "Open without them"
+  - button "Routines"
+  - button "This Mac, connecting to this Mac."
+  - button "Settings"
+- status

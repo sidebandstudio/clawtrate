@@ -1,4 +1,6 @@
+import { readDrawing, type Drawing } from "./designer/drawing.ts";
 import { ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
+import type { Mode } from "./colour.ts";
 
 // The choices shared by both appearances of a theme. A file names a choice, never a style.
 export const SCENES = [
@@ -62,12 +64,28 @@ export const LOOK_FIELDS = [
 ] as const;
 
 export type Layout = Selection<typeof LAYOUT> & Record<(typeof FOCUS)[number], number>;
+/** Light or weather that moves beside the chat, as a layout's Atmosphere and Light name them. */
+export type Alive = Pick<Layout, "effect" | "aura">;
 export type ThemeSettings = {
+  art?: Drawing;
   scene?: Scene;
   look?: Look;
   layout?: Layout;
   wallpaper?: string;
+  /** A moving wallpaper's file on this device (#3353); `wallpaper` is its still frame. */
+  wallpaperMotion?: string;
   wallpaperContrast?: ArtContrast;
+  /**
+   * Light or weather for each appearance that has one, moving Gentle beside the chat over the full
+   * drawn scene, with no layout: a gallery theme's own, and a copy's kept from it. Only beside a
+   * drawn scene, never a picture or a drawing.
+   */
+  alive?: Partial<Record<Mode, Alive>>;
+  /**
+   * Where the drawn scene's stars, clouds and small details fall: a copy keeps the seed its
+   * original draws with, so changing its colours moves nothing. Only beside a drawn scene.
+   */
+  seed?: number;
 };
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -106,14 +124,37 @@ function layoutOf(value: unknown, writing: boolean): Layout | undefined {
   return { ...choices, ...focus };
 }
 
+const ALIVE = { effect: LAYOUT.effect, aura: LAYOUT.aura };
+
+/** Each side named once, with exactly a known Atmosphere and Light, not both None; or nothing. */
+function aliveOf(value: unknown): ThemeSettings["alive"] {
+  if (!record(value)) return;
+  const sides = Object.keys(value);
+  if (!sides.length || sides.some((side) => side !== "light" && side !== "dark")) return;
+  const alive: Partial<Record<Mode, Alive>> = {};
+  for (const side of sides as Mode[]) {
+    const each = value[side];
+    if (!record(each) || Object.keys(each).length !== 2) return;
+    const known = selection(ALIVE, each);
+    // A still side is written by leaving it out.
+    if (!known || (known.effect === "none" && known.aura === "none")) return;
+    alive[side] = known;
+  }
+  return alive;
+}
+
 /** Read each setting independently. An unfamiliar choice leaves the rest of the theme usable. */
 export function themeSettings(
   source: {
+    art?: unknown;
     scene?: unknown;
     look?: unknown;
     layout?: unknown;
     wallpaper?: unknown;
+    wallpaperMotion?: unknown;
     wallpaperContrast?: unknown;
+    alive?: unknown;
+    seed?: unknown;
   },
   mode: "read" | "write",
 ): ThemeSettings {
@@ -141,10 +182,41 @@ export function themeSettings(
       result.wallpaper = source.wallpaper;
     else if (writing) throw new TypeError("Invalid wallpaper id");
   }
+  if (Object.hasOwn(source, "wallpaperMotion")) {
+    // Only with its still frame: a reader that drops this shows that frame instead.
+    const id = source.wallpaperMotion;
+    if (result.wallpaper && typeof id === "string" && /^[a-f0-9]{64}$/.test(id))
+      result.wallpaperMotion = id;
+    else if (writing) throw new TypeError("Invalid moving wallpaper id");
+  }
+  if (Object.hasOwn(source, "art")) {
+    const art = readDrawing(source.art);
+    if (art && !result.wallpaper) result.art = art;
+    else if (writing) throw new TypeError("Invalid theme drawing");
+  }
   if (Object.hasOwn(source, "wallpaperContrast")) {
     const step = ART_CONTRAST.find((value) => value === source.wallpaperContrast);
     if (result.wallpaper && step) result.wallpaperContrast = step;
     else if (writing) throw new TypeError("Invalid wallpaper contrast");
+  }
+  if (Object.hasOwn(source, "alive")) {
+    // All or nothing, and only over a drawn scene: never a picture or a drawing. A gallery theme's
+    // own has no stored scene, so with none it is left out even on a write.
+    const alive = aliveOf(source.alive);
+    const drawn = !result.wallpaper && !result.art;
+    if (alive && result.scene && drawn) result.alive = alive;
+    else if (writing && (!alive || (result.scene && !drawn)))
+      throw new TypeError("Invalid theme weather");
+  }
+  if (Object.hasOwn(source, "seed")) {
+    // As light or weather: only over a drawn scene, and left out with none even on a write.
+    const seed = source.seed;
+    const known =
+      typeof seed === "number" && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff;
+    const drawn = !result.wallpaper && !result.art;
+    if (known && result.scene && drawn) result.seed = seed;
+    else if (writing && (!known || (result.scene && !drawn)))
+      throw new TypeError("Invalid theme seed");
   }
   return result;
 }

@@ -1,7 +1,8 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
-import { gatewayTitle, machineName } from "./format.ts";
+import { computerTitle } from "./computer-title.ts";
+import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
 import {
@@ -13,6 +14,7 @@ import {
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
 export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -121,6 +123,15 @@ export function stripFor(
       action: "tryAgain",
       countdown: false,
     };
+  // This Mac's background bots, the app on them: their engine stopped. The app can't restart it.
+  if (backgroundStopped(connection))
+    return {
+      tone: "danger",
+      text: BACKGROUND_WORDS.stopped,
+      more: null,
+      action: "tryAgain",
+      countdown: false,
+    };
   switch (connection.status) {
     case "reconnecting":
     case "connecting": {
@@ -145,7 +156,12 @@ export function stripFor(
       }
       // This computer's own engine, away past the host's limit while its host keeps starting it:
       // it stopped responding, and the one fix there is, a restart now.
-      if (connection.engine && stage === "unreached" && connection.wait === undefined)
+      if (
+        connection.engine &&
+        stage === "unreached" &&
+        connection.wait === undefined &&
+        !onBackground(connection)
+      )
         return {
           tone: "danger",
           text: OTHER_WORDS.engineStopped,
@@ -155,19 +171,19 @@ export function stripFor(
           countdown: false,
         };
       // On the engine, one calm wait through every try: its bot at work, no countdown, and
-      // Retry now as before. The restart of its own update is said as such.
-      if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped")
+      // Retry now as before. The restart of its own update is said as such, with nothing to
+      // press: the client tries again every second until the engine is back.
+      if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
+        const restarting = state.engineUpdate?.phase === "restarting";
         return {
           tone: "busy",
-          text:
-            state.engineUpdate?.phase === "restarting"
-              ? ENGINE_RESTARTING
-              : waitLine(stage, machineName(connection)),
+          text: restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection)),
           more: null,
-          action: "retry",
+          action: restarting ? null : "retry",
           countdown: false,
           scene: true,
         };
+      }
       return {
         tone: "warn",
         text: "Reconnecting",
@@ -177,6 +193,9 @@ export function stripFor(
       };
     }
     case "error":
+      // Another computer that ended its session: the window's card says so, and no retry can work.
+      if (connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED")
+        return null;
       if (connection.wait?.stopped && connection.otherComputer?.current) {
         const name = connection.otherComputer.name;
         return {
@@ -190,7 +209,7 @@ export function stripFor(
       }
       return {
         tone: "danger",
-        text: `Can't reach ${gatewayTitle(connection)}`,
+        text: `Can't reach ${computerTitle(connection)}`,
         short: connection.engine
           ? `Can't reach ${machineName(connection)}`
           : "Can't reach the gateway",

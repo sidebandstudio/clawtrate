@@ -162,8 +162,16 @@ export function AllBotsRow({ total, allBots }: { total: number; allBots: AllBots
   );
 }
 
-export function NewTaskButton({ bot, onNew }: { bot: Bot; onNew: () => void }) {
-  const label = `New task with ${bot.name}`;
+export function NewTaskButton({
+  bot,
+  machine,
+  onNew,
+}: {
+  bot: Bot;
+  machine?: string | undefined;
+  onNew: () => void;
+}) {
+  const label = `New task with ${bot.name}${machine ? `, ${machine}` : ""}`;
   return (
     <button
       type="button"

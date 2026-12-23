@@ -2,11 +2,11 @@
 // subscription is used up and until when, from the record. Two presses, each one write: Move to
 // another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
 // Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
-// itself. While it says the subscription is used up, View in Providers opens that subscription's
-// own page, the one the turn's record names: a way there, never a write.
+// itself. While it says the subscription is used up, View in Providers opens that
+// subscription's own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
@@ -14,7 +14,7 @@ import { requestProvidersPage } from "./providers-page.ts";
 import {
   carryOnWith,
   RUNS_ON_WORDS as W,
-  subscriptionName,
+  providerName,
   untilWords,
   type usedUpOf,
 } from "./runs-on-words.ts";
@@ -82,6 +82,11 @@ export type Retry = {
   send: () => void;
   busy: boolean;
   error: string | null;
+  /** Its refusal at the bot's weekly limit, with what the person can do about it. */
+  atLimit?: ReactNode;
+  /** That refusal still stands: sent again, it would only be refused again. */
+  refusing?: boolean;
+  button?: RefObject<HTMLButtonElement | null>;
   /** Nothing is written now: the connection is away, or this chat hasn't caught up on it. */
   held?: boolean;
 };
@@ -107,14 +112,14 @@ export function UsedUp({
   const now = useNow();
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = subscriptionName(used.account, accounts.accounts);
+  const name = providerName(used.account, accounts.accounts);
   // Moved off it since: the bot's subscription is another now.
   const movedTo =
     binding.account === used.account.id
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
-  const live = connection.status === "connected" && connection.canAdmin;
+  const live = connection.status === "connected" && connection.canManage;
   // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
   const canRetry = live && retry !== null && movedTo !== undefined;
   const other =
@@ -142,7 +147,7 @@ export function UsedUp({
   };
   const line =
     movedTo !== undefined
-      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts))
+      ? W.nowRunsOn(botName, providerName(movedTo, accounts.accounts))
       : used.until === null
         ? W.usedUpForNow(name)
         : W.usedUp(name, untilWords(used.until, now));
@@ -155,10 +160,12 @@ export function UsedUp({
           {refused}
         </p>
       )}
-      {(canRetry || other || movedTo === undefined) && (
+      {canRetry && retry.atLimit}
+      {((canRetry && !retry.refusing) || other || movedTo === undefined) && (
         <div className="fr-acts">
           {canRetry ? (
             <button
+              ref={retry.button}
               type="button"
               className="button"
               data-size="sm"
@@ -180,7 +187,7 @@ export function UsedUp({
                 disabled={moving}
                 onClick={() => void move()}
               >
-                {W.moveTo(subscriptionName(other, accounts.accounts))}
+                {W.moveTo(providerName(other, accounts.accounts))}
               </button>
             )
           )}

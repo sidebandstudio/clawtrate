@@ -1,10 +1,11 @@
 // The send menu on iPhone (conversation.md, section 15, "The menu" and "Phone"): the desktop's
 // items, in the system's sheet, from the mode word during a run and from a touch and hold on
-// Send, and as VoiceOver's actions on both. During a run: "Request a steer", or "Hold until you
-// answer" while a question is pending, then "Queue after this turn" and "Start as new task", the
+// Send, and as VoiceOver's actions on both. During a run: "Tell it now", or "Wait for my answer"
+// while a question is pending, then "Send when it's done" and "Start as new task", the
 // current mode marked; with no run, "Send" and "Start as new task". A new task takes no files
 // (core's `createTask` carries none), so with files the sheet leaves it out and says why, in the
-// desktop's words. A Send goes as it was pressed (`sendsAs`): in the run it was pressed in, as the
+// desktop's words. Where it leaves out Tell it now or Send when it's done, it says why too
+// (`sendMenuNote`). A Send goes as it was pressed (`sendsAs`): in the run it was pressed in, as the
 // composer said it would then, and a Queue chosen for that run, which core is asked for even while
 // a question holds the message. Pure, so the unit tests cover it.
 
@@ -23,7 +24,7 @@ export type SendItem = { choice: SendChoice; label: string; checked: boolean };
 
 export const SEND_MENU_WORDS = {
   title: "How to send",
-  /** The mode word's name, as the desktop's: "How to send: Steer". */
+  /** The mode word's name, as the desktop's: "How to send: Now". */
   modeWord: (word: string) => `How to send: ${word}`,
   newTask: "Start as new task",
   noFiles: "A new task can't take files yet. Send them in this task, or remove them first.",
@@ -33,15 +34,24 @@ export const SEND_MENU_WORDS = {
   checking: "Clawtrate is still checking. If it wasn't made, your words come back here.",
   started: "Started as a new task",
   cancel: "Cancel",
+  /** Why Tell it now isn't offered: the running turn takes no message, or it is stopping. */
+  noSteer: (bot: string) =>
+    `${bot} can't take a message mid-reply. This one waits until it's done.`,
+  stopping: (bot: string) => `${bot} is stopping. This one waits.`,
+  /** An engine from before `queue` steers into a turn that takes a message. */
+  noQueue: "Update the engine to send a message when it's done.",
+  /** This chat's last message is still on its way: the next one goes after it, to wait. */
+  behind: "Your last message is still sending. This one goes after it.",
+  /** As `behind`, on an engine from before `queue`, which could steer it into that one's turn. */
+  stillSending: "Your last message is still sending. Send this one once it has.",
 } as const;
 
 /** The widest the mode word's pill is: its word shrinks to fit, so the composer stays one row. */
 export const MODE_WORD_MAX = 80;
 
 /**
- * The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some. On
- * the engine a message sent during a run steers or waits as the engine decides (`decided`), so
- * only that one of the two is offered.
+ * The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some.
+ * Where only one of steering and waiting can happen (`decided`), only that one is offered.
  */
 export function sendMenu(
   view: Pick<ComposerView, "menu" | "mode">,
@@ -63,6 +73,24 @@ export function sendMenu(
       : modes.filter((item) => item.choice !== (decided === "steer" ? "queue" : "steer"));
   if (files) return items;
   return [...items, { choice: "new-task", label: SEND_MENU_WORDS.newTask, checked: false }];
+}
+
+/**
+ * Why the sheet leaves out Tell it now or Send when it's done, or null: `decided` as `sendMenu`
+ * takes it; `behind`, this chat's last message is still on its way, so this one waits after it.
+ */
+export function sendMenuNote(
+  view: Pick<ComposerView, "menu" | "stopping">,
+  decided: "steer" | "queue" | null,
+  behind: boolean,
+  bot: string,
+): string | null {
+  if (behind) return SEND_MENU_WORDS.behind;
+  if (view.menu === "idle" || decided === null) return null;
+  if (decided === "steer") return SEND_MENU_WORDS.noQueue;
+  // A question holds the message: Tell it now isn't one of its items.
+  if (view.menu === "hold") return null;
+  return view.stopping ? SEND_MENU_WORDS.stopping(bot) : SEND_MENU_WORDS.noSteer(bot);
 }
 
 /** An item as the sheet shows it: the current mode marked. */

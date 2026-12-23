@@ -5,45 +5,51 @@
 // nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
 // as HTML.
 
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { CopyIcon, ChevronIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
+import { codeExcerpt, cutBlocks, linesOf, MAX_HIGHLIGHT_CHARS } from "./code-lines.ts";
 import type { Line } from "./highlight.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import type { ReplyPage } from "../reply-markup.ts";
 import { ReplyPageView } from "./ReplyPage.tsx";
 import { downloadBytes } from "./download.ts";
 
-/** Lines shown before "Show all N lines". */
-export const CODE_CUT_LINES = 15;
 /** Line numbers show only on a block longer than this many lines. */
 export const CODE_NUMBERED_PAST = 3;
+
+function useCode(text: string, language: string | null, expanded: boolean) {
+  const { source, foldedCount } = useMemo(() => codeExcerpt(text, expanded), [text, expanded]);
+  const lines = useLines(source, text.length > MAX_HIGHLIGHT_CHARS ? null : language);
+  return { lines, foldedCount };
+}
 
 /** The text's lines, plain until the highlighter has coloured them. */
 function useLines(text: string, language: string | null): Line[] {
   const plain = useMemo(
-    () =>
-      (text.endsWith("\n") ? text.slice(0, -1) : text)
-        .split("\n")
-        .map((line) => (line ? [{ text: line, classes: [] as string[] }] : [])),
+    () => linesOf(text).map((line) => (line ? [{ text: line, classes: [] as string[] }] : [])),
     [text],
   );
-  const [coloured, setColoured] = useState<{ text: string; lines: Line[] } | null>(null);
+  const [coloured, setColoured] = useState<{
+    text: string;
+    language: string;
+    lines: Line[];
+  } | null>(null);
   useEffect(() => {
     if (!language) return;
     let live = true;
     void import("./highlight.ts").then(({ highlightLines }) => {
-      if (live) setColoured({ text, lines: highlightLines(text, language) });
+      if (live) setColoured({ text, language, lines: highlightLines(text, language) });
     });
     return () => {
       live = false;
     };
   }, [text, language]);
-  return coloured?.text === text ? coloured.lines : plain;
+  return coloured?.text === text && coloured.language === language ? coloured.lines : plain;
 }
 
 /** A line's pieces, each in its highlighting's classes. */
@@ -102,14 +108,12 @@ export function CodeBlock({
   /** More actions, at the end of the block's foot. */
   children?: React.ReactNode;
 }) {
-  const lines = useLines(text, language);
   const [all, setAll] = useState(false);
+  const { lines, foldedCount } = useCode(text, language, all);
   const [say, said] = useSay();
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
   const numbered = lines.length > CODE_NUMBERED_PAST;
-  const cut = !all && lines.length > CODE_CUT_LINES;
-  const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
     if ((await copyNow(whole)) === "copied") say(`Copied ${name}`);
     else {
@@ -122,12 +126,12 @@ export function CodeBlock({
   return (
     <div className="code-card" data-testid="code-block">
       <pre ref={pre} className="code-view" data-numbered={numbered} tabIndex={0}>
-        {shown.map((tokens, index) => (
+        {lines.map((tokens, index) => (
           <CodeLine key={index} line={tokens} number={numbered ? index + 1 : null} />
         ))}
       </pre>
       <div className="code-card-foot">
-        {cut && (
+        {foldedCount !== null && (
           <button
             type="button"
             className="unfold"
@@ -137,7 +141,7 @@ export function CodeBlock({
               pre.current?.focus();
             }}
           >
-            {`Show all ${lines.length} lines`}
+            {`Show all ${foldedCount} lines`}
             <ChevronIcon className="unfold-chevron" />
           </button>
         )}
@@ -251,16 +255,26 @@ export function ReplyCodeBlock({
   const canPreview = page ? !page.refusal : block.markdown && preview !== undefined;
   const previewed = canPreview && view === "preview";
 
-  const lines = useLines(previewed ? "" : text, previewed || block.name === null ? null : language);
+  const { lines, foldedCount } = useCode(
+    previewed ? "" : text,
+    previewed || block.name === null ? null : language,
+    all,
+  );
   const source = text.endsWith("\n") ? text.slice(0, -1) : text;
   const [say, said] = useSay();
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
 
+  // What a search reads of the message (`newerMention`) is all of it.
+  useLayoutEffect(() => {
+    const cut = foldedCount === null ? null : pre.current;
+    if (!cut) return;
+    cutBlocks.set(cut, text);
+    return () => void cutBlocks.delete(cut);
+  }, [foldedCount, text]);
+
   // Words wrap; code keeps each line whole and scrolls sideways, by touch, trackpad or keys.
   const wraps = block.name === null || block.markdown;
-  const cut = !all && lines.length > CODE_CUT_LINES;
-  const shown = cut ? lines.slice(0, CODE_CUT_LINES) : lines;
   const copy = async () => {
     // The block's own text, without the line end the fence adds: a command pasted into a terminal
     // waits for Return.
@@ -373,7 +387,7 @@ export function ReplyCodeBlock({
             {...(canPreview && { id, role: "tabpanel", "aria-labelledby": id + "-source" })}
           >
             <code>
-              {shown.map((tokens, index) => (
+              {lines.map((tokens, index) => (
                 <Fragment key={index}>
                   {index > 0 && "\n"}
                   {block.name === null ? (
@@ -385,7 +399,7 @@ export function ReplyCodeBlock({
               ))}
             </code>
           </pre>
-          {cut && (
+          {foldedCount !== null && (
             <button
               type="button"
               className="unfold"
@@ -395,7 +409,7 @@ export function ReplyCodeBlock({
                 pre.current?.focus();
               }}
             >
-              {`Show all ${lines.length} lines`}
+              {`Show all ${foldedCount} lines`}
               <ChevronIcon className="unfold-chevron" />
             </button>
           )}

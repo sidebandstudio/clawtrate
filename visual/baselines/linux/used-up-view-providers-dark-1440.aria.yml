@@ -1,25 +1,34 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Claude Code · Max":
+- region "Claude Code":
   - button "Back to Providers"
-  - heading "Claude Code · Max" [level=3]
+  - heading "Claude Code" [level=3]
   - text: Used up until 7:20 PM
   - term: Plan
   - definition: Max
@@ -27,6 +36,6 @@
   - definition:
     - switch "New bots start here" [checked] [disabled]
   - term: Bots on it
-  - definition: Otto
+  - definition: Otto, main, Juniper and 1 more
   - status
 - status

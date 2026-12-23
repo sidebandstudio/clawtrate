@@ -413,6 +413,25 @@ describe("Ask about this", () => {
     expect(takeQuotes(place)!.quotes).toHaveLength(2 * MAX_QUOTES);
   });
 
+  it("#4719: a send behind one on its way takes its own passages; both failing, every one comes back, the earlier send's in front", () => {
+    const place = placeOf();
+    for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`first ${at}`));
+    const first = takeQuotes(place)!;
+    for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`second ${at}`));
+    expect(takeQuotes(place)).toBeNull();
+    const second = takeQuotes(place, true)!;
+    for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`third ${at}`));
+    // The one behind comes back first, so the earlier one's land in front.
+    second.settle(false);
+    first.settle(false);
+    expect(texts(place)).toEqual(
+      ["first", "second", "third"].flatMap((which) =>
+        Array.from({ length: MAX_QUOTES }, (_, at) => `${which} ${at}`),
+      ),
+    );
+    expect(takeQuotes(place)!.quotes).toHaveLength(3 * MAX_QUOTES);
+  });
+
   it("is held by the send that took the quotes alone: a message without quotes neither takes nor ends it (#1564)", () => {
     const place = placeOf();
     const added: string[] = [];

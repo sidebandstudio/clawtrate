@@ -1,46 +1,54 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
-  - button "127.0.0.1:18789, reconnecting. Open the gateway menu."
+  - button "This Mac, connecting to this Mac."
   - button "Settings"
 - separator "Sidebar width"
-- region "Accounts":
-  - heading "Accounts" [level=3]
-  - heading "Subscriptions About Accounts" [level=4]:
-    - text: Subscriptions
-    - button "About Accounts"
-  - list:
-    - listitem:
-      - button "OpenAI · work, Subscription, Marlow, Otto. Open.": OpenAI work · Marlow, Otto Connected
-    - listitem:
-      - button "OpenAI · home, Subscription, Pip. Open.": OpenAI home · Pip Connected
-    - listitem:
-      - button "xAI, Subscription, Not used yet. Open.": xAI Not used yet Connected
-    - listitem:
-      - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Not used yet Expires in 3 days
-  - heading "API keys" [level=4]
-  - list:
-    - listitem:
-      - button "Anthropic · manual, API key, Not used yet. Open.": Anthropic manual · Not used yet Connected
-  - heading "Kept by one bot" [level=4]
-  - list:
-    - listitem:
-      - button "Anthropic · pip, API key, Only Pip can use it. Open.": Anthropic pip · Only Pip can use it Connected
-  - button "Your Claude plan. Runs Claude Code on the computer that runs your gateway. Open.": Your Claude plan Runs Claude Code on the computer that runs your gateway.
-  - heading "New bots" [level=4]
-  - button "Default model gpt-5.5, OpenAI": Default model A new bot starts on this unless you choose another. gpt-5.5, OpenAI
+- region "Usage":
+  - heading "Usage" [level=3]
+  - button "All providers"
+  - radiogroup "Usage range":
+    - radio "24h"
+    - radio "7d"
+    - radio "30d" [checked]
+    - radio "90d"
+  - status: Can't reach this Mac, so what your bots used can't be read now.
+  - group "Plan limits":
+    - heading "Plan limits" [level=4]
+    - button "How resets work"
+    - text: openai · Work Can't reach this Mac, so no limits are shown now.
+    - button "Open openai · Work"
+    - text: openai · Home Can't reach this Mac, so no limits are shown now.
+    - button "Open openai · Home"
+    - text: xai · Personal Can't reach this Mac, so no limits are shown now.
+    - button "Open xai · Personal"
+    - text: github-copilot Can't reach this Mac, so no limits are shown now.
+    - button "Open github-copilot"
+    - text: anthropic · Lab key Can't reach this Mac, so no limits are shown now.
+    - button "Open anthropic · Lab key"
+    - text: anthropic · Pip's key Can't reach this Mac, so no limits are shown now.
+    - button "Open anthropic · Pip's key"
   - status
 - status

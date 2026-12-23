@@ -1,5 +1,5 @@
 // The pictures of a bot's instructions: a clipboard for AGENTS.md, masks for Personality and a
-// book for Memory, beside each one's row and at the head of its page.
+// book for Memory, at the head of each one's page.
 
 import agentsArt from "./agents.svg";
 import memoryArt from "./memory.svg";

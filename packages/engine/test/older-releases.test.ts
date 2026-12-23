@@ -1,4 +1,5 @@
-// The released apps checked against this engine (older-clients.connected.ts) are named once, in
+// The released apps checked against this engine (older-clients.connected.ts), and this app checked
+// against a released engine (older-engine.connected.ts), are named once, in
 // older-releases.json, and everything that prepares and runs them reads that list: CI's one step,
 // the script it calls and the test itself. Read from files alone, with no network, so `pnpm test`
 // says when they part ways, and that the connected cases stay out of it.
@@ -16,6 +17,8 @@ const releases = JSON.parse(read("packages/engine/test/older-releases.json")) as
   asks?: true;
   /** Checked only for a task's rows: the connected test's last cases. */
   rowsOnly?: true;
+  /** A release that keeps structured briefs, checked for those alone. */
+  briefsOnly?: true;
 }[];
 
 describe("the released apps checked against this engine", () => {
@@ -44,7 +47,8 @@ describe("the released apps checked against this engine", () => {
 
   it("run once in CI, which fails unless every connected case runs and passes", () => {
     const ci = read(".github/workflows/ci.yml");
-    const step = /- if: matrix\.shard == \d+\n {8}run: \|\n((?: {10}.*\n)+)/.exec(ci)?.[1] ?? "";
+    const step = /^  older-clients:\n((?: {4}.*\n)+)/m.exec(ci)?.[1] ?? "";
+    expect(ci.match(/pnpm test:older-clients\b/g)).toHaveLength(1);
     expect(step).toContain(
       'bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"',
     );
@@ -56,19 +60,30 @@ describe("the released apps checked against this engine", () => {
     const kinds = source.indexOf("describe.each(BEFORE_RETRIES)");
     const questions = source.indexOf("describe.each(DESIGNERS)");
     const rows = source.indexOf("describe.each(ROWS)");
+    const cards = source.indexOf("describe.each(CARDS)");
+    const all = source.indexOf("describe.each(PINNED)");
     expect(kinds).toBeGreaterThan(0);
     expect(questions).toBeGreaterThan(kinds);
     expect(rows).toBeGreaterThan(questions);
+    expect(cards).toBeGreaterThan(rows);
+    expect(all).toBeGreaterThan(cards);
+    // The last ones are counted for every release, so no other group may stand among them.
+    expect(source.slice(all)).not.toMatch(/describe\.each\((?!PINNED\))/);
     const count = (text: string) => text.match(/^ {4}it\(/gm)?.length ?? 0;
-    const earlier = releases.filter((each) => !each.asks && !each.rowsOnly);
+    const earlier = releases.filter((each) => !each.asks && !each.rowsOnly && !each.briefsOnly);
     const designers = releases.filter((each) => each.asks);
     const shown = releases.filter((each) => each.asks || each.rowsOnly);
+    const carded = releases.filter((each) => each.asks || each.rowsOnly || each.briefsOnly);
     expect(designers.length).toBeGreaterThan(0);
     const expected =
       earlier.filter((each) => !each.kindsOnly).length * count(source.slice(0, kinds)) +
       earlier.length * count(source.slice(kinds, questions)) +
       designers.length * count(source.slice(questions, rows)) +
-      shown.length * count(source.slice(rows));
+      shown.length * count(source.slice(rows, cards)) +
+      carded.length * count(source.slice(cards, all)) +
+      releases.length * count(source.slice(all)) +
+      // This app's own client against a released engine, run once (`older-engine.connected.ts`).
+      (read("packages/engine-client/test/older-engine.connected.ts").match(/^it\(/gm)?.length ?? 0);
     expect(expected).toBeGreaterThan(0);
     expect(step).toContain(
       `ran.numTotalTests !== ${expected} || ran.numPassedTests !== ${expected}`,

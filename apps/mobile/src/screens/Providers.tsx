@@ -1,7 +1,8 @@
-// Settings › Providers on the engine, from the iPhone: each agent's subscriptions with the words the
+// Settings › Subscriptions on the engine, from the iPhone: each agent's subscriptions with the words the
 // desktop's rows say, and under each the bots that run on it, a tap opening that bot. A named
 // subscription is renamed as on the desktop. Signing in needs the machine itself, so the page says
-// where in one grey line and offers nothing that would only look like a sign-in.
+// where in one grey line, or for an agent that signs in only in its own terminal, shows the command
+// to run there, and offers nothing that would only look like a sign-in.
 
 import type { ClawtrateState, GatewayAccount, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -12,26 +13,39 @@ import {
   nameProblem,
   providerRowState,
   RUNS_ON_WORDS as W,
+  signedInDot,
   signedOut,
   subscriptionGroups,
   subscriptionName,
 } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
+import { copiedWords } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { SheetHeader } from "../components/SheetHeader.tsx";
 import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/SettingsRows.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
-import { SHEET_TURNS, Txt } from "../components/ui.tsx";
+import { Button, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { useRuntime } from "../runtime.ts";
+import { copyAndSay } from "./SelectText.tsx";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 export const PROVIDERS_TITLE = W.section;
 /** Where a signed-out subscription signs in again: the computer, which the phone can't stand in for. */
-export const SIGN_IN_ON_COMPUTER = "To sign in, open Providers in Clawtrate on your computer.";
+export const SIGN_IN_ON_COMPUTER = "To sign in, open Subscriptions in Clawtrate on your computer.";
+/** An agent that signs in only in its own terminal, over the command the engine gave for it. */
+export const signInWith = (name: string, where: string) =>
+  `To sign in to ${name}, run this on ${where}.`;
 
 /** A rename the engine answered with no reason: it may or may not have taken. */
 export const UNCONFIRMED = "Clawtrate couldn't confirm the new name.";
+
+/**
+ * The subscription being renamed, what its field holds and the name it opened on. Settings keeps
+ * it, so it outlasts this page being drawn again when the iPhone Duo folds or opens.
+ */
+export type Rename = { id: string; draft: string; was: string };
 
 const needsSignIn = (account: GatewayAccount) =>
   signedOut(account) || account.ownSignIn === "not-signed-in";
@@ -41,19 +55,22 @@ export function Providers({
   now,
   onOpenBot,
   contentStyle,
+  rename,
+  onRename,
 }: {
-  state: Pick<ClawtrateState, "connection" | "accounts" | "bots">;
+  state: Pick<ClawtrateState, "connection" | "accounts" | "bots" | "engineAgents">;
   now: number;
   onOpenBot: (botId: string) => void;
   contentStyle: ViewStyle;
+  rename: Rename | null;
+  onRename: (rename: Rename | null) => void;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
-  const { accounts, bots, connection } = state;
+  const { accounts, bots, connection, engineAgents } = state;
   const connected = connection.status === "connected";
   const [pulling, setPulling] = useState(false);
   const opened = useOpenedOn(connection);
-  const [renaming, setRenaming] = useState<string | null>(null);
   // Each opening looks at every subscription on its own folder, as the desktop's does, so a row
   // says its own sign-in; and again once a dropped connection is back.
   useEffect(() => {
@@ -67,8 +84,17 @@ export function Providers({
   };
   const computer = connection.computer ?? "this computer";
   const groups = subscriptionGroups(accounts.accounts);
-  const shownRename = accounts.accounts.find((each) => each.id === renaming);
+  const shownRename = rename && accounts.accounts.find((each) => each.id === rename.id);
   const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
+  const signedOutNow = accounts.accounts.filter(needsSignIn);
+  // The engine gives a command only for an agent it starts no sign-in for. The command signs in the
+  // agent's own folder, so beside a named subscription it might not reach the one signed out.
+  const byHand = (engineAgents ?? []).flatMap(({ agent, signInCommand: command }) => {
+    const own = accounts.accounts.filter((account) => account.provider === agent);
+    return command !== undefined && own.length === 1 && needsSignIn(own[0]!)
+      ? [{ agent, command }]
+      : [];
+  });
   return (
     <>
       <ScrollView
@@ -91,7 +117,7 @@ export function Providers({
         {groups.flatMap((group) =>
           group.accounts.map((account, at) => {
             const on = botsOn(account, accounts.bindings);
-            const { line, warn } = providerRowState(
+            const { line, warn, signIn } = providerRowState(
               account,
               accounts.accounts,
               on.length,
@@ -108,10 +134,14 @@ export function Providers({
                   label={name}
                   line={line}
                   lineTone={warn ? "warn" : undefined}
+                  {...(signedInDot(signIn) && {
+                    value: W.signedIn,
+                    valueDot: "connected" as const,
+                  })}
                   strong
                   testID={`provider-${account.id}`}
                 />
-                {!isAgentsOwn(account) && connection.canAdmin && (
+                {!isAgentsOwn(account) && connection.canManage && (
                   <>
                     <SettingsDivider />
                     <SettingsRow
@@ -119,7 +149,13 @@ export function Providers({
                       value={redact(account.label ?? "")}
                       testID={`provider-rename-${account.id}`}
                       disabled={!connected}
-                      onPress={() => setRenaming(account.id)}
+                      onPress={() =>
+                        onRename({
+                          id: account.id,
+                          draft: account.label ?? "",
+                          was: account.label ?? "",
+                        })
+                      }
                     />
                   </>
                 )}
@@ -137,20 +173,50 @@ export function Providers({
             );
           }),
         )}
-        {accounts.accounts.some(needsSignIn) && (
+        {signedOutNow.some((account) => !byHand.some((row) => row.agent === account.provider)) && (
           <Txt size={S["text-sm"]} color="text-muted" testID="providers-sign-in">
             {SIGN_IN_ON_COMPUTER}
           </Txt>
         )}
+        {byHand.map(({ agent, command }) => (
+          <View key={agent} testID={`providers-sign-in-${agent}`} style={{ gap: S["space-2"] }}>
+            <Txt size={S["text-sm"]} color="text-muted">
+              {signInWith(ENGINE_AGENT_NAMES[agent] ?? agent, computer)}
+            </Txt>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
+                padding: S["space-2"],
+                paddingLeft: S["space-3"],
+                borderRadius: S["radius-sm"],
+                backgroundColor: c["bg-inset"],
+              }}
+            >
+              <Txt size={S["text-sm"]} selectable style={{ flex: 1, fontFamily: FONTS.mono }}>
+                {command}
+              </Txt>
+              <Button
+                label={FIRST_RUN_WORDS.copy}
+                spoken={`${FIRST_RUN_WORDS.copy} ${command}`}
+                small
+                testID={`providers-copy-${agent}`}
+                onPress={() => void copyAndSay(command, copiedWords("command"))}
+              />
+            </View>
+          </View>
+        ))}
       </ScrollView>
       {/* Beside the list, not in it: a list that doesn't keep taps would take Done's first tap to
           put the keyboard away. */}
-      {shownRename && (
+      {rename && shownRename && (
         <RenameSheet
           account={shownRename}
           title={redact(subscriptionName(shownRename, accounts.accounts))}
           opened={opened}
-          close={() => setRenaming(null)}
+          rename={rename}
+          onRename={onRename}
         />
       )}
     </>
@@ -166,18 +232,20 @@ function RenameSheet({
   account,
   title,
   opened,
-  close,
+  rename,
+  onRename,
 }: {
   account: GatewayAccount;
   title: string;
   opened: GatewayStamp;
-  close: () => void;
+  rename: Rename;
+  onRename: (rename: Rename | null) => void;
 }) {
   const { send, redact, client } = useRuntime();
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
-  const [draft, setDraft] = useState(account.label ?? "");
-  const [was, setWas] = useState(account.label ?? "");
+  const { draft, was } = rename;
+  const close = () => onRename(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Sent once: a second tap before the answer sends nothing more.
@@ -203,7 +271,7 @@ function RenameSheet({
       setError(redact(message || UNCONFIRMED));
       // The field stays with what was typed; Done again renames over the name it has now.
       const now = client.store.get().accounts.accounts.find((each) => each.id === account.id);
-      setWas(now?.label ?? was);
+      onRename({ ...rename, was: now?.label ?? was });
       setBusy(false);
     } finally {
       pending.current = false;
@@ -249,11 +317,12 @@ function RenameSheet({
             testID="provider-rename-field"
             value={draft}
             onChangeText={(text) => {
-              setDraft(text);
+              onRename({ ...rename, draft: text });
               setError(null);
             }}
             autoFocus
-            selectTextOnFocus
+            // Drawn again with a name half typed, the field goes on from it rather than selecting it.
+            selectTextOnFocus={draft === was}
             editable={!busy}
             maxLength={account.nameMax}
             accessibilityLabel={W.name}

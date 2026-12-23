@@ -104,7 +104,7 @@ const release = (page: Page, type: string, answer: unknown) =>
     [type, answer] as const,
   );
 
-/** The page, open by itself on the engine owner's first run, over New bot's own. */
+/** The page, open by itself on the engine owner's first run. */
 async function firstRun(
   page: Page,
   rows: EngineAgent[],
@@ -113,8 +113,6 @@ async function firstRun(
   theme?: Theme,
 ) {
   await openFixture(page, FIRST, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await answers(page, {
     installAgent: "hold",
@@ -767,7 +765,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
       await settings
-        .getByRole("button", { name: /^Machines/ })
+        .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
       await settings.locator('[data-machine="here"] .mh-open').click();

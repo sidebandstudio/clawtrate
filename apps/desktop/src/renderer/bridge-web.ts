@@ -1,6 +1,8 @@
 import {
   BRIDGE_PATCHES_PARAM,
   createRemoteBridge,
+  scriptedCallSpeech,
+  scriptedVoice,
   type AttachmentInfo,
   type ClawtrateBridge,
   type WebSocketLike,
@@ -10,7 +12,31 @@ import {
  * Bridge over a WebSocket to the web preview host. The host keeps the gateway
  * connection and the device key; the browser only sees state and sends commands.
  */
-export function createWebBridge(): Promise<ClawtrateBridge> {
+export async function createWebBridge(): Promise<ClawtrateBridge> {
+  const bridge = await remoteBridge();
+  return import.meta.env.MODE === "engine-test" ? withScriptedCall(bridge) : bridge;
+}
+
+/**
+ * The web preview has no listening or voice of its own. A page an end-to-end check opens with
+ * `clawtrateScriptedCall` set to "on" before it loads gets the scripted ones from the core, which
+ * never use a microphone, a recognizer or a voice, and the check drives them through the same
+ * global. Set to "refused", the listener is refused the microphone each time it is asked. Any
+ * other page is left as it is.
+ */
+function withScriptedCall(bridge: ClawtrateBridge): ClawtrateBridge {
+  const page = globalThis as { clawtrateScriptedCall?: unknown };
+  const scene = page.clawtrateScriptedCall;
+  if (scene !== "on" && scene !== "refused") return bridge;
+  const speech = scriptedCallSpeech(scene === "refused" ? { refuse: "microphone" } : {});
+  const voice = scriptedVoice();
+  page.clawtrateScriptedCall = { speech, voice };
+  bridge.speech = bridge.callSpeech = speech;
+  bridge.voice = voice;
+  return bridge;
+}
+
+function remoteBridge(): Promise<ClawtrateBridge> {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   // This viewer applies patches; the host sends them only to a socket that asks.
   const url = `${scheme}//${location.host}/bridge?${BRIDGE_PATCHES_PARAM}=1`;

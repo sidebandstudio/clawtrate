@@ -9,10 +9,15 @@
 // build given another says so in `--version`.
 // `CLAWTRATE_ENGINE_PUSH_URL` names the sender that notifies a closed device; without it, the built
 // engine sends no notification unless the same setting is in its environment when it runs.
+// `CLAWTRATE_ENGINE_CHAT_URL` names the service between Slack or Discord and an engine, and
+// `CLAWTRATE_ENGINE_DISCORD_KEY` the key Discord signs the app's commands with; without the first,
+// the built engine offers neither, and nothing in its environment changes that.
+import { computerDefines, requireOrdinaryBuild, type ComputerTrial } from "./computer-build.ts";
 import { dirname, join } from "node:path";
 import { build } from "vite";
 import { pageDefines } from "../pages/build.ts";
 import { ADDRESS_MAX_CHARS, httpsAddressProblem } from "../src/address.ts";
+import { chatDefines } from "../src/chat/service-config.ts";
 import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../src/version.ts";
 
 /** The built file's name, the same for every version. */
@@ -31,7 +36,21 @@ export async function buildEngine(
   team?: string,
   feed?: string,
   push?: string,
+  proof?: ComputerTrial,
+  chat?: { origin: string | undefined; discordKey: string | undefined },
 ): Promise<string> {
+  if (proof) {
+    if (
+      proof.kind !== "engine-darwin" ||
+      version !== proof.version ||
+      !team ||
+      team !== proof.team ||
+      feed !== proof.origin + "/engine/feed.json" ||
+      push !== undefined ||
+      chat !== undefined
+    )
+      throw new Error("This engine does not match the private Mac trial.");
+  } else requireOrdinaryBuild(process.env);
   if (version !== undefined && !VERSION_PATTERN.test(version)) {
     throw new Error(`CLAWTRATE_ENGINE_VERSION is not a version: ${JSON.stringify(version)}.`);
   }
@@ -52,6 +71,8 @@ export async function buildEngine(
     logLevel: "warn",
     define: {
       ...(await pageDefines()),
+      ...computerDefines(team),
+      ...chatDefines(chat?.origin, chat?.discordKey),
       __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version ?? "unversioned"),
       __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team ?? ""),
       __CLAWTRATE_ENGINE_FEED__: JSON.stringify(feed ?? ""),
@@ -74,11 +95,15 @@ export async function buildEngine(
 }
 
 if (import.meta.main) {
+  requireOrdinaryBuild(process.env);
   const version = process.env.CLAWTRATE_ENGINE_VERSION?.trim() || undefined;
   const team = process.env.CLAWTRATE_ENGINE_TEAM_ID?.trim() || undefined;
   const feed = process.env.CLAWTRATE_ENGINE_FEED_URL?.trim() || undefined;
   const push = process.env.CLAWTRATE_ENGINE_PUSH_URL?.trim() || undefined;
   const out = join(dirname(import.meta.dirname), "dist");
-  const file = await buildEngine(out, version, team, feed, push);
+  const file = await buildEngine(out, version, team, feed, push, undefined, {
+    origin: process.env.CLAWTRATE_ENGINE_CHAT_URL?.trim() || undefined,
+    discordKey: process.env.CLAWTRATE_ENGINE_DISCORD_KEY?.trim() || undefined,
+  });
   process.stdout.write(`${file}\n`);
 }

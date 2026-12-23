@@ -18,14 +18,20 @@ export type Instance = {
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
 export type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
-export const { create, act } = createRequire(import.meta.url)(
+const testRenderer = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(element: unknown, options?: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+export const { act } = testRenderer;
+/** What the file's tests drew: a tree left standing has a clock that goes on after them. */
+const trees: Renderer[] = [];
+export const create = (element: unknown, options?: unknown): Renderer => {
+  const tree = testRenderer.create(element, options);
+  trees.push(tree);
+  return tree;
+};
 export const storage = new Map<string, string>();
 
 /** A window, a document and storage for this file's tests, taken away after them. */
@@ -82,7 +88,11 @@ export function setUpRailWorld() {
       };
     }
   });
-  afterAll(() => {
+  afterAll(async () => {
+    // First, while its document is there: `railTime.ts` looks at it on each tick.
+    await act(() => {
+      for (const tree of trees.splice(0)) tree.unmount();
+    });
     if (!hadDocument) delete (globalThis as { document?: unknown }).document;
     if (!hadWindow) delete (globalThis as { window?: unknown }).window;
     if (!hadFrame) delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
@@ -100,7 +110,7 @@ export function bridgeFor(me: Peer): ClawtrateBridge {
       await invoke(command);
     },
     invoke: invoke as ClawtrateBridge["invoke"],
-    info: { kind: "desktop", version: "0.0.0-test", devGateway: null },
+    info: { kind: "desktop", version: "0.0.0-test" },
   } as unknown as ClawtrateBridge;
 }
 
@@ -120,6 +130,7 @@ function RailHarness(props: RailProps) {
     onePane: false,
     onOpen: () => {},
     onShowList: () => {},
+    onShowWaiting: () => false,
     onOpenSettings: () => {},
     onNewBot: () => {},
     inert: false,
@@ -130,17 +141,19 @@ function RailHarness(props: RailProps) {
 }
 
 /** The rail drawn on `me`'s connection. */
-export async function drawRail(me: Peer, props: RailProps = {}): Promise<Renderer> {
+export const drawRail = async (me: Peer, props: RailProps = {}): Promise<Renderer> =>
+  (await changingRail(me, props)).tree;
+
+/** The rail drawn on `me`'s connection, and `change` to draw it again with other props. */
+export async function changingRail(me: Peer, props: RailProps) {
+  const bridge = bridgeFor(me);
+  const drawn = (now: RailProps) =>
+    createElement(BridgeProvider, { bridge, children: createElement(RailHarness, now) });
   let tree!: Renderer;
   await act(async () => {
-    tree = create(
-      createElement(BridgeProvider, {
-        bridge: bridgeFor(me),
-        children: createElement(RailHarness, props),
-      }),
-    );
+    tree = create(drawn(props));
   });
-  return tree;
+  return { tree, change: (now: RailProps) => act(async () => tree.update(drawn(now))) };
 }
 
 export const textOf = (node: Instance): string => {

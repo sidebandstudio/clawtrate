@@ -424,7 +424,7 @@
   }
 }
 
-/* The gallery's heading: Themes, the saved filter once there is a saved theme, and Add theme. */
+/* Themes, the optional saved count, and the two gallery actions. */
 .ap-heading {
   display: flex;
   align-items: center;
@@ -439,7 +439,14 @@
 
 @container ap (max-width: 465px) {
   .ap-heading {
+    display: grid;
+    grid-template-columns: max-content 1fr;
     margin-block: 22px 11px;
+  }
+
+  .ap-filter {
+    justify-self: end;
+    white-space: nowrap;
   }
 }
 
@@ -550,6 +557,8 @@
   white-space: nowrap;
 }
 
+/* A save can name both the original and its copy. Keep the end of the line visible. */
+.ap-notice > span:last-child,
 .ap-notice[data-refused] > span {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -755,6 +764,52 @@
   background: var(--button-fill-hover);
 }
 
+/* A file carried over the chooser: it takes the drop. */
+.ap-file[data-over] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+/* What the dialog says about the files' sides, a line each. */
+.ap-lines {
+  display: grid;
+  gap: 4px;
+}
+
+.ap-lines p {
+  margin: 0;
+}
+
+/* Two files waiting for their sides: each named, with its side beside it. */
+.ap-files {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ap-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-inset);
+}
+
+.ap-files li > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.ap-files li > span > * {
+  overflow-wrap: anywhere;
+}
+
 .ap-file:focus-within {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
@@ -783,6 +838,17 @@
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   resize: vertical;
+}
+
+/* Light: the box is plain white, whatever the light theme's ground (#3360). */
+:root[data-theme="light"] .ap-import textarea {
+  background: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .ap-import textarea {
+    background: #ffffff;
+  }
 }
 
 .ap-import textarea::placeholder {
@@ -820,6 +886,8 @@
 
 @container ap (max-width: 465px) {
   .ap-add {
+    grid-row: 2;
+    justify-self: start;
     min-height: 37px;
   }
 }

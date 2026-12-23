@@ -1,5 +1,5 @@
 // A bot's question in a task's chat (conversation.md section 13): the desktop's card at touch
-// size. Pending, it has the question, Dismiss, the options lettered A to D with their grey second
+// size. Pending, it has the question, Dismiss, the options lettered from A with their grey second
 // lines, and "Type your own answer"; one question with one answer is answered by tapping an
 // option or sending a typed answer, and several answers or several questions by "Send answer"
 // or "Send answers" at the foot, with how far the answers are. A choice shows at once and stays
@@ -31,13 +31,14 @@ import {
   type QuestionItem,
   type Run,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
-import { Pressable, TextInput, View } from "react-native";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { LETTERS } from "../../../../packages/ui/src/cards/model.ts";
+import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   answersAtOnce,
   answersOf,
+  asksApproval,
   chooseOption,
   dismissName,
   draftOf,
@@ -53,6 +54,7 @@ import {
   sendWords,
   typedDraft,
   unanswerableTitle,
+  wordsShown,
 } from "../../../../packages/ui/src/cards/question-draft.ts";
 import {
   COMPOSER_WORDS,
@@ -71,9 +73,10 @@ import {
 } from "../presentation/questions.ts";
 import { questionKey, type QuestionAttempt, type QuestionDrafts } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import { ArrowUpIcon, CheckIcon, CloseIcon } from "./icons.tsx";
+import { QuestionText } from "./Markdown.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** Option rows and the own-answer field at touch size (section 13, Phone). */
@@ -173,13 +176,14 @@ export function LateQuestionCard({
   }, [settled, sessionId, key, place, card, questions]);
   if (settled) {
     const { who, question } = lateQuestionAsked(card, name);
+    const words = wordsShown(redact(question));
     return (
-      <RequestFrame testID="late-question-folded" folded label={`${who} · ${redact(question)}`}>
+      <RequestFrame testID="late-question-folded" folded label={`${who} · ${words}`}>
         <Txt numberOfLines={1} size={S["text-md"]} color="text-muted">
           <Txt size={S["text-md"]} weight="medium">
             {who}
           </Txt>
-          {` · ${redact(question)}`}
+          {` · ${words}`}
         </Txt>
       </RequestFrame>
     );
@@ -220,8 +224,8 @@ export function LateQuestionCard({
  */
 export function AskedLine({ row, connection }: { row: AskedRow; connection: ConnectionState }) {
   const { redact } = useRuntime();
-  const question = redact(row.question);
-  const writes = canWrite(connection);
+  const question = wordsShown(redact(row.question));
+  const writes = canOperate(connection);
   return (
     <RequestFrame testID="question-asked">
       <View
@@ -411,8 +415,10 @@ function Pending({
 }) {
   const { send, redact, questions } = useRuntime();
   const { c, scheme } = useTheme();
+  const stack = accessibilitySize(useWindowDimensions().fontScale);
   const live = source.kind === "live" ? source.card : null;
   const late = source.kind === "late" ? source.card : null;
+  const plain = live !== null && asksApproval(live);
   const submitting = live?.submitting === true;
   const skip = late !== null || questionKind(items[0]?.id) === "needs";
   const several = items.length > 1;
@@ -423,9 +429,9 @@ function Pending({
   const readOnly =
     defaulted ||
     (source.kind === "late"
-      ? !canWrite(connection) || source.sessionId === null
+      ? !canOperate(connection) || source.sessionId === null
       : readsOnly(connection.status === "connected", connection.canAnswer));
-  const busy = submitting || entry.sending;
+  const busy = submitting || entry.sending || entry.sent;
   const line = defaulted
     ? `No answer in time. ${name} went with ${items[0]!.options[0]!.label}.`
     : late
@@ -473,7 +479,11 @@ function Pending({
     }
     questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
     void send(command).then(
-      () => questions.update(key, (now) => ({ ...now, sending: false })),
+      () => {
+        questions.update(key, (now) => ({ ...now, sending: false, sent: live !== null }));
+        if (attempt.kind === "answer" || (attempt.kind === "late" && attempt.choice !== "skip"))
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      },
       (error: unknown) =>
         questions.update(key, (now) => ({
           ...now,
@@ -565,7 +575,15 @@ function Pending({
           weight="strong"
           style={{ flex: 1 }}
         >
-          {late ? itemTitle(items[0]!) : pendingTitle(items, name)}
+          {several && !late ? (
+            pendingTitle(items, name)
+          ) : (
+            <QuestionText
+              text={late ? itemTitle(items[0]!) : pendingTitle(items, name)}
+              size={S["text-lg"]}
+              plain={plain}
+            />
+          )}
         </Txt>
         {!readOnly && (
           <RoundButton
@@ -599,7 +617,7 @@ function Pending({
                     {`${itemCount(number, items.length)}  `}
                   </Txt>
                 )}
-                {itemTitle(item)}
+                <QuestionText text={itemTitle(item)} size={S["text-base"]} plain={plain} />
               </Txt>
             )}
             {item.multiSelect && (
@@ -611,7 +629,8 @@ function Pending({
               style={{ borderRadius: S["radius-md"], backgroundColor: c.bg, overflow: "hidden" }}
             >
               {item.options.map((option, index) => {
-                const letter = LETTERS[index] ?? "";
+                // Agents offer more than four: a Claude Code question adds Decline, Codex's Skip.
+                const letter = String.fromCharCode(65 + index);
                 const chosen = draft.picked.includes(index);
                 return (
                   <Pressable
@@ -623,9 +642,9 @@ function Pending({
                     disabled={busy || readOnly}
                     onPress={() => choose(item, index)}
                     style={({ pressed }) => ({
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: S["space-3"],
+                      flexDirection: stack ? "column" : "row",
+                      alignItems: stack ? "flex-start" : "center",
+                      gap: stack ? S["space-1"] : S["space-3"],
                       minHeight: OPTION_ROW,
                       paddingVertical: S["space-2"],
                       paddingLeft: 10,
@@ -637,7 +656,7 @@ function Pending({
                     })}
                   >
                     <LetterTile letter={letter} chosen={chosen} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={stack ? { alignSelf: "stretch" } : { flex: 1, minWidth: 0 }}>
                       <Txt size={S["text-base"]}>{option.label}</Txt>
                       {option.description ? (
                         <Txt testID="question-option-sub" size={S["text-md"]} color="text-muted">
@@ -645,7 +664,12 @@ function Pending({
                         </Txt>
                       ) : null}
                     </View>
-                    <View style={{ opacity: chosen ? 1 : 0 }}>
+                    <View
+                      style={{
+                        opacity: chosen ? 1 : 0,
+                        ...(stack && { position: "absolute", top: S["space-3"], right: 14 }),
+                      }}
+                    >
                       <CheckIcon color={c.text} size={14} />
                     </View>
                   </Pressable>
@@ -730,7 +754,7 @@ function Pending({
       })}
       {readOnly &&
         !defaulted &&
-        (!late && canWrite(connection) ? (
+        (!late && canOperate(connection) ? (
           <Access connection={connection} need="answer" testID="question-access" />
         ) : (
           <Txt testID="question-read-only" size={S["text-sm"]} color="text-muted">

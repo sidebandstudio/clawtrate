@@ -20,6 +20,7 @@ import {
   PHONE_SHEET_WORDS,
   type ShownPhoneCode,
 } from "../src/PhoneCodeSheet.tsx";
+import { keyLine } from "../src/EngineKey.tsx";
 import {
   computerName,
   joinedWith,
@@ -47,7 +48,7 @@ import {
   type WifiScreen,
 } from "../src/ThisMacPhone.tsx";
 
-const desktop: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+const desktop: HostInfo = { kind: "desktop", version: "test" };
 const ADDRESS = [192, 168, 1, 20].join(".");
 const PIN = "madeupPIN".padEnd(42, "q") + "A";
 const LINK = `clawtrate://pair?host=${ADDRESS}%3A4791&code=MADEUPCODEABCDEFGHIJ&pin=${PIN}`;
@@ -65,7 +66,7 @@ const owner = (
     computer: "this Mac",
     gatewayName: "homelab.local",
     scopes: ["read", "operate", "manage", "owner"],
-    canAdmin: true,
+    canManage: true,
     lan: { on: false, listening: false },
     ...extra,
   };
@@ -223,6 +224,8 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
             key: 1,
             connection: owner({ lan }),
             owner: "engine-a",
+            ask: 0,
+            onAsked: () => {},
           }),
           createElement(ThisMacSharing, { key: 2, connection: owner({ lan }) }),
         ]),
@@ -301,7 +304,12 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
       port: 4791,
     });
     expect(knownProblem({ on: true, listening: false, reason: "no-certificate" })).toEqual({
-      kind: "failed",
+      kind: "no-key",
+      why: "gone",
+    });
+    expect(knownProblem({ on: true, listening: false, reason: "key-unreadable" })).toEqual({
+      kind: "no-key",
+      why: "unreadable",
     });
     expect(knownProblem({ on: true, listening: false, reason: "failed" })).toEqual({
       kind: "failed",
@@ -377,7 +385,14 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(folded).not.toContain("A secure address for this Mac, if you have one");
     const fields = (text: string, state: "busy" | "failed" | null = null) =>
       render(
-        createElement(AddressFields, { here: "this Mac", text, state, onText() {}, onMake() {} }),
+        createElement(AddressFields, {
+          here: "this Mac",
+          text,
+          state,
+          onText() {},
+          onMake() {},
+          onNewKey() {},
+        }),
       );
     const empty = fields("");
     expect(empty).toContain('placeholder="A secure address for this Mac, if you have one"');
@@ -522,6 +537,17 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     }
   });
 
+  it("says a missing key in the key's own words, with Make a new key in place of Try again", () => {
+    for (const why of ["gone", "unreadable"] as const) {
+      const html = withTailscale({ kind: "no-key", answer: { kind: "no-key", why } });
+      expect(html).toContain(
+        `<p class="phone-stop" role="alert" data-testid="tailscale-problem">${keyLine({ kind: "no-key", why })}</p>`,
+      );
+      expect(button(html, "Make a new key")).toBeDefined();
+      expect(button(html, "Try again")).toBeUndefined();
+    }
+  });
+
   it("opens on why the engine's last look says it can't, and only when the look has ended", () => {
     expect(knownTailscale({ ...idle, available: false, reason: "not-running" })).toEqual({
       kind: "problem",
@@ -545,7 +571,13 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
   it("offers Connect a phone on This PC, and shows nothing of Sharing while Tailscale is off", () => {
     const html = render(
       createElement("div", null, [
-        createElement(ThisMacPhoneCards, { key: 1, connection: pc(), owner: "engine-a" }),
+        createElement(ThisMacPhoneCards, {
+          key: 1,
+          connection: pc(),
+          owner: "engine-a",
+          ask: 0,
+          onAsked: () => {},
+        }),
         createElement(ThisMacSharing, { key: 2, connection: pc() }),
       ]),
       pc(),

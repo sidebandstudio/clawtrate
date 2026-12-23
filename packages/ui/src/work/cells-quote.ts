@@ -8,6 +8,7 @@
 
 import { cellsWhere, MAX_QUOTE_CHARS, quoteOf, type Quote } from "@clawtrate/core";
 import { createContext } from "react";
+import type { KeptCells, ShownAs } from "./read-places.ts";
 import { rectOf, type CellRange } from "./table-copy.ts";
 
 /**
@@ -18,6 +19,28 @@ import { rectOf, type CellRange } from "./table-copy.ts";
 export const AskCells = createContext<{
   title: string;
   ask: (quote: Quote) => "added" | "full" | "nowhere";
+} | null>(null);
+
+/**
+ * Where a table in the reader keeps its selected cells (#3864), each sheet of a spreadsheet its
+ * own: the cells kept for it when the file was last open, kept through expanding and closing the
+ * viewer, and what keeps the selection as it changes. Null where nothing is kept.
+ */
+export const KeptRange = createContext<{
+  kept: (sheet: string | null) => KeptCells | null;
+  keep: (sheet: string | null, cells: KeptCells | null) => void;
+  /**
+   * The order and filter a table was last shown in while the file is open (#1504), for one drawn
+   * again (Source, then Preview, or another sheet and back); forgotten when the file is closed.
+   */
+  shownAs: (sheet: string | null) => ShownAs | null;
+  showAs: (sheet: string | null, shownAs: ShownAs) => void;
+  /**
+   * The row an answer named (#3880), as the question numbered it (the heading row 1), while the
+   * file is still to open at it; then `took`. Null for a sheet, and once taken.
+   */
+  at?: (sheet: string | null) => number | null;
+  took?: () => void;
 } | null>(null);
 
 /** A cell on one line: its line breaks and tabs as spaces, so each row stays one line. */

@@ -68,10 +68,50 @@ test("F-321: on the engine, the file a run changed is marked Changed this run, t
   await reader.getByRole("tab", { name: "Changes" }).click();
   const changes = reader.getByTestId("changes");
   await expect(changes.locator(".change-summary")).toHaveText("2 changes in this task");
-  await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(2);
+  // With Show commands off the chat draws no steps, so no change offers to go to one (#3888).
+  await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(0);
   await expect(changes.locator(".change-note")).toHaveCount(0);
   await reader.getByRole("button", { name: "Back to this task's files" }).click();
   await expect(mark(page, "this-run")).toHaveText(/Changed this run$/);
   own.release();
   await expect(page.getByTestId("transcript").getByText(SAID.revised)).toBeVisible();
+});
+
+test("a run that called a Clawtrate tool folds its steps under its line, and Show in chat on a file it changed opens the fold to reach that step", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Knotwing");
+  await seedTask(own.url, botId, "Tide log");
+  // The run's line, its fold, shows only with Show commands on (#3888).
+  await page.goto(`${own.url}&commands=show`);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Knotwing(,|$)/ });
+  if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+  await page
+    .getByTestId("bot-list")
+    .getByRole("list", { name: "Knotwing's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Tide log" })
+    .click();
+  await expect(field(page)).toBeVisible();
+  if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane(page).getByRole("tab", { name: "Library" }).click();
+
+  own.write(botId, { [PLAN]: "High water at 21:40.\n" });
+  await send(page, "Read this task, then write the plan.");
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText(SAID.readThenPlanned)).toBeVisible();
+  // The run read its task with the engine's read_task: its two steps are under one folded line.
+  const fold = transcript.locator("details.run-line[data-fold]");
+  await expect(fold.locator(":scope > summary")).toHaveAccessibleName(/^2 actions( · \d+:\d\d)?$/);
+  await expect(fold).not.toHaveAttribute("open", "");
+  const step = transcript.locator('[data-call="noted"]');
+  await expect(step).toBeHidden();
+  // Show in chat on the change opens the fold and reaches the step, focused.
+  await plan(page).click();
+  const reader = pane(page).getByTestId("file-reader");
+  await reader.getByRole("tab", { name: "Changes" }).click();
+  await reader.getByTestId("changes").getByRole("button", { name: "Show in chat" }).click();
+  await expect(fold).toHaveAttribute("open", "");
+  await expect(step.locator(":scope > summary")).toBeFocused();
+  await expect(step).toBeInViewport();
 });

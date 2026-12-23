@@ -1,7 +1,19 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Mode } from "./colour.ts";
-import { seeded } from "./designer/light.ts";
+import type { ThemeColours } from "./designer/host.ts";
+import {
+  drawLight,
+  seeded,
+  sizeCanvas,
+  STILL_MOMENT,
+  STILL_SEED,
+  themeLight,
+  type LightColours,
+} from "./designer/light.ts";
+import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
+import { ownPicture } from "./scene.ts";
+import { coloursOf } from "./store.ts";
 import type { Theme } from "./themes.ts";
 import { previewPhoto } from "./wallpaper.ts";
 
@@ -31,10 +43,54 @@ export const Postcard = memo(function Postcard({ theme, mode }: Preview) {
       aria-hidden="true"
       style={{ backgroundColor: theme[mode].canvas }}
     >
-      {near && <ScenePreview theme={theme} mode={mode} small />}
+      {near &&
+        // A theme with no picture of its own shows its own colours, never a picture guessed for it.
+        (ownPicture(theme) ? (
+          <ScenePreview theme={theme} mode={mode} small />
+        ) : (
+          <OwnColours six={coloursOf(theme[mode])} />
+        ))}
     </span>
   );
 });
+
+/** Six colours' light, the same object while the colours are the same. */
+export function useThemeLight(six: ThemeColours): LightColours {
+  const key = JSON.stringify(six);
+  return useMemo(() => themeLight(JSON.parse(key) as ThemeColours), [key]);
+}
+
+function OwnColours({ six }: { six: ThemeColours }) {
+  return <StillLight colours={useThemeLight(six)} className="ap-print" />;
+}
+
+/** One frame of the light, drawn again only when its colours or its size change. */
+export function StillLight({
+  colours,
+  className = "td-still",
+}: {
+  colours: LightColours;
+  className?: string;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const node = canvas.current;
+    const g = node?.getContext("2d", { alpha: false });
+    if (!node || !g) return;
+    // ResizeObserver reports the first size too. New colours need a fresh frame.
+    let painted = false;
+    const draw = () => {
+      if (!sizeCanvas(node, painted)) return;
+      drawLight(g, node.width, node.height, STILL_MOMENT, colours, false, STILL_SEED);
+      painted = true;
+    };
+    const watch = new ResizeObserver(draw);
+    watch.observe(node);
+    draw();
+    return () => watch.disconnect();
+  }, [colours]);
+  return <canvas className={className} ref={canvas} aria-hidden="true" />;
+}
 
 export function usePreviewPhoto(id: string | undefined, small = false) {
   const [ready, setReady] = useState<{ id: string; url: string }>();
@@ -89,7 +145,8 @@ export const ScenePreview = memo(function ScenePreview({ theme, mode, small = fa
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const art = landscape(theme, mode);
+    const art = theme.art ?? landscape(theme, mode);
+    const scene = "scene" in art ? art.scene : "drawing";
     const draw = () => {
       const scale = Math.min(2.5, Math.max(1.25, devicePixelRatio || 1));
       const w = Math.round(node.clientWidth * scale),
@@ -99,7 +156,7 @@ export const ScenePreview = memo(function ScenePreview({ theme, mode, small = fa
         !h ||
         (node.width === w &&
           node.height === h &&
-          node.dataset.scene === art.scene &&
+          node.dataset.scene === scene &&
           node.dataset.mode === mode)
       )
         return;
@@ -108,9 +165,12 @@ export const ScenePreview = memo(function ScenePreview({ theme, mode, small = fa
       try {
         const ctx = node.getContext("2d", { alpha: false });
         if (!ctx) return;
-        drawLandscape(ctx, art, small ? "card" : "header");
-        texture(ctx, small);
-        node.dataset.scene = art.scene;
+        if ("layers" in art) drawArt(ctx, art);
+        else {
+          drawLandscape(ctx, art, small ? "card" : "header");
+          texture(ctx, small);
+        }
+        node.dataset.scene = scene;
         node.dataset.mode = mode;
       } catch {
         // Keep the theme usable when a canvas cannot be drawn.

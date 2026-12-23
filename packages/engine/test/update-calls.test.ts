@@ -3,9 +3,12 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { answerControl } from "../src/control.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import type { ServerOwner } from "../src/server.ts";
 import {
   outcomeOf,
   TURNS_RUNNING,
@@ -14,8 +17,8 @@ import {
   type StartUpdate,
 } from "../src/update-calls.ts";
 import { callScope } from "../src/wire/scopes.ts";
-import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 import type * as UpdateCalls from "../src/update-calls.ts";
 
 // The calls as they are with the switch on; `update-switch.test.ts` has the engine with it off.
@@ -39,7 +42,7 @@ const callers = (start: StartUpdate | undefined, running = false) =>
     record: { turnsRunning: () => running },
     home: "/engine/home",
     ...(start && { start }),
-  });
+  }).callers;
 
 describe("engine.update", () => {
   it("refuses while a turn runs and starts nothing, unless asked to update now", async () => {
@@ -50,10 +53,62 @@ describe("engine.update", () => {
     const now = calls["engine.update"]!({ now: true }, signal);
     await expect.poll(() => starts.length).toBe(1);
     // The home goes with it: a service that runs another home is not restarted.
-    expect(starts[0]!.args).toEqual(["--home", "/engine/home", "--json"]);
+    expect(starts[0]!.args).toEqual(["--home", "/engine/home", "--now", "--json"]);
     expect(starts[0]!.home).toBe("/engine/home");
     starts[0]!.answer('{"updated":false,"current":"1.0.0"}\n');
     expect(await now).toEqual({ value: { result: "current", current: "1.0.0" } });
+  });
+
+  it("#2888: lets the program wait for turns that start meanwhile, unless asked to update now", async () => {
+    const { start, starts } = standIn();
+    const calls = callers(start);
+    const waits = calls["engine.update"]!({}, signal);
+    await expect.poll(() => starts.length).toBe(1);
+    expect(starts[0]!.args).toEqual(["--home", "/engine/home", "--json"]);
+    starts[0]!.answer('{"refused":"no-feed"}\n');
+    await waits;
+    void calls["engine.update"]!({ now: true }, signal);
+    await expect.poll(() => starts.length).toBe(2);
+    expect(starts[1]!.args).toEqual(["--home", "/engine/home", "--now", "--json"]);
+  });
+
+  it("#4704: says while its update waits for turns, and ends the wait when an app asks to update now", async () => {
+    const { start, starts } = standIn();
+    let running = true;
+    const updates = updateCallers({
+      record: { turnsRunning: () => running },
+      home: "/engine/home",
+      start,
+    });
+    const told: boolean[] = [];
+    updates.subscribe(() => told.push(updates.waits()));
+    // An update run from a terminal waits as the engine's turns say, and no app is told.
+    expect(updates.turnsWait()).toBe(true);
+    expect(updates.waits()).toBe(false);
+    running = false;
+    const first = updates.callers["engine.update"]!({}, signal);
+    await expect.poll(() => starts.length).toBe(1);
+    // A turn started during the download, and the program waits for it.
+    running = true;
+    expect(updates.turnsWait()).toBe(true);
+    expect(updates.waits()).toBe(true);
+    // Another device's Update now joins the run and ends the wait at the program's next ask.
+    const now = updates.callers["engine.update"]!({ now: true }, signal);
+    expect(updates.waits()).toBe(false);
+    expect(updates.turnsWait()).toBe(false);
+    expect(starts).toHaveLength(1);
+    starts[0]!.answer('{"refused":"no-feed"}\n');
+    const answer = { value: { result: "failed", reason: "no-feed" } };
+    expect(await first).toEqual(answer);
+    expect(await now).toEqual(answer);
+    expect(told).toEqual([true, false]);
+    // The next run waits for turns again.
+    running = false;
+    void updates.callers["engine.update"]!({}, signal);
+    await expect.poll(() => starts.length).toBe(2);
+    running = true;
+    expect(updates.turnsWait()).toBe(true);
+    expect(updates.waits()).toBe(true);
   });
 
   it("runs one at a time: a second call, turns running or not, gets the first one's answer", async () => {
@@ -63,7 +118,7 @@ describe("engine.update", () => {
       record: { turnsRunning: () => running },
       home: "/engine/home",
       start,
-    });
+    }).callers;
     const first = calls["engine.update"]!({}, signal);
     await expect.poll(() => starts.length).toBe(1);
     running = true;
@@ -189,6 +244,129 @@ describe("on the wire", () => {
       value: { result: "failed", reason: "not-packaged" },
     });
     expect(asked).toEqual([home, home]);
+  });
+
+  it("#2888: the control socket says whether a turn is running or queued, for the update to wait on", async () => {
+    const record = testRecord();
+    const owner = {
+      sharing: () => ({ on: false, devices: 0 }),
+      tunnel: () => undefined,
+      lan: () => undefined,
+    } as unknown as ServerOwner;
+    const engine = { port: 1, engineId: "e", owner, turnsRunning: () => record.turnsRunning() };
+    const clock = { after: () => () => {} };
+    const status = () => answerControl(engine, '{"request":"status"}', signal, clock);
+    expect(await status()).toMatchObject({ ok: true, turnsRunning: false });
+    sendMessage(record, taskIdOf(createTask(record)), "send-1");
+    expect(await status()).toMatchObject({ ok: true, turnsRunning: true });
+  });
+
+  it("#4704: the control socket answers an update's ask as it waits from the update, refusing other marks", async () => {
+    const owner = {
+      sharing: () => ({ on: false, devices: 0 }),
+      tunnel: () => undefined,
+      lan: () => undefined,
+    } as unknown as ServerOwner;
+    // As an engine whose update an app asked to go now: its turns run, but the update waits no more.
+    const engine = { port: 1, engineId: "e", owner, turnsRunning: (waiting: boolean) => !waiting };
+    const clock = { after: () => () => {} };
+    const status = (line: string) => answerControl(engine, line, signal, clock);
+    expect(await status('{"request":"status"}')).toMatchObject({ ok: true, turnsRunning: true });
+    expect(await status('{"request":"status","waiting":true}')).toMatchObject({
+      ok: true,
+      turnsRunning: false,
+    });
+    expect(await status('{"request":"status","waiting":false}')).toEqual({
+      ok: false,
+      reason: "unknown request",
+    });
+  });
+
+  it("#4704: the shell says while the engine's update waits for turns, until an app asks to update now", async () => {
+    const record = testRecord();
+    const { start, starts } = standIn();
+    const updates = updateCallers({ record, home: "/engine/home", start });
+    const server = await serve(record, { callers: updates.callers, updates });
+    const me = await owner(server.port);
+    const until = async (found: (frame: Frame) => boolean) => {
+      for (;;) {
+        const frame = await me.next();
+        if (found(frame)) return frame;
+      }
+    };
+    me.send({ t: "follow", stream: "shell" });
+    expect(await until((frame) => frame.t === "shell")).not.toHaveProperty("updateWaits");
+    me.send({ t: "call", id: "update", kind: "engine.update", payload: {} });
+    await expect.poll(() => starts.length).toBe(1);
+    sendMessage(record, taskIdOf(createTask(record)), "send-1");
+    expect(updates.turnsWait()).toBe(true);
+    await until((frame) => frame.t === "shell" && frame.updateWaits === true);
+    me.send({ t: "call", id: "now", kind: "engine.update", payload: { now: true } });
+    await until((frame) => frame.t === "shell" && !("updateWaits" in frame));
+    expect(updates.turnsWait()).toBe(false);
+    starts[0]!.answer('{"refused":"no-feed"}\n');
+    const failed = { ok: true, value: { result: "failed", reason: "no-feed" } };
+    expect(await until((frame) => frame.id === "update")).toMatchObject(failed);
+    expect(await until((frame) => frame.id === "now")).toMatchObject(failed);
+  });
+
+  /** A record with one turn begun, and on it each of `asks` open, a question or an approval. */
+  const asking = (...asks: Frame[]) => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send-1");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 3000 });
+    asks.forEach((ask, at) =>
+      record.commit({
+        id: `ask-${at}`,
+        kind: "turn.request",
+        payload: {
+          turnId,
+          requestId: `request-${at}`,
+          status: "open",
+          prompt: "Go on?",
+          options: [{ id: "yes", label: "Yes" }],
+          ...ask,
+        },
+        at: 4000 + at,
+      }),
+    );
+    return record;
+  };
+  const MAIL = {
+    kind: "access",
+    mail: {
+      from: "pip@example.invalid",
+      to: ["ada@example.invalid"],
+      cc: [],
+      bcc: [],
+      subject: "Tides",
+      body: "Low at 6:12.",
+      digest: "0".repeat(64),
+      state: "waiting",
+    },
+  };
+
+  it("#2888: does not count a turn that only asks a question, which a restart keeps open", () => {
+    expect(asking().turnsRunning()).toBe(true);
+    expect(asking({ kind: "question" }).turnsRunning()).toBe(false);
+  });
+
+  it("#2888: counts a turn with an approval or an email card open, which a restart closes", () => {
+    expect(asking({ kind: "approval" }).turnsRunning()).toBe(true);
+    expect(asking({ kind: "approval", action: MAIL }).turnsRunning()).toBe(true);
+    expect(asking({ kind: "question" }, { kind: "approval" }).turnsRunning()).toBe(true);
+  });
+
+  it("#2888: does not count a message queued for a linked computer, which goes there after a restart", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET works_on = 'machine-1' WHERE id = 'bot-1'");
+    db.close();
+    sendMessage(record, taskIdOf(createTask(record)), "send-1");
+    expect(record.turnsRunning()).toBe(false);
   });
 
   it("counts a queued or running turn of the record as one a restart would stop", () => {

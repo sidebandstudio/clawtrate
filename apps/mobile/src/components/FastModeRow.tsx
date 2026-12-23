@@ -1,4 +1,5 @@
 import { FAST_MODE_LABEL } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { Switch, View } from "react-native";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Txt } from "./ui.tsx";
@@ -50,7 +51,10 @@ export function FastModeRow({
         accessibilityState={{ checked: on, disabled }}
         value={on}
         disabled={disabled}
-        onValueChange={onSwitch}
+        onValueChange={(next) => {
+          if (next !== on) void Haptics.selectionAsync().catch(() => {});
+          onSwitch(next);
+        }}
         trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
         ios_backgroundColor={c["border-strong"]}
         thumbColor={on ? c["text-inverse"] : undefined}

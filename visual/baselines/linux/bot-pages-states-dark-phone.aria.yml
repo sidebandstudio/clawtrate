@@ -10,6 +10,8 @@
     - group "You":
       - paragraph: Make a page for the ridge loop, and its legs as JSON.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Here's the page, and the loop's legs.
@@ -17,6 +19,10 @@
     - button "Save ridge-loop.html": Save
     - status
     - text: Loading ridge-loop.html…
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
     - button "Save legs.json": Save
     - status
@@ -24,11 +30,11 @@
     - button "Show all 39 lines"
     - button "Copy the text of legs.json": Copy
     - button "Open legs.json in the Work pane": Open in the pane
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - group "You":
       - paragraph: And the atlas and the photos?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: The atlas is large; the photos page didn't come through.
@@ -36,6 +42,10 @@
     - button "Save trail-atlas.html": Save
     - status
     - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
     - button "Save ridge-photos.html": Save
     - status
@@ -46,11 +56,11 @@
     - button "Save map-tiles.html": Save
     - status
     - paragraph: There's no preview for this kind of file.
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - group "You":
       - paragraph: How do I use it for three legs?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Import it and ask for three parts:"
@@ -58,10 +68,12 @@
         - button "Copy the code"
         - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

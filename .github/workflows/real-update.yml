@@ -73,15 +73,7 @@ jobs:
           node-version: 26
       - run: sw_vers && uname -m && echo "OUT=$RUNNER_TEMP/real-update" >> "$GITHUB_ENV"
       - name: Make a disposable keychain the default
-        run: |
-          path="$RUNNER_TEMP/clawtrate-check-$(openssl rand -hex 8).keychain-db"
-          password="$(openssl rand -hex 24)"
-          security create-keychain -p "$password" "$path"
-          security set-keychain-settings -lut 3600 "$path"
-          security unlock-keychain -p "$password" "$path"
-          # shellcheck disable=SC2046 # one keychain path per line, none with spaces
-          security list-keychains -d user -s "$path" $(security list-keychains -d user | tr -d '"')
-          security default-keychain -d user -s "$path"
+        run: node .github/scripts/test-keychain.ts
       - name: Install the previous release where install.sh puts it
         run: |
           case "$(uname -m)" in arm64) file=arm64 ;; *) file=x64 ;; esac

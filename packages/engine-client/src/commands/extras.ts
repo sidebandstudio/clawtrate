@@ -4,16 +4,23 @@ import {
   FILE_SEARCH_WAIT_MS,
   LabelChangedError,
   MAX_FILE_HITS,
+  randomId,
   type FileSearch,
   type MacView,
   type StepRead,
 } from "@clawtrate/core";
-import { BOT_LABEL_CHANGED, ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
+import {
+  BOT_LABEL_CHANGED,
+  ITEM_INPUT_MAX_BYTES,
+  MAC_OWN_WINDOW,
+  type T3CodeHere,
+  type WorkItem,
+} from "@clawtrate/engine/wire";
 import { shownItem } from "../fold/record.ts";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo, heldToHello } from "./bots.ts";
-import { ReadCutOff } from "../errors.ts";
+import { NotAvailable, ReadCutOff } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import { Dropped, folderRead, holdHere, NotSentOffline, Unanswered, Unsent } from "./work-files.ts";
 
@@ -34,24 +41,100 @@ const waitingSearches = (viewer: Viewer): Set<Waiting> => {
 };
 
 export const EXTRA_COMMANDS = {
+  async stopMac(command, { client }) {
+    heldTo(client, command.stamp);
+    // The task need not be open here: the engine stops only the bot that still has the Mac.
+    return (await client.call("computer.stop", { taskId: command.key })) === true;
+  },
   async viewMac(command, { client, mine }) {
     heldToHello(client, command.stamp);
     const result = await client.call("computer.view", {
       taskId: mine(command.key),
       full: command.full,
+      ...(command.view && { view: command.view }),
     });
     heldToHello(client, command.stamp);
     return result as MacView;
   },
-  async controlMac(command, { client }) {
+  async controlMac(command, viewer) {
+    const { client, mine } = viewer;
+    const { remote } = command;
+    const ask = async (take: boolean) => {
+      heldToHello(client, command.stamp);
+      const result = await client.call("computer.control", {
+        take,
+        ...(remote && { taskId: remote.key, view: remote.view }),
+      });
+      heldToHello(client, command.stamp);
+      return result === true;
+    };
+    if (!remote) return ask(command.take);
+    if (!command.take) {
+      // The task may already be closed. A release can only end this connection's own view.
+      if (viewer.mac?.view === remote.view && viewer.mac.key === remote.key) delete viewer.mac;
+      return ask(false);
+    }
+    mine(remote.key);
     heldToHello(client, command.stamp);
-    const result = await client.call("computer.control", { take: command.take });
+    const current = {
+      ...remote,
+      leave() {
+        if (viewer.mac !== current) return;
+        delete viewer.mac;
+        void ask(false).catch(() => {});
+      },
+    };
+    // Register before Take control can race closing a window, including while a bot action ends.
+    const previous = viewer.mac;
+    viewer.mac = current;
+    let held = false;
+    try {
+      held = await ask(true);
+      return held;
+    } finally {
+      if (!held && viewer.mac === current) {
+        if (previous) viewer.mac = previous;
+        else delete viewer.mac;
+      }
+    }
+  },
+  async inputMac(command, { client, mine }) {
     heldToHello(client, command.stamp);
-    return result === true;
+    const result = await client
+      .call("computer.input", {
+        taskId: mine(command.remote.key),
+        view: command.remote.view,
+        frameId: command.frameId,
+        input: command.input,
+      })
+      .catch((error: unknown) => {
+        if (error instanceof EngineRefusal && error.reason === MAC_OWN_WINDOW)
+          return "own-window" as const;
+        throw error;
+      });
+    heldToHello(client, command.stamp);
+    return result === "own-window" ? result : result === true;
   },
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {
     await client.command("settings.set", { turnLimitMinutes: command.minutes });
+  },
+  async lookT3Code({ stamp }, { client }) {
+    heldToHello(client, stamp);
+    const look = await client.read("t3code.look", {}).catch((error: unknown) => {
+      // An engine from before the read, whose bots have no T3 Code tools.
+      if (error instanceof NotAvailable) return null;
+      throw error;
+    });
+    heldToHello(client, stamp);
+    const { found, why } = (look ?? {}) as Partial<T3CodeHere>;
+    if (typeof found !== "boolean") return null;
+    return { found, ...(typeof why === "string" && { why }) };
+  },
+  /** Sent once and never again: the row then shows the switch as the engine recorded it. */
+  async setT3Code({ stamp, on }, { client }) {
+    heldToHello(client, stamp);
+    await client.commandOnce("settings.set", { t3Code: on }, `t3-code:${randomId()}`);
   },
   /** The engine cleans and cuts the label; the list then shows it as the engine kept it. */
   async setBotLabel(command, { client }) {
@@ -153,7 +236,9 @@ export const EXTRA_COMMANDS = {
     const line = item.kind === "command" ? commandArgs(item) : null;
     const args =
       item.input !== undefined ? { input: item.input } : line === null ? {} : { arguments: line };
-    const call = { kind: item.kind, title: item.title, ...args };
+    // What it sent to T3 Code, whole: the step may hold only its start.
+    const sent = item.t3Call === undefined ? {} : { sent: item.t3Call.sent };
+    const call = { kind: item.kind, title: item.title, ...args, ...sent };
     const raw = {
       source: "history",
       runId: item.turnId,

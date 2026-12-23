@@ -16,6 +16,12 @@ export interface DeviceRow {
   lastSeenAt: number;
   /** Once the device has shown it holds the token. */
   claimed: boolean;
+  /** The owner marked this pairing on the engine's computer. */
+  ownerDevice: boolean;
+  /** It said it runs on the engine's own computer (true) or on another (false); undefined: not said. */
+  here: boolean | undefined;
+  /** The person of the team it belongs to (`people`); null for the original owner's and nobody's. */
+  personId: string | null;
   /** Where its notifications go while it has no socket open; null when it gave none. */
   pushAddress: string | null;
   /** What it chose about them, given with the address; null with none. */
@@ -26,13 +32,24 @@ export interface DeviceRow {
 
 export interface DeviceRows {
   all(): DeviceRow[];
-  insert(row: DeviceRow): void;
+  /** A new session always starts unmarked, and nobody's. */
+  insert(
+    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId"> & { here?: boolean | undefined },
+  ): void;
+  setHere(id: string, here: boolean): void;
+  /**
+   * Whether a device ever connected with its session (`device`), and whether one of them said it
+   * runs on the engine's own computer (`here`); kept whatever is removed or turned off since.
+   */
+  joined(): Joined | undefined;
+  setJoined(joined: Joined): void;
   remove(id: string): void;
   /** Removes a machine's session, keeping its token's hash to tell that machine it ended. */
   endMachine(id: string, tokenHash: string): void;
   /** The ended machine session whose token has this hash, or undefined. */
   endedMachine(tokenHash: string): string | undefined;
   rename(id: string, name: string): void;
+  setOwnerDevice(id: string, ownerDevice: boolean): boolean;
   seen(id: string, at: number): void;
   claim(id: string): void;
   setPush(
@@ -47,6 +64,10 @@ export interface DeviceRows {
 }
 
 const SHARING = "sharing";
+const JOINED = "joined";
+
+/** What a record says of the devices that ever connected (`DeviceRows.joined`). */
+export type Joined = "device" | "here";
 
 const toRow = (row: Record<string, unknown>): DeviceRow => ({
   id: String(row.id),
@@ -57,6 +78,9 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   createdAt: Number(row.created_at),
   lastSeenAt: Number(row.last_seen_at),
   claimed: row.claimed === 1,
+  ownerDevice: row.owner_device === 1,
+  here: row.here == null ? undefined : row.here === 1,
+  personId: row.person_id == null ? null : String(row.person_id),
   pushAddress: row.push_address == null ? null : String(row.push_address),
   pushChoices:
     row.push_choices_json == null
@@ -71,8 +95,8 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     insert(row) {
       db.prepare(
         `INSERT INTO devices
-           (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed, here)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         row.id,
         row.name,
@@ -82,8 +106,16 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
         row.createdAt,
         row.lastSeenAt,
         row.claimed ? 1 : 0,
+        row.here === undefined ? null : row.here ? 1 : 0,
       );
     },
+    setHere: (id, here) =>
+      void db.prepare("UPDATE devices SET here = ? WHERE id = ?").run(here ? 1 : 0, id),
+    joined() {
+      const value = readMeta(db, JOINED);
+      return value === "device" || value === "here" ? value : undefined;
+    },
+    setJoined: (joined) => writeMeta(db, JOINED, joined),
     remove: (id) => void db.prepare("DELETE FROM devices WHERE id = ?").run(id),
     endMachine(id, tokenHash) {
       transaction(db, () => {
@@ -99,6 +131,9 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
       return row === undefined ? undefined : String(row.id);
     },
     rename: (id, name) => void db.prepare("UPDATE devices SET name = ? WHERE id = ?").run(name, id),
+    setOwnerDevice: (id, ownerDevice) =>
+      db.prepare("UPDATE devices SET owner_device = ? WHERE id = ?").run(ownerDevice ? 1 : 0, id)
+        .changes === 1,
     seen: (id, at) =>
       void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),
     claim: (id) => void db.prepare("UPDATE devices SET claimed = 1 WHERE id = ?").run(id),

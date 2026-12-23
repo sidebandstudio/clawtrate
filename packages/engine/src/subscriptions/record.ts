@@ -4,7 +4,8 @@
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
-import { cleanText } from "@clawtrate/agents";
+import { keepSubscriptionName } from "../turns/use.ts";
+import { cleanText, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
@@ -19,32 +20,72 @@ import {
   type MadeHomeReason,
 } from "./home.ts";
 import { readMeta, writeMeta } from "../schema.ts";
-import type { Command, Decider, Decision, Payload, Projector, Reader } from "../types.ts";
+import { ownersTurn } from "../turns/speaker.ts";
+import type {
+  Command,
+  Decider,
+  Decision,
+  Payload,
+  Projector,
+  Reader,
+  StateView,
+} from "../types.ts";
 import {
   AGENT_NAMES,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
+  NOT_ONE_LINE,
   renamedMeanwhile,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
-  type SubscriptionLimits,
 } from "../wire/frames.ts";
+import { ownPart, programNameOf } from "../wire/subscription-name.ts";
+import { settingKey, settingWritten } from "../setting-written.ts";
 
 export { SUBSCRIPTION_NAME_MAX_CHARS };
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
 
 /**
+ * The part of `subscription`'s name after its plan's (`ownPart`), as the record has it now, one
+ * line: the agent's own goes by the plan its last read look reported.
+ */
+export function ownPartOf(state: SubscriptionView, subscription: Subscription): string | null {
+  const own = ownPart(
+    asNamed(state, subscription),
+    state.subscriptions().map((each) => asNamed(state, each)),
+  );
+  return own === null ? null : cleanText(own, SUBSCRIPTION_NAME_MAX_CHARS);
+}
+
+function asNamed(state: SubscriptionView, { id, agent, name, isDefault }: Subscription) {
+  const seen = isDefault ? state.subscriptionState(id)?.modelsSeen : null;
+  const plan = seen == null ? null : (JSON.parse(seen) as { plan?: string | null }).plan;
+  return { id, agent, name: isDefault ? null : name, plan };
+}
+
+/** What the engine's sentences call `subscription` (`programNameOf`), one line. */
+export const subscriptionName = ({ agent, name, isDefault }: Subscription): string =>
+  programNameOf(agent, isDefault ? null : cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS));
+
+/**
  * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,
- * naming it as kept, made one line as names in a line are: for a turn, that it did not run; for a
- * look or a sign-in, the refusal. Shown to the person only, never given to an agent.
+ * naming it (`subscriptionName`): for a turn, that it did not run; for a look or a
+ * sign-in, the refusal. Never given to an agent's program, but sign_in_agent tells its bot a
+ * refused sign-in in these words.
  */
 export function homeChangedLine(name: string, turn = false): string {
-  const named = cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS);
   const what = turn ? ", so this didn't run" : "";
-  return `${named}'s folder has moved or changed${what}. Confirm it under Providers.`;
+  return `${name}'s folder has moved or changed${what}. Confirm it in Settings.`;
 }
+
+/**
+ * Why a sign-in is refused while another of its agent's runs: `name` is the subscription that one
+ * is for (`subscriptionName`), or its agent's program when only that is known.
+ */
+export const signingInLine = (name: string): string =>
+  `${name} is already signing in. Finish that first.`;
 
 export interface Subscription {
   /** The agent kind for a default one. */
@@ -93,6 +134,14 @@ export interface SubscriptionView {
   newBotSubscription(agent: BotAgent): string | null;
   /** What became of a removed subscription's folder; undefined for one never removed here. */
   subscriptionRemoval(id: string): SubscriptionRemoval | undefined;
+  /** The line a bot's add `addId` left in its task (`subscription.add.bot`); undefined for none. */
+  addLine(addId: string): { messageId: string; taskId: string } | undefined;
+  /** Whether a bot's add left a line in the task at or after `since`: in its turn running now. */
+  addedSince(taskId: string, since: number): boolean;
+  /** Whether a turn ran on the subscription, or it reported limits or listed models: it was used. */
+  subscriptionUsed(id: string): boolean;
+  /** Whether it is in a folder the engine made and, as far as the record knows, never signed in. */
+  neverSignedIn(id: string): boolean;
 }
 
 /**
@@ -173,6 +222,16 @@ const toSubscription = (row: Row): Subscription => ({
 /** The meta key that keeps the subscription the agent's new bots start on, when one is chosen. */
 const startsHereKey = (agent: string): string => `subscription_default:${agent}`;
 
+/**
+ * The meta key of a subscription in a folder the engine made, there until the record holds a sign
+ * that it was signed in once: a look that found it signed in, or limits a session on it reported.
+ */
+const neverSignedInKey = (id: string): string => `subscription_never_signed_in:${id}`;
+
+const forgetNeverSignedIn = (db: DatabaseSync, id: string): void => {
+  db.prepare("DELETE FROM meta WHERE key = ?").run(neverSignedInKey(id));
+};
+
 const newBotSubscription = (db: DatabaseSync, agent: BotAgent): string | null =>
   readMeta(db, startsHereKey(agent)) ?? null;
 
@@ -209,13 +268,46 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
         .get(id);
       return row === undefined ? undefined : toRemoval(row);
     },
+    addLine(addId) {
+      const row = db
+        .prepare(
+          `SELECT id, task_id FROM messages WHERE line_json IS NOT NULL
+             AND json_extract(line_json, '$.kind') = 'subscription-added'
+             AND json_extract(line_json, '$.addId') = ?`,
+        )
+        .get(addId);
+      return row === undefined
+        ? undefined
+        : { messageId: String(row.id), taskId: String(row.task_id) };
+    },
+    addedSince(taskId, since) {
+      const row = db
+        .prepare(
+          `SELECT 1 FROM messages WHERE task_id = ? AND created_at >= ? AND line_json IS NOT NULL
+             AND json_extract(line_json, '$.kind') = 'subscription-added'`,
+        )
+        .get(taskId, since);
+      return row !== undefined;
+    },
+    subscriptionUsed(id) {
+      const turn = db.prepare("SELECT 1 FROM turns WHERE subscription_id = ?").get(id);
+      const state = db
+        .prepare(
+          `SELECT 1 FROM subscription_state WHERE subscription_id = ?
+             AND (limits_json IS NOT NULL OR models_json IS NOT NULL)`,
+        )
+        .get(id);
+      return turn !== undefined || state !== undefined;
+    },
+    neverSignedIn: (id) => readMeta(db, neverSignedInKey(id)) !== undefined,
   };
 }
 
 /**
  * Every subscription as the shell shows it at `at`: a usage limit whose reset has passed is not
  * shown, and a default one's models are its agent's row's, not repeated here. The one each agent's
- * new bots start on has `startsHere`.
+ * new bots start on has `startsHere`, and one never signed in, as far as the record knows,
+ * `neverSignedIn`.
  */
 export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscription[] {
   const states = new Map(
@@ -227,8 +319,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
   const startsHere = new Set(AGENTS.map((agent) => newBotSubscription(db, agent) ?? agent));
   return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
     const state = states.get(id);
-    const seen =
-      state?.limits_json == null ? null : (JSON.parse(String(state.limits_json)) as Payload);
+    const stored = state?.limits_json == null ? null : storedLimits(String(state.limits_json), at);
     const until = state?.out_until == null ? null : Number(state.out_until);
     const out = state?.out_at != null && (until === null || until > at) ? { until } : null;
     return {
@@ -238,11 +329,25 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       ...(home === null ? {} : { home }),
       isDefault,
       homeChanged,
+      ...(!isDefault && readMeta(db, neverSignedInKey(id)) !== undefined
+        ? { neverSignedIn: true as const }
+        : {}),
       ...(startsHere.has(id) ? { startsHere: true as const } : {}),
       limits:
-        seen === null
+        stored === null
           ? null
-          : ({ ...seen, seenAt: Number(state!.limits_seen_at) } as SubscriptionLimits),
+          : {
+              ...(stored.plan === undefined ? {} : { plan: stored.plan }),
+              ...(stored.windows.length > 0
+                ? {}
+                : stored.none
+                  ? { none: true as const }
+                  : hadWindows(String(state!.limits_json))
+                    ? { ended: true as const }
+                    : {}),
+              windows: stored.windows.map(({ lastKnownReset: _orderingOnly, ...window }) => window),
+              seenAt: Number(state!.limits_seen_at),
+            },
       out,
       ...(isDefault
         ? shownList(null, null)
@@ -259,13 +364,17 @@ class Refusal extends Error {}
 
 function nameOf(value: unknown): string {
   const name = typeof value === "string" ? value.trim() : "";
-  if (name === "" || name.length > SUBSCRIPTION_NAME_MAX_CHARS || CONTROL.test(name)) {
+  if (name === "" || name.length > SUBSCRIPTION_NAME_MAX_CHARS || NOT_ONE_LINE.test(name)) {
     throw new Refusal(
-      `A subscription's name is one line of 1 to ${SUBSCRIPTION_NAME_MAX_CHARS} characters.`,
+      `A subscription's name is one line of 1 to ${SUBSCRIPTION_NAME_MAX_CHARS} characters, ` +
+        "with no control or hidden characters.",
     );
   }
   return name;
 }
+
+/** The refusal of a name in use, which the app says with the plan and the name it shows. */
+export const NAME_IN_USE = "Another subscription of that agent has that name.";
 
 /** Refuses a name another subscription of the agent has, whatever its case. */
 function checkFreeName(
@@ -278,7 +387,7 @@ function checkFreeName(
     (each) =>
       each.agent === agent && each.id !== self && each.name.toLowerCase() === name.toLowerCase(),
   );
-  if (taken) throw new Refusal("Another subscription of that agent has that name.");
+  if (taken) throw new Refusal(NAME_IN_USE);
 }
 
 /** A subscription a person may change: one that exists and is not a default. */
@@ -381,46 +490,245 @@ function realOrGiven(path: string): string {
   }
 }
 
-type StoredLimits = Omit<SubscriptionLimits, "seenAt">;
+/** When a report omits its reset, keep the last one solely to reject late periods. */
+type StoredWindow = LimitWindow & { lastKnownReset?: string };
+type StoredLimits = {
+  windows: StoredWindow[];
+  plan?: string;
+  /** Its last answer gave no plan limits for the sign-in; a window beside it is of an event since. */
+  none?: true;
+  /** When the program last answered an ask for its limits (`limit-reads.ts`). */
+  askedAt?: number;
+};
+/** The longest name a window has, one line. */
+const WINDOW_NAME_MAX_CHARS = 40;
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-/** A window as reported, with only the fields a window has, in one order; undefined if it is none. */
-function windowOf(value: unknown): LimitWindow | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { id, usedPercent, resetsAt, windowMinutes } = value as Payload;
-  if (typeof id !== "string" || id === "") return undefined;
-  return {
-    id,
-    ...(finite(usedPercent) ? { usedPercent } : {}),
-    ...(typeof resetsAt === "string" ? { resetsAt } : {}),
-    ...(finite(windowMinutes) ? { windowMinutes } : {}),
-  };
+// A program can add identifiers between releases. Bound both the names and the number kept.
+const isLimitName = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value);
+const MAX_WINDOW_MINUTES = 366 * 1440;
+
+/** A zoned instant in this century. Date.parse alone rolls an impossible day into the next month. */
+function isReset(value: unknown, at: number): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^20\d{2}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:(?:0\d|1[0-3]):?[0-5]\d|14:?00))$/.test(
+      value,
+    )
+  )
+    return false;
+  const reset = Date.parse(value);
+  if (!Number.isFinite(reset) || reset <= at) return false;
+  // A distant reset would block all later reports. Compare only with a clock in the same century.
+  if (at >= Date.UTC(2000, 0, 1) && reset - at > MAX_WINDOW_MINUTES * 60_000) return false;
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().startsWith(day);
 }
 
 /**
- * The stored limits with a report folded in: a window reported replaces the stored one of its id,
- * one not reported stays, and the plan stays unless reported. Windows are kept in order of id.
+ * Read only the fields a window can carry. A new report takes its time from the command and its
+ * unit from the percentage field. A saved window has only the time the engine actually kept.
  */
-function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimits {
+function windowOf(
+  value: unknown,
+  at: number,
+  source: "report" | "stored",
+): StoredWindow | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const given = value as Payload;
+  const { id, usedPercent, resetsAt, windowMinutes } = given;
+  const name = typeof given.name === "string" ? cleanText(given.name, WINDOW_NAME_MAX_CHARS) : "";
+  if (!isLimitName(id)) return undefined;
+  if (usedPercent !== undefined && (!finite(usedPercent) || usedPercent < 0 || usedPercent > 100))
+    return undefined;
+  if (
+    windowMinutes !== undefined &&
+    (!finite(windowMinutes) ||
+      !Number.isInteger(windowMinutes) ||
+      windowMinutes <= 0 ||
+      windowMinutes > MAX_WINDOW_MINUTES)
+  )
+    return undefined;
+  if (resetsAt !== undefined && !isReset(resetsAt, at)) return undefined;
+  const recordedAt = source === "report" ? at : given.recordedAt;
+  const denominator =
+    source === "report" ? given.denominator : (given.reading as Payload | undefined)?.denominator;
+  if (denominator !== undefined && (!finite(denominator) || denominator <= 0)) return undefined;
+  const window: StoredWindow = { id };
+  if (usedPercent !== undefined) window.usedPercent = usedPercent;
+  if (resetsAt !== undefined) window.resetsAt = resetsAt;
+  else if (source === "stored" && isReset(given.lastKnownReset, at)) {
+    window.lastKnownReset = given.lastKnownReset;
+  }
+  if (windowMinutes !== undefined) window.windowMinutes = windowMinutes;
+  if (name !== "") window.name = name;
+  if (finite(recordedAt) && Number.isSafeInteger(recordedAt) && recordedAt >= 0) {
+    window.recordedAt = recordedAt;
+    if (usedPercent !== undefined) {
+      window.reading = { value: usedPercent, unit: "percent" };
+      if (denominator !== undefined) window.reading.denominator = denominator;
+    }
+  }
+  return window;
+}
+
+/** Older rows can carry a subscription time but no individual times. Never backfill them. */
+function storedLimits(json: string, at: number): StoredLimits {
+  const saved = JSON.parse(json) as Payload;
+  const windows: StoredWindow[] = [];
+  if (Array.isArray(saved.windows)) {
+    for (const value of saved.windows) {
+      if (windows.length === MAX_SUBSCRIPTION_WINDOWS) break;
+      const window = windowOf(value, at, "stored");
+      if (window !== undefined) windows.push(window);
+    }
+  }
+  const plan = isLimitName(saved.plan) ? saved.plan : undefined;
+  return {
+    windows,
+    ...(plan === undefined ? {} : { plan }),
+    ...(saved.none === true ? { none: true as const } : {}),
+    ...(finite(saved.askedAt) ? { askedAt: saved.askedAt } : {}),
+  };
+}
+
+/** Whether windows were kept at all, those that have reset since included. */
+const hadWindows = (json: string): boolean => {
+  const { windows } = JSON.parse(json) as Payload;
+  return Array.isArray(windows) && windows.length > 0;
+};
+
+/** When the program of subscription `id` last answered an ask for its limits. */
+export function limitsAskedAt(state: SubscriptionView, id: string): number | undefined {
+  const stored = state.subscriptionState(id)?.limits ?? null;
+  const askedAt = stored === null ? undefined : (JSON.parse(stored) as Payload).askedAt;
+  return finite(askedAt) ? askedAt : undefined;
+}
+
+/**
+ * The program's answer when asked, in place of what was kept: its time moves even when it reads the
+ * same, and a window it no longer has goes when the answer is the whole of them.
+ */
+function askedLimits(stored: StoredLimits | null, reported: Payload, at: number): StoredLimits {
+  const none = reported.none === true;
+  // On "none", what stands after limits it gave is of a plan that is gone. With no such answer
+  // before, or a "none", what stands is of the program's own events, and stays.
+  const over = none ? stored?.askedAt !== undefined && !stored.none : reported.whole === true;
+  const kept = over ? [] : (stored?.windows ?? []);
+  const windows = new Map(kept.map((each) => [each.id, each]));
+  for (const value of Array.isArray(reported.windows) ? reported.windows : []) {
+    const next = windowOf(value, at, "report");
+    // One with no share used is no reading: what was kept stays.
+    if (next?.usedPercent === undefined) continue;
+    if (windows.has(next.id) || windows.size < MAX_SUBSCRIPTION_WINDOWS) windows.set(next.id, next);
+  }
+  const plan = isLimitName(reported.plan) ? reported.plan : stored?.plan;
+  return {
+    windows: byId(windows),
+    ...(plan === undefined ? {} : { plan }),
+    ...(none ? { none } : {}),
+    askedAt: at,
+  };
+}
+
+const byId = (windows: ReadonlyMap<string, StoredWindow>): StoredWindow[] =>
+  [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+function mergeLimits(
+  stored: StoredLimits | null,
+  reported: Payload,
+  at: number,
+): StoredLimits | null {
   const windows = new Map((stored?.windows ?? []).map((each) => [each.id, each]));
+  const plan = isLimitName(reported.plan) ? reported.plan : stored?.plan;
   const listed = Array.isArray(reported.windows) ? reported.windows : [];
-  for (const each of listed.map(windowOf)) if (each !== undefined) windows.set(each.id, each);
-  const plan = typeof reported.plan === "string" ? reported.plan : stored?.plan;
-  const sorted = [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { windows: sorted, ...(plan === undefined ? {} : { plan }) };
+  // The first explicit empty report still tells us the program answered. Filtering an old row
+  // on read, on its own, is never a reason to write it or advance the subscription time.
+  const firstEmpty =
+    stored === null &&
+    Array.isArray(reported.windows) &&
+    listed.length === 0 &&
+    reported.plan === undefined;
+  let changed = firstEmpty || plan !== stored?.plan;
+  for (const value of listed) {
+    const next = windowOf(value, at, "report");
+    if (next === undefined) continue;
+    const prior = windows.get(next.id);
+    if (prior === undefined) {
+      if (windows.size === MAX_SUBSCRIPTION_WINDOWS) continue;
+    } else {
+      const boundary = prior.resetsAt ?? prior.lastKnownReset;
+      const reset = next.resetsAt === undefined ? undefined : Date.parse(next.resetsAt);
+      if (boundary !== undefined) {
+        if (reset === undefined) next.lastKnownReset = boundary;
+        // An answer's reset is to the minute and an event's isn't: within one, they are one period.
+        else if (reset < Date.parse(boundary) - 60_000) continue;
+      }
+      // The ordering boundary is not the reset of a reading whose reset was unknown.
+      const priorReset = prior.resetsAt === undefined ? undefined : Date.parse(prior.resetsAt);
+      if (
+        prior.recordedAt !== undefined &&
+        prior.usedPercent === next.usedPercent &&
+        prior.windowMinutes === next.windowMinutes &&
+        prior.name === next.name &&
+        priorReset === reset &&
+        prior.reading?.denominator === next.reading?.denominator
+      )
+        continue;
+    }
+    windows.set(next.id, next);
+    changed = true;
+  }
+  if (!changed) return null;
+  return {
+    windows: byId(windows),
+    ...(plan === undefined ? {} : { plan }),
+    ...(stored?.none ? { none: true as const } : {}),
+    ...(stored?.askedAt === undefined ? {} : { askedAt: stored.askedAt }),
+  };
 }
 
 export interface SubscriptionOptions {
   /** The engine's own home: no subscription's home may be it or inside it. */
   engineHome?: string;
   /**
+   * Whether a named subscription's own last look found it signed in (`foundSignedIn`): a bot's add
+   * is undone only before it is. Asked inside the commit, so it can't read the record itself. None
+   * given, none is.
+   */
+  signedIn?: (subscription: Subscription) => boolean;
+  /**
    * Whether a birth time equal to the change time is the folder's own (`birthTimesOwn`); read from
    * this system by default.
    */
   birthTimesOwn?: boolean;
 }
+
+/** Why a bot's add (`subscription.add.bot`) is refused: fixed sentences, said to the bot. */
+export const ADD_REFUSALS = {
+  notYours: "That task is not yours.",
+  notAsked:
+    "You can add a subscription only in a turn the person's own new message started. Tell them: " +
+    '"Ask me again in a new message."',
+  turnOver:
+    "The turn that asked for this is over or was stopped, so no subscription was added. Add one " +
+    "only if the person asks again.",
+  notTheOwner:
+    "Only the owner can have a subscription added here: by asking for it in a message of their own, " +
+    "with nobody else's words in the run, or in Settings › Subscriptions.",
+  oneATurn: "You have already added a subscription in this turn; one turn adds at most one.",
+} as const;
+
+/** Why the undo of a bot's add is refused: nothing left to undo, or it is in use since. */
+export const ADD_UNDO_REFUSALS = {
+  nothing: "There is nothing to undo.",
+  inUse: (name: string) =>
+    `${name} is signed in or a bot has run on it since, ` +
+    "so this can't be undone. Remove it in Settings instead.",
+} as const;
 
 /**
  * The agents whose program takes a folder of its own for its settings and sign-in, so a second
@@ -436,23 +744,68 @@ function checkAgent(agent: unknown): asserts agent is BotAgent {
   );
 }
 
+/** The agent and the free name of one being added, or its refusal. It only reads. */
+function checkAdded(
+  state: StateView,
+  payload: Payload,
+): { agent: BotAgent; name: string; all: readonly Subscription[] } {
+  const { agent } = payload;
+  checkAgent(agent);
+  if (!OWN_HOMES.includes(agent))
+    throw new Refusal(`${AGENT_NAMES[agent]} has one subscription on each computer.`);
+  const name = nameOf(payload.name);
+  const all = state.subscriptions();
+  checkFreeName(all, agent, name);
+  return { agent, name, all };
+}
+
+/** The bot and its task of a bot's add, once its turn may make it, or its refusal. It only reads. */
+function checkBotAdd(state: StateView, { botId, taskId, turnId }: Payload) {
+  const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+  const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+  if (bot === undefined || task === undefined || task.botId !== bot.id)
+    throw new Refusal(ADD_REFUSALS.notYours);
+  if (turnId === undefined) throw new Refusal(ADD_REFUSALS.notAsked);
+  // The tool looks at the agents first, so its turn may have ended, and another begun, since.
+  const turn = state.runningTurn(task.id);
+  if (turn === undefined || turn.id !== turnId || turn.stopRequested)
+    throw new Refusal(ADD_REFUSALS.turnOver);
+  if (!state.sentByClient(turn.messageId)) throw new Refusal(ADD_REFUSALS.notAsked);
+  // It is the original owner's alone to ask for.
+  if (!ownersTurn(state, turn.id)) throw new Refusal(ADD_REFUSALS.notTheOwner);
+  // A line in this task since its turn began is this turn's: one task runs one turn at once.
+  if (state.addedSince(task.id, turn.startedAt ?? turn.createdAt))
+    throw new Refusal(ADD_REFUSALS.oneATurn);
+  return { bot, task };
+}
+
+/**
+ * Why `subscription.add.bot` of `payload` would be refused now; undefined when it would not be.
+ * Its own decider can't be asked (`EngineRecord.refusal`): that makes the new one's folder.
+ */
+export function botAddRefusal(state: StateView, payload: Payload): string | undefined {
+  try {
+    checkBotAdd(state, payload);
+    checkAdded(state, payload);
+    return undefined;
+  } catch (error) {
+    if (error instanceof Refusal) return error.message;
+    throw error;
+  }
+}
+
 /**
  * The subscription commands. `subscription.add` resolves the home as the system does and looks at
  * what it names, the one thing here that reads outside the record; it opens nothing inside the
  * folder. Every check is on that resolved folder, which is what is stored.
  */
 export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<string, Decider> {
-  const { engineHome, birthTimesOwn } = options;
-  return {
+  const { engineHome, birthTimesOwn, signedIn } = options;
+  const deciders: Record<string, Decider> = {
     "subscription.add": (state, command, newId) =>
       decide(() => {
-        const { agent, home } = command.payload;
-        checkAgent(agent);
-        if (!OWN_HOMES.includes(agent))
-          throw new Refusal(`${AGENT_NAMES[agent]} has one subscription on each computer.`);
-        const name = nameOf(command.payload.name);
-        const all = state.subscriptions();
-        checkFreeName(all, agent as BotAgent, name);
+        const { home } = command.payload;
+        const { agent, name, all } = checkAdded(state, command.payload);
         const id = newId();
         // Given no home, it gets a folder of its own, new, in the engine's home.
         if (home == null && engineHome !== undefined) {
@@ -509,7 +862,12 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const name = nameOf(command.payload.name);
         checkFreeName(state.subscriptions(), found.agent, name, found.id);
         const payload = { subscriptionId: found.id, name };
-        return { events: [{ kind: "subscription.renamed", payload }], effects: [] };
+        // A bot's line of an earlier rename loses its Undo; the name it has already renames nothing.
+        const replaced =
+          name === found.name
+            ? []
+            : settingWritten(state, settingKey("subscription-name", found.id), command.id);
+        return { events: [{ kind: "subscription.renamed", payload }, ...replaced], effects: [] };
       }),
 
     /**
@@ -560,7 +918,14 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const { moveBotsTo } = command.payload;
         const bots = state.bots().filter((bot) => bot.subscription === found.id);
         const payload = { subscriptionId: found.id };
-        const removed = { kind: "subscription.removed", payload };
+        // New bots that started on it start on the agent's default again: a newer write of that.
+        const replaced =
+          state.newBotSubscription(found.agent) === found.id
+            ? settingWritten(state, settingKey("new-bots-start", found.agent), command.id)
+            : [];
+        // Gone, it has no name to put back.
+        const named = settingWritten(state, settingKey("subscription-name", found.id), command.id);
+        const removed = [{ kind: "subscription.removed", payload }, ...replaced, ...named];
         // Its own folder is removed once it is gone, only if empty; a folder the person gave stays.
         const effects = found.homeMade
           ? [
@@ -579,7 +944,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
             const names = bots.map((bot) => bot.name).join(", ");
             throw new Refusal(`These bots run on it: ${names}. Move them first.`);
           }
-          return { events: [removed], effects };
+          return { events: removed, effects };
         }
         const to = typeof moveBotsTo === "string" ? state.subscription(moveBotsTo) : undefined;
         if (to === undefined) {
@@ -596,7 +961,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           ...cancelRetriesForMove(state, bot.id, to.id),
           { kind: "bot.subscribed", payload: { botId: bot.id, subscription: to.id } },
         ]);
-        return { events: [...moved, removed], effects };
+        return { events: [...moved, ...removed], effects };
       }),
 
     /**
@@ -628,23 +993,38 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (found.agent !== agent) throw new Refusal("That subscription is another agent's.");
         if ((state.newBotSubscription(agent as BotAgent) ?? agent) === found.id) return NOTHING;
         const payload = { agent, subscriptionId: found.id };
-        return { events: [{ kind: "subscription.default.set", payload }], effects: [] };
+        // A bot's line of an earlier change loses its Undo.
+        const replaced = settingWritten(state, settingKey("new-bots-start", agent), command.id);
+        return {
+          events: [{ kind: "subscription.default.set", payload }, ...replaced],
+          effects: [],
+        };
       }),
 
     /**
      * What the turn runner reports: the limits a session on it said, merged into those stored;
-     * nothing when the merge changes nothing.
+     * nothing when the merge changes nothing. `asked`: its program's answer to the engine's own ask
+     * (`limit-reads.ts`), always kept, with its time. `forget`: another account may be signed in,
+     * so what was kept goes.
      */
     "subscription.limits"(state, command) {
-      const { subscriptionId, limits: reported } = command.payload;
+      const { subscriptionId, limits: reported, asked, forget } = command.payload;
       if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
         return NOTHING;
       }
-      if (typeof reported !== "object" || reported === null) return NOTHING;
       const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
-      const before = stored === null ? null : (JSON.parse(stored) as StoredLimits);
-      const limits = mergeLimits(before, reported as Payload);
-      if (stored === JSON.stringify(limits)) return NOTHING;
+      if (forget === true) {
+        if (stored === null) return NOTHING;
+        const event = { kind: "subscription.limits.forgotten", payload: { subscriptionId } };
+        return { events: [event], effects: [] };
+      }
+      if (typeof reported !== "object" || reported === null) return NOTHING;
+      const before = stored === null ? null : storedLimits(stored, command.at);
+      const limits =
+        asked === true
+          ? askedLimits(before, reported as Payload, command.at)
+          : mergeLimits(before, reported as Payload, command.at);
+      if (limits === null) return NOTHING;
       const payload = { subscriptionId, limits };
       return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
     },
@@ -720,10 +1100,95 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       if (state.subscriptionState(subscriptionId)?.outAt == null) return NOTHING;
       return { events: [{ kind: "subscription.back", payload: { subscriptionId } }], effects: [] };
     },
+
+    /**
+     * The engine's tool's own, never a client's (`add_subscription`): the bot `botId` adds a named
+     * subscription of `agent`, as Settings does, the one `subscription.add` with no folder, so the
+     * engine makes its own; and a line in its task `taskId` with Undo. Only while the turn that
+     * asked, `turnId`, still runs in that task and nobody stopped it, only when the person's own
+     * message started it, with a team only with nobody's words in it but the owner's, and once a
+     * turn. It moves no bot and changes where none start.
+     */
+    "subscription.add.bot": (state, command, newId) =>
+      decide(() => {
+        const { agent, name } = command.payload;
+        const { bot, task } = checkBotAdd(state, command.payload);
+        const added = deciders["subscription.add"]!(
+          state,
+          { ...command, payload: { agent, name } },
+          newId,
+        );
+        if ("refused" in added) return added;
+        const subscription = added.events[0]!.payload.subscription as {
+          id: string;
+          agent: BotAgent;
+          name: string;
+        };
+        const line = {
+          kind: "subscription-added",
+          subscriptionId: subscription.id,
+          addId: command.id,
+          agent: subscription.agent,
+          name: cleanText(subscription.name, SUBSCRIPTION_NAME_MAX_CHARS),
+          undone: false,
+        };
+        const said = {
+          kind: "message.sent",
+          taskId: task.id,
+          payload: {
+            messageId: newId(),
+            role: "system",
+            text: `${bot.name} added ${programNameOf(line.agent, line.name)}.`,
+            status: "whole",
+            ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+            line,
+          },
+        };
+        return { events: [...added.events, said], effects: [] };
+      }),
+
+    /**
+     * Removes the subscription a bot's add `addId` added, as `subscription.remove` does, its own
+     * folder with it once empty, and marks its line undone; only while it is neither signed in nor
+     * used: no bot on it, a removed one included, no turn ever ran on it, nothing read of it, and
+     * the record's mark that it was never signed in still there.
+     */
+    "subscription.add.undo": (state, command, newId) =>
+      decide(() => {
+        const { addId } = command.payload;
+        const found = typeof addId === "string" ? state.addLine(addId) : undefined;
+        const shown = found === undefined ? undefined : state.message(found.messageId)?.line;
+        if (shown?.kind !== "subscription-added" || shown.undone)
+          throw new Refusal(ADD_UNDO_REFUSALS.nothing);
+        const subscription = state.subscription(shown.subscriptionId);
+        if (subscription === undefined || subscription.isDefault)
+          throw new Refusal(ADD_UNDO_REFUSALS.nothing);
+        const onIt = state.bots().some((bot) => bot.subscription === subscription.id);
+        const used = state.subscriptionUsed(subscription.id);
+        const wasSignedIn =
+          signedIn?.(subscription) === true || !state.neverSignedIn(subscription.id);
+        if (onIt || used || wasSignedIn)
+          throw new Refusal(ADD_UNDO_REFUSALS.inUse(subscriptionName(subscription)));
+        const removal = { ...command, payload: { subscriptionId: subscription.id } };
+        const removed = deciders["subscription.remove"]!(state, removal, newId);
+        if ("refused" in removed) return removed;
+        const undone = {
+          kind: "subscription.add.undone",
+          taskId: found!.taskId,
+          payload: { addId, messageId: found!.messageId },
+        };
+        return { ...removed, events: [...removed.events, undone] };
+      }),
   };
+  return deciders;
 }
 
 const idOf = (payload: Payload): string => String(payload.subscriptionId);
+const clearLimits = (db: DatabaseSync, id: string): void => {
+  db.prepare(
+    "UPDATE subscription_state SET limits_json = NULL, limits_seen_at = NULL WHERE subscription_id = ?",
+  ).run(id);
+};
 
 /** A subscription's saved models and what was read of them, cleared. */
 function clearModels(db: DatabaseSync, id: string): void {
@@ -751,6 +1216,8 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       homeMade === true && typeof madeIdentity === "string" ? madeIdentity : null,
       Number(createdAt),
     );
+    // The engine made its folder, empty: nobody has signed it in yet.
+    if (homeMade === true) writeMeta(db, neverSignedInKey(String(id)), 1);
   },
   "subscription.home.kept"(db, event) {
     db.prepare(
@@ -763,6 +1230,8 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
     // The models it offered were the folder's that is gone: neither a confirm of the one now
     // there nor a restart gives them back. A bot's own choice of model is its own, and stays.
     clearModels(db, idOf(event.payload));
+    // Nothing is known of the sign-in of whatever folder is there next.
+    forgetNeverSignedIn(db, idOf(event.payload));
   },
   "subscription.home.confirmed"(db, event) {
     const id = idOf(event.payload);
@@ -772,9 +1241,13 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       identity,
       id,
     );
-    // Another folder confirmed in its place, whether or not a check found it first: the models
-    // the one before offered go. The same folder confirmed again keeps them.
-    if (before !== undefined && before.home_identity !== identity) clearModels(db, id);
+    // The new folder can be another account. Its first reset need not be later than the
+    // previous account's. Confirming the same folder again keeps both models and readings.
+    if (before !== undefined && before.home_identity !== identity) {
+      clearModels(db, id);
+      forgetNeverSignedIn(db, id);
+      clearLimits(db, id);
+    }
   },
   "subscription.renamed"(db, event) {
     db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(
@@ -806,8 +1279,20 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
         event.occurredAt,
       );
     }
+    forgetNeverSignedIn(db, id);
+    keepSubscriptionName(db, id);
     db.prepare("DELETE FROM subscription_state WHERE subscription_id = ?").run(id);
     db.prepare("DELETE FROM subscriptions WHERE id = ?").run(id);
+  },
+  "subscription.add.undone"(db, event) {
+    db.prepare(
+      "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
+    ).run(String(event.payload.messageId));
+    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+      event.occurredAt,
+      event.sequence,
+      event.taskId,
+    );
   },
   "subscription.home.cleaned"(db, event) {
     db.prepare(
@@ -832,6 +1317,10 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
        ON CONFLICT (subscription_id) DO UPDATE SET limits_json = excluded.limits_json,
          limits_seen_at = excluded.limits_seen_at`,
     ).run(idOf(event.payload), JSON.stringify(event.payload.limits), event.occurredAt);
+    forgetNeverSignedIn(db, idOf(event.payload));
+  },
+  "subscription.limits.forgotten"(db, event) {
+    clearLimits(db, idOf(event.payload));
   },
   "subscription.models.seen"(db, event) {
     const { models, seen } = event.payload;
@@ -846,6 +1335,7 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       typeof seen === "object" && seen !== null ? JSON.stringify(seen) : null,
     );
+    if ((seen as Payload | null)?.signedIn === true) forgetNeverSignedIn(db, idOf(event.payload));
   },
   "subscription.out"(db, event) {
     const until = event.payload.until;

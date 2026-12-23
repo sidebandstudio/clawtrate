@@ -1,25 +1,24 @@
-// Touching and holding a message in a task's chat (F-067's reply, F-243, F-283): the system's own
-// sheet, headed by when the message was stored, with Reply, React, Copy and Select Text as
-// presentation/message-actions.ts orders them; React opens a second sheet with the desktop's
-// reactions. Under the message, its reactions as small badges with their counts: pressing one
-// adds yours or takes yours away, and a refused one goes back, with the gateway's words. Above
-// a reply, the line naming what it answers, from any device; above the composer, the bar naming
-// the message being replied to, with Clear. Your messages read their ">" lines as block quotes
-// (F-260). VoiceOver has the menu's choices as custom actions on the message. A hold opens the
-// sheet only when the conversation stayed still under the finger, and never moves it; the hold
-// is on the bubble alone, and a link in it takes its own touch first, so links and file rows
-// keep their own presses. A sheet acts only where it was opened: a choice made once the chat has
-// gone or left the front, or one that writes once the connection no longer does or isn't known to
-// be with the gateway it was opened on, does nothing, and leaving the chat or its gateway puts an
-// open sheet away. Copy and Select Text read a shortened message on request. A reply names
-// the same bubble, with the excerpt the composer already shows.
-
+// Touching and holding a message in a task's chat (F-067's reply, F-243, F-283): the system's
+// context menu (#3417), the bubble lifted as its preview, headed by when the message was stored,
+// with Reply, React, Copy and Select Text as presentation/message-actions.ts orders them; React is
+// a submenu of the desktop's reactions (VoiceOver's React, a sheet of them). Under the message,
+// its reactions as small badges with their counts: pressing one adds yours or takes yours away,
+// and a refused one goes back, with the gateway's words. Above a reply, the line naming what it
+// answers, from any device; above the composer, the bar naming the message being replied to, with
+// Clear. Your messages read their ">" lines as block quotes (F-260). VoiceOver has the menu's
+// choices as custom actions on the message. The system opens no menu for a hold the conversation
+// scrolled during; a link in the bubble keeps its own touch and hold, and file rows their presses.
+// A choice acts only where it was made: once the chat has gone or left the front, or one that
+// writes once the connection no longer does or isn't known to be with the gateway the chat was
+// opened on, it does nothing. Copy and Select Text read a shortened message on request. A reply
+// names the same bubble, with the excerpt the composer already shows.
 import {
   DRAFT_DISCARD_EMOJI,
   draftDiscarded,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
   sameStamp,
+  unansweredSend,
   WHOLE_READ_TASK_CHANGED,
   type ConnectionState,
   type GatewayStamp,
@@ -40,7 +39,6 @@ import {
   Keyboard,
   Pressable,
   View,
-  type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
@@ -57,7 +55,10 @@ import {
   replyQuoteWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
-import { elsewhere, refusalWords } from "../presentation/composer.ts";
+import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
+import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
+import { addQuote, quotesAt } from "../../../../packages/ui/src/quotes.ts";
+import { quickSendOffered, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
 import { incomingMessageOf, wholeIncomingText } from "../presentation/messaged.ts";
@@ -66,6 +67,7 @@ import { ThreadLinksContext } from "../thread-links.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
+  messageMenu,
   messageTime,
   outboxQuoteWords,
   quoteParts,
@@ -92,6 +94,8 @@ import {
 export { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
 export { HeldContent } from "./Markdown.tsx";
 import { VerticalBarHost } from "./VerticalBar.tsx";
+import { HeldMenu } from "./ChatMenuButton.tsx";
+import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -134,6 +138,8 @@ export type MessageEnv = {
   sheet: (title: string, choices: SheetChoice[]) => void;
   /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
   writable: () => boolean;
+  /** The chat is still here and in front, as a choice that only reads needs. */
+  shown: () => boolean;
   /**
    * The same object while what a message draws from this is the same: the bot's name, whether
    * the connection writes, the reactions, and the replies chosen here. A message is drawn again
@@ -190,13 +196,13 @@ export function useMessageActions({
    * top, where a reply would go unseen or be sent as the answer.
    */
   replies: boolean;
-  /** The connection, whose gateway the composer's draft belongs to. */
-  connection: Pick<ConnectionState, "gatewayId" | "target" | "status">;
+  /** The connection, whose gateway the composer's draft belongs to, and whether it takes quotes. */
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "status" | "replyQuotes">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
   opened: GatewayStamp;
   covered: boolean;
 }) {
-  const { client, drafts, redact, redactExcerpt, send, engine } = useRuntime();
+  const { client, drafts, attached, redact, redactExcerpt, send, engine } = useRuntime();
   const { scheme } = useTheme();
   const scrolls = useRef(0);
   // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
@@ -460,6 +466,61 @@ export function useMessageActions({
     if ("text" in whole) setSelecting({ ...selection, result: whole });
     else if (whole.current()) readSelection(selection, whole);
   };
+  // Quote (#3224): a bot's reply, on an engine that takes quotes, in a chat that writes.
+  const quoteIn = (at: Selection) => {
+    const message = transcript && messageOf(transcript, at.messageId, at.bubbleKey);
+    if (at.incoming || message?.role !== "assistant" || !writes || !connection.replyQuotes)
+      return null;
+    const place = { gatewayId: connection.gatewayId, taskKey };
+    const reply = (passage: Passage, comment: string) => ({
+      messageId: at.messageId,
+      at: passage.at,
+      text: passage.text,
+      comment,
+      ...(passage.cut && { cut: true }),
+    });
+    return {
+      bot: redact(botName),
+      offersSend: () =>
+        quickSendOffered({
+          text: drafts.get(at.draft),
+          files: attached.get(at.draft).length,
+          chip: drafts.chip(at.draft) !== null,
+          taskKeys: drafts.taskKeys(at.draft).length,
+          quotes: quotesAt(place).length,
+          replying: replying?.draft === at.draft,
+        }),
+      onAdd: (passage: Passage, comment: string) =>
+        addQuote(place, {
+          title: botName,
+          where: null,
+          text: passage.text,
+          cut: passage.cut,
+          reply: { messageId: at.messageId, at: passage.at, comment },
+        }) === "added",
+      // Only the passage and its comment go: no words, files or links of the draft.
+      onSend: async (passage: Passage, comment: string) => {
+        const waits = sendWait(opened, client.store.get());
+        if (waits) return waitWords(waits, client.store.get().connection);
+        if (!still({ taskKey, stamp: opened }, true)) return QUOTE_WORDS.cantSend;
+        try {
+          await send({
+            type: "sendMessage",
+            key: taskKey,
+            text: "",
+            mode: "auto",
+            attachmentIds: [],
+            quotes: [reply(passage, comment)],
+          });
+          return null;
+        } catch (error) {
+          // Sent with no answer: it stays in the chat on its way, never offered to go twice.
+          if (unansweredSend(error)) return null;
+          return refusalWords(error, redact);
+        }
+      },
+    };
+  };
   const [last] = useState(() => createLast<object>());
   const canReadWhole = sameGateway && connection.status === "connected";
   const drawn = last(
@@ -491,6 +552,7 @@ export function useMessageActions({
           selectIncoming: (id, text) => select(id, text, undefined, true),
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
+          shown: () => still({ taskKey, stamp: opened }, false),
           drawn,
         }
       : null,
@@ -560,6 +622,7 @@ export function useMessageActions({
             ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
             : null
         }
+        quote={quoteIn(open)}
         onClose={() => setSelecting(null)}
       />
     ),
@@ -606,7 +669,7 @@ type Held = {
   parts?: boolean;
   side: "user" | "bot";
   testID: string;
-  style: StyleProp<ViewStyle>;
+  style: ViewStyle;
   children: ReactNode;
   hasDraft?: boolean;
 };
@@ -630,8 +693,6 @@ function HeldBubble(props: Held) {
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
   const writingDraft = useRef(false);
-  // How many times the conversation had scrolled when the finger went down.
-  const heldAt = useRef<number | null>(null);
   // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
   // taken away by what the message shows then, the words Copy takes then.
   const live = useRef<{ act: (action: MessageAction) => void; react: (emoji: string) => void }>(
@@ -701,28 +762,24 @@ function HeldBubble(props: Held) {
     else if (action === "copy") env.copy(messageId, bubbleText, bubbleKey);
     else env.select(messageId, bubbleText, bubbleKey);
   };
-  const openMenu = () =>
-    env.sheet(
-      messageTime(env.transcript, messageId),
-      actions.map((action) => ({
-        label: W[action],
-        writes: action === "reply" || action === "react",
-        act: () => live.current?.act(action),
-      })),
-    );
+  const menu = messageMenu(messageTime(env.transcript, messageId), actions);
+  const context: MenuActions = {
+    menu: { offer: 0, ...menu },
+    choose: ({ id }) => {
+      const writes = id.startsWith("react:") || id === "message:reply";
+      if (!(writes ? env.writable() : env.shown())) return;
+      if (id.startsWith("react:")) return live.current?.react(id.slice("react:".length));
+      const action = actions.find((each) => id === `message:${each}`);
+      if (action) live.current?.act(action);
+    },
+  };
   useLayoutEffect(() => {
     live.current = { act, react };
   });
-  const press: Press = {
-    delayLongPress: HOLD_MS,
-    onPressIn: () => {
-      heldAt.current = env.scrolls();
-    },
-    onLongPress: () => {
-      // The conversation moved under the finger: no menu, and it stays where it went.
-      if (heldAt.current === env.scrolls()) openMenu();
-    },
-  };
+  // The system's context menu takes the hold; the parts keep their own presses.
+  const press: Press = {};
+  // The menu lifts the bubble as it looks; the bubble's own box, padding and gap are its Pressable's.
+  const { alignSelf, maxWidth, backgroundColor, borderRadius, ...inner } = style;
   const spoken: Spoken = {
     accessibilityActions: actions.map((action) => ({ name: action, label: W[action] })),
     onAccessibilityAction: ({ nativeEvent }) => {
@@ -733,33 +790,43 @@ function HeldBubble(props: Held) {
 
   return (
     <>
-      <Pressable
-        testID={testID}
-        // Your words are one element; a bot's message, or your files, keep their parts, each with
-        // the same actions.
-        accessible={!parts}
-        {...(parts ? {} : spoken)}
-        {...press}
-        style={style}
+      <HeldMenu
+        context={context}
+        // A bot's words have no bubble: the radius only rounds the part of a long reply the menu lifts.
+        style={{
+          alignSelf,
+          maxWidth,
+          backgroundColor,
+          borderRadius: borderRadius ?? S["radius-lg"],
+        }}
       >
-        <HeldText.Provider value={parts ? spoken : null}>
-          <HeldPress.Provider value={parts ? press : null}>
-            {hasDraft ? (
-              <DraftReaction.Provider
-                value={{
-                  discarded: draftDiscarded(listed),
-                  busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
-                  change: reacts ? changeDraft : undefined,
-                }}
-              >
-                {children}
-              </DraftReaction.Provider>
-            ) : (
-              children
-            )}
-          </HeldPress.Provider>
-        </HeldText.Provider>
-      </Pressable>
+        <Pressable
+          testID={testID}
+          style={inner}
+          // Your words are one element; a bot's message, or your files, keep their parts, each with
+          // the same actions.
+          accessible={!parts}
+          {...(parts ? {} : spoken)}
+        >
+          <HeldText.Provider value={parts ? spoken : null}>
+            <HeldPress.Provider value={parts ? press : null}>
+              {hasDraft ? (
+                <DraftReaction.Provider
+                  value={{
+                    discarded: draftDiscarded(listed),
+                    busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
+                    change: reacts ? changeDraft : undefined,
+                  }}
+                >
+                  {children}
+                </DraftReaction.Provider>
+              ) : (
+                children
+              )}
+            </HeldPress.Provider>
+          </HeldText.Provider>
+        </Pressable>
+      </HeldMenu>
       <Reactions
         shown={reactionBadges(shown, hasDraft)}
         side={side}
@@ -914,14 +981,18 @@ export function OutboxQuote({
  * place. Pressed, it shows the whole question; pressed again, one line.
  */
 export function QuestionQuote({
+  taskKey,
+  rowKey,
   question,
   onToggle,
 }: {
+  taskKey: string;
+  rowKey: string;
   question: string;
   /** Told as it opens or closes, so the chat holds the reader's place (`toggled`). */
   onToggle?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useView<boolean>(taskKey, `question-quote:${rowKey}`, false);
   const toggle = () => {
     setOpen(!open);
     onToggle?.(!open);
@@ -1016,7 +1087,14 @@ export function ReplyBar({
           paddingLeft: answer ? 0 : S["space-2"],
         }}
       >
-        <Txt size={S["text-sm"]} weight="medium" color={answer ? "text" : "text-muted"}>
+        <Txt
+          size={S["text-sm"]}
+          weight="medium"
+          color={answer ? "text" : "text-muted"}
+          // At the largest text size on the folded Duo, a second line took the last of the chat
+          // above the keyboard, and with it the way to drag to the question's choices (#3824).
+          numberOfLines={answer && folded ? 1 : undefined}
+        >
           {title}
         </Txt>
         {text !== undefined && (

@@ -9,17 +9,22 @@ import {
   type TaskModelReceipt,
   type TaskModelTarget,
 } from "@clawtrate/core";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { sendWait } from "./composer.ts";
-import { effortFor, levelWord, providerName } from "../../../../packages/ui/src/bots/words.ts";
+import {
+  EFFORT_LABEL,
+  effortFor,
+  levelWord,
+  providerName,
+} from "../../../../packages/ui/src/bots/words.ts";
 
 /** The button that puts a task back on its bot's model and effort: "Use Ada's own". */
 export const ownModelWords = (botName: string) => `Use ${botName}'s own`;
 const own = (botName: string) => `${botName}'s own`;
 
 /**
- * A model as a person reads it, on the engine: the name its agent's list gives it, "Codex's
- * default" for the agent's own, never its id (desk rule 16); the id only when the list has none.
+ * A model as a person reads it, on the engine: the name its agent's list gives it, "Codex
+ * picks" for the agent's own, never its id (desk rule 16); the id only when the list has none.
  */
 export function modelName(models: readonly CatalogModel[], ref: string): string {
   const parsed = parseModelRef(ref);
@@ -46,13 +51,13 @@ export function taskModelSummary(
   }
   if (!task.modelOverride && !task.effort) return own(botName);
   const model = task.modelOverride ? scrub(task.modelOverride) : own(botName);
-  return `${model} · ${effortWord ?? `${own(botName)} effort`}`;
+  return `${model} · ${effortWord ?? `thinks as ${botName} does`}`;
 }
 
 export function canChooseTaskModel(state: ClawtrateState, stamp: GatewayStamp): boolean {
   return (
     state.connection.status === "connected" &&
-    canWrite(state.connection) &&
+    canOperate(state.connection) &&
     sendWait(stamp, state) === null
   );
 }
@@ -102,9 +107,9 @@ export function modelChangeWords(
   botName: string,
   scrub = (text: string) => text,
 ): string {
-  if (patch.model === null) return `Using ${own(botName)} model and effort.`;
+  if (patch.model === null) return `Using ${own(botName)} model and how hard it thinks.`;
   if (patch.model !== undefined) return `Model changed to ${scrub(patch.model)}`;
-  return `Effort changed to ${patch.thinkingLevel ? levelWord(scrub(patch.thinkingLevel)) : own(botName)}`;
+  return `${EFFORT_LABEL} changed to ${patch.thinkingLevel ? levelWord(scrub(patch.thinkingLevel)) : own(botName)}`;
 }
 
 export type ModelChange = TaskModelReceipt & {

@@ -6,7 +6,7 @@
 // instruction, and never a line. The checks read: the connection as the client holds it, one
 // read of the gateway's identity just now, and on desktop the host's own last look at this
 // computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
-// and reading again, is the client's (`ClawtrateClient.repairHelp`).
+// and reading again, is the client's.
 
 import { gatewayWords, scrubHeld } from "./diagnostic-words.ts";
 export { gatewayWords, MAX_HELP_WORDS_CHARS, scrubHeld } from "./diagnostic-words.ts";
@@ -23,6 +23,8 @@ import type { ConnectionState, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
+ * `engine` to `folder`, with `attempt`, only on an engine (`engine-client`'s `commands/help.ts`),
+ * `computer` only for a bot that works on another computer, `space` on an engine that says it;
  * the account to routine ones only when Help was opened from a bot's failure, and `desktop` only
  * from a bot's refused attempt at a computer's screen (`diagnostics-bot.ts`).
  */
@@ -33,6 +35,12 @@ export const HELP_CHECK_IDS = [
   "version",
   "local-service",
   "local-install",
+  "engine",
+  "computer",
+  "program",
+  "subscription",
+  "folder",
+  "space",
   "account",
   "sign-in",
   "model",
@@ -45,9 +53,20 @@ export type HelpCheckId = (typeof HELP_CHECK_IDS)[number];
 /**
  * The app's own repair a check offers, opened for the person and never done by Help: the bot's
  * model menu, its Change account page, the Connect page (the gateway's own sign-in), or reading
- * the bot's accounts again.
+ * the bot's accounts again. On an engine, each the same as the app's own button elsewhere: the
+ * agent's sign-in or install, the bot's subscription, a moved folder confirmed, or the
+ * connection's Reconnect (Restart engine for this computer's own engine that stopped answering).
  */
-export type HelpFix = "model" | "account" | "connect" | "read-again";
+export type HelpFix =
+  | "model"
+  | "account"
+  | "connect"
+  | "read-again"
+  | "sign-in"
+  | "install"
+  | "subscription"
+  | "confirm-folder"
+  | "reconnect";
 
 /** How a check came out: fine, worth knowing, wrong, still in progress, or not known. */
 export type HelpOutcome = "ok" | "note" | "problem" | "waiting" | "unknown";
@@ -65,6 +84,10 @@ export type HelpCheck = {
   words: string | null;
   /** The app's repair this check offers, when there is one. */
   fix?: HelpFix;
+  /** On an engine: the subscription a `sign-in`, `install` or `confirm-folder` is for (account id). */
+  account?: string;
+  /** In place of a repair this person can't make from here: who can, or where. */
+  instead?: string;
   /** What could explain it, in fixed words, said apart from the reason: never confirmed. */
   causes?: string;
 };
@@ -102,7 +125,10 @@ export type HelpRepair =
 export type HelpState = {
   status: "checking" | "ready" | "repairing";
   origin: HelpOrigin;
-  /** At most `HELP_CHECK_IDS.length`, one per check, in that order. */
+  /**
+   * At most `HELP_CHECK_IDS.length`, one per check (an engine's `program` once per program), in
+   * that order.
+   */
   checks: HelpCheck[];
   /** The last repair's outcome, until the next check or repair begins. */
   repair: HelpRepair | null;
@@ -116,8 +142,6 @@ export type HelpState = {
 
 /** How long the check's read may take before the gateway is said not to have answered it. */
 export const HELP_READ_MS = 10_000;
-/** How long a repair waits for the gateway's greeting on the route already chosen. */
-export const HELP_RECONNECT_MS = 15_000;
 /** The longest of a check's fixed sentences (its line, reason or source), with a version in it. */
 export const MAX_HELP_LINE_CHARS = 512;
 

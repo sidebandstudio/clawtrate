@@ -9,12 +9,15 @@ export function BotAskFirst({
   name,
   permissions,
   admin,
+  changed,
   save,
 }: {
   name: string;
   /** As the bot's record has it; a bot whose record names none never asks. */
   permissions: "full" | "ask" | undefined;
   admin: boolean;
+  /** Who last changed it, after what it does. */
+  changed: string | null;
   save: (permissions: "full" | "ask") => Promise<void>;
 }) {
   // While a press goes, the switch shows what was chosen; then what the record has.
@@ -27,7 +30,7 @@ export function BotAskFirst({
       testId="bot-ask-first"
       label={ASK_FIRST_LABEL}
       on={going ?? permissions === "ask"}
-      line={error ?? askFirstLine(name)}
+      line={error ?? [askFirstLine(name), ...(changed === null ? [] : [`${changed}.`])].join(" ")}
       disabled={!admin || going !== null}
       onSwitch={(next) => {
         setError(null);

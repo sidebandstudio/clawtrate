@@ -27,7 +27,7 @@ import { nextStep, updateLinkLine, updatingHere } from "../src/bots/update-words
 import { presenceWords } from "../src/Rail.tsx";
 import { stripFor } from "../src/StatusStrip.tsx";
 
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const connection: ConnectionState = {
   ...initialState.connection,
   status: "connected",
@@ -37,7 +37,7 @@ const connection: ConnectionState = {
   serverVersion: "2026.10.6",
   openclawUpdate: { current: "2026.10.6", latest: "2026.11.6", channel: "latest" },
   scopes: ["operator.read", "operator.admin"],
-  canAdmin: true,
+  canManage: true,
 };
 const run = (patch: Partial<UpdateRunView> = {}): UpdateRunView => ({
   runId: "3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e",
@@ -109,19 +109,9 @@ describe("F-589: the Update OpenClaw button", () => {
     expect(button(false)).not.toContain("data-variant");
   });
 
-  it("F-589: is not offered without a newer OpenClaw, on a host that only reads, or while not connected", () => {
+  it("F-589: is not offered without a newer OpenClaw, or while not connected", () => {
     const none = { connection: { ...connection, openclawUpdate: null } };
     expect(part(none)).toBe("");
-    // A host that only reads says it is out, and where it is updated instead: no link out (#796).
-    const reads = part({}, { ...info, readOnly: true });
-    expect(reads).not.toContain("<button");
-    expect(text(reads)).toContain(
-      "OpenClaw 2026.11.6 is available. Updating changes the gateway for every device connected to it.",
-    );
-    expect(text(reads)).toContain(
-      "This device only reads, so it doesn't offer the update. Clawtrate offers it on a device that can change the gateway.",
-    );
-    expect(reads).not.toContain("href=");
     const away = { connection: { ...connection, status: "reconnecting" as const } };
     expect(part(away)).not.toContain("<button");
   });
@@ -201,7 +191,7 @@ describe("F-589: the confirmation", () => {
   });
 
   it("F-589: without admin access Update waits", () => {
-    const html = confirm({ ...connection, canAdmin: false, scopes: ["operator.read"] }, 0);
+    const html = confirm({ ...connection, canManage: false, scopes: ["operator.read"] }, 0);
     expect(html).toContain('data-variant="primary" disabled="">Update</button>');
   });
 
@@ -299,28 +289,6 @@ describe("F-589: the progress and how it ends", () => {
       expect(text(html)).toContain("Dismiss this, and Update is offered again.");
       expect(html).not.toContain("href=");
     }
-  });
-
-  it("F-589: on a device that only reads, a failed run says where Update is offered, blocked or not", () => {
-    const readOnly = { ...info, readOnly: true };
-    const failed = run({
-      phase: "finished",
-      outcome: "failed",
-      reason: "container-image-install",
-      note: null,
-    });
-    for (const blocked of [null, { reason: "container-image-install", note: null }]) {
-      const html = part({ openclawUpdating: updating({ run: failed, blocked }) }, readOnly);
-      expect(text(html)).toContain(
-        "Dismiss this. Clawtrate offers Update on a device that can change the gateway.",
-      );
-      expect(text(html)).not.toContain("Update is offered again");
-      expect(text(html)).not.toContain("see why the gateway can't update itself");
-      expect(html).not.toContain("href=");
-    }
-    expect(nextStep({ outcome: "failed" } as Parameters<typeof nextStep>[0], true, true)).toBe(
-      "Dismiss this. Clawtrate offers Update on a device that can change the gateway.",
-    );
   });
 
   it("F-589: after a failure that says the gateway can't update itself, no Update is promised", () => {

@@ -1,0 +1,442 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Usage":
+  - heading "Usage" [level=3]
+  - button "All providers"
+  - radiogroup "Usage range":
+    - radio "24h"
+    - radio "7d"
+    - radio "30d"
+    - radio "90d" [checked]
+  - group "Choose a metric to chart":
+    - button "Total tokens 67.08M" [pressed]
+    - button "API equivalent $98.06 Prices cover 93% of tokens"
+    - button "Cached input 41.59M"
+    - button "About how usage is calculated"
+  - button "Filter to Codex": Codex
+  - button "Filter to Claude Code": Claude Code
+  - radiogroup "Compare usage by":
+    - radio "Providers" [checked]
+    - radio "Bots"
+  - slider "Inspect daily total tokens. Use the arrow keys.": "89"
+  - text: Daily · Aug 19 – Nov 16 · Counted from Sep 17
+  - button "Hide data" [expanded]
+  - region "Usage data table":
+    - table "Daily usage in local time · Total tokens":
+      - caption: Daily usage in local time · Total tokens
+      - rowgroup:
+        - row "Date Codex Claude Code":
+          - columnheader "Date"
+          - columnheader "Codex"
+          - columnheader "Claude Code"
+      - rowgroup:
+        - row "Mon, Nov 16 706,638 436,987":
+          - rowheader "Mon, Nov 16"
+          - cell "706,638"
+          - cell "436,987"
+        - row "Sun, Nov 15 635,206 464,410":
+          - rowheader "Sun, Nov 15"
+          - cell "635,206"
+          - cell "464,410"
+        - row "Sat, Nov 14 684,944 526,638":
+          - rowheader "Sat, Nov 14"
+          - cell "684,944"
+          - cell "526,638"
+        - row "Fri, Nov 13 671,156 485,706":
+          - rowheader "Fri, Nov 13"
+          - cell "671,156"
+          - cell "485,706"
+        - row "Thu, Nov 12 583,432 557,209":
+          - rowheader "Thu, Nov 12"
+          - cell "583,432"
+          - cell "557,209"
+        - row "Wed, Nov 11 562,402 468,733":
+          - rowheader "Wed, Nov 11"
+          - cell "562,402"
+          - cell "468,733"
+        - row "Tue, Nov 10 624,804 446,785":
+          - rowheader "Tue, Nov 10"
+          - cell "624,804"
+          - cell "446,785"
+        - row "Mon, Nov 9 617,811 462,593":
+          - rowheader "Mon, Nov 9"
+          - cell "617,811"
+          - cell "462,593"
+        - row "Sun, Nov 8 639,759 382,522":
+          - rowheader "Sun, Nov 8"
+          - cell "639,759"
+          - cell "382,522"
+        - row "Sat, Nov 7 659,387 443,603":
+          - rowheader "Sat, Nov 7"
+          - cell "659,387"
+          - cell "443,603"
+        - row "Fri, Nov 6 628,398 408,893":
+          - rowheader "Fri, Nov 6"
+          - cell "628,398"
+          - cell "408,893"
+        - row "Thu, Nov 5 679,258 431,478":
+          - rowheader "Thu, Nov 5"
+          - cell "679,258"
+          - cell "431,478"
+        - row "Wed, Nov 4 634,265 561,255":
+          - rowheader "Wed, Nov 4"
+          - cell "634,265"
+          - cell "561,255"
+        - row "Tue, Nov 3 554,232 516,732":
+          - rowheader "Tue, Nov 3"
+          - cell "554,232"
+          - cell "516,732"
+        - row "Mon, Nov 2 589,923 520,832":
+          - rowheader "Mon, Nov 2"
+          - cell "589,923"
+          - cell "520,832"
+        - row "Sun, Nov 1 644,739 465,019":
+          - rowheader "Sun, Nov 1"
+          - cell "644,739"
+          - cell "465,019"
+        - row "Sat, Oct 31 569,797 375,077":
+          - rowheader "Sat, Oct 31"
+          - cell "569,797"
+          - cell "375,077"
+        - row "Fri, Oct 30 638,119 402,559":
+          - rowheader "Fri, Oct 30"
+          - cell "638,119"
+          - cell "402,559"
+        - row "Thu, Oct 29 654,816 446,290":
+          - rowheader "Thu, Oct 29"
+          - cell "654,816"
+          - cell "446,290"
+        - row "Wed, Oct 28 616,229 435,669":
+          - rowheader "Wed, Oct 28"
+          - cell "616,229"
+          - cell "435,669"
+        - row "Tue, Oct 27 652,570 448,075":
+          - rowheader "Tue, Oct 27"
+          - cell "652,570"
+          - cell "448,075"
+        - row "Mon, Oct 26 663,490 497,307":
+          - rowheader "Mon, Oct 26"
+          - cell "663,490"
+          - cell "497,307"
+        - row "Sun, Oct 25 619,099 534,651":
+          - rowheader "Sun, Oct 25"
+          - cell "619,099"
+          - cell "534,651"
+        - row "Sat, Oct 24 559,646 536,170":
+          - rowheader "Sat, Oct 24"
+          - cell "559,646"
+          - cell "536,170"
+        - row "Fri, Oct 23 600,414 483,308":
+          - rowheader "Fri, Oct 23"
+          - cell "600,414"
+          - cell "483,308"
+        - row "Thu, Oct 22 622,642 496,487":
+          - rowheader "Thu, Oct 22"
+          - cell "622,642"
+          - cell "496,487"
+        - row "Wed, Oct 21 591,131 405,858":
+          - rowheader "Wed, Oct 21"
+          - cell "591,131"
+          - cell "405,858"
+        - row "Tue, Oct 20 636,867 455,867":
+          - rowheader "Tue, Oct 20"
+          - cell "636,867"
+          - cell "455,867"
+        - row "Mon, Oct 19 626,341 476,763":
+          - rowheader "Mon, Oct 19"
+          - cell "626,341"
+          - cell "476,763"
+        - row "Sun, Oct 18 663,092 440,733":
+          - rowheader "Sun, Oct 18"
+          - cell "663,092"
+          - cell "440,733"
+        - row "Sat, Oct 17 735,883 424,183":
+          - rowheader "Sat, Oct 17"
+          - cell "735,883"
+          - cell "424,183"
+        - row "Fri, Oct 16 595,861 525,918":
+          - rowheader "Fri, Oct 16"
+          - cell "595,861"
+          - cell "525,918"
+        - row "Thu, Oct 15 573,456 493,856":
+          - rowheader "Thu, Oct 15"
+          - cell "573,456"
+          - cell "493,856"
+        - row "Wed, Oct 14 579,822 504,409":
+          - rowheader "Wed, Oct 14"
+          - cell "579,822"
+          - cell "504,409"
+        - row "Tue, Oct 13 595,348 494,934":
+          - rowheader "Tue, Oct 13"
+          - cell "595,348"
+          - cell "494,934"
+        - row "Mon, Oct 12 583,172 429,196":
+          - rowheader "Mon, Oct 12"
+          - cell "583,172"
+          - cell "429,196"
+        - row "Sun, Oct 11 628,101 373,006":
+          - rowheader "Sun, Oct 11"
+          - cell "628,101"
+          - cell "373,006"
+        - row "Sat, Oct 10 740,657 438,301":
+          - rowheader "Sat, Oct 10"
+          - cell "740,657"
+          - cell "438,301"
+        - row "Fri, Oct 9 644,340 409,697":
+          - rowheader "Fri, Oct 9"
+          - cell "644,340"
+          - cell "409,697"
+        - row "Thu, Oct 8 674,924 456,289":
+          - rowheader "Thu, Oct 8"
+          - cell "674,924"
+          - cell "456,289"
+        - row "Wed, Oct 7 678,344 483,340":
+          - rowheader "Wed, Oct 7"
+          - cell "678,344"
+          - cell "483,340"
+        - row "Tue, Oct 6 579,566 528,742":
+          - rowheader "Tue, Oct 6"
+          - cell "579,566"
+          - cell "528,742"
+        - row "Mon, Oct 5 586,847 496,656":
+          - rowheader "Mon, Oct 5"
+          - cell "586,847"
+          - cell "496,656"
+        - row "Sun, Oct 4 608,376 473,694":
+          - rowheader "Sun, Oct 4"
+          - cell "608,376"
+          - cell "473,694"
+        - row "Sat, Oct 3 580,578 407,767":
+          - rowheader "Sat, Oct 3"
+          - cell "580,578"
+          - cell "407,767"
+        - row "Fri, Oct 2 600,933 407,818":
+          - rowheader "Fri, Oct 2"
+          - cell "600,933"
+          - cell "407,818"
+        - row "Thu, Oct 1 649,238 461,786":
+          - rowheader "Thu, Oct 1"
+          - cell "649,238"
+          - cell "461,786"
+        - row "Wed, Sep 30 738,975 489,574":
+          - rowheader "Wed, Sep 30"
+          - cell "738,975"
+          - cell "489,574"
+        - row "Tue, Sep 29 693,743 415,189":
+          - rowheader "Tue, Sep 29"
+          - cell "693,743"
+          - cell "415,189"
+        - row "Mon, Sep 28 611,274 456,450":
+          - rowheader "Mon, Sep 28"
+          - cell "611,274"
+          - cell "456,450"
+        - row "Sun, Sep 27 631,131 519,157":
+          - rowheader "Sun, Sep 27"
+          - cell "631,131"
+          - cell "519,157"
+        - row "Sat, Sep 26 652,273 529,938":
+          - rowheader "Sat, Sep 26"
+          - cell "652,273"
+          - cell "529,938"
+        - row "Fri, Sep 25 619,821 489,718":
+          - rowheader "Fri, Sep 25"
+          - cell "619,821"
+          - cell "489,718"
+        - row "Thu, Sep 24 619,411 414,042":
+          - rowheader "Thu, Sep 24"
+          - cell "619,411"
+          - cell "414,042"
+        - row "Wed, Sep 23 595,335 439,858":
+          - rowheader "Wed, Sep 23"
+          - cell "595,335"
+          - cell "439,858"
+        - row "Tue, Sep 22 719,968 429,445":
+          - rowheader "Tue, Sep 22"
+          - cell "719,968"
+          - cell "429,445"
+        - row "Mon, Sep 21 738,954 471,400":
+          - rowheader "Mon, Sep 21"
+          - cell "738,954"
+          - cell "471,400"
+        - row "Sun, Sep 20 668,558 435,698":
+          - rowheader "Sun, Sep 20"
+          - cell "668,558"
+          - cell "435,698"
+        - row "Sat, Sep 19 645,778 519,387":
+          - rowheader "Sat, Sep 19"
+          - cell "645,778"
+          - cell "519,387"
+        - row "Fri, Sep 18 635,394 478,918":
+          - rowheader "Fri, Sep 18"
+          - cell "635,394"
+          - cell "478,918"
+        - row "Thu, Sep 17 571,384 560,645":
+          - rowheader "Thu, Sep 17"
+          - cell "571,384"
+          - cell "560,645"
+        - row "Wed, Sep 16 Not counted yet Not counted yet":
+          - rowheader "Wed, Sep 16"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Tue, Sep 15 Not counted yet Not counted yet":
+          - rowheader "Tue, Sep 15"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Mon, Sep 14 Not counted yet Not counted yet":
+          - rowheader "Mon, Sep 14"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sun, Sep 13 Not counted yet Not counted yet":
+          - rowheader "Sun, Sep 13"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sat, Sep 12 Not counted yet Not counted yet":
+          - rowheader "Sat, Sep 12"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Fri, Sep 11 Not counted yet Not counted yet":
+          - rowheader "Fri, Sep 11"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Thu, Sep 10 Not counted yet Not counted yet":
+          - rowheader "Thu, Sep 10"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Wed, Sep 9 Not counted yet Not counted yet":
+          - rowheader "Wed, Sep 9"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Tue, Sep 8 Not counted yet Not counted yet":
+          - rowheader "Tue, Sep 8"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Mon, Sep 7 Not counted yet Not counted yet":
+          - rowheader "Mon, Sep 7"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sun, Sep 6 Not counted yet Not counted yet":
+          - rowheader "Sun, Sep 6"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sat, Sep 5 Not counted yet Not counted yet":
+          - rowheader "Sat, Sep 5"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Fri, Sep 4 Not counted yet Not counted yet":
+          - rowheader "Fri, Sep 4"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Thu, Sep 3 Not counted yet Not counted yet":
+          - rowheader "Thu, Sep 3"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Wed, Sep 2 Not counted yet Not counted yet":
+          - rowheader "Wed, Sep 2"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Tue, Sep 1 Not counted yet Not counted yet":
+          - rowheader "Tue, Sep 1"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Mon, Aug 31 Not counted yet Not counted yet":
+          - rowheader "Mon, Aug 31"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sun, Aug 30 Not counted yet Not counted yet":
+          - rowheader "Sun, Aug 30"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sat, Aug 29 Not counted yet Not counted yet":
+          - rowheader "Sat, Aug 29"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Fri, Aug 28 Not counted yet Not counted yet":
+          - rowheader "Fri, Aug 28"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Thu, Aug 27 Not counted yet Not counted yet":
+          - rowheader "Thu, Aug 27"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Wed, Aug 26 Not counted yet Not counted yet":
+          - rowheader "Wed, Aug 26"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Tue, Aug 25 Not counted yet Not counted yet":
+          - rowheader "Tue, Aug 25"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Mon, Aug 24 Not counted yet Not counted yet":
+          - rowheader "Mon, Aug 24"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sun, Aug 23 Not counted yet Not counted yet":
+          - rowheader "Sun, Aug 23"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Sat, Aug 22 Not counted yet Not counted yet":
+          - rowheader "Sat, Aug 22"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Fri, Aug 21 Not counted yet Not counted yet":
+          - rowheader "Fri, Aug 21"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Thu, Aug 20 Not counted yet Not counted yet":
+          - rowheader "Thu, Aug 20"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+        - row "Wed, Aug 19 Not counted yet Not counted yet":
+          - rowheader "Wed, Aug 19"
+          - cell "Not counted yet"
+          - cell "Not counted yet"
+  - group "Plan limits":
+    - heading "Plan limits" [level=4]
+    - button "How resets work"
+    - text: Codex ChatGPT Pro 79% in 2h 19m
+    - 'meter "Codex, 5 hours: 79% left, resets in 2h 19m"'
+    - text: 36% in 2d 20h
+    - 'meter "Codex, Weekly: 36% left, resets in 2d 20h"'
+    - button "Open Codex"
+    - text: Claude Code Claude Max 58% in 1h 14m
+    - 'meter "Claude Code, 5 hours: 58% left, resets in 1h 14m"'
+    - text: 72% in 5d 7h
+    - 'meter "Claude Code, Weekly: 72% left, resets in 5d 7h"'
+    - button "Open Claude Code"
+  - group "By bot":
+    - heading "By bot" [level=4]
+    - text: Total tokens
+    - button "Otto, Codex, 18.51M. Open its usage.": Otto Codex 18.51M
+    - button "Pip, Codex, 18.26M. Open its usage.": Pip Codex 18.26M
+    - button "Marlow, Claude Code, 16.59M. Open its usage.": Marlow Claude Code 16.59M
+    - button "Juniper, Claude Code, 11.89M. Open its usage.": Juniper Claude Code 11.89M
+    - button "Deleted bots, Codex, 1.84M. Open its usage.": Deleted bots Codex 1.84M
+  - paragraph: Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
+  - status
+- status

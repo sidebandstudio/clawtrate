@@ -6,7 +6,16 @@
 // real resolver and runner, on a scripted agent.
 import { randomUUID } from "node:crypto";
 import type * as nodeFs from "node:fs";
-import { mkdirSync, realpathSync, renameSync, rmSync, statSync, type BigIntStats } from "node:fs";
+import {
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  type BigIntStats,
+} from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
@@ -29,6 +38,7 @@ import {
 } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { birthTimesOwn, identityOf } from "../src/subscriptions/home.ts";
+import { readMadeOn } from "../src/turns/made-on.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { conversationGoesOn } from "../src/turns/runner.ts";
 import { BEFORE_AGENT_HOME, recordPath, testRecord } from "./helpers.ts";
@@ -241,7 +251,7 @@ function engine(stand = agent()) {
         .get(taskId) as Record<string, string | null>;
       return {
         id: row.agent_session_id,
-        subscription: row.agent_subscription,
+        subscription: row.agent_subscription && readMadeOn(row.agent_subscription).subscription,
         home: row.agent_home,
       };
     } finally {
@@ -396,7 +406,7 @@ describe("a named subscription's folder replaced at the same path", () => {
       await e.turn(taskId);
       expect(e.saved(taskId)).toMatchObject({ id: "session-1", home: e.identity(work.id) });
       // Another permission opens the session anew: the open one is closed first, and that waits.
-      e.ok("bot.update", { botId, permissions: "ask" });
+      e.ok("bot.update", { botId, permissions: "full" });
       const release = e.stand.holdClose();
       e.ok("message.send", { taskId, text: "Hello" });
       const running = e.drain();
@@ -419,7 +429,7 @@ describe("a named subscription's folder replaced at the same path", () => {
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
     await e.turn(taskId);
-    e.ok("bot.update", { botId, permissions: "ask" });
+    e.ok("bot.update", { botId, permissions: "full" });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -442,7 +452,7 @@ describe("a named subscription's folder replaced at the same path", () => {
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
     await e.turn(taskId);
-    e.ok("bot.update", { botId, permissions: "ask" });
+    e.ok("bot.update", { botId, permissions: "full" });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -674,7 +684,7 @@ for (const as of ["kept", "coarse", "absent"] as const)
       if (boundary === "close") {
         await e.turn(taskId);
         // Another permission opens the session anew: the open one is closed first.
-        e.ok("bot.update", { botId, permissions: "ask" });
+        e.ok("bot.update", { botId, permissions: "full" });
       }
       e.stand.limit();
       const release = boundary === "open" ? e.stand.hold(work.home) : e.stand.holdClose();
@@ -808,3 +818,51 @@ for (const as of ["kept", "coarse", "absent"] as const)
       expect(home(e, failed.id)).toBe(a);
     });
   });
+
+describe("#4320: the instructions of a bot on Codex whose rules change during a conversation", () => {
+  const OWN = "Sign every reply as Pip.";
+
+  it.each(["its agent's default", "a named one"])(
+    "#4320: its AGENTS.md is given once with a first rule and once after the last, on %s",
+    async (kind) => {
+      const e = engine();
+      const { botId, taskId } = await e.task(
+        "Ada",
+        kind === "a named one" ? e.subscription("Work").id : undefined,
+      );
+      const rules = (deny: string[] | null) =>
+        e.ok("bot.update", { botId, rules: deny && { deny } });
+      /** The session the next message opens: what it goes on with, and how often it is told `OWN`. */
+      const next = async () => {
+        const before = e.stand.opened.length;
+        expect((await e.turn(taskId)).status).toBe("finished");
+        expect(e.stand.opened).toHaveLength(before + 1);
+        const { instructions, resumeSessionId } = e.stand.opened.at(-1)!;
+        return { given: instructions.split(OWN).length - 1, on: resumeSessionId };
+      };
+      await e.turn(taskId);
+      writeFileSync(join(e.stand.opened[0]!.cwd, "AGENTS.md"), OWN);
+      await e.reopen();
+      // Its program loads the file itself.
+      expect(await next()).toEqual({ given: 0, on: "session-1" });
+
+      // With a rule the engine gives it, to a new conversation handed what was said.
+      rules(["shell"]);
+      expect(await next()).toEqual({ given: 1, on: undefined });
+      expect(e.lines(taskId)).toHaveLength(1);
+      // That one goes on, after a restart and with another rule.
+      await e.reopen();
+      expect(await next()).toEqual({ given: 1, on: "session-2" });
+      rules(["shell", "web"]);
+      expect(await next()).toEqual({ given: 1, on: "session-2" });
+
+      // With the last rule gone its program loads the file again, in a new conversation.
+      rules(null);
+      expect(await next()).toEqual({ given: 0, on: undefined });
+      expect(e.lines(taskId)).toHaveLength(2);
+      // A rule the engine holds itself changes nothing of it.
+      rules(["mcp__clawtrate__send_gmail"]);
+      expect(await next()).toEqual({ given: 0, on: "session-3" });
+    },
+  );
+});

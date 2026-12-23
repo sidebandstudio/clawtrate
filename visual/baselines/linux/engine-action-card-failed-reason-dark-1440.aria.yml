@@ -67,25 +67,28 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - group:
-      - img "Clawtrate"
-      - text: Failed to create a bot Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row o…
-      - paragraph:
-        - button "Open chat with Otto"
-      - tablist "Detail view":
-        - tab "Readable" [selected]
-        - tab "Raw"
-      - tabpanel "Readable":
-        - paragraph: Error
-        - button "Copy error"
-        - text: Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row on Home on the iPhone, then ask there.
     - group "Otto":
       - paragraph: Your instructions say to keep the disks under 80% full.
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked for 9s 1 action 1 failed
+    - group:
+      - text: 0:09
+      - group:
+        - img "Clawtrate"
+        - text: Couldn't create a bot Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row o…
+        - paragraph:
+          - button "Open chat with Otto"
+        - tablist "Detail view":
+          - tab "Readable" [selected]
+          - tab "Raw"
+        - tabpanel "Readable":
+          - paragraph: Error
+          - button "Copy error"
+          - text: Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row on Home on the iPhone, then ask there.
+      - paragraph:
+        - button "Copy run id"
     - status
   - button "Attach files"
   - textbox "Message Otto"

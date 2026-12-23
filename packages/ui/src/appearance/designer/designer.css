@@ -215,11 +215,26 @@
   .td-art-controls button:active {
     transform: scale(0.962);
   }
-  .td-header > .ap-print,
-  .td-header-words strong {
+  /* The header's picture (its print, and a wide photo's sky behind it) and title come in with a
+     theme or mode switch, not when it opens or when only your messages change colour. The store
+     alternates the mark, and the fade's name with it, so a second switch starts it again. */
+  :root[data-theme-switch="a"] .td-header > :is(.ap-print, .td-wide-sky),
+  :root[data-theme-switch="a"] .td-header-words strong {
     animation: td-print-in 0.175s ease-out;
   }
+  :root[data-theme-switch="b"] .td-header > :is(.ap-print, .td-wide-sky),
+  :root[data-theme-switch="b"] .td-header-words strong {
+    animation: td-print-again 0.175s ease-out;
+  }
   @keyframes td-print-in {
+    from {
+      opacity: 0.18;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes td-print-again {
     from {
       opacity: 0.18;
     }

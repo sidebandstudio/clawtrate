@@ -216,6 +216,8 @@ const SCENES: Scene[] = [
       await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
         "Morning digest",
       );
+      // Said in the view's notice, with Undo.
+      await expect(view(page).getByTestId("rail-notice")).toContainText("Paused “Morning digest”");
     },
   },
 ];

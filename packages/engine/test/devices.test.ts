@@ -1,8 +1,11 @@
 // Devices: one-time codes, device sessions, revoking them and turning sharing off.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  botEffectHandlers,
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
   LAST_SEEN_WRITE_MS,
@@ -13,13 +16,22 @@ import {
   type Scope,
 } from "../src/index.ts";
 import {
+  addDevice,
+  addPerson,
   BEFORE_MESSAGE_FILES,
   createTask,
+  recordAt,
   recordPath,
   sendMessage,
   taskIdOf,
+  testConnection,
   testRecord,
 } from "./helpers.ts";
+import { computerView } from "../src/tools/computer-view.ts";
+import { virtualScreen } from "../src/tools/virtual-screen.ts";
+import { ConnectionItem } from "../src/connections/log.ts";
+import { createDevices, MAX_LIVE_CODES } from "../src/devices/devices.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const DEVICE_SCOPES = ["read", "operate", "manage"];
@@ -157,7 +169,7 @@ describe("one-time codes", () => {
     await ask(phone, "call", "device.rename", { deviceId: id, name: "Kitchen" });
     const listed = await ask(phone, "read", "devices.list");
     expect(listed).toEqual({
-      value: [{ id, name: "Kitchen", createdAt: 0, lastSeenAt: 0, connected: true }],
+      value: [{ id, name: "Kitchen", createdAt: 0, lastSeenAt: 0, connected: true, activeAt: 0 }],
     });
     const again = await hello(port, token);
     await ask(again.peer, "call", "device.revoke", { deviceId: id });
@@ -184,7 +196,107 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
-  const macCalls = ["computer.set", "computer.settings", "computer.view", "computer.control"];
+  it("#3616: only the owner sees connected accounts, changes grants or reads their log", async () => {
+    const { me, peer, record, account, frame, connectionId } = await grantPeers();
+    me.send({ t: "command", id: "write", kind: "connection.record", payload: account });
+    expect(await me.next()).toMatchObject({ ok: false, reason: "unknown command" });
+    expect(frame).not.toHaveProperty("connections");
+    // Both followers see the same agent kinds. No LAN information distinguishes their shells.
+    expect(
+      await ask(peer, "call", "connection.understands", { agents: [...KNOWN_AGENTS] }),
+    ).toHaveProperty("value");
+    for (const viewer of [me, peer]) viewer.send({ t: "follow", stream: "shell" });
+    expect((await me.next()).connections).toEqual([
+      { ...account, id: connectionId, confirmed: false, grants: [] },
+    ]);
+    expect(await peer.next()).not.toHaveProperty("connections");
+    const grant = { botId: "bot-1", capability: "read", mode: "allow" };
+    const command = {
+      t: "command",
+      id: "set",
+      kind: "grant.set",
+      payload: { ...grant, connectionId, reviewed: record.shell().sequence },
+    };
+    peer.send(command);
+    expect(await peer.next()).toMatchObject({ t: "result", ok: false, reason: "not allowed" });
+    expect(await ask(peer, "read", "connection.log", { connectionId })).toEqual({
+      refused: "not allowed",
+    });
+    me.send(command);
+    expect(await me.next()).toMatchObject({ t: "result", ok: true });
+    expect((await me.next()).connections).toEqual([
+      { ...account, id: connectionId, confirmed: false, grants: [grant] },
+    ]);
+    expect(await peer.next()).not.toHaveProperty("connections");
+    expect(peer.texts.join("")).not.toContain(account.address);
+    const item = new ConnectionItem();
+    const target = { botId: grant.botId, connectionId, capability: "read" } as const;
+    const result = { outcome: "ok", count: 1, itemIds: [item] } as const;
+    record.beginConnectionAccess(target)(result);
+    const entry = {
+      ...target,
+      ...result,
+      itemIds: [ConnectionItem.idOf(item)],
+      id: 1,
+      at: expect.any(Number),
+      agent: "codex",
+      botSequence: 0,
+    };
+    expect(await ask(me, "read", "connection.log", { connectionId })).toEqual({
+      value: { entries: [entry] },
+    });
+    expect(me.texts.join("")).not.toMatch(/"(token|password|cookie|session|body)":/i);
+  });
+
+  const macCalls = [
+    "computer.set",
+    "computer.level",
+    "computer.level.undo",
+    "computer.settings",
+    "computer.view",
+    "computer.control",
+    "computer.input",
+  ];
+
+  it("#3753: a paired manager can only watch the virtual screen on this machine", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    expect(virtualScreen({ DISPLAY: ":1", XAUTHORITY: "/tmp/auth" }, record)).toBeUndefined();
+    expect(
+      virtualScreen(
+        { CLAWTRATE_VIRTUAL_SCREEN: "other:0", DISPLAY: "other:0", XAUTHORITY: "/tmp/auth" },
+        record,
+      ),
+    ).toBeUndefined();
+    const unavailable = virtualScreen(
+      {
+        CLAWTRATE_VIRTUAL_SCREEN: ":99",
+        DISPLAY: ":99",
+        XAUTHORITY: `${tempDir("screen-")}/missing`,
+      },
+      record,
+    );
+    expect(await unavailable!({ taskId, full: true }, new AbortController().signal)).toEqual({
+      value: { status: "display", working: false, control: false },
+    });
+    const preview = vi.fn(async () => ({ status: "frame" as const, jpeg: "test" }));
+    const callers = computerView({ preview }, () => undefined).callers(record, () => false);
+    const { port } = await serve(record, { virtualScreen: true, callers });
+    const { peer, frame } = await pair(port, (await makeCode(await owner(port))).code);
+    expect(frame).toMatchObject({ t: "welcome", virtualScreen: true });
+    expect(frame).not.toHaveProperty("macComputer");
+    for (const kind of macCalls.filter((kind) => kind !== "computer.view")) {
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+    }
+    expect(
+      await ask(peer, "call", "computer.view", { taskId: "missing", full: true }),
+    ).toHaveProperty("refused");
+    expect(preview).not.toHaveBeenCalled();
+    expect(await ask(peer, "call", "computer.view", { taskId, full: false })).toEqual({
+      value: { status: "frame", jpeg: "test", working: false, control: false },
+    });
+    expect(preview).toHaveBeenCalledWith(false);
+  });
 
   it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
     const { port, me } = await setUp();
@@ -233,6 +345,102 @@ describe("device sessions", () => {
     });
     expect(await peer.next()).toMatchObject({ ok: false, reason: "not allowed" });
   });
+  it("#3348: the installed Mac accepts a paired bot grant without giving a viewer or input access", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "start");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 3000 });
+    record.commit({
+      id: "access",
+      kind: "turn.request",
+      at: 4000,
+      payload: {
+        turnId,
+        requestId: "mac",
+        kind: "approval",
+        status: "open",
+        prompt: "Mac access",
+        action: { kind: "access", computer: "consent" },
+        options: [{ id: "allow_once", label: "Allow for this task" }],
+      },
+    });
+    const { port } = await serve(record, {
+      macComputer: "access",
+      callers: Object.fromEntries(macCalls.map((kind) => [kind, () => ({ value: null })])),
+    });
+    const me = await owner(port);
+    const { peer, frame } = await pair(port, (await makeCode(me)).code);
+    expect(frame).toMatchObject({ macComputer: true, macAccessOnly: true });
+    peer.send({
+      t: "command",
+      kind: "request.answer",
+      id: "yes",
+      payload: { turnId, requestId: "mac", answer: { optionId: "allow_once" } },
+    });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    for (const kind of [
+      "computer.set",
+      "computer.level",
+      "computer.level.undo",
+      "computer.settings",
+    ])
+      expect(await ask(peer, "call", kind)).toEqual({ value: null });
+    for (const kind of ["computer.view", "computer.control", "computer.input"])
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+  });
+
+  it("#3348: Mac access allows a paired manager to grant consent but only the Mac can settle a privacy card", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "start");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 3000 });
+    const called: string[] = [];
+    const { port } = await serve(record, {
+      macComputer: true,
+      callers: Object.fromEntries(
+        macCalls.map((kind) => [
+          kind,
+          () => {
+            called.push(kind);
+            return { value: null };
+          },
+        ]),
+      ),
+    });
+    const me = await owner(port);
+    const { peer, frame } = await pair(port, (await makeCode(me)).code, { name: "Office" });
+    expect(frame).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES, macComputer: true });
+    for (const kind of macCalls) expect(await ask(peer, "call", kind)).toEqual({ value: null });
+    expect(called).toEqual(macCalls);
+    expect(await ask(peer, "call", "agent.sign-in")).toEqual({ refused: "not allowed" });
+    for (const computer of ["consent", "accessibility", "recording"]) {
+      record.commit({
+        id: computer,
+        kind: "turn.request",
+        at: 4000,
+        payload: {
+          turnId,
+          requestId: computer,
+          kind: "approval",
+          status: "open",
+          prompt: "Mac access",
+          action: { kind: "access", computer },
+          options: [{ id: "allow_once", label: "Allow for this task" }],
+        },
+      });
+      const payload = { turnId, requestId: computer, answer: { optionId: "allow_once" } };
+      peer.send({ t: "command", kind: "request.answer", id: `answer-${computer}`, payload });
+      if (computer === "consent") expect(await peer.next()).toMatchObject({ ok: true });
+      else {
+        expect(await peer.next()).toMatchObject({ ok: false, reason: "not allowed" });
+        me.send({ t: "command", kind: "request.answer", id: `owner-${computer}`, payload });
+        expect(await me.next()).toMatchObject({ ok: false, reason: "not allowed" });
+      }
+    }
+  });
+
   it("may install an agent but never start or stop its sign-in: that is the owner's", async () => {
     const calls: string[] = [];
     const answer = (kind: string) => () => {
@@ -402,6 +610,24 @@ describe("device sessions", () => {
     expect((await hello(restarted.port, kept.token)).frame).toMatchObject({ t: "welcome" });
   });
 
+  it("#4317: are listed with when each last sent anything but a ping", async () => {
+    const { port, me, clock } = await setUp();
+    const { id, token } = await paired(port, (await makeCode(me)).code);
+    const activeAt = async () =>
+      ((await ask(me, "read", "devices.list")) as { value: Frame[] }).value[0]?.activeAt;
+    expect(await activeAt()).toBeUndefined();
+    const { peer: phone } = await hello(port, token);
+    const said = clock.now();
+    clock.advance(60_000);
+    phone.send({ t: "ping" });
+    expect(await phone.next()).toEqual({ t: "pong" });
+    expect(await activeAt()).toBe(said);
+    clock.advance(60_000);
+    await ask(phone, "read", "devices.list");
+    expect(await activeAt()).toBe(clock.now());
+    expect(((await ask(me, "read", "devices.list")) as { value: Frame[] }).value[0]?.id).toBe(id);
+  });
+
   it("are listed with no token or hash, and renamed by a caller with manage", async () => {
     const { port, me } = await setUp();
     // Its pairing socket is still open.
@@ -415,7 +641,14 @@ describe("device sessions", () => {
     await ask(me, "call", "device.rename", { deviceId: phone.id, name: "Tablet" });
     const { value } = (await ask(me, "read", "devices.list")) as { value: Frame[] };
     expect(value).toEqual([
-      { id: phone.id, name: "Tablet", createdAt: 0, lastSeenAt: 0, connected: true },
+      {
+        id: phone.id,
+        name: "Tablet",
+        createdAt: 0,
+        lastSeenAt: 0,
+        connected: true,
+        mayMark: "alone",
+      },
     ]);
   });
 });
@@ -485,6 +718,300 @@ describe("a code's host", () => {
   });
 });
 
+/** The owner's app says whether a device is theirs, for a mark with the `code` it shows. */
+const markDevice = (peer: Peer, deviceId: string, ownerDevice: boolean, code?: string) =>
+  ask(peer, "call", "device.owner.set", { deviceId, ownerDevice, ...(code && { code }) });
+/** The code the device of `peer` is shown. */
+const shownCode = async (peer: Peer) =>
+  ((await peer.call("device.owner.ask")).value as { code: string }).code;
+
+describe("the owner's devices", () => {
+  it("#4146: an Owner role alone, a read-only phone and an expired pairing cannot approve mail", () => {
+    const record = testRecord();
+    narrowSession(record, ["read", "operate", "owner"]);
+    narrowSession(record, ["read"]);
+    const rows = record.deviceRows();
+    const read = rows.all().find((row) => !row.scopes.includes("operate"))!.id;
+    const other = rows.all().find((row) => row.id !== read)!.id;
+    const clock = manualClock();
+    const devices = createDevices({ rows, clock, ended: () => {}, sharingChanged: () => {} });
+    onTestFinished(() => devices.close());
+    expect(devices.ownerApproval(other)()).toBe(false);
+    expect(devices.setOwnerDevice(read, true)).toBe(true);
+    expect(devices.ownerApproval(read)()).toBe(false);
+    expect(devices.setOwnerDevice(other, true)).toBe(true);
+    const current = devices.ownerApproval(other);
+    expect(current()).toBe(true);
+    clock.jump(DEVICE_SESSION_TTL_MS + 1);
+    expect(current()).toBe(false);
+  });
+
+  it("#3617: an existing pairing keeps its token and scopes through the upgrade and starts unmarked", async () => {
+    const path = recordPath();
+    const before = testRecord(path);
+    const token = narrowSession(before, ["read", "operate"]);
+    const id = before.deviceRows().all()[0]!.id;
+    before.close();
+    const raw = new DatabaseSync(path);
+    try {
+      recordAt(raw, 79);
+      expect(
+        raw
+          .prepare("PRAGMA table_info(devices)")
+          .all()
+          .map((column) => column.name),
+      ).not.toContain("owner_device");
+    } finally {
+      raw.close();
+    }
+    const { port, me, record } = await setUp(testRecord(path));
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: false }]);
+    expect(await ask(me, "read", "devices.list")).toEqual({
+      value: [
+        {
+          id,
+          name: "read operate",
+          createdAt: 0,
+          lastSeenAt: 0,
+          connected: false,
+          mayMark: "alone",
+        },
+      ],
+    });
+    const { peer, frame } = await hello(port, token);
+    expect(frame).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    expect(await markDevice(me, id, true, await shownCode(peer))).toEqual({ value: null });
+    expect(await ask(peer, "read", "devices.list")).toEqual({ refused: "not allowed" });
+    expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
+    expect((await hello(port, token)).frame).toMatchObject({ scopes: ["read", "operate"] });
+  });
+
+  it("#4146: only the owner on the engine's computer is told which devices they may say are theirs, and whether there is a team", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const phone = addDevice(record, db, null, ["read", "operate", "manage"]);
+    addDevice(record, db, "sam", ["read", "operate"]);
+    const { port } = await serve(record);
+    const me = await owner(port);
+    const { peer } = await hello(port, phone);
+    const marks = async (from: Peer) => {
+      const { value } = (await ask(from, "read", "devices.list")) as { value: Frame[] };
+      return value.map((each) => each.mayMark).toSorted();
+    };
+    // Never one that belongs to someone else.
+    expect(await marks(me)).toEqual(["alone", undefined]);
+    expect(await marks(peer)).toEqual([undefined, undefined]);
+    addPerson(db);
+    expect(await marks(me)).toEqual(["team", undefined]);
+  });
+
+  it("#4146: an iPhone nobody marked is told apart by the name its app gives, or by its address for notifications", async () => {
+    const { port, me } = await setUp();
+    const pair = async (name: string) => paired(port, (await makeCode(me)).code, { name });
+    const iphone = await pair("iPhone 17 Pro");
+    const renamed = await pair("iPhone Air");
+    await pair("Studio");
+    const { peer } = await hello(port, renamed.token);
+    await ask(peer, "call", "device.push.set", { address: "address-1" });
+    await ask(me, "call", "device.rename", { deviceId: renamed.id, name: "Pocket" });
+    const iphones = async (from: Peer) =>
+      ((await ask(from, "read", "devices.list")) as { value: Frame[] }).value
+        .filter((device) => device.iphone)
+        .map((device) => device.name);
+    expect(await iphones(me)).toEqual(["iPhone 17 Pro", "Pocket"]);
+    expect(await iphones((await hello(port, iphone.token)).peer)).toEqual([]);
+  });
+
+  it("#4146: an iPhone marked before devices showed a code stays marked, and the owner takes it back without one", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const first = await serve(record);
+    const { id, token } = await paired(first.port, (await makeCode(await owner(first.port))).code, {
+      name: "iPhone Air",
+    });
+    await first.close();
+    // As an engine from before left it.
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE devices SET owner_device = 1 WHERE id = ?").run(id);
+    db.close();
+    const { port } = await serve(record);
+    const me = await owner(port);
+    const listed = async () =>
+      ((await ask(me, "read", "devices.list")) as { value: Frame[] }).value[0]!;
+    expect(await listed()).toMatchObject({ id, ownerDevice: true });
+    expect(await listed()).not.toHaveProperty("mayMark");
+    const { peer } = await hello(port, token);
+    expect(await ask(peer, "call", "device.owner.get")).toEqual({ value: { mine: true } });
+    expect(await markDevice(me, id, false)).toEqual({ value: null });
+    expect(await listed()).toMatchObject({ id, mayMark: "alone", iphone: true });
+    expect(await listed()).not.toHaveProperty("ownerDevice");
+  });
+
+  it("#3617: only the local owner can see or change the mark, even after a rename and restart", async () => {
+    const record = testRecord();
+    const clock = manualClock();
+    const first = await serve(record, { clock });
+    const me = await owner(first.port);
+    const phone = await paired(first.port, (await makeCode(me)).code, { name: "Phone" });
+    const device = (await hello(first.port, phone.token)).peer;
+    expect(await markDevice(device, phone.id, true)).toEqual({ refused: "not allowed" });
+    expect(
+      await ask(device, "call", "device.owner.set", {
+        deviceId: phone.id,
+        ownerDevice: true,
+        localOwner: true,
+      }),
+    ).toEqual({ refused: "not allowed" });
+    expect(await markDevice(me, phone.id, true, await shownCode(device))).toEqual({
+      value: null,
+    });
+    expect(
+      await ask(device, "call", "device.rename", { deviceId: phone.id, name: "Renamed" }),
+    ).toEqual({ value: null });
+    const shown = {
+      id: phone.id,
+      name: "Renamed",
+      createdAt: 0,
+      lastSeenAt: 0,
+      connected: true,
+      activeAt: 0,
+    };
+    expect(await ask(device, "read", "devices.list", { localOwner: true })).toEqual({
+      value: [shown],
+    });
+    expect(await ask(me, "read", "devices.list")).toEqual({
+      value: [{ ...shown, ownerDevice: true }],
+    });
+    expect(await markDevice(device, phone.id, false)).toEqual({ refused: "not allowed" });
+    expect(await ask(device, "call", "sharing.off")).toEqual({ refused: "not allowed" });
+    await first.close();
+
+    const next = await serve(record, { clock });
+    const again = await owner(next.port);
+    expect((await hello(next.port, phone.token)).frame).toMatchObject({ scopes: DEVICE_SCOPES });
+    expect(await ask(again, "read", "devices.list")).toEqual({
+      value: [{ ...shown, ownerDevice: true }],
+    });
+    expect(await markDevice(again, phone.id, false)).toEqual({ value: null });
+    expect(record.deviceRows().all()).toMatchObject([{ id: phone.id, ownerDevice: false }]);
+    expect(await ask(again, "read", "devices.list")).toEqual({
+      value: [{ ...shown, mayMark: "alone" }],
+    });
+    expect((await hello(next.port, phone.token)).frame).toMatchObject({ scopes: DEVICE_SCOPES });
+  });
+
+  it("#3617: an owner credential through a custom host cannot set or read the mark", async () => {
+    const record = testRecord();
+    const token = narrowSession(record, ["read"]);
+    const id = record.deviceRows().all()[0]!.id;
+    record.markDevice(id, true);
+    const host = "engine.example.com";
+    const { port } = await serve(record, { clock: manualClock(), allowedHosts: [host] });
+    const { peer, frame } = await hello(port, SECRET, host);
+    expect(frame).toMatchObject({ t: "welcome", scopes: expect.arrayContaining(["owner"]) });
+    expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
+    expect((await hello(port, token, host)).frame).toMatchObject({ scopes: ["read"] });
+    expect(await ask(peer, "read", "devices.list")).toEqual({
+      value: [{ id, name: "read", createdAt: 0, lastSeenAt: 0, connected: true, activeAt: 0 }],
+    });
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a listener on all addresses cannot mark a phone even with a loopback host", async () => {
+    const record = testRecord();
+    narrowSession(record, ["read", "operate"]);
+    const id = record.deviceRows().all()[0]!.id;
+    record.markDevice(id, true);
+    const ownerSecret = SECRET + randomBytes(32).toString("base64url");
+    const server = await serve(record, { clock: manualClock(), host: "0.0.0.0", ownerSecret });
+    const { peer, frame } = await hello(server.port, ownerSecret);
+    expect(frame).toMatchObject({ t: "welcome", scopes: expect.arrayContaining(["owner"]) });
+    expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
+    expect(await ask(peer, "read", "devices.list")).toEqual({
+      value: [{ id, name: "read operate", createdAt: 0, lastSeenAt: 0, connected: false }],
+    });
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a second hello cannot turn a paired socket into the owner", async () => {
+    const { port, me, record } = await setUp();
+    const { peer, frame } = await pair(port, (await makeCode(me)).code);
+    const { id } = (frame as { device: { id: string } }).device;
+    expect(await markDevice(me, id, true, await shownCode(peer))).toEqual({ value: null });
+    // A read already on the socket is answered before the refusal, without the mark.
+    const stream = (peer.socket as unknown as { _socket: Socket })._socket;
+    stream.cork();
+    peer.send({ t: "read", id: "list", kind: "devices.list", payload: {} });
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    stream.uncork();
+    const list = await peer.next();
+    expect(list).toMatchObject({ t: "answer", id: "list", ok: true, value: [{ id }] });
+    expect((list.value as Frame[])[0]).not.toHaveProperty("ownerDevice");
+    expect(await peer.next()).toEqual({ t: "refused", reason: "malformed" });
+    await peer.closed;
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a mark needs a live device, an explicit choice and no extra claims", async () => {
+    const record = testRecord();
+    narrowSession(record, ["work"]);
+    const machine = record.deviceRows().all()[0]!;
+    const { port, me } = await setUp(record);
+    expect(await markDevice(me, machine.id, true, "ABCDEFGH")).toEqual({
+      refused: "No such device.",
+    });
+    const { id } = await paired(port, (await makeCode(me)).code);
+    expect(await markDevice(me, "missing", true, "ABCDEFGH")).toEqual({
+      refused: "No such device.",
+    });
+    for (const fields of [
+      {},
+      { ownerDevice: 1 },
+      { ownerDevice: "true" },
+      { ownerDevice: true },
+      { ownerDevice: true, scopes: ["owner"] },
+    ]) {
+      expect(await ask(me, "call", "device.owner.set", { deviceId: id, ...fields })).toHaveProperty(
+        "refused",
+      );
+    }
+    expect(
+      record
+        .deviceRows()
+        .all()
+        .every((row) => !row.ownerDevice),
+    ).toBe(true);
+  });
+
+  it("#3617: revocation, expiry and sharing off erase the mark and pairing again never inherits it", async () => {
+    const { record, me, clock, port } = await setUp();
+    const add = async () => {
+      const { peer, frame } = await pair(port, (await makeCode(me)).code, { name: "Phone" });
+      const { id } = (frame as { device: { id: string } }).device;
+      expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: false }]);
+      expect(await markDevice(me, id, true, await shownCode(peer))).toEqual({ value: null });
+      return id;
+    };
+    const revoked = await add();
+    await ask(me, "call", "device.revoke", { deviceId: revoked });
+    expect(record.deviceRows().all()).toEqual([]);
+    // Marked in the record: a phone that asks for its code has used its session.
+    const { id: expired } = await paired(port, (await makeCode(me)).code, { name: "Phone" });
+    record.markDevice(expired, true);
+    expect(record.deviceRows().all()).toMatchObject([{ id: expired, ownerDevice: true }]);
+    expect(expired).not.toBe(revoked);
+    // The owner's choice does not claim the session or count as the phone's use.
+    clock.jump(UNCLAIMED_SESSION_MS + 1);
+    expect(await markDevice(me, expired, true, "ABCDEFGH")).toEqual({ refused: "No such device." });
+    expect(record.deviceRows().all()).toEqual([]);
+    await add();
+    await ask(me, "call", "sharing.off");
+    expect(record.deviceRows().all()).toEqual([]);
+  });
+});
+
 describe("migration 13", () => {
   it("adds the device sessions to a record that holds bots, tasks and turns, and changes nothing else", () => {
     const path = recordPath();
@@ -499,8 +1026,9 @@ describe("migration 13", () => {
       Object.fromEntries(
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
       );
-    // A record from before the client's mark has none: the column comes back at its default.
-    db.exec("UPDATE messages SET by_client = 0, command_id = NULL");
+    // A record from before the client's mark has none: the column comes back at its default. Nor
+    // was it kept then whether carried words are known to be one person's.
+    db.exec("UPDATE messages SET by_client = 0, command_id = NULL, unproven = NULL");
     const before = read(db);
     // The later migrations' columns of the devices' table go with it.
     db.exec(`${BEFORE_MESSAGE_FILES} DROP TABLE devices;`);
@@ -615,6 +1143,92 @@ describe("a session's end", () => {
     await hello(port, token);
     clock.advance(DEVICE_SESSION_TTL_MS + 1);
     expect(await untilPong(watcher)).toEqual([{ on: true, devices: 0 }]);
+  });
+});
+
+/** An engine served with a tunnel whose host is `host()`, looked up as each code is made. */
+async function withTunnel(host: () => string | undefined | Promise<string | undefined>) {
+  const record = testRecord();
+  const shell = { on: false, available: true, looking: false, working: false, command: "" };
+  const server = await serve(record, {
+    clock: manualClock(),
+    tunnel: {
+      shell: () => shell,
+      subscribe: () => () => {},
+      followed() {},
+      host: () => "engine.tailnet.example",
+      freshHost: async () => host(),
+    },
+  });
+  return { port: server.port, me: await owner(server.port) };
+}
+
+describe("a phone's code asked for on the engine's own computer", () => {
+  const NONE = "No phone can reach this computer yet.";
+
+  it("#4124: names the tunnel's host once it serves the engine, and is refused before", async () => {
+    let host: string | undefined;
+    const { port, me } = await withTunnel(() => host);
+    const app = await paired(port, (await makeCode(me)).code, { name: "Studio Mac" });
+    const { peer, frame } = await hello(port, app.token);
+    expect(frame).toMatchObject({ t: "welcome", phoneCodes: true });
+    const phone = { phone: true };
+    expect(await ask(peer, "call", "device.code.create", phone)).toEqual({ refused: NONE });
+    host = "engine.tailnet.example";
+    expect(await ask(peer, "call", "device.code.create", phone)).toMatchObject({ value: { host } });
+    // Asked for without it, a code is for the host the device came in by, as ever.
+    expect(await makeCode(peer)).toMatchObject({ host: `127.0.0.1:${port}` });
+    // It goes with nothing else, and makes no work code.
+    for (const [kind, payload] of [
+      ["device.code.create", { phone: true, host }],
+      ["device.code.create", { phone: "yes" }],
+      ["machine.code.create", phone],
+    ] as const)
+      expect(await ask(peer, "call", kind, payload)).toEqual({
+        refused: "Only a host may be given.",
+      });
+  });
+
+  it("#4124: a device in by another host is told of no such codes, and gets one for its own host alone", async () => {
+    const host = "engine.tailnet.example";
+    const { port, me } = await withTunnel(() => "other.tailnet.example");
+    const far = await paired(port, (await makeCode(me, { host })).code, { host });
+    const { peer, frame } = await hello(port, far.token, host);
+    expect(frame).toMatchObject({ t: "welcome" });
+    expect(frame).not.toHaveProperty("phoneCodes");
+    expect(await ask(peer, "call", "device.code.create", { phone: true })).toMatchObject({
+      value: { host },
+    });
+  });
+
+  it("#4124: the owner and a device that may not manage are told of no such codes", async () => {
+    const record = testRecord();
+    const reader = narrowSession(record, ["read"]);
+    const { port } = await setUp(record);
+    expect((await hello(port, reader)).frame).not.toHaveProperty("phoneCodes");
+    expect((await hello(port, SECRET)).frame).not.toHaveProperty("phoneCodes");
+  });
+
+  it("#4124: a device removed while the host was looked up gets no code, and none is made", async () => {
+    let looked!: () => void;
+    let found!: (host: string) => void;
+    const looking = new Promise<void>((resolve) => (looked = resolve));
+    const answer = new Promise<string>((resolve) => (found = resolve));
+    const { port, me } = await withTunnel(() => (looked(), answer));
+    const app = await paired(port, (await makeCode(me, { host: null })).code);
+    const { peer } = await hello(port, app.token);
+    peer.send({ t: "call", id: "late", kind: "device.code.create", payload: { phone: true } });
+    await looking;
+    await ask(me, "call", "device.revoke", { deviceId: app.id });
+    // As many codes as may be alive: one more would push out the oldest.
+    const oldest = await makeCode(me, { host: null });
+    for (let more = 1; more < MAX_LIVE_CODES; more++) await makeCode(me, { host: null });
+    found("engine.tailnet.example");
+    await peer.closed;
+    // The late ask is over by the time the engine answers another.
+    await ask(me, "read", "devices.list");
+    expect(peer.texts.join("\n")).not.toContain('"code"');
+    await paired(port, oldest.code);
   });
 });
 
@@ -756,3 +1370,117 @@ describe("device.paired", () => {
     expect(await noticesUntilPong(me)).toEqual([notice]);
   });
 });
+
+async function grantPeers() {
+  const { port, me, record } = await setUp();
+  const send = async (who: Peer, id: string, kind: string, payload: Frame) => {
+    who.send({ t: "command", id, kind, payload });
+    return who.next();
+  };
+  const botId = "bot-1";
+  const { account, connectionId } = testConnection(record);
+  const { peer, frame } = await pair(port, (await makeCode(me)).code);
+  const grant = (id: string, mode: string, reviewed = record.shell().sequence, target = botId) =>
+    send(me, id, "grant.set", { connectionId, botId: target, capability: "read", mode, reviewed });
+  const settings = (id: string) => send(peer, id, "settings.set", { turnLimitMinutes: 50 });
+  return { me, peer, frame, account, connectionId, record, grant, send, settings };
+}
+
+it("#3616: another command's receipt cannot report a successful revocation", async () => {
+  const { grant, settings, record } = await grantPeers();
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  expect(await settings("taken")).toMatchObject({ ok: true });
+  expect(await grant("taken", "off")).toMatchObject({ ok: false, reason: "Command id conflict." });
+  expect(record.shell().connections?.[0]?.grants).toHaveLength(1);
+  expect(await grant("revoke", "off")).toMatchObject({ ok: true });
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+it("#3616: a paired manager cannot recover a grant refusal through another command", async () => {
+  const { grant, settings } = await grantPeers();
+  const refused = await grant("taken", "bad");
+  expect(refused.ok).toBe(false);
+  const collision = await settings("taken");
+  expect(collision.reason).not.toBe(refused.reason);
+  expect(collision).toMatchObject({ ok: false, reason: "Command id conflict." });
+});
+
+it("#3616: no grant can start while the owner's removal is pending", async () => {
+  const { grant, me, record, send } = await grantPeers();
+  expect(await send(me, "remove", "bot.remove", { botId: "bot-1" })).toMatchObject({ ok: true });
+  expect(await grant("late", "allow")).toMatchObject({ ok: false });
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+it("#3616: a paired manager cannot recover the account id through a creation receipt", async () => {
+  const { settings } = await grantPeers();
+  expect(await settings("add")).toMatchObject({ ok: false, reason: "Command id conflict." });
+});
+
+it("#3616: saving the same agent cannot invalidate a revocation the owner already reviewed", async () => {
+  const { grant, record, peer, send } = await grantPeers();
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  const reviewed = record.shell().sequence;
+  const saved = await send(peer, "same", "bot.update", { botId: "bot-1", agent: "codex" });
+  expect(saved.ok).toBe(true);
+  expect((await grant("off", "off", reviewed)).ok).toBe(true);
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+async function removeMaple(allow: boolean, ownerRemoves = false) {
+  const f = await grantPeers();
+  const { record, send, me, peer, connectionId, grant } = f;
+  const worker = record.startWorker({
+    handlers: botEffectHandlers(record, tempDir("account-bots-")),
+  });
+  const botId = "maple";
+  const create = { name: "Maple", job: "Files notes", agent: "codex" };
+  expect((await send(me, "create", "bot.create", create)).ok).toBe(true);
+  await worker.drain();
+  expect((await grant("keep", "allow")).ok).toBe(true);
+  const set = await grant("set", allow ? "allow" : "off", record.shell().sequence, botId);
+  expect(set.ok).toBe(true);
+  const reviewed = record.shell().sequence;
+  const who = ownerRemoves ? me : peer;
+  expect((await send(who, "remove", "bot.remove", { botId, removedBy: "spoof" })).ok).toBe(true);
+  const answer = who.texts.at(-1);
+  await worker.drain();
+  expect(record.view((s) => s.bot(botId)?.status)).toBe("removed");
+  const kept = [{ botId: "bot-1", capability: "read", mode: "allow" }];
+  expect(record.shell().connections).toEqual([
+    { ...f.account, id: connectionId, confirmed: false, grants: kept },
+  ]);
+  return { ...f, worker, botId, reviewed, answer, kept };
+}
+
+it("#3616: a manager gets the same removal bytes with and without grants", async () => {
+  const granted = await removeMaple(true);
+  const off = await removeMaple(false);
+  expect(granted.answer).toContain('"ok":true');
+  expect(granted.answer).toBe(off.answer);
+});
+
+for (const by of ["manager", "owner"]) {
+  it(`#3616: restoration by the ${by} leaves every grant off even after a late write`, async () => {
+    const { record, worker, me, peer, send, botId, reviewed, grant, kept } =
+      await removeMaple(true);
+    expect((await send(by === "owner" ? me : peer, "restore", "bot.restore", { botId })).ok).toBe(
+      true,
+    );
+    await worker.drain();
+    expect(record.view((s) => s.bot(botId)?.status)).toBe("ready");
+    expect((await grant("late", "allow", reviewed, botId)).ok).toBe(false);
+    expect(record.shell().connections?.[0]?.grants).toEqual(kept);
+  });
+
+  it(`#3616: only the owner sees a removal by the ${by} in account history`, async () => {
+    const { me, peer, frame, botId, connectionId } = await removeMaple(true, by === "owner");
+    const removedBy = by === "owner" ? "owner" : (frame.device as Frame).id;
+    expect(await ask(peer, "read", "connection.log", { connectionId })).toEqual({
+      refused: "not allowed",
+    });
+    expect(await ask(me, "read", "connection.log", { connectionId })).toMatchObject({
+      value: { entries: [{ botId, capability: "bot.remove", outcome: "ok", removedBy }] },
+    });
+  });
+}

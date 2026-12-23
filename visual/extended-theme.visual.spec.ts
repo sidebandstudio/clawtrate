@@ -4,6 +4,7 @@ import {
   enableExtended,
   expect,
   openFixture,
+  reloadFixture,
   OTTO_DISK,
   settingsPage,
   SIZES,
@@ -41,6 +42,8 @@ test("Extended gives both sides room and uses a quieter scene before making repl
   await expect(layer).toHaveAttribute("data-contrast", "quiet");
   await expect(layer).toHaveCSS("--scene-tint", "80%");
   await expect(layer).not.toHaveAttribute("data-solid", "");
+  // The switch's colour fade is over once its class is gone.
+  await expect(page.locator("html")).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   await expect(reply).toHaveCSS("background-color", /0.94/);
 });
 
@@ -54,12 +57,11 @@ test("the local switch works without Studio, persists and can be undone", async 
   await toggle(page).click();
   await expect(toggle(page)).toHaveAccessibleDescription("Colors only");
   await expect(wallpaper(page)).toHaveCount(0);
-  await page.reload();
-  await page.locator(".app").waitFor();
+  await reloadFixture(page);
   await appearance(page);
   await expect(toggle(page)).not.toBeChecked();
   await toggle(page).click();
-  await page.getByTitle("Undo extended style").click();
+  await page.getByRole("button", { name: "Undo extended style", exact: true }).click();
   await expect(toggle(page)).not.toBeChecked();
 });
 
@@ -83,9 +85,9 @@ test("switching while designing stops the question and Undo restores the style",
     await expect(prompt).toHaveValue("a quiet shoreline");
     await expect(toggle(page)).toBeChecked({ checked: !on });
   }
-  await studio.getByTitle("Undo extended style").click();
+  await studio.getByRole("button", { name: "Undo extended style", exact: true }).click();
   await expect(toggle(page)).not.toBeChecked();
-  await studio.getByTitle("Undo colors only").click();
+  await studio.getByRole("button", { name: "Undo colors only", exact: true }).click();
   await expect(toggle(page)).toBeChecked();
 });
 
@@ -295,13 +297,13 @@ test("setting a local picture enables Extended and one Undo restores both the th
   await expect(toggle(page)).not.toBeChecked();
   await installPicture(page);
   await expect(toggle(page)).toBeChecked();
-  await page.getByTitle("Undo My wallpaper").click();
+  await page.getByRole("button", { name: "Undo new theme", exact: true }).click();
   await expect(toggle(page)).not.toBeChecked();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("transcript")).toBeVisible();
   await expect(page.locator(".conversation-wallpaper, .chat-landscape")).toHaveCount(0);
-  await page.reload();
+  await reloadFixture(page);
   await appearance(page);
   await expect(toggle(page)).not.toBeChecked();
 });
@@ -313,7 +315,7 @@ test("a newer theme in another window retires the wallpaper Undo in Studio", asy
   await openFixture(page, scene + "&designer=on");
   await appearance(page);
   await installPicture(page);
-  const undo = page.getByTitle("Undo My wallpaper");
+  const undo = page.getByRole("button", { name: "Undo new theme", exact: true });
   await expect(undo).toBeVisible();
   const other = await context.newPage();
   await openFixture(other, scene);
@@ -346,7 +348,9 @@ test("a picture wins over a scene, Colors only hides both, and removing the pict
     localStorage.setItem(key, JSON.stringify(themes));
   });
   await page.reload();
-  await expect(picture).toBeVisible();
+  // A local picture is saved framed in full: the frame shows it, the picture element stays behind.
+  await expect(page.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
+  await expect(picture).toBeHidden();
   await expect(wallpaper(page)).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
   await appearance(page);
@@ -366,7 +370,9 @@ test("a picture wins over a scene, Colors only hides both, and removing the pict
     }
   });
   await page.reload();
-  await expect(wallpaper(page)).toBeVisible();
+  // The scene keeps the theme's Full framing.
+  await expect(page.locator(".chat-landscape > .scene-frame")).toBeVisible();
+  await expect(wallpaper(page)).toBeAttached();
   await expect(picture).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
 });
@@ -400,10 +406,10 @@ test("Undo removes the local picture and shows the previous theme's scene again"
   await page.getByRole("button", { name: "Use Iris", exact: true }).click();
   await installPicture(page);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".conversation-wallpaper img")).toBeVisible();
+  await expect(page.locator(".conversation-wallpaper > .scene-frame")).toBeVisible();
   await expect(page.locator(".chat-landscape")).toHaveCount(0);
   await appearance(page);
-  await page.getByTitle("Undo My wallpaper").click();
+  await page.getByRole("button", { name: "Undo new theme", exact: true }).click();
   await expect(toggle(page)).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveAttribute("data-palette", "iris");

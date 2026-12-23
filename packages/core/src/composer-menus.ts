@@ -31,7 +31,7 @@
 // What a row shows is scrubbed of the credentials the client holds (`scrub`) before it is cut to
 // its bound, so no part of one is left; a row whose inserted text carries one is left out.
 
-import { asRecord, type RawRecord } from "./mapping.ts";
+import { asRecord } from "./mapping.ts";
 import { threadLinkMarkdown, UNTITLED_THREAD } from "./thread-link.ts";
 import type { Task } from "./types.ts";
 
@@ -57,11 +57,12 @@ export type MenuRow = {
    * agent program's skill or command. Absent on a gateway.
    */
   source?: "bot" | "agent";
+  /** A bot's row: that bot's id, which a message sent straight to it names. */
+  botId?: string;
 };
 
 /** The most rows one menu answer carries, and the longest description, so it fits one frame. */
 export const MAX_MENU_ROWS = 200;
-const MAX_DESCRIPTION_CHARS = 160;
 const MAX_NAME_CHARS = 120;
 /** The longest text a row inserts. */
 export const MAX_INSERT_CHARS = 256;
@@ -89,146 +90,6 @@ const cut = (text: string | null, max: number) =>
 type Scrub = (text: string) => string;
 const none: Scrub = (text) => text;
 const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
-const scrubbed = (text: string | null, scrub: Scrub) => (text === null ? null : scrub(text));
-
-/** A library skill's generated command name (`s_<slug>_<id>`): one word, as `/skill` takes it. */
-const COMMAND_NAME = /^[A-Za-z0-9_-]{1,128}$/;
-
-/**
- * The task's library skills from a `skills.library.list {sessionKey}` answer, then, when
- * `canAttach`, the person's own enabled skills the task could attach. Whose a skill is comes from
- * the gateway alone: its `ownerProfileId` against the answer's own `profileId`, the profile this
- * connection acts for. A skill with no owner the answer can match is the team's.
- */
-function libraryRows(libraryAnswer: unknown, canAttach: boolean, scrub: Scrub): MenuRow[] {
-  const answer = asRecord(libraryAnswer);
-  const self = str(answer?.profileId);
-  const session = asRecord(answer?.session);
-  const row = (entry: unknown, attachable: boolean): MenuRow[] => {
-    const skill = asRecord(entry);
-    const command = str(skill?.name);
-    if (!skill || !command || !COMMAND_NAME.test(command) || scrub(command) !== command) return [];
-    const mine = self !== null && str(skill.ownerProfileId) === self;
-    let attach: MenuRow["attach"];
-    if (attachable) {
-      const skillId = str(skill.skillId);
-      const revision = str(skill.revision);
-      if (!mine || skill.enabled !== true || skill.removed === true || !skillId || !revision)
-        return [];
-      attach = { skillId, revision };
-    }
-    return [
-      {
-        kind: mine ? "your-skill" : "team-skill",
-        name: cut(scrub(str(skill.slug) ?? command), MAX_NAME_CHARS)!,
-        description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
-        insert: `/skill ${command}`,
-        ...(attach ? { attach } : {}),
-      },
-    ];
-  };
-  const list = (value: unknown) => (Array.isArray(value) ? value : []);
-  return [
-    ...list(session?.selections).flatMap((entry) => row(entry, false)),
-    ...(canAttach ? list(session?.attachable).flatMap((entry) => row(entry, true)) : []),
-  ];
-}
-
-/**
- * The command that runs a skill `skills.library.activate` attached, from its answer: the task's
- * selections now, which must hold that skill at that revision. Null when they don't.
- */
-export function attachedCommand(answer: unknown, skillId: string, revision: string): string | null {
-  const selections = asRecord(answer)?.selections;
-  for (const entry of Array.isArray(selections) ? selections : []) {
-    const skill = asRecord(entry);
-    const command = str(skill?.name);
-    if (skill?.skillId === skillId && skill.revision === revision && command)
-      return COMMAND_NAME.test(command) ? command : null;
-  }
-  return null;
-}
-
-/** Whether a `skills.library.activate` detach answer's selections leave that skill out. */
-export function detached(answer: unknown, skillId: string): boolean {
-  const selections = asRecord(answer)?.selections;
-  return (
-    Array.isArray(selections) && !selections.some((entry) => asRecord(entry)?.skillId === skillId)
-  );
-}
-
-/**
- * The "/" menu from `skills.library.list`, `skills.status` and `chat.metadata` answers.
- * `canAttach`: the connection may attach a library skill to the task (`operator.write`).
- */
-export function slashRows(
-  skillsAnswer: unknown,
-  metadataAnswer: unknown,
-  libraryAnswer: unknown = null,
-  canAttach = false,
-  scrub: Scrub = none,
-  query = "",
-): MenuRow[] {
-  const commands = (
-    Array.isArray(asRecord(metadataAnswer)?.commands) ? asRecord(metadataAnswer)!.commands : []
-  ) as unknown[];
-  const commandOf = new Map<string, RawRecord>();
-  for (const entry of commands) {
-    const command = asRecord(entry);
-    const name = str(command?.name);
-    if (command && name) commandOf.set(name, command);
-  }
-  const aliasesOf = (command: RawRecord | undefined) => {
-    const aliases = Array.isArray(command?.textAliases) ? command.textAliases : [];
-    return aliases.map(str).filter((each): each is string => each?.startsWith("/") === true);
-  };
-  const otherAliases = (aliases: string[]) => {
-    const other = aliases
-      .slice(1)
-      .filter((each) => each.length <= MAX_INSERT_CHARS && scrub(each) === each);
-    return other.length > 0 ? { aliases: other } : {};
-  };
-  const rows = libraryRows(libraryAnswer, canAttach, scrub);
-  // A library skill's command, should the gateway list it, is that skill's row, not a Command.
-  const skillCommands = new Set(rows.map((row) => row.insert.slice("/skill ".length)));
-  const skills = (
-    Array.isArray(asRecord(skillsAnswer)?.skills) ? asRecord(skillsAnswer)!.skills : []
-  ) as unknown[];
-  for (const entry of skills) {
-    const skill = asRecord(entry);
-    const name = str(skill?.name);
-    if (!skill || !name || skill.userInvocable !== true || skill.eligible !== true) continue;
-    if (skill.disabled === true) continue;
-    // The gateway names a skill's command with its dashes as underscores.
-    const commandName = name.replace(/-/g, "_");
-    skillCommands.add(commandName);
-    const aliases = aliasesOf(commandOf.get(commandName));
-    const insert = aliases[0] ?? `/skill ${name}`;
-    // A row is chosen by its text: one too long to keep whole is left out, never cut.
-    if (insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
-    rows.push({
-      kind: "skill",
-      name: cut(scrub(name), MAX_NAME_CHARS)!,
-      description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
-      insert,
-      ...otherAliases(aliases),
-    });
-  }
-  for (const [name, command] of commandOf) {
-    if (skillCommands.has(name)) continue;
-    const aliases = aliasesOf(command);
-    const insert = aliases[0];
-    if (!insert || insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
-    rows.push({
-      kind: "command",
-      name: cut(insert.slice(1), MAX_NAME_CHARS)!,
-      description: cut(scrubbed(str(command.description), scrub), MAX_DESCRIPTION_CHARS),
-      insert,
-      ...otherAliases(aliases),
-    });
-  }
-  return takeMatches(rows, query);
-}
 
 /** The "@" menu: the bots the state lists, then the routines a `cron.list` answer names. */
 export function mentionRows(
@@ -245,6 +106,7 @@ export function mentionRows(
       name: cut(bot.name, MAX_NAME_CHARS)!,
       description: null,
       insert: `@${bot.name}`,
+      botId: bot.id,
     }));
   const jobs = (
     Array.isArray(asRecord(cronAnswer)?.jobs) ? asRecord(cronAnswer)!.jobs : []

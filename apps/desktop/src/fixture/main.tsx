@@ -4,6 +4,7 @@
 //
 // The address picks what to show:
 //   ?scene=main            one of SCENES in bridge-fixture.ts, or of CARD_SCENES in cards.ts
+//   &gateway=on            an OpenClaw gateway's read-only pairing instead of this Mac's engine
 //   &bot=otto&task=<key>   the bot and task to open (stored as the app stores them)
 //   &panel=open            the Work pane
 //   &theme=dark            the app's own theme override
@@ -22,13 +23,32 @@
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
+//   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
+//   &calls=history, &calls=on, &calls=none         past calls with the task's bot, or none (call-scene.ts)
+//   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
+//   &speech=words, &languages=several …             Dictate on the scripted speech source (speech.ts)
+//   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
+//   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
+//   &services=linked, &services=confirm …           Slack and Discord in Connections (service-links.ts)
+//   &waits=reply, &waits=late …                     what waits from them in the open chat (service-waits.ts)
+//   &t3code=on, &t3code=missing …                  T3 Code in Connections (t3code.ts)
+//   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
+//   &teams=one, &teams=lead-gone …                  Settings' Bot teams on the engine (bot-teams.ts)
 
-import type { HapticKind } from "@clawtrate/core";
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import type { HapticKind, ThermalState } from "@clawtrate/core";
+import {
+  App,
+  BridgeProvider,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+  SendAskOffered,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
+import { answerBudgetEdits, type BudgetAnswer } from "./bot-pages.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
 import { CARD_TASKS, isCardScene } from "./cards.ts";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
@@ -38,6 +58,7 @@ import { accountParams } from "./accounts.ts";
 import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
+import { skillsParam } from "./skills.ts";
 import { settingsParam } from "./gateway-settings.ts";
 import { FIXTURE_SHORT_BETA, fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
@@ -47,6 +68,18 @@ import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
 import { engineUpdateScene, isEngineUpdateScene } from "./engine-update.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
+import { callScene } from "./call-scene.ts";
+import { fixtureCallSpeech } from "./call-speech.ts";
+import { fixtureSpeech } from "./speech.ts";
+import { botTeamsScene, isBotTeamsScene } from "./bot-teams.ts";
+import { connectionsScene, isConnectionsScene } from "./connections.ts";
+import { isServicesScene, servicesSay, servicesScene, servicesStep } from "./service-links.ts";
+import { isWaitsScene, waitsScene, waitsStep } from "./service-waits.ts";
+import { isT3CodeScene, t3CodeScene } from "./t3code.ts";
+import { keepCaptionColor } from "../renderer/caption-color.ts";
+import { followComputerKeys } from "../renderer/computer-keys.ts";
+import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
+import { menuKeys } from "../window-keys.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -67,7 +100,7 @@ function seedPreferences() {
   }
   // A card scene opens its own task unless the address names one.
   const card = isCardScene(params.get("scene"))
-    ? params.get("scene")!.startsWith("received")
+    ? params.get("scene")!.startsWith("received") || params.get("scene") === "t3-heard"
       ? CARD_TASKS.marlow
       : CARD_TASKS.otto
     : null;
@@ -104,6 +137,68 @@ if (params.get("host") === "mac") {
   document.documentElement.dataset.platform = "darwin";
   document.documentElement.style.setProperty("--window-zoom", params.get("zoom") ?? "1");
 }
+// The Windows app's title row at the zoom `zoom` names: its caption buttons, 137 × 40 DIP at the
+// right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them; `caption=left`
+// for a window laid out right to left, which has them at the left, and `caption=system` for a
+// window whose env() is left to say. `fullScreen=true` opens in full screen, where Windows still
+// gives the buttons' place, and `windowFullScreen` enters and leaves it, as the main process
+// tells the page. Each request for the window's menu is kept in `windowMenus`. The window's own
+// watch on F10 and Alt, before the page (main/index.ts), is the first listener here, and opens the
+// menu where the window does: under the brand, or at the row's foot where no brand is shown. The
+// caption buttons' colour is named in the theme-color meta tag, as the app names it.
+const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
+const windowMenu = {
+  open: (at: (typeof windowMenus)[number]) => void windowMenus.push(at),
+};
+const windowFullScreen = (full: boolean) =>
+  document.documentElement.toggleAttribute("data-full-screen", full);
+const onWindows = params.get("host") === "windows";
+if (onWindows) {
+  const zoom = Number(params.get("zoom") ?? "1");
+  const caption = params.get("caption");
+  const root = document.documentElement;
+  root.dataset.host = "desktop";
+  root.dataset.platform = "win32";
+  keepCaptionColor();
+  if (caption !== "system") {
+    root.style.setProperty("--titlebar-area-x", `${caption === "left" ? 137 / zoom : 0}px`);
+    root.style.setProperty("--titlebar-area-width", `calc(100vw - ${137 / zoom}px)`);
+    root.style.setProperty("--titlebar-area-height", `${40 / zoom}px`);
+  }
+  windowFullScreen(params.get("fullScreen") === "true");
+  let computerKeys = false;
+  followComputerKeys((focused) => {
+    computerKeys = focused;
+  });
+  const keys = menuKeys();
+  const watch = (type: "keyDown" | "keyUp") => (event: KeyboardEvent) => {
+    const key = {
+      type,
+      key: event.key,
+      isAutoRepeat: event.repeat,
+      isComposing: event.isComposing,
+      shift: event.shiftKey,
+      control: event.ctrlKey,
+      alt: event.altKey,
+      meta: event.metaKey,
+    };
+    if (!keys.press(key)) return;
+    if (key.key === "F10" && computerKeys) return;
+    // The window keeps the key from the page.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const box = document.querySelector(".titlebar .window-menu")?.getBoundingClientRect();
+    windowMenu.open(
+      box?.width
+        ? { x: box.left, y: box.bottom, keyboard: true }
+        : { x: 0, y: 40 / zoom, keyboard: true },
+    );
+  };
+  window.addEventListener("keydown", watch("keyDown"), true);
+  window.addEventListener("keyup", watch("keyUp"), true);
+  window.addEventListener("pointerdown", keys.forget, true);
+  window.addEventListener("blur", keys.forget);
+}
 const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopUpdates: fixtureUpdates(params),
@@ -113,28 +208,39 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
+  skills: skillsParam(params),
   settings: settingsParam(params),
   machines: machineParams(params),
   botDelete: botDeleteParams(params),
   botCopy: botCopyParams(params),
   search: searchParams(params),
+  long: Number(params.get("long") ?? 0),
+  unnamedContext: params.get("context") === "unnamed",
   fullPairing: params.get("full") === "1",
-  device: params.get("device"),
-  deviceRead: params.get("deviceread"),
   phone: params.get("phone"),
   other: params.get("other"),
+  background: params.get("background"),
+  backgroundAnswer: params.get("backgroundanswer"),
   engine: params.get("engine") === "on",
+  platform: params.get("platform"),
+  gateway: params.get("gateway") === "on",
+  briefs: params.get("briefs") === "on",
+  briefTurnOn: params.get("briefon"),
   wifi: params.get("wifi"),
   tailscale: params.get("tailscale"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
+  paired: params.get("paired"),
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
+  desktopHanded: params.get("handed") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
 // The theme designer's subscriptions and answers (`designer=on`): no other scene has them.
 const designer =
-  params.get("designer") === "on" ? withThemeDesigner(bridge, params.get("illustration")) : null;
+  params.get("designer") === "on"
+    ? withThemeDesigner(bridge, params.get("illustration"), params.get("designerimages") !== "off")
+    : null;
 // A Beta build numbered with three numbers runs that number, as its host says.
 if (params.get("buildTrack") === "nightly" && params.get("short") === "1")
   bridge.info = { ...bridge.info, version: FIXTURE_SHORT_BETA, runningTrack: "nightly" };
@@ -155,6 +261,47 @@ if (notifications) bridge.notifications = notifications;
 // Trackpad feedback, asked for as a Mac's host is: each moment is kept, in order, for checks.
 const haptics: HapticKind[] = [];
 bridge.haptic = (kind) => void haptics.push(kind);
+// The Mac's thermal state, as a check sets it with `clawtrateThermal(state)`: nominal at first.
+const thermal = {
+  state: "nominal" as ThermalState,
+  listeners: new Set<(state: ThermalState) => void>(),
+};
+bridge.onThermalState = (listener) => {
+  thermal.listeners.add(listener);
+  listener(thermal.state);
+  return () => void thermal.listeners.delete(listener);
+};
+const setThermal = (state: ThermalState) => {
+  thermal.state = state;
+  for (const listener of thermal.listeners) listener(state);
+};
+// Low Power Mode, as a check sets it with `clawtrateLowPower(on)`: off at first.
+const lowPower = { on: false, listeners: new Set<(on: boolean) => void>() };
+bridge.onLowPower = (listener) => {
+  lowPower.listeners.add(listener);
+  listener(lowPower.on);
+  return () => void lowPower.listeners.delete(listener);
+};
+const setLowPower = (on: boolean) => {
+  lowPower.on = on;
+  for (const listener of lowPower.listeners) listener(on);
+};
+// What macOS has given Clawtrate, only where the address says: `mac-permissions=recording` is one of the two.
+const given = params.get("mac-permissions");
+const panesOpened: string[] = [];
+if (given !== null)
+  bridge.macPermissions = {
+    read: async () => ({
+      recording: given.includes("recording"),
+      accessibility: given.includes("accessibility"),
+    }),
+    open: (permission) => void panesOpened.push(permission),
+  };
+// Dictate's scripted speech source, only where the address asks for it: no microphone otherwise.
+const speech = fixtureSpeech(params);
+if (speech) bridge.speech = speech;
+// A call's scripted listening and voice, only where the address asks for them.
+const callSpeech = fixtureCallSpeech(params, bridge);
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -181,16 +328,56 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 const engineScene = params.get("engineupdate");
 if (isEngineUpdateScene(engineScene))
   bridge.setState((state) => engineUpdateScene(engineScene, state));
+// The engine owner's Google accounts in Settings' Connections (`connections=`).
+const connectionsName = params.get("connections");
+if (isConnectionsScene(connectionsName))
+  bridge.setState((state) => connectionsScene(connectionsName, state, params));
+// Slack and Discord there (`services=`), offered by the fixture's engine, which answers as
+// `servicesay=` says.
+servicesSay(params.get("servicesay"));
+const servicesName = params.get("services");
+if (isServicesScene(servicesName)) bridge.setState((state) => servicesScene(servicesName, state));
+// What waits from them for the person in the open task (`waits=`).
+const waitsName = params.get("waits");
+if (isWaitsScene(waitsName)) bridge.setState((state) => waitsScene(waitsName, state, Date.now()));
+const t3CodeName = params.get("t3code");
+if (isT3CodeScene(t3CodeName)) bridge.setState((state) => t3CodeScene(t3CodeName, state));
+// The engine's bot teams in Settings (`teams=`).
+const teamsName = params.get("teams");
+if (isBotTeamsScene(teamsName)) bridge.setState((state) => botTeamsScene(teamsName, state));
+// Past calls with the open task's bot (`calls=`), on an engine that keeps them; `none` offers none.
+if (params.has("calls"))
+  bridge.setState((state) =>
+    callScene(params.get("calls"), state, params.get("task") ?? OPEN_TASK, Date.now()),
+  );
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
+  // The next step of the engine that links Slack and Discord (service-links.ts).
+  clawtrateServices: (step: Parameters<typeof servicesStep>[0]) =>
+    bridge.setState((state) => servicesStep(step, state)),
+  // What happens to it without a press here (service-waits.ts).
+  clawtrateWaits: (step: Parameters<typeof waitsStep>[0]) =>
+    bridge.setState((state) => waitsStep(step, state)),
+  // The bot's answer to edits sent on `page-budget`'s page (bot-pages.ts).
+  clawtrateBudgetEdits: (answer: BudgetAnswer) =>
+    bridge.setState((state) => answerBudgetEdits(state, answer, Date.now())),
   clawtrateDesigner: designer,
   releaseRoutineReads,
   clawtrateNotifications: notifications,
   clawtrateHaptics: haptics,
+  clawtrateThermal: setThermal,
+  clawtrateLowPower: setLowPower,
+  clawtratePanesOpened: panesOpened,
+  clawtrateSpeech: speech,
+  clawtrateCallSpeech: callSpeech?.speech ?? null,
+  clawtrateVoice: callSpeech?.voice ?? null,
+  windowMenus,
+  windowMenuShortcut: dispatchMenuShortcut,
+  windowFullScreen,
 });
 
 // The sheet has no app around it to apply the theme from the address.
@@ -202,7 +389,13 @@ createRoot(document.getElementById("root")!).render(
       {params.get("sheet") === "avatars" ? (
         <AvatarSheet />
       ) : (
-        <App info={bridge.info} onUnreadCount={(count) => (bridge.badge = count)} />
+        <SendAskOffered value={params.has("sendchoice")}>
+          <App
+            info={bridge.info}
+            onUnreadCount={(count) => (bridge.badge = count)}
+            windowMenu={onWindows ? windowMenu : undefined}
+          />
+        </SendAskOffered>
       )}
     </BridgeProvider>
   </StrictMode>,

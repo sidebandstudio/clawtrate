@@ -4,7 +4,7 @@
 // when its standard input ends or it is asked to stop.
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
-// running (`service.ts`). `clawtrate-engine update [--back | --check]`: a packaged engine brought to
+// running (`service.ts`). `clawtrate-engine update [--now | --back | --check]`: a packaged engine brought to
 // the newest release, back to the one before, or only told whether there is a newer one (`update.ts`). `clawtrate-engine work`: this computer as a
 // machine another engine's bots work on (`work.ts`). `clawtrate-engine --version` (or `version`): the
 // engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
@@ -15,10 +15,16 @@ import type { Readable, Writable } from "node:stream";
 import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
+import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
+import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl } from "./control.ts";
+import { macUnitFolder } from "./control-client.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
+import { macGoogle } from "./connections/mac.ts";
+import { packagedMac } from "./mac/packaged.ts";
+import { MAC_COMPUTER_LINK } from "./mac/enabled.ts";
 import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
@@ -43,15 +49,15 @@ import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import { ciaoBonjour } from "./lan/ciao.ts";
-import { findOpenssl } from "./lan/key.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
 import { updateStarter, type StartUpdate } from "./update-calls.ts";
-import { runWorkCommand } from "./work.ts";
+import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
+import { administratorsGroup, sudoTerminal } from "./devices/sudo-check.ts";
 
 /** The owner's secret is refused past this many bytes. */
 export const MAX_SECRET_BYTES = 1024;
@@ -123,6 +129,8 @@ export function readSecret(
 }
 
 export interface RunEngineOptions {
+  /** The Google sign-in of the engine in the home it is given. */
+  google?: (home: string) => GoogleOptions | undefined;
   argv: readonly string[];
   agents: ReadonlyMap<string, AgentAdapter>;
   env: Readonly<Record<string, string>>;
@@ -133,6 +141,8 @@ export interface RunEngineOptions {
   computer?: Computer;
   /** The notifications' sender; none sends nothing. */
   pushUrl?: string;
+  /** The service for Slack and Discord; none offers neither. */
+  chat?: ChatServiceConfig;
   /** What lets the engine listen on the local network once the owner's app turns it on. */
   lan?: LanSetUp;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
@@ -151,15 +161,18 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash, update } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, chat, lan, trash, update } = options;
+  const google = options.google?.(home);
   const engine = await startEngine({
     home,
+    ...(google && { google }),
     ownerSecret,
     agents,
     env,
     ...(importFrom === undefined ? {} : { importFrom }),
     ...(computer && { computer }),
     ...(pushUrl === undefined ? {} : { pushUrl }),
+    ...(chat && { chat }),
     ...(lan && { lan }),
     ...(trash && { trash }),
     ...(update && { update }),
@@ -196,15 +209,15 @@ const failFor =
     process.exit(exitCodeOf(error));
   };
 
-/**
- * The local network, listened on and published only once a person turns it on; `openssl` is looked
- * for, and run, only when a certificate must be made then.
- */
+/** The local network, listened on and published only once a person turns it on. */
 const realLan = (platform: NodeJS.Platform): LanSetUp => ({
-  openssl: () => findOpenssl(process.env.PATH ?? "", platform),
   bonjour: ciaoBonjour(),
   platform,
 });
+
+/** The Google sign-in this program's own signed module gives the engine in `home`. */
+const ownGoogle = (home: string): GoogleOptions | undefined =>
+  macGoogle(join(dirname(import.meta.filename), "connections.node"), home).google;
 
 /** The version folders of a packaged engine this program runs from, as `current` names it. */
 const ownProgramRoot = (): string | undefined =>
@@ -234,9 +247,13 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     const { closed } = await runServe({
       argv,
       ...real,
+      google: ownGoogle,
+      ...packagedMac(platform, process.execPath, import.meta.filename),
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
       lan: realLan(platform),
+      // `work` runs on macOS and Linux.
+      ...(platform !== "win32" && { workHome: defaultWorkHome(personHome) }),
       personHome,
       platform,
       setUp: { start: spawnSetUpProgram, home: personHome },
@@ -245,10 +262,16 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       stop: stop.signal,
       ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
+      // Marking a device from the administrator's Terminal: a Mac first.
+      ...(platform === "darwin" && {
+        markTerminal: sudoTerminal(),
+        markAdministrator: administratorsGroup(userInfo().username),
+      }),
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
-    await runPair({ argv, personHome, platform, stdout }).catch(fail);
+    const euid = process.geteuid?.() ?? -1;
+    await runPair({ argv, personHome, platform, stdout, euid }).catch(fail);
   } else if (command === "status") {
     // When no engine answers, whether its service is installed and down, read only.
     const serviceState = (home: string) =>
@@ -284,9 +307,7 @@ function unitFolderOf(platform: NodeJS.Platform, personHome: string): string {
   const config = process.env.XDG_CONFIG_HOME?.startsWith("/")
     ? process.env.XDG_CONFIG_HOME
     : join(personHome, ".config");
-  return platform === "darwin"
-    ? join(personHome, "Library", "LaunchAgents")
-    : join(config, "systemd", "user");
+  return platform === "darwin" ? macUnitFolder(personHome) : join(config, "systemd", "user");
 }
 
 /** The system's own service programs: run here alone, never in a test. */
@@ -319,7 +340,7 @@ async function serviceCommand(argv: readonly string[]): Promise<void> {
 }
 
 /**
- * `update [--back | --check]`. The feed's address and its keys are the build's constants, and the fetch is
+ * `update [--now | --back | --check]`. The feed's address and its keys are the build's constants, and the fetch is
  * Node's own: nothing in the arguments or the environment can name another.
  */
 /** What a signal ignored does: nothing. */
@@ -348,7 +369,8 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
       uid: process.getuid?.() ?? -1,
       starter: systemStarter,
     },
-    ask: (home) => askControl(home, { request: "status" }, platform),
+    ask: (home, waiting) =>
+      askControl(home, { request: "status", ...(waiting && { waiting }) }, platform),
     stdout: process.stdout,
     // A closed terminal or Ctrl-C mid-switch is ignored until the switch has ended either way.
     critical: (on) => {
@@ -393,6 +415,7 @@ export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
       protocol: ENGINE_PROTOCOL,
       schema: SCHEMA_VERSION,
       team,
+      ...(MAC_COMPUTER_LINK && { computerLink: 1 }),
     };
     return `${JSON.stringify(otherFeed === undefined ? said : { ...said, feed: otherFeed })}\n`;
   }
@@ -430,6 +453,7 @@ async function main(): Promise<void> {
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
     ...realEngineOptions(process.env),
+    google: ownGoogle,
     // As `serve` has it: the owner's app turns it on from its own socket.
     lan: realLan(process.platform),
     update: ownUpdate(),

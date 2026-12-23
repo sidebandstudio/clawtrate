@@ -1,0 +1,12 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - alert: Bots can no longer use this account. Google hasn't confirmed removal.
+  - text: Google may still list Clawtrate No bot here can use this account.
+  - button "Remove"
+  - status
+- status

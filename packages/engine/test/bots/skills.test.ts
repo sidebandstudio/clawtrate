@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import type * as fs from "node:fs";
 import {
   chmodSync,
   linkSync,
@@ -7,12 +8,14 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -33,9 +36,71 @@ import {
   writeBotFile,
   type SkillCalls,
 } from "../../src/index.ts";
-import { SKILL_LINES_A_TURN } from "../../src/wire/frames.ts";
+import { readSkills } from "../../src/bots/learned.ts";
+import {
+  BOT_FILE_MAX_BYTES,
+  SKILL_LINES_A_TURN,
+  type SkillInventory,
+} from "../../src/wire/frames.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
-import { manualClock } from "../socket.ts";
+import { manualClock, owner, serve, type Frame } from "../socket.ts";
+
+// Observe the actual descriptors used by the inventory, including calls within a file helper.
+interface Probe {
+  refuseReference?: boolean;
+  opened?: (stat: fs.Stats) => void;
+  read?: (stat: fs.Stats) => void;
+  listed?: (dir: fs.Dir) => void;
+  beforeOpen?: (path: string) => void;
+  beforeList?: () => void;
+  afterStat?: (path: string) => void;
+}
+const probe = vi.hoisted(() => ({ current: undefined as Probe | undefined }));
+vi.mock("node:fs", async (original) => {
+  const actual = await original<typeof fs>();
+  const wrapped: Record<string, unknown> = { ...actual };
+  for (const key of [
+    "openSync",
+    "opendirSync",
+    "readSync",
+    "readFileSync",
+    "lstatSync",
+    "readdirSync",
+  ] as const) {
+    const run = actual[key] as (...args: unknown[]) => unknown;
+    wrapped[key] = (...args: unknown[]) => {
+      const check = probe.current;
+      if (!check) return run(...args);
+      if (check.refuseReference && /^\/(?:\.vol|proc\/self\/fd)\//.test(String(args[0])))
+        throw new Error("No directory reference");
+      if (key === "openSync") check.beforeOpen?.(String(args[0]));
+      if (key === "opendirSync") check.beforeList?.();
+      const result = run(...args);
+      const target = args[0] as number | string;
+      if (key === "openSync") check.opened?.(actual.fstatSync(result as number));
+      if (key === "readSync" || key === "readFileSync")
+        check.read?.(
+          typeof target === "number" ? actual.fstatSync(target) : actual.statSync(target),
+        );
+      if (key === "opendirSync" || key === "readdirSync") {
+        check.opened?.(actual.statSync(String(target)));
+        if (key === "opendirSync") check.listed?.(result as fs.Dir);
+      }
+      if (key === "lstatSync") check.afterStat?.(String(target));
+      return result;
+    };
+  }
+  return { ...wrapped, default: wrapped };
+});
+
+async function observe(read: () => Promise<SkillInventory>, check: Probe) {
+  probe.current = check;
+  try {
+    return await read();
+  } finally {
+    probe.current = undefined;
+  }
+}
 
 const PLACES = [".claude/skills", ".agents/skills"];
 const SYSTEM: SkillCalls = {
@@ -626,7 +691,10 @@ function runnerWith(skills: string[]) {
     resolveBot: async () => ({ folder, agent: "codex", instructions: "" }),
     live: new Live(),
     clock,
-    skills: { link: (botId) => linkBotSkills(root, botId) },
+    skills: {
+      link: (botId) => linkBotSkills(root, botId),
+      read: (botId) => readSkills(root, botId),
+    },
   });
   onTestFinished(() => runner.close());
   const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
@@ -652,7 +720,9 @@ function runnerWith(skills: string[]) {
       .messages.filter(
         (each) => each.line?.kind === "skill-left" || each.line?.kind === "skills-left",
       );
-  return { folder, turn, lines, clock };
+  const learned = () =>
+    record.snapshot(taskId).messages.filter((each) => each.line?.kind === "skill-learned");
+  return { folder, turn, lines, learned, clock };
 }
 
 describe("the turn runner and a bot's skills", () => {
@@ -714,6 +784,17 @@ describe("the turn runner and a bot's skills", () => {
     expect(lines()).toHaveLength(first.length + 2);
   });
 
+  it("#4491: says in the task that a turn changed another file of a skill than its SKILL.md, and nothing of a skill it left alone", async () => {
+    const { folder, turn, learned } = runnerWith(["alpha", "beta"]);
+    writeFileSync(join(folder, "skills/alpha/read.sh"), "echo old\n");
+    await turn();
+    expect(learned()).toEqual([]);
+    await turn(() => writeFileSync(join(folder, "skills/alpha/read.sh"), "echo new\n"));
+    expect(learned().map((each) => each.text)).toEqual(["Updated the skill alpha"]);
+    await turn();
+    expect(learned()).toHaveLength(1);
+  });
+
   it("cleans a name and a path with breaks and marks", () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record));
@@ -734,5 +815,339 @@ describe("the turn runner and a bot's skills", () => {
     expect(said?.text).toBe(
       ".claude/skills/Alpha x was left as it is: it is not a link to one of the bot's skills.",
     );
+  });
+});
+
+describe("skill metadata", () => {
+  async function reader(
+    root: string,
+    id: string,
+    extra: string[] = [],
+    seed?: (db: DatabaseSync) => void,
+  ) {
+    const path = join(tempDir("inventory-"), "record.sqlite");
+    const record = testRecord(path, { botsRoot: root });
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE bots SET id = ?, created_at = ? WHERE id = 'bot-1'").run(
+        id,
+        readBot(root, id).createdAt,
+      );
+      for (const other of extra) {
+        db.prepare(`INSERT INTO bots (id,name,picture_json,agent,permissions,created_at,status)
+          VALUES (?,?,'null','codex','full',?,'ready')`).run(
+          other,
+          other,
+          readBot(root, other).createdAt,
+        );
+      }
+      seed?.(db);
+    } finally {
+      db.close();
+    }
+    const peer = await owner((await serve(record)).port);
+    return async (payload: Frame = {}) => {
+      peer.send({ t: "read", kind: "skills.inventory", id: "page", payload });
+      const answer = await peer.next();
+      expect(answer.ok).toBe(true);
+      return answer.value as SkillInventory;
+    };
+  }
+
+  it("#3610: lists program folders once and reads no skill text or unrelated bot files", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    agentSkill(join(folder, ".agents/skills/native"));
+    linkBotSkills(root, id);
+    mkdirSync(join(folder, "memory"), { recursive: true });
+    writeFileSync(join(folder, "memory", "note.md"), "Private note");
+    const read = await reader(root, id);
+    const opened: number[] = [];
+    const reads: number[] = [];
+    const memory = lstatSync(join(folder, "memory")).ino;
+    const page = await observe(read, {
+      opened: (stat) => {
+        if (!stat.isDirectory() || stat.ino === memory) opened.push(stat.ino);
+      },
+      read: (stat) => reads.push(stat.ino),
+    });
+    expect(page.skills).toMatchObject([
+      { name: "alpha", place: "skills", source: "local", editable: true },
+      { name: "native", place: ".agents/skills", source: "local", editable: false },
+    ]);
+    const identity = lstatSync(join(folder, "bot.json")).ino;
+    expect(reads).toEqual([identity]);
+    expect(opened).toEqual([identity]);
+  });
+
+  it("#3610: a group read bit does not make the owner's unreadable skill editable", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    const path = join(folder, "skills", "alpha", "SKILL.md");
+    const read = await reader(root, id);
+    chmodSync(path, 0o040);
+    onTestFinished(() => chmodSync(path, 0o600));
+    expect(await read()).toMatchObject({
+      partial: true,
+      bots: [{ scan: "partial" }],
+      skills: [{ name: "alpha", source: "unreadable", fileVersion: null, editable: false }],
+    });
+    chmodSync(path, 0o400);
+    expect(await read()).toMatchObject({
+      partial: false,
+      bots: [{ scan: "complete" }],
+      skills: [{ name: "alpha", source: "local", fileVersion: expect.any(String), editable: true }],
+    });
+  });
+
+  it("#3610: an inaccessible skill folder leaves its readable neighbors in the list", async () => {
+    const { root, id } = setUp(["alpha", "beta", "gamma"]);
+    const read = await reader(root, id);
+    let refused = false;
+    const page = await observe(read, {
+      beforeOpen(path) {
+        if (!path.endsWith("/beta")) return;
+        refused = true;
+        throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+      },
+    });
+    expect(refused).toBe(true);
+    expect(page).toMatchObject({
+      partial: true,
+      bots: [{ scan: "partial" }],
+      skills: ["alpha", "gamma"].map((name) => ({
+        name,
+        place: "skills",
+        source: "local",
+        editable: false,
+        reported: null,
+      })),
+    });
+    expect((await read()).skills.map((row) => row.name)).toEqual(["alpha", "beta", "gamma"]);
+  });
+
+  it("#3610: no verified directory reference means no fallback through a mutable path", async () => {
+    const { root, id } = setUp(["alpha"]);
+    const read = await reader(root, id);
+    const page = await observe(read, { refuseReference: true });
+    expect(page).toMatchObject({ partial: true, bots: [{ scan: "unavailable" }], skills: [] });
+  });
+
+  it("#3610: a swap just before listing cannot open the outside directory", async () => {
+    const { root, id, folder, outside } = setUp(["alpha"]);
+    const read = await reader(root, id);
+    const opened: number[] = [];
+    const at = join(folder, "skills");
+    let swapped = false;
+    const page = await observe(read, {
+      beforeList() {
+        if (swapped) return;
+        swapped = true;
+        renameSync(at, at + "-old");
+        symlinkSync(outside, at);
+      },
+      opened: (stat) => opened.push(stat.ino),
+    });
+    expect(swapped).toBe(true);
+    expect(opened).not.toContain(lstatSync(outside).ino);
+    expect(page).toMatchObject({ partial: true, skills: [] });
+  });
+
+  it("#3610: a skill folder swapped after inspecting its file cannot redirect a file open", async () => {
+    const { root, id, folder, outside } = setUp(["alpha"]);
+    const read = await reader(root, id);
+    const at = join(folder, "skills", "alpha");
+    const target = join(outside, "elsewhere");
+    let swapped = false;
+    const opened: number[] = [];
+    const page = await observe(read, {
+      afterStat(path) {
+        if (swapped || !path.endsWith("/SKILL.md")) return;
+        swapped = true;
+        renameSync(at, at + "-old");
+        symlinkSync(target, at);
+      },
+      opened: (stat) => opened.push(stat.ino),
+    });
+    expect(swapped).toBe(true);
+    expect(opened).not.toContain(lstatSync(join(target, "SKILL.md")).ino);
+    expect(page).toMatchObject({ partial: true, skills: [] });
+  });
+
+  it("#3610: replacing a bot after its identity read discards all local evidence", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    const read = await reader(root, id);
+    const replacement = tempDir("other-bot-");
+    createBot(replacement, {
+      id,
+      name: "Pear",
+      agent: "codex",
+      job: "Helps.",
+      at: readBot(root, id).createdAt + 1,
+    });
+    addSkill(replacement, id, "different");
+    const identity = lstatSync(join(folder, "bot.json")).ino;
+    let swapped = false;
+    const page = await observe(read, {
+      read(stat) {
+        if (swapped || stat.ino !== identity) return;
+        swapped = true;
+        renameSync(folder, folder + "-old");
+        renameSync(join(replacement, id), folder);
+      },
+    });
+    expect(swapped).toBe(true);
+    expect(page).toMatchObject({ partial: true, bots: [{ scan: "unavailable" }], skills: [] });
+  });
+
+  it("#3610: replacing bot.json during a scan invalidates the local rows", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    const read = await reader(root, id);
+    const identity = join(folder, "bot.json");
+    const bot = readBot(root, id);
+    const page = await observe(read, {
+      beforeList() {
+        renameSync(identity, identity + ".old");
+        writeFileSync(identity, JSON.stringify({ ...bot, createdAt: bot.createdAt + 1 }));
+      },
+    });
+    expect(page).toMatchObject({ partial: true, bots: [{ scan: "unavailable" }], skills: [] });
+  });
+
+  it("#3610: a root changed during inspection contributes no file rows", async () => {
+    const { root, id, folder } = setUp(["alpha", "beta"]);
+    const read = await reader(root, id);
+    const at = join(folder, "skills");
+    let inspected = 0;
+    let swapped = false;
+    const page = await observe(read, {
+      afterStat(path) {
+        if (swapped || !path.endsWith("/SKILL.md")) return;
+        if (++inspected < 2) return;
+        swapped = true;
+        renameSync(at, at + "-old");
+        mkdirSync(at);
+      },
+    });
+    expect(swapped).toBe(true);
+    expect(page).toMatchObject({ partial: true, skills: [] });
+  });
+
+  it("#3610: even a discarded listing spends the global name budget and later roots stay closed", async () => {
+    const { root, id, folder } = setUp([]);
+    const others = ["Berry", "Cherry"].map(
+      (name) => createBot(root, { name, agent: "codex", job: "Helps." }).id,
+    );
+    for (const bot of [id, ...others])
+      for (const place of ["skills", ...PLACES])
+        mkdirSync(join(root, bot, place), { recursive: true });
+    const read = await reader(root, id, others);
+    let names = 0;
+    let roots = 0;
+    const page = await observe(read, {
+      listed(dir) {
+        roots++;
+        let count = 0;
+        // Supply an overfull directory without making thousands of files.
+        dir.readSync = () => {
+          if (++count > 1001) return null;
+          if (++names === 1) renameSync(join(folder, "skills"), join(folder, "old"));
+          return { name: ".ignored-" + count } as fs.Dirent;
+        };
+      },
+    });
+    expect(names).toBe(4096);
+    expect(roots).toBe(5);
+    expect(page).toMatchObject({ partial: true, next: null, skills: [] });
+    expect(page.bots.map((bot) => bot.scan)).toEqual(["partial", "partial", "partial"]);
+  });
+
+  it("#3610: blocks duplicate, case and Unicode clashes and refuses linked or oversized files", async () => {
+    const { root, id, folder, outside } = setUp(["alpha", "beta", "gamma"]);
+    const place = join(folder, ".agents/skills");
+    for (const name of ["alpha", "Beta", "ｇamma"]) agentSkill(join(place, name));
+    const skills = join(folder, "skills");
+    for (const name of ["hard", "soft", "large"]) mkdirSync(join(skills, name));
+    linkSync(join(outside, "alpha"), join(skills, "hard", "SKILL.md"));
+    symlinkSync(join(outside, "alpha"), join(skills, "soft", "SKILL.md"));
+    writeFileSync(join(skills, "large", "SKILL.md"), Buffer.alloc(BOT_FILE_MAX_BYTES + 1));
+    const linked = tempDir("outside-place-");
+    agentSkill(join(linked, "skills", "external"));
+    symlinkSync(linked, join(folder, ".claude"));
+    const read = await reader(root, id);
+    const opened: number[] = [];
+    const page = await observe(read, { opened: (stat) => opened.push(stat.ino) });
+    for (const path of [linked, join(linked, "skills"), join(outside, "alpha")])
+      expect(opened).not.toContain(lstatSync(path).ino);
+    expect(page.partial).toBe(true);
+    expect(
+      page.skills
+        .filter((s) => s.source === "conflict")
+        .map((s) => s.name)
+        .sort(),
+    ).toEqual(["Beta", "alpha", "alpha", "beta", "gamma"]);
+    expect(new Set(page.skills.map((s) => s.id)).size).toBe(8);
+    expect(page.skills.filter((s) => s.source === "unreadable")).toMatchObject([
+      { name: "hard", fileVersion: null },
+      { name: "large", fileVersion: null },
+      { name: "soft", fileVersion: null },
+    ]);
+    expect(page.skills.every((s) => s.editable === false)).toBe(true);
+  });
+
+  it("#3610: the bot and skill limits hold to the last page without matching a cut bot's files", async () => {
+    const { root, id } = setUp(["alpha"]);
+    const read = await reader(root, id, [], (db) => {
+      // 255 earlier bots, then this one and one beyond the bot limit. The first twenty
+      // reports leave 116 skill rows for this bot, fewer than its complete report.
+      const insert =
+        db.prepare(`INSERT INTO bots (id,name,picture_json,agent,permissions,created_at,status)
+        VALUES (?,?,'null','codex','full',1,'failed')`);
+      const commands = JSON.stringify([
+        { kind: "skill", name: "alpha", description: "Reported" },
+        ...Array.from({ length: 198 }, (_, i) => ({ kind: "skill", name: "topic" + i })),
+      ]);
+      const report = db.prepare(
+        "UPDATE bots SET commands_json=?,commands_at=1,commands_under=? WHERE id=?",
+      );
+      const under = JSON.stringify(["codex", "codex"]);
+      db.exec("BEGIN");
+      for (let i = 0; i < 255; i++) {
+        const name = "a-" + i;
+        insert.run(name, name);
+        if (i < 20) report.run(commands, under, name);
+      }
+      insert.run("z-last", "Last");
+      report.run(commands, under, id);
+      db.exec("COMMIT");
+    });
+    let bots = 0;
+    let skills = 0;
+    const matches: SkillInventory["skills"] = [];
+    let page = await read();
+    for (let part = 0; part < 44; part++) {
+      expect(page.partial).toBe(true);
+      expect(page.offset).toBe(bots + skills);
+      bots += page.bots.length;
+      skills += page.skills.length;
+      matches.push(...page.skills.filter((skill) => skill.botId === id && skill.name === "alpha"));
+      if (page.next === null) break;
+      page = await read({ after: page.next });
+    }
+    expect(page.next).toBeNull();
+    expect([bots, skills]).toEqual([256, 4096]);
+    expect(matches).toMatchObject([
+      { place: "skills", reported: null, description: null, editable: false },
+      { place: null, reported: true, description: "Reported" },
+    ]);
+  });
+
+  it("#3610: an overfull skill root marks the scan partial and pages stay bounded", async () => {
+    const { root, id, folder } = setUp([]);
+    for (let i = 0; i <= PLACE_ENTRIES_MAX; i++) agentSkill(join(folder, "skills", "ink" + i));
+    const read = await reader(root, id);
+    const page = await read();
+    expect(page.partial).toBe(true);
+    expect(page.skills.length + page.bots.length).toBe(100);
+    expect(page.next).toEqual(expect.any(String));
+    expect(page.skills.every((s) => s.editable === false)).toBe(true);
   });
 });

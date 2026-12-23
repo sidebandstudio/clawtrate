@@ -97,6 +97,7 @@ async function intercept(page: Page) {
   let late: { type: string; land?: () => void } | null = null;
   let held: { type: string; forward: boolean; ready: (reply: Reply) => void } | null = null;
   let omitted: string | null = null;
+  let older = false;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     let hold: { id: string; ready: (reply: Reply) => void } | null = null;
@@ -140,6 +141,14 @@ async function intercept(page: Page) {
         state?: ClawtrateState;
         patch?: { set?: Partial<ClawtrateState> };
       };
+      // As an engine from before would show itself: no routine kept to put back, so Delete asks.
+      if (older) {
+        const connection = response.state?.connection ?? response.patch?.set?.connection;
+        if (connection) delete connection.routineRestore;
+        if (response.type === "result" && response.value && typeof response.value === "object")
+          delete (response.value as { restorable?: true }).restorable;
+        message = JSON.stringify(response);
+      }
       // A full state, or a patch's new routines when the list changed since the last one sent.
       const routines = response.state?.routines ?? response.patch?.set?.routines;
       if (routines && omitted !== null) {
@@ -165,6 +174,10 @@ async function intercept(page: Page) {
     /** The host's list leaves out the routine `name` from now on, or none again with null. */
     omit(name: string | null) {
       omitted = name;
+    },
+    /** The engine shows itself as one from before it kept deleted routines: Delete asks first. */
+    asOlderEngine() {
+      older = true;
     },
     holdCommand(type: string, forward: boolean): Promise<Reply> {
       const ready = Promise.withResolvers<Reply>();
@@ -684,7 +697,9 @@ test("F-351: Run now runs it and reads Running while its turn goes on, and one w
   await expect(view(page).getByRole("button", { name: "Run once now" })).toBeVisible();
   // Its turn is stopped, so nothing is left running.
   await page.getByTestId("bot-list").getByTestId("bot").filter({ hasText: "Clematis" }).click();
-  await page.getByRole("list", { name: "Clematis's tasks" }).getByTestId("task").first().click();
+  const tasks = page.getByRole("list", { name: "Clematis's tasks" });
+  await tasks.getByTestId("routine-runs").click();
+  await tasks.locator("li[data-run]").getByTestId("task").first().click();
   await page.getByRole("button", { name: "Stop Clematis" }).click();
   await expect.poll(async () => (await runsOf(made.id)).runs.at(-1)?.turn).toBe("stopped");
 });
@@ -740,23 +755,23 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
 }) => {
   const botId = await seedBot(url(), "Lupin");
   await openRoutines(page);
-  await view(page).getByRole("button", { name: "Use the Weekly review template" }).click();
+  await view(page).getByRole("button", { name: "Use the Reading roundup template" }).click();
   // The template fills the form; nothing is made until Create.
-  await expect(editor(page).getByLabel("Name")).toHaveValue("Weekly review");
+  await expect(editor(page).getByLabel("Name")).toHaveValue("Reading roundup");
   await expect(editor(page).getByLabel("Repeats")).toHaveValue("weekly");
-  expect(await named(botId, "Weekly review")).toEqual([]);
+  expect(await named(botId, "Reading roundup")).toEqual([]);
   await editor(page).getByLabel("Bot").selectOption({ label: "Lupin" });
-  const name = "Lupin weekly review";
+  const name = "Lupin reading roundup";
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Repeats").selectOption({ label: "Choose days" });
   await editor(page).getByRole("button", { name: "Monday" }).click();
   await expect(editor(page).getByTestId("preview")).toHaveText(
-    /^Next run · (Mon|Fri) \w{3} \d{1,2} at 4:30 PM/u,
+    /^Next run · (Mon|Wed) \w{3} \d{1,2} at 5:00 PM/u,
   );
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   const [made] = await named(botId, name);
-  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "30 16 * * 1,5" });
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 17 * * 1,3" });
   // Run now from its row's menu runs it for real.
   await view(page).getByRole("button", { name: "Back to routines" }).click();
   await row(page, name)
@@ -777,6 +792,8 @@ test("F-352: Delete removes it from the engine, and an unanswered delete checks 
   page,
 }) => {
   const bridge = await intercept(page);
+  // The confirmation is an older engine's: one that keeps deleted routines deletes at once.
+  bridge.asOlderEngine();
   const botId = await seedBot(url(), "Foxglove");
   const made = await seedRoutine(url(), { botId, name: "Foxglove delete", schedule: HOURLY });
   await openPage(page, made.name);
@@ -809,6 +826,7 @@ test("F-352: an unanswered delete can be closed without saying it was deleted", 
   page,
 }) => {
   const bridge = await intercept(page);
+  bridge.asOlderEngine();
   const botId = await seedBot(url(), "Gorse");
   const made = await seedRoutine(url(), {
     botId,
@@ -868,12 +886,11 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   await editor(page).getByRole("button", { name: "Cancel" }).click();
   await main.focus();
   await page.keyboard.press("Shift+F10");
+  // This engine keeps a deleted routine to put back: it goes at once, said with Undo.
   await page.getByRole("menuitem", { name: "Delete routine" }).click();
-  await page
-    .getByTestId("routine-delete")
-    .getByRole("button", { name: "Delete", exact: true })
-    .click();
+  await expect(page.getByTestId("routine-delete")).toHaveCount(0);
   await expect(row(page, made.name)).toHaveCount(0);
+  await expect(view(page).getByTestId("rail-notice")).toContainText(`Deleted “${made.name}”`);
   expect(await readBack(made.id)).toBeNull();
 });
 
@@ -969,4 +986,102 @@ test("F-196: an unanswered zone write is read back before reporting its outcome"
   await expect(view(page).getByTestId("b-announcer")).toHaveText(
     "Changed the time zone of 1 routine",
   );
+});
+
+test("a delete from a routine's page that answers after the person went to Calendar leaves Calendar shown", async ({
+  page,
+}) => {
+  const bridge = await intercept(page);
+  const botId = await seedBot(url(), "Lupine");
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Lupine noon",
+    schedule: HOURLY,
+  });
+  await seedRoutine(url(), { botId, name: "Lupine three", schedule: HOURLY });
+  await openPage(page, made.name);
+  const held = bridge.holdCommand("removeRoutine", true);
+  await view(page).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  const reply = await held;
+  await view(page).getByRole("button", { name: "Back to routines" }).first().click();
+  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+  await expect(view(page)).toHaveAttribute("data-r", "calendar");
+  reply();
+  await expect(view(page).getByTestId("rail-notice")).toContainText("Deleted “Lupine noon”");
+  await expect(view(page)).toHaveAttribute("data-r", "calendar");
+});
+
+test("an Undo that fails while History is shown says why in the notice", async ({ page }) => {
+  const bridge = await intercept(page);
+  const botId = await seedBot(url(), "Bryony");
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Bryony hour",
+    schedule: HOURLY,
+  });
+  await openRoutines(page);
+  await row(page, made.name).getByRole("switch").click();
+  const notice = view(page).getByTestId("rail-notice");
+  await expect(notice).toContainText("Paused “Bryony hour”");
+  await view(page).getByRole("button", { name: "History", exact: true }).click();
+  const held = bridge.holdCommand("setRoutineEnabled", false);
+  await notice.getByRole("button", { name: "Undo" }).click();
+  (await held)({ status: "refused", error: "Can't switch now." });
+  await expect(notice).toContainText("Couldn't resume: Can't switch now.");
+});
+
+test("an Undo of a delete that wasn't sent can be tried again, and then puts the routine back", async ({
+  page,
+}) => {
+  const bridge = await intercept(page);
+  const botId = await seedBot(url(), "Parsley");
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Parsley hour",
+    schedule: HOURLY,
+  });
+  await openRoutines(page);
+  await row(page, made.name).locator(".r-row-main").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete routine" }).click();
+  const notice = view(page).getByTestId("rail-notice");
+  await expect(notice).toContainText("Deleted “Parsley hour”");
+  const held = bridge.holdCommand("restoreRoutine", false);
+  await notice.getByRole("button", { name: "Undo" }).click();
+  (await held)({ status: "not-sent", reason: "offline" });
+  await expect(notice).toContainText("nothing was sent");
+  await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(1);
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(row(page, made.name)).toBeVisible();
+  expect(await readBack(made.id)).toMatchObject({ name: made.name });
+});
+
+test("an Undo of a pause starts nothing once another window changed the routine's words", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Evergreen");
+  const made = await seedRoutine(url(), { botId, name: "Old words", schedule: HOURLY });
+  await openRoutines(page);
+  await row(page, made.name).getByRole("switch").click();
+  const notice = view(page).getByTestId("rail-notice");
+  await expect(notice).toContainText("Paused “Old words”");
+  const paused = (await readBack(made.id))!;
+  expect(paused.enabled).toBe(false);
+  // Another window renames it and changes its instruction, leaving it paused.
+  await change(paused, { text: "Use the newly prepared list.", name: "New words" });
+  await expect(row(page, "New words")).toBeVisible();
+  await expect(notice).toContainText("Paused “Old words”");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await readBack(made.id))?.enabled === true ||
+        (await notice.innerText()).includes("Couldn't resume: it changed meanwhile."),
+    )
+    .toBe(true);
+  expect(await readBack(made.id)).toMatchObject({
+    enabled: false,
+    text: "Use the newly prepared list.",
+  });
 });

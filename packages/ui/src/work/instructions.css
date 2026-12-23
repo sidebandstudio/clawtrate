@@ -1,21 +1,8 @@
-/* The Work pane's Instructions tab: one file in a sheet a person types in, Clawtrate's own part
-   of it folded and read only below, then Personality and Memory as rows. */
+/* A bot's instructions, a page of its Settings: one file in a sheet a person types in, and
+   Clawtrate's own part of it folded and read only below. */
 
 .ins {
-  padding: 10px 0 18px;
-}
-
-.ins-subhead {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 12px -6px;
-}
-
-.ins-subhead h3 {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
+  padding-bottom: 18px;
 }
 
 .ins-sheet {
@@ -248,56 +235,12 @@
   overflow-wrap: anywhere;
 }
 
-.ins-links {
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.ins-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-md);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.ins-link:hover {
-  background: var(--bg-hover);
-}
-
-.ins-link-name {
-  flex: 1;
-  font-weight: var(--weight-medium);
-}
-
-.ins-link-tail {
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
-.ins-link .icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-faint);
-}
-
 @media (pointer: coarse) {
   .ins-text {
     font-size: 16px;
   }
 
   .ins-sheet footer .button,
-  .ins-link,
   .ins-guidance > button {
     min-height: 44px;
   }

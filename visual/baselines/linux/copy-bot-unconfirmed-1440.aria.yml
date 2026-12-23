@@ -78,18 +78,36 @@
     - button "Pip. Rename": Pip
   - button "Change Pip's label, planning": planning
   - region "Bot settings":
-    - heading "About" [level=3]
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
-    - heading "Model" [level=3]
-    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Codex's default
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Plans my week and reminds me of what''s coming up. Change"': Plans my week and reminds me of what's coming up.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+      - button "Rules None"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, Codex. Open.": Runs on Codex
+      - 'button "Model: Codex picks"': Codex picks
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
+    - text: Messages from other bots Any of your other bots can message Pip.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

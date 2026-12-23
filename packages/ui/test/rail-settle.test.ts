@@ -1,6 +1,6 @@
 // Settle on the desktop: a task settles with one press of the circle at its row's left, the notice
 // says so with Undo, Undo puts it back, and the Settled group reopens it. Underneath it is the
-// engine's archive and restore. The desktop's words are its own; the iPhone keeps "archive".
+// engine's archive and restore.
 // Runs the real Rail and useSelection over a real in-process engine.
 import { createElement, useEffect } from "react";
 import { RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
@@ -8,17 +8,12 @@ import { refusedActiveRun } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import {
-  ARCHIVED_WORDS,
-  archiveWords,
-  SETTLE_FAILED,
-  SETTLE_MENU_WORDS,
-  SETTLE_SAID,
   SETTLED_WORDS,
   SETTLE_BUSY,
   settleNote,
   settleWords,
-  stopAndArchiveQuestion,
   stopAndSettleQuestion,
+  TASK_FAILED,
   TASK_MENU_WORDS,
   TASK_SAID,
 } from "../src/task-menu.ts";
@@ -40,42 +35,33 @@ import {
 setUpRailWorld();
 
 describe("F-769: the desktop's settle words", () => {
-  it("say Settle and Reopen where the iPhone's say Archive and Restore", () => {
+  it("say Settle and Reopen for the engine's archive and restore", () => {
     expect(settleWords({ status: "done" })).toBe("Settle");
-    expect(settleWords({ status: "running" })).toBe("Stop and settle…");
     expect(settleNote({ status: "done" })).toBe("Find it again under Settled.");
-    // While something runs, is queued or waits, the old note stays true and stays.
-    for (const status of ["running", "waiting", "queued"] as const)
+    for (const status of ["running", "waiting", "queued"] as const) {
+      expect(settleWords({ status })).toBe("Stop and settle…");
       expect(settleNote({ status })).toBe("Ends anything running in this task.");
+    }
     // On a working task the circle says only why, with no name: nothing failed.
     expect(SETTLE_BUSY).toBe("This task is still working. Stop it first.");
-    expect(SETTLE_MENU_WORDS.restore).toBe("Reopen");
+    expect(TASK_MENU_WORDS.restore).toBe("Reopen");
     expect(stopAndSettleQuestion("Disk space", "Otto")).toEqual({
       title: "Stop and settle “Disk space”?",
       body: ["Otto is still working on this task. Settling it will stop this run."],
       confirm: "Stop and settle",
     });
-    expect(SETTLE_SAID.archived("Disk space")).toBe("Settled “Disk space”");
-    expect(SETTLE_SAID.restored("Disk space")).toBe("Reopened Disk space.");
-    expect(SETTLE_SAID.stoppedByArchive).toBe("Settled. A run that had just started was stopped.");
-    expect(SETTLE_FAILED.archive("Disk space")).toBe("settle Disk space");
-    expect(SETTLE_FAILED.restore("Disk space")).toBe("reopen Disk space");
+    expect(TASK_SAID.archived("Disk space")).toBe("Settled “Disk space”");
+    expect(TASK_SAID.restored("Disk space")).toBe("Reopened Disk space.");
+    expect(TASK_SAID.stoppedByArchive).toBe("Settled. A run that had just started was stopped.");
+    expect(TASK_FAILED.archive("Disk space")).toBe("settle Disk space");
+    expect(TASK_FAILED.restore("Disk space")).toBe("reopen Disk space");
     expect(SETTLED_WORDS.group).toBe("Settled");
     expect(SETTLED_WORDS.list("Otto")).toBe("Otto's settled tasks");
     expect(SETTLED_WORDS.row("Disk space")).toBe("Reopen Disk space");
     expect(SETTLED_WORDS.none).toBe("Use the circle beside a task to settle it.");
     expect(SETTLED_WORDS.control("Disk space")).toBe("Settle Disk space");
-    // The words both share stay as they were.
-    expect(SETTLE_MENU_WORDS.delete).toBe(TASK_MENU_WORDS.delete);
-    expect(SETTLE_SAID.deleted("Disk space")).toBe(TASK_SAID.deleted("Disk space"));
-  });
-
-  it("leave the iPhone's words as they were", () => {
-    expect(archiveWords({ status: "done" })).toBe("Archive");
-    expect(TASK_MENU_WORDS.restore).toBe("Restore");
-    expect(ARCHIVED_WORDS.group).toBe("Archived");
-    expect(TASK_SAID.archived("Disk space")).toBe("Archived Disk space.");
-    expect(stopAndArchiveQuestion("Disk space", "Otto").confirm).toBe("Stop and archive");
+    expect(TASK_MENU_WORDS.delete).toBe("Delete…");
+    expect(TASK_SAID.deleted("Disk space")).toBe("Deleted Disk space.");
   });
 });
 
@@ -115,7 +101,7 @@ it("keeps the confirmation that replaces a rail notice when Undo is pressed", as
     await press(notice(tree)!.findAllByProps({ children: "Undo" })[0]!);
     expect(notice(tree)).toBeDefined();
     expect(textOf(notice(tree)!)).toBe("Colors only");
-    await press(notice(tree)!.findAllByProps({ "aria-label": "Dismiss" })[0]!);
+    await press(notice(tree)!.findAllByProps({ "aria-label": "Dismiss notice" })[0]!);
     expect(notice(tree)).toBeUndefined();
   } finally {
     await act(() => tree.unmount());

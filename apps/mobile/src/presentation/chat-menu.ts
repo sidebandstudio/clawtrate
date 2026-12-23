@@ -1,14 +1,27 @@
 import { botMainConversationKey, tasksUnderBot, type Task } from "@clawtrate/core";
 
 export type ChatMenuRow = {
-  id: "tasks" | "details" | "home" | "back" | `visit:${string}` | `bot:${string}`;
+  id:
+    | "tasks"
+    | "details"
+    | "home"
+    | "back"
+    | `visit:${string}`
+    | `bot:${string}`
+    | `task:${string}`
+    | `message:${string}`
+    | `react:${string}`
+    | `attach:${string}`;
   subtitle?: string;
   title: string;
   symbol: string;
   destructive?: true;
+  disabled?: true;
+  /** A submenu, its rows chosen by their own ids. */
+  rows?: ChatMenuRow[];
 };
 
-export type ChatMenu = { offer: number; rows: ChatMenuRow[] };
+export type ChatMenu = { offer: number; title?: string; rows: ChatMenuRow[] };
 export type ChatMenuChoice = { offer: number; id: ChatMenuRow["id"] };
 
 export function chatMenuRows(

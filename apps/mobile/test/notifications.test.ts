@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import type { ClawtrateState, WebSocketLike } from "@clawtrate/core";
 import { createEngineClient, type EngineClient, type EngineSocket } from "@clawtrate/engine-client";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
@@ -61,12 +61,16 @@ vi.mock("expo", () => ({
   requireNativeView: vi.fn(),
   requireNativeModule: () => ({ isSimulator: () => false, sweep: async () => {} }),
 }));
-vi.mock("expo-application", () => ({}));
+vi.mock("expo-application", () => ({ nativeApplicationVersion: "0.2.42" }));
 vi.mock("expo-crypto", () => ({ randomUUID, getRandomBytes: randomBytes }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
 vi.mock("expo-image-picker", () => ({}));
-vi.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }));
+vi.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+  getItem: () => null,
+  deleteItemAsync: async () => {},
+}));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
@@ -109,7 +113,7 @@ vi.mock("../src/host/index.ts", () => {
     devEngine: null,
     keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
     engineSessions: {
-      read: () => host.session,
+      read: () => (host.session ? [host.session] : []),
       save: async (session) => {
         host.session = session;
       },
@@ -123,7 +127,8 @@ vi.mock("../src/host/index.ts", () => {
       redact: (text) => text,
       excerpt: (text) => text,
       learn: () => {},
-    } as unknown as IosHost["secrets"],
+      held: () => [],
+    },
   };
   return {
     createIosHost: () => ({ ...iosHost, push: host.push }),
@@ -569,6 +574,69 @@ describe("F-207: a tapped notification", () => {
     expect(createIosHost().taps.launched()).toBeNull();
   });
 
+  it("#3754: gives an approval's action to the answers, not a tap, and a failed answer's note opens the task", async () => {
+    const ids = { engineId: "engine", botId: "ada", taskId: "garden" };
+    const payload = { ...ids, kind: "approval", turnId: "turn", requestId: "call" };
+    const remote = (actionIdentifier: string) => ({
+      actionIdentifier,
+      notification: { request: { trigger: { payload } } },
+    });
+    vi.resetModules();
+    let last: object | null = remote("deny");
+    const listeners: ((response: object) => void)[] = [];
+    const categories: unknown[] = [];
+    const notes: { content: { title: string; body: string; data: object }; trigger: null }[] = [];
+    vi.doMock("expo-notifications", () => ({
+      addNotificationResponseReceivedListener: (listener: (response: object) => void) => {
+        listeners.push(listener);
+        return { remove: vi.fn() };
+      },
+      getLastNotificationResponse: () => last,
+      clearLastNotificationResponse: () => (last = null),
+      setNotificationCategoryAsync: async (...given: unknown[]) => void categories.push(given),
+      scheduleNotificationAsync: async (request: (typeof notes)[number]) => {
+        notes.push(request);
+        return "note";
+      },
+    }));
+    vi.stubEnv("EXPO_PUBLIC_CLAWTRATE_PUSH_URL", "https://push.example.invalid");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
+      "../src/host/index.ts",
+    );
+    const { APPROVAL_ACTIONS } = await import("../src/host/push.ts");
+    const ios = createIosHost();
+    expect(categories).toEqual([["approval", APPROVAL_ACTIONS]]);
+
+    // "Don't allow" launched the app in the background: the first screen opens no task for it.
+    expect(ios.taps.launched()).toBeNull();
+    const answer = { ...ids, turnId: "turn", requestId: "call", decision: "deny" };
+    expect(ios.answers.launched()).toEqual(answer);
+    expect(ios.answers.launched()).toBeNull();
+
+    const tapped = vi.fn();
+    const answered = vi.fn();
+    ios.taps.listen(tapped);
+    ios.answers.listen(answered);
+    for (const listener of listeners) listener(remote("allow"));
+    expect(answered).toHaveBeenCalledWith({ ...answer, decision: "allow-once" });
+    expect(tapped).not.toHaveBeenCalled();
+
+    await ios.answers.couldNot({ ...answer, decision: "allow-once" }, "Couldn't answer.");
+    expect(notes).toEqual([
+      { content: { title: "Clawtrate", body: "Couldn't answer.", data: ids }, trigger: null },
+    ]);
+    const note = {
+      actionIdentifier: "expo.modules.notifications.actions.DEFAULT",
+      notification: { request: { content: notes[0]!.content, trigger: null } },
+    };
+    for (const listener of listeners) listener(note);
+    expect(tapped).toHaveBeenCalledWith(ids);
+    expect(answered).toHaveBeenCalledTimes(1);
+  });
+
   it("opens a task made while the phone was away on the first route after reconnecting", async () => {
     host.push = { sender: sender.url, system, briefs: null };
     host.permission = "granted";
@@ -772,4 +840,14 @@ describe("the APNs environment a token is for", () => {
     expect(apnsEnvironment(null, on(false))).toBe("production");
     expect(apnsEnvironment(null, on(true))).toBe("development");
   });
+});
+
+it("#3718: the iPhone screens use the installed app’s version", async () => {
+  vi.doMock("expo-notifications", () => ({}));
+  try {
+    const { APP_VERSION } = await vi.importActual<{ APP_VERSION: string }>("../src/host/index.ts");
+    expect(APP_VERSION).toBe("0.2.42");
+  } finally {
+    vi.doUnmock("expo-notifications");
+  }
 });

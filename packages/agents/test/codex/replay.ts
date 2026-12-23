@@ -5,11 +5,13 @@ import {
   playRecording,
   type AgentEvent,
   type AgentSession,
+  type AgentTransport,
   type Clock,
   type OpenSessionInput,
   type Recording,
   type RecordingEntry,
   type ReplayOptions,
+  type StartProgram,
 } from "../../src/index.ts";
 import type { CodexLaunch } from "../../src/codex/launch.ts";
 import { loadRecording } from "../recordings.ts";
@@ -20,7 +22,8 @@ const NOT_OURS = new Set(["config/read", "thread/name/set"]);
 /**
  * The recording as this client takes part in it. The recorded client read Codex's configuration
  * before each conversation and turn (`config/read`, to find the person's own tool servers) and
- * named its conversations (`thread/name/set`); this one does neither. Those exchanges, their
+ * named its conversations (`thread/name/set`); this one reads it once, later (`answeringConfig`),
+ * and names none. Those exchanges, their
  * answers and the rename notice are left out, and the requests that remain are numbered as this
  * client numbers them, from 1 again in each new process. Nothing else in the recording changes.
  */
@@ -135,36 +138,151 @@ export const closed = (event: AgentEvent) => event.type === "session" && event.s
 /** A recording played against the adapter, with what the adapter sent and how it started Codex. */
 /** A clock whose waits end only when the test says so: no deadline passes unless a test lets it. */
 export function heldClock() {
-  const waiting: (() => void)[] = [];
-  const clock: Clock = { sleep: () => new Promise<void>((wake) => waiting.push(wake)) };
-  return { clock, passAll: () => waiting.splice(0).forEach((wake) => wake()) };
+  let waiting: { ms: number; wake: () => void }[] = [];
+  const clock: Clock = {
+    sleep: (ms) => new Promise<void>((wake) => waiting.push({ ms, wake })),
+  };
+  /** Ends the waits of `ms`, or every one. */
+  const pass = (ms?: number) => {
+    const over = waiting.filter((each) => ms === undefined || each.ms === ms);
+    waiting = waiting.filter((each) => !over.includes(each));
+    over.forEach(({ wake }) => wake());
+  };
+  return { clock, pass, passAll: () => pass() };
 }
 
-/** `name`: a recording's folder, or a recording made from one in the test. */
+/** What Codex answers when asked for a server's tools, started for the `launch`th time. */
+export type SaysTools = (server: string, launch: number) => unknown;
+
+/**
+ * `transport` with each `config/read` answered here, as a person with these tool servers of their
+ * own, and each question for a server's tools (`mcpServerStatus/list`), which Codex refuses unless
+ * the test has `says` answer: the recordings hold none of this client's. The other requests keep the
+ * recording's numbers.
+ */
+function answeringConfig(
+  transport: AgentTransport,
+  servers: readonly string[] | null | "not said",
+  says?: (server: string) => unknown,
+  origins?: unknown,
+): AgentTransport {
+  const listeners = new Set<(frame: unknown) => void>();
+  const ours = new Map<number, number>();
+  let answered = 0;
+  return {
+    ...transport,
+    send(frame) {
+      const { id, method, params } = frame as {
+        id?: number;
+        method?: string;
+        params?: { serverName?: string };
+      };
+      if (method === "mcpServerStatus/list") {
+        answered += 1;
+        const refused = { error: { code: -32601, message: "unknown method" } };
+        void (async () => {
+          const result = await says?.(params!.serverName!);
+          const answer = result === undefined ? refused : { result };
+          listeners.forEach((listener) => listener({ id, ...answer }));
+        })();
+      } else if (method === "config/read") {
+        answered += 1;
+        const own = (names: readonly string[]) => Object.fromEntries(names.map((s) => [s, {}]));
+        const config = servers === "not said" ? {} : { mcp_servers: own(servers ?? []) };
+        const answer = servers
+          ? { result: { config, origins } }
+          : { error: { code: -32603, message: "failed to read configuration layers" } };
+        queueMicrotask(() => listeners.forEach((listener) => listener({ id, ...answer })));
+      } else if (method === undefined || id === undefined) transport.send(frame);
+      else {
+        ours.set(id - answered, id);
+        transport.send({ ...(frame as object), id: id - answered });
+      }
+    },
+    onFrame(listener) {
+      listeners.add(listener);
+      const stop = transport.onFrame((frame) => {
+        const { id, method } = frame as { id?: number; method?: string };
+        const mine = method === undefined && id !== undefined ? ours.get(id) : undefined;
+        listener(mine === undefined ? frame : { ...(frame as object), id: mine });
+      });
+      return () => (listeners.delete(listener), stop());
+    },
+  };
+}
+
+/**
+ * `name`: a recording's folder, or a recording made from one in the test. `own`: the person's own
+ * tool servers, null when Codex refuses, "not said" when its answer has none. `startProgram` lists
+ * them, for a bot with a rule about one. `origins`: where Codex says each setting comes from. `says`: what Codex answers of a server's tools, by how many
+ * times it was started; each start then plays the recording from its first line. `lingers`: a program
+ * asked to stop ends only at `endAll`.
+ */
 export function playCodex(
   name: string | Recording,
   options: Omit<ReplayOptions, "clock"> = {},
   clock: Clock = heldClock().clock,
+  {
+    own = [],
+    origins,
+    startProgram,
+    says,
+    lingers = false,
+  }: {
+    own?: readonly string[] | null | "not said";
+    origins?: unknown;
+    startProgram?: StartProgram;
+    says?: SaysTools;
+    lingers?: boolean;
+  } = {},
 ) {
   const loaded = typeof name === "string" ? loadRecording(`${name}/codex_transcript.ndjson`) : name;
   const recording = forOurClient(loaded);
-  const player = playRecording(recording, { normalize, ...options });
+  const playing = () => playRecording(recording, { normalize, ...options });
+  let player = playing();
   const sent: { method?: string; params?: Record<string, unknown> }[] = [];
   const launches: CodexLaunch[] = [];
   let stops = 0;
+  const ending: (() => void)[] = [];
+  const endAll = () => ending.splice(0).forEach((end) => end());
   const adapter = new CodexAdapter({
     version: "1.2.3",
     clock,
+    ...(startProgram && { startProgram }),
     start(launch) {
       launches.push(launch);
-      const transport = {
-        ...player.transport,
+      if (says && launches.length > 1) player = playing();
+      const plays = player;
+      const stopped = Promise.withResolvers<void>();
+      const transport: AgentTransport = {
+        ...plays.transport,
+        onExit(listener) {
+          let listening = true;
+          const off = plays.transport.onExit(listener);
+          void stopped.promise.then(() => listening && listener({ status: "cancelled" }));
+          return () => {
+            listening = false;
+            off();
+          };
+        },
         send(frame: unknown) {
           sent.push(frame as (typeof sent)[number]);
-          player.transport.send(frame);
+          plays.transport.send(frame);
         },
       };
-      return { transport, stop: () => void stops++ };
+      return {
+        transport: answeringConfig(
+          transport,
+          own,
+          says && ((name) => says(name, launches.length)),
+          origins,
+        ),
+        stop() {
+          stops++;
+          ending.push(stopped.resolve);
+          if (!lingers) endAll();
+        },
+      };
     },
   });
   const events = new Events();
@@ -178,7 +296,13 @@ export function playCodex(
         ...input,
       }),
     );
-  return { recording, player, sent, launches, stops: () => stops, events, open };
+  return {
+    ...{ recording, sent, launches, stops: () => stops, endAll, events, open },
+    /** The one the last start plays. */
+    get player() {
+      return player;
+    },
+  };
 }
 
 /** The text of the recording's turn/start (or turn/steer) at that position, as the person typed it. */

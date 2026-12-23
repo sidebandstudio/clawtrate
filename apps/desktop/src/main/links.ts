@@ -1,12 +1,13 @@
-// Clawtrate links from the operating system (docs/design/links.md). macOS sends
+// Clawtrate links from the operating system (`chat-link.ts`). macOS sends
 // them as `open-url`, also the one that launches the app; Windows starts the
 // app, or a second copy that hands over, with the command the scheme is
 // registered with, `"<app>" -- "%1"`. Each link is validated here, and only the
 // latest is held until the window takes it. The renderer gets its values, never
-// the raw link.
+// the raw link. `clawtrate://open` has none: the renderer gets only that it came.
 
 import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
-import { engineLink, isEngineLink, parseEngineLink } from "@clawtrate/engine-client";
+import { givenSetupLink } from "./other-computer-commands.ts";
+import type { ServiceBack, ServicePages } from "./service-pages.ts";
 
 /**
  * The link a launch was given, or null: what follows the first `--`, when it starts
@@ -49,13 +50,16 @@ export class LinkInbox {
   }
 
   receive(raw: string): void {
-    // Another computer's setup link goes to the window only as the host writes it again.
-    const pair = isEngineLink(raw) ? parseEngineLink(raw) : null;
+    // The setup code's sheet gets the same of a link that was opened as of one that was pasted.
+    const link = givenSetupLink(raw);
     const id = this.next++;
-    this.held =
-      pair === null
-        ? deliverChatLink(id, raw)
-        : { id, status: "pair", link: engineLink(pair.host, pair.code) };
+    this.held = link === null ? deliverChatLink(id, raw) : { id, status: "pair", link };
+    this.arrived();
+  }
+
+  /** The person is back from Slack or Discord: the window shows that service's page. */
+  back({ engine, service }: ServiceBack): void {
+    this.held = { id: this.next++, status: "connections", service, engine };
     this.arrived();
   }
 
@@ -65,4 +69,11 @@ export class LinkInbox {
     this.held = null;
     return held;
   }
+}
+
+/** A link from the system: the way back a linking waits for is `pages`', any other the inbox's. */
+export function receiveLink(raw: string, pages: Pick<ServicePages, "receive">, inbox: LinkInbox) {
+  const back = pages.receive(raw);
+  if (back) inbox.back(back);
+  else inbox.receive(raw);
 }

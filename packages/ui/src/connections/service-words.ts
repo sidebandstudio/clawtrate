@@ -1,0 +1,395 @@
+// The words of Slack and Discord in Settings › Connections: linking a bot to a place there, the
+// links, and what a linked bot can do. The service is named as an adjective where a sentence names
+// it ("your Slack messages"), and a person never sees how the link works inside.
+import {
+  CHAT_FILE_MAX_BYTES,
+  type ChatServiceName,
+  type ServiceLink,
+  type ServiceLinking,
+  type ServiceLinkPlace,
+  type ServiceLinksState,
+} from "@clawtrate/core";
+import { clockTime, daysAgo, listDay } from "../format.ts";
+
+export const SERVICE_NAMES: Record<ChatServiceName, string> = {
+  slack: "Slack",
+  discord: "Discord",
+};
+
+const EXPIRED = { title: "The time ran out", line: "Nothing was linked." };
+
+export const SERVICE_WORDS = {
+  /** Said before the service opens, as `docs/engine-v2.md` gives it. */
+  permission: {
+    slack:
+      "Slack will ask to let Clawtrate view your direct messages with it. Clawtrate gets each new one as you send it, and never looks back at older ones.",
+    discord: "Clawtrate checks who you are once so only you can ask this bot.",
+  },
+  /** What linking gives, on the row of a service with no link yet. */
+  offer: {
+    slack: "Ask a bot from your Slack direct messages.",
+    discord: "Ask a bot privately from Discord.",
+  },
+  /** The same from the page of one that has a link already. */
+  another: {
+    slack: "Ask a bot in another Slack workspace.",
+    discord: "Ask a bot in another Discord channel.",
+  },
+  transit:
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+  add: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
+  more: (service: ChatServiceName) => `Manage ${SERVICE_NAMES[service]}`,
+  workspace: { slack: "Slack workspace", discord: "Discord server" },
+  unnamedWorkspace: { slack: "A Slack workspace", discord: "A Discord server" },
+  directDiscord: "Direct messages in Discord",
+  links: "Links",
+  canDo: "What a linked bot can do",
+  answerName: "Answer from its own files",
+  whoSees: "Who sees the answers",
+  onlyYou: "Only you",
+  onlyPosted: "Only you, until you post one",
+  /** The message shortcut, whose one name is the same for everybody. */
+  askName: "Ask my bot",
+  askLine: {
+    slack:
+      "On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer.",
+    discord: "On a message in Discord, open its menu, then Apps. You alone see the answer.",
+  },
+  channelName: { slack: "Post a reply", discord: "Answer in a channel" },
+  channelLine: {
+    slack: "You alone see each answer first, with Post and Don't post.",
+    discord: "Use /ask in a channel. You alone see each answer first.",
+  },
+  /**
+   * While a bot only answers, it reads what the person attached and sends no file back. A file
+   * someone else sent is never fetched. How large each may be differs by its kind and by the bot's
+   * agent program, and the bot says which file it couldn't read.
+   */
+  sendFilesName: "Send files",
+  sendFilesLine: "It reads the pictures and text files you attach yourself.",
+  /** Where the bot may use its tools: in the person's own conversation alone. */
+  filesName: "Send and get files",
+  filesLine: (service: ChatServiceName) =>
+    `Up to ${CHAT_FILE_MAX_BYTES[service] / 1024 / 1024} MB each, both ways.`,
+  filesDirectLine: (service: ChatServiceName) =>
+    `Up to ${CHAT_FILE_MAX_BYTES[service] / 1024 / 1024} MB each, both ways, in your direct messages.`,
+  faceName: "Use its own name",
+  faceLine: {
+    slack: "Answers in Slack carry the bot's name.",
+    discord: "Answers in Discord come from Clawtrate and say the bot's name.",
+  },
+  /** From the person's own conversation in Slack: it waits for a mention in the channel. */
+  linkChannel: "Link a channel",
+  linkChannelAsking: "Asking Slack…",
+  readName: "Read channel",
+  readLine: (place: string) =>
+    `The last messages in ${place}, only when you ask something that needs them.`,
+  /** Before Slack's own page opens. */
+  askRead: (bot: string, place: string) => `Let ${bot} read ${place}?`,
+  /** What Slack will ask, and what the switch means: in the question, and behind the "i". */
+  readMeans: (place: string) => [
+    `Slack will ask to let Clawtrate view every public channel it was added to, with its messages. Your bot reads only ${place}.`,
+  ],
+  readAsking: "Waiting for Slack in your browser",
+  readOff: (bot: string, place: string) => `${bot} no longer reads ${place}`,
+  chooseName: "Choose channel",
+  chooseLine: "Only this channel is linked.",
+  chooseTitle: (bot: string) => `Which channel should ${bot} answer in?`,
+  chooseReading: "Reading the channels…",
+  chooseFailed: "Couldn't read the channels.",
+  chooseNone: "Clawtrate isn't in another public channel. Add it there in Slack first.",
+  /** Without Read channel there is no list: the channel says itself which it is. */
+  chooseMention:
+    "Clawtrate can list channels only while Read channel is on. You can also link another channel by mentioning Clawtrate there.",
+  chosenNow: "linked now",
+  placeTitle: (bot: string, from: string, to: string) => `Move ${bot} from ${from} to ${to}?`,
+  placeLine: (from: string) =>
+    `Anything not answered yet in ${from} stops. Read channel starts off in the new channel.`,
+  placeMoved: (bot: string, to: string) => `${bot} now answers in ${to}`,
+  ownTools: (bot: string) => `Let ${bot} use its tools and accounts`,
+  useLine: "It asks on your own device before a change, a command, a web address or an email.",
+  askUse: (bot: string, service: ChatServiceName) =>
+    `Let ${bot} use its tools and accounts from ${SERVICE_NAMES[service]}?`,
+  /** First in that question, which stands without the row: the row's line and `toolsMeans`' first in one. */
+  askFirst:
+    "It asks on your own device before a change, a command, a web address or an email, and the first time a request uses a connected account.",
+  turnOn: "Turn on",
+  /** What else the switch means, behind the "i" beside the row's own line. */
+  toolsMeans: (bot: string, service: ChatServiceName): string[] => [
+    "The first use of a connected account in a request asks too.",
+    `Once a chat there has run a command or read something another person wrote, ${bot} can't use your accounts in it. Start a new chat to use them again.`,
+    "Settings, other bots, saved logins and the computer's screen are never used from there.",
+    ...(service === "slack"
+      ? ["Whoever runs your Slack workspace may be able to read this chat."]
+      : []),
+  ],
+  useCodex: "Not possible with Codex yet.",
+  useUpdate: "Claude Code on this bot's computer needs an update first.",
+  ownToolsOn: (bot: string, service: ChatServiceName) =>
+    `${bot} can use its tools and accounts from ${SERVICE_NAMES[service]}`,
+  ownToolsOff: (bot: string, service: ChatServiceName) =>
+    `${bot} only answers from its own files in ${SERVICE_NAMES[service]}`,
+  onlyYouSlack: (workspace: string | null) =>
+    `Only you, in your direct messages with Clawtrate${workspace === null ? "" : ` in ${workspace}`}`,
+  changeBot: "Change bot",
+  change: "Change",
+  unlink: "Unlink",
+  /** In its place where the link is over already, so nothing is left to unlink. */
+  takeOff: "Take off the list",
+  takenOff: "Taken off the list",
+  cancel: "Cancel",
+  done: "Done",
+  link: "Link",
+  linking: "Linking…",
+  move: "Move",
+  moving: "Moving…",
+  unlinking: "Unlinking…",
+  goesTo: (bot: string) => `Goes to ${bot}.`,
+  othersGoesTo: (bot: string, by: string) => `Goes to ${bot}. Only ${by} can change it.`,
+  /** Why a bot no longer answers in a place, in a sentence. */
+  trouble: {
+    "app-removed": (service: ChatServiceName, bot: string) =>
+      `Clawtrate was removed in ${SERVICE_NAMES[service]}, so ${bot} no longer answers there.`,
+    "sign-in-ended": (service: ChatServiceName, bot: string) =>
+      `Clawtrate's sign-in to ${SERVICE_NAMES[service]} ended, so ${bot} no longer answers there.`,
+    "permission-missing": (service: ChatServiceName, bot: string) =>
+      `Clawtrate is missing a permission in ${SERVICE_NAMES[service]}, so ${bot} can't answer there.`,
+    "place-gone": (service: ChatServiceName, bot: string) =>
+      `This place is gone in ${SERVICE_NAMES[service]}, so ${bot} no longer answers there.`,
+    moved: (_service: ChatServiceName, bot: string, own = true) =>
+      `${own ? "You linked this place" : "This place was linked"} from another computer, so ${bot} no longer answers there.`,
+    ended: (_service: ChatServiceName, bot: string, own = true) =>
+      `This link ended, so ${bot} no longer answers there.${own ? " Link it again to go on." : ""}`,
+    unrevoked: (service: ChatServiceName) =>
+      `Unlinked, but ${SERVICE_NAMES[service]} didn't confirm that Clawtrate's sign-in there ended. Remove Clawtrate in ${SERVICE_NAMES[service]} to be sure.`,
+  },
+  /** For a reason this app doesn't know, as a newer engine may send. */
+  troubleOther: (bot: string) => `${bot} can't answer there right now.`,
+  /** The button that repairs it, beside Unlink or `takeOff`. Any other can only be taken away. */
+  repair: {
+    "app-removed": (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
+    "sign-in-ended": () => "Sign in again",
+    "permission-missing": (service: ChatServiceName) => `Allow in ${SERVICE_NAMES[service]}`,
+    ended: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
+  },
+  /** The same on the list, in a few words. */
+  needs: {
+    "app-removed": "Removed there",
+    "sign-in-ended": "Needs to sign in again",
+    "permission-missing": "Needs a permission",
+    "place-gone": "A place is gone",
+    moved: "Linked from another computer",
+    ended: "Link ended",
+    unrevoked: "Remove it in Slack",
+    unreachable: "Can't be reached",
+  },
+  needsOther: "Can't answer there",
+  unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
+  unreachableLine:
+    "Clawtrate's server and your computer can't reach each other right now, so your bots can't answer.",
+  tryAgain: "Try again",
+  cleanup: (service: ChatServiceName) =>
+    `Unlinked. Still removing Clawtrate from ${SERVICE_NAMES[service]}.`,
+  /** Over a waiting line, or how it ended, on a page that already has a link. */
+  linkingName: "Linking a bot",
+  /** The two presses in the browser, each by the name its own page gives it. */
+  waitBrowser: {
+    slack: "Press Allow in your browser, then Go back to Clawtrate.",
+    discord: "Press Authorize in your browser, then Go back to Clawtrate.",
+  },
+  waitCommand: {
+    slack: "Waiting for you to mention Clawtrate in Slack",
+    discord: "Waiting for /clawtrate link in Discord",
+  },
+  ended: {
+    cancelled: "Not linked. Nothing changed.",
+    expired: `${EXPIRED.title}. ${EXPIRED.line}`,
+    admin: "Not linked. Your Slack admin has to approve Clawtrate first.",
+    refused: "Couldn't link. Nothing changed.",
+  },
+  /** For an end this app doesn't know, as a newer engine may send. */
+  endedOther: "Nothing was linked.",
+  expiredTitle: EXPIRED.title,
+  expiredLine: EXPIRED.line,
+  startAgain: "Start again",
+  /** For a way back from the browser that nothing waits for, whether it ran out or was cancelled. */
+  lateReturn:
+    "That was too late, so nothing new was linked. To link a bot, start again here with Add app.",
+  unlinked: "Unlinked. Linking again starts over.",
+  adminTitle: "Your Slack admin has to approve Clawtrate first",
+  adminLine: "No link was made. Once they approve it, press Add to Slack again.",
+  noBots: "Your bots run on Codex. Not available here yet.",
+  noBotsNow: "None of your bots can be linked right now.",
+  cannot: {
+    codex: "Runs on Codex. Not available here yet.",
+    other: "Not available right now.",
+  },
+  pickLabel: (service: ChatServiceName) => `Which bot answers in ${SERVICE_NAMES[service]}`,
+  answersNow: "answers now",
+  canUse: (bot: string) => `${bot} can answer from its own files.`,
+  letAnswerYou: (bot: string, service: ChatServiceName) =>
+    `Let ${bot} answer you in ${SERVICE_NAMES[service]}?`,
+  /** In a title, while no bot can be linked. */
+  aBot: "a bot",
+  /** In a channel by its name, or in either kind of place while the link is made. */
+  letAnswerIn: (bot: string, place: string) => `Let ${bot} answer in ${place}?`,
+  /** A channel with no name, by what the person did there. */
+  whereMentioned: {
+    slack: (time: string) => `the channel where you mentioned Clawtrate at ${time}`,
+    discord: (time: string) => `the channel where you used /clawtrate link at ${time}`,
+  },
+  thisChannel: "this channel",
+  commandTitle: {
+    slack: "Mention Clawtrate in the channel",
+    discord: "Use /clawtrate link in Discord",
+  },
+  commandLine: (bot: string) => `Type it in the channel where you want to ask ${bot}.`,
+  /** The bot is chosen after, once the engine knows the channel. */
+  mentionLine:
+    "Write @Clawtrate in the channel you want to link. You choose the bot here before anything is linked.",
+  /** Slack holds a mention in a channel the app isn't in, and passes it on once the app is added. */
+  mentionAdd: "If Slack says Clawtrate isn't in the channel, press Add Them.",
+  signedInAs: "Signed in to Discord as",
+  place: "Place",
+  openInSlack: "Open in Slack",
+  laterIgnored: "A later mention was ignored.",
+  linkedTitle: (bot: string) => `${bot} is linked`,
+  linkedDirect: (bot: string, service: ChatServiceName) =>
+    `Send Clawtrate a message in ${SERVICE_NAMES[service]} to ask ${bot}.`,
+  /** In Discord by the command: a mention there is heard only where the app was added to the server. */
+  linkedChannel: {
+    slack: (bot: string, place: string | null) =>
+      `Mention Clawtrate in ${place ?? "that channel"} to ask ${bot}.`,
+    discord: (bot: string, place: string | null) =>
+      `Use /ask ${place === null ? "there" : `in ${place}`} to ask ${bot}.`,
+  },
+  openService: (service: ChatServiceName) => `Open ${SERVICE_NAMES[service]}`,
+  pickTitle: (where: string) => `Which bot answers ${where}?`,
+  pickLine: (bot: string) => `Now ${bot}. You'll confirm before it moves.`,
+  moveTitle: (where: string, from: string, to: string) => `Move ${where} from ${from} to ${to}?`,
+  moveLine: (from: string) =>
+    `${from} stops answering there, and anything it hasn't answered yet stops.`,
+  unlinkTitle: (bot: string, where: string) => `Unlink ${bot} from ${where}?`,
+  unlinkLine: "New requests and pending replies will stop.",
+  unlinkDone: (bot: string, where: string) => `${bot} unlinked from ${where}`,
+  removedBot: "A removed bot",
+} as const;
+
+/** Everything the switch means, in the question before it goes on. */
+export const askUseMeans = (bot: string, service: ChatServiceName): string[] => [
+  SERVICE_WORDS.askFirst,
+  ...SERVICE_WORDS.toolsMeans(bot, service).slice(1),
+];
+
+/** Where a page's links are: the workspace or server by name, or the person's own Discord messages. */
+export function workspaceTitle(
+  link: Pick<ServiceLinkPlace, "service" | "workspace" | "direct">,
+): string {
+  if (link.workspace !== null) return link.workspace;
+  return link.service === "discord" && link.direct
+    ? SERVICE_WORDS.directDiscord
+    : SERVICE_WORDS.unnamedWorkspace[link.service];
+}
+
+/** Why no bot can be linked, or null when one can. */
+export function noBotsLine(state: ServiceLinksState, bots: readonly { id: string }[]) {
+  const why = bots.map((bot) => state.cannotLink.find((each) => each.botId === bot.id)?.why);
+  if (why.some((each) => each === undefined)) return null;
+  return why.length > 0 && why.every((each) => each === "codex")
+    ? SERVICE_WORDS.noBots
+    : SERVICE_WORDS.noBotsNow;
+}
+
+/** Why a bot no longer answers in a link's place. `cleanup` is the row's own line. */
+export function troubleLine(link: ServiceLink, bot: string): string {
+  const { service, trouble } = link;
+  if (trouble === "cleanup") return SERVICE_WORDS.cleanup(service);
+  return trouble !== null && Object.hasOwn(SERVICE_WORDS.trouble, trouble)
+    ? SERVICE_WORDS.trouble[trouble](service, bot, link.by === null)
+    : SERVICE_WORDS.troubleOther(bot);
+}
+
+/** What a workspace needs, on its row of the list. */
+export const needsWords = (needs: keyof typeof SERVICE_WORDS.needs): string =>
+  Object.hasOwn(SERVICE_WORDS.needs, needs) ? SERVICE_WORDS.needs[needs] : SERVICE_WORDS.needsOther;
+
+/** Files, as true of every one of the person's own links that answers. */
+export function filesWords(service: ChatServiceName, own: readonly Pick<ServiceLink, "use">[]) {
+  if (!own.some((each) => each.use === "on"))
+    return { name: SERVICE_WORDS.sendFilesName, line: SERVICE_WORDS.sendFilesLine };
+  return {
+    name: SERVICE_WORDS.filesName,
+    line: own.every((each) => each.use === "on")
+      ? SERVICE_WORDS.filesLine(service)
+      : SERVICE_WORDS.filesDirectLine(service),
+  };
+}
+
+/** A place as a sentence names it: a link's own, or one that is still to be linked. */
+type Named = Pick<ServiceLinkPlace, "place" | "direct"> &
+  Partial<Pick<ServiceLink, "by" | "linkedAt">>;
+
+/** When a channel was linked: "at 10:10 PM", and with its day once that isn't today. */
+const linkedWhen = (at: number, now: number) =>
+  daysAgo(at, now) === 0 ? `at ${clockTime(at)}` : `on ${listDay(at, now)} at ${clockTime(at)}`;
+
+/** A place whose name the service didn't give, in a sentence: a linked channel by when it was. */
+const unnamed = (link: Named, now: number) =>
+  link.direct
+    ? "a direct message"
+    : link.linkedAt === undefined
+      ? "a channel"
+      : `the channel ${link.by ?? "you"} linked ${linkedWhen(link.linkedAt, now)}`;
+
+/** The place a link answers in, as its row's title: "#rota", or the person's conversation. */
+export function placeTitle(link: ServiceLink, now = Date.now()): string {
+  if (link.place !== null) return link.place;
+  if (link.service === "slack" && link.direct)
+    return link.by === null
+      ? "Your direct messages with Clawtrate"
+      : `${link.by}'s direct messages with Clawtrate`;
+  return capital(unnamed(link, now).replace(/^the /, ""));
+}
+
+/**
+ * The place's name in a sentence that already says the service: "#rota", "the channel you linked at
+ * 10:10 PM".
+ */
+export const placeName = (link: Named, now = Date.now()): string =>
+  link.place ?? unnamed(link, now);
+
+/**
+ * The place in a sentence: "your Slack messages", "#rota in Discord". With the workspace, as an
+ * unlink names it: "your Slack messages in Harbour Press".
+ */
+export function placeWords(
+  link: Named & Pick<ServiceLinkPlace, "service" | "workspace">,
+  withWorkspace = false,
+): string {
+  if (link.service === "slack" && link.direct)
+    return withWorkspace && link.workspace !== null
+      ? `your Slack messages in ${link.workspace}`
+      : "your Slack messages";
+  return `${placeName(link)} in ${SERVICE_NAMES[link.service]}`;
+}
+
+/** What is said once a move is made. */
+export function movedWords(
+  link: Named & Pick<ServiceLinkPlace, "service" | "workspace">,
+  from: string,
+  to: string,
+): string {
+  if (link.service === "slack" && link.direct)
+    return `Your Slack messages now go to ${to}, not ${from}.`;
+  return `${capital(placeWords(link))} now goes to ${to}, not ${from}.`;
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The note a row keeps once linking ended with nothing linked. */
+export function endedNote(linking: ServiceLinking | null, service: ChatServiceName): string | null {
+  if (linking?.step !== "ended" || linking.service !== service) return null;
+  return Object.hasOwn(SERVICE_WORDS.ended, linking.why)
+    ? SERVICE_WORDS.ended[linking.why]
+    : SERVICE_WORDS.endedOther;
+}

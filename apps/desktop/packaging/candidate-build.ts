@@ -14,12 +14,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { FILE_KEYS, type FileKey } from "../src/main/update/feed.ts";
 import { parseVersion } from "../src/main/update/version.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
 import { releaseDate } from "./update-defines.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 import { buildTrack, compiledAddresses } from "./candidate-addresses.ts";
+import { takeConnections } from "./connections.ts";
 import { packageOutput } from "./output.ts";
 import { freshReservation } from "./reservation.ts";
 
@@ -37,6 +39,8 @@ export function macReadback(log: string, key: FileKey, label = "dist") {
 }
 
 function build(dir: string, version: string) {
+  // Only packaging for the Mac is handed the sign-in settings: nothing compiles them on Windows.
+  const given = takeConnections(process.env);
   const parsed = parseVersion(version);
   if (!parsed || !process.env.SOURCE_DATE_EPOCH)
     throw new Error("Expected candidate version and epoch.");
@@ -66,11 +70,24 @@ function build(dir: string, version: string) {
   let keepLog = false;
   try {
     writeFileSync(manifest, JSON.stringify({ ...JSON.parse(original), version }, null, 2) + "\n");
-    const result = spawnSync(
-      win ? "cmd.exe" : "pnpm",
-      win ? ["/d", "/c", "pnpm package:win"] : ["package:mac"],
-      { stdio: ["ignore", fd, process.env.GITHUB_ACTIONS === "true" ? "inherit" : fd] },
-    );
+    const start = (command: string, args: string[], cwd?: string, env = process.env) =>
+      spawnSync(command, args, {
+        cwd,
+        env,
+        stdio: ["ignore", fd, process.env.GITHUB_ACTIONS === "true" ? "inherit" : fd],
+      });
+    let result: ReturnType<typeof start>;
+    if (win) result = start("cmd.exe", ["/d", "/c", "pnpm package:win"]);
+    else {
+      // The two steps of `pnpm package:mac`, without pnpm and its shell between, so that only the
+      // second is handed the settings. electron-builder finds the workspace by the name pnpm gives.
+      result = start(process.execPath, ["packaging/bundle.ts"], app);
+      if (result.status === 0)
+        result = start(process.execPath, ["packaging/build.ts", "mac"], app, {
+          ...given,
+          npm_config_user_agent: "pnpm",
+        });
+    }
     if (result.status !== 0) {
       keepLog = true;
       const reason = result.error?.message ?? result.signal ?? `exit ${result.status}`;
@@ -103,6 +120,7 @@ function build(dir: string, version: string) {
 }
 
 if (import.meta.main) {
+  requireOrdinaryBuild(process.env);
   const [dir, version, mode] = process.argv.slice(2);
   if (!dir || !version) throw new Error("Usage: candidate-build.ts NEW_FOLDER VERSION");
   if (mode === "--unsigned-only" || process.env.GITHUB_ACTIONS === "true")

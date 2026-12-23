@@ -62,8 +62,8 @@
   - text: Otto asked you a question
   - button "Review"
   - button "Attach files"
-  - textbox "Answer above, or message Otto"
+  - textbox "Type your answer, or pick one above"
   - button "Stop Otto"
-  - button "Hold" [disabled]
+  - button "Send answer" [disabled]
   - status: "Otto asks: Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."
 - status

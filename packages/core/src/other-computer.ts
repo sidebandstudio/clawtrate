@@ -2,6 +2,10 @@
 // with the bots of one other computer's engine, paired by the setup link a phone uses. The host
 // holds the paired session and answers these; a window only says what was pressed.
 
+import type { JoinWait } from "./joining.ts";
+import type { KeyMissing } from "./phone-wifi.ts";
+import type { ConnectionState } from "./types.ts";
+
 /** The other computer the host remembers, on the connection the window draws. */
 export type OtherComputer = {
   /** What the app calls it: the name its engine reports, else its address without the port. */
@@ -14,10 +18,109 @@ export type OtherComputer = {
   here: string;
 };
 
+/**
+ * The desktop app on a Mac: what is known of the engine that runs in the background there
+ * (`this-mac.ts` in the desktop app). Only the host makes it; no engine or other device is sent it.
+ */
+export type BackgroundEngine = {
+  /**
+   * Open to apps; starting; `held` closed after an update that failed; `stopped`, joined before and
+   * nothing runs there now; `gone`, its folder is gone or holds another engine; `too-old`, or
+   * `too-new`, for this app to show its bots; `no-answer`.
+   */
+  state: "open" | "starting" | "held" | "stopped" | "gone" | "too-old" | "too-new" | "no-answer";
+  /** The version it said it runs, when it said one. */
+  version?: string;
+  /** Held: `failing`, its update failed; `no-copy`, it couldn't copy its record first. */
+  why?: "failing" | "no-copy";
+  /** Open: whether it lets devices in. */
+  sharing?: boolean;
+  /**
+   * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
+   * agent), and the program's link on the person's `PATH`. Only that each file is there. Open: the
+   * link alone, and only while it is there.
+   */
+  service?: boolean;
+  launcher?: boolean;
+  /** Why the app doesn't join it by itself, and leaves that to the person. */
+  offer?:
+    | "device-removed"
+    | "computer-removed"
+    | "session-unreadable"
+    | "no-secure-storage"
+    | "unfinished"
+    | "sharing-off"
+    /** The person chose to open Clawtrate without it, and hasn't connected again since. */
+    | "opened-without";
+  /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
+  app: "on" | "beside";
+  /**
+   * The app gave it a code and waits for a yes on another device; `ended`, on an `unfinished` offer,
+   * how the last wait there ended.
+   */
+  join?: JoinWait;
+};
+
+/**
+ * Whether this Mac's background engine ended this app's connection there: removed there, or in this
+ * app. Its bots may not be shown any more: the host lists none of them, and a cover takes the place
+ * of a chat that is on screen.
+ */
+export const connectionEnded = ({
+  backgroundEngine: engine,
+  error,
+  otherComputer,
+}: ConnectionState): boolean =>
+  engine?.app === "on" &&
+  (engine.offer === "device-removed" ||
+    engine.offer === "computer-removed" ||
+    // The error is another computer's while that one is in use.
+    (error?.code === "DEVICE_SESSION_ENDED" && !otherComputer?.current));
+
+/** What a screen drew of the background engine when the person pressed one of its buttons. */
+export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "app">;
+
+/** What a press about the background engine ended in. Nothing of the engine's words comes back. */
+export type BackgroundEngineAnswer =
+  /** Done: Clawtrate restarts, or This Mac is listed, or what the look found is on the state. */
+  | { kind: "done" }
+  /** What the screen drew isn't so any more: nothing was done, and the state says what is. */
+  | { kind: "changed" }
+  /** Its sharing is off, and the press didn't agree to turn it on: nothing was asked of it. */
+  | { kind: "sharing-off" }
+  /** One of the app's own bots is working, so Clawtrate doesn't restart. */
+  | { kind: "working" }
+  /** Nothing was done for now: `message` says why, and when to press again. */
+  | { kind: "busy"; message: string }
+  /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
+  | { kind: "failed" }
+  /** Nothing was done, and pressing again won't change that: `message` says what to do instead. */
+  | { kind: "refused"; message: string };
+
+/** What a press that did nothing says (`BackgroundEngineAnswer`'s `message`). */
+export const BACKGROUND_ENGINE_SAYS = {
+  /** Another press is under way. */
+  pressing: "Clawtrate is still doing what you asked. Try again once it's done.",
+  /** Clawtrate hasn't finished starting. */
+  starting: "Clawtrate is still starting. Try again in a moment.",
+  /** Clawtrate is quitting, or restarting. */
+  quitting: "Clawtrate is closing. Try again once it's open.",
+  /** The button isn't one for what is so now. */
+  "not-offered": "This has changed. Close it and open it again to see what you can do now.",
+  /** Not Clawtrate's own window, or a version of Clawtrate that doesn't do this. */
+  "not-here": "Clawtrate can't do that here. Use the Clawtrate app on this Mac.",
+} as const;
+
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
-  /** Where it leads; `here` when that is this computer's own address. */
-  { kind: "read"; host: string; here: boolean } | { kind: "invalid" };
+  /**
+   * Where it leads; `here` when that is this computer's own address, `there` when it is the address
+   * of the computer that made it on that computer itself.
+   */
+  | { kind: "read"; host: string; here: boolean; there?: true }
+  /** A link only a newer Clawtrate reads. */
+  | { kind: "newer" }
+  | { kind: "invalid" };
 
 /** What Connect ended in. Nothing of the engine's words comes back. */
 export type OtherComputerAnswer =
@@ -27,10 +130,42 @@ export type OtherComputerAnswer =
   | { kind: "expired" }
   /** The engine refused the code, or the connection dropped once it went: it may be used up. */
   | { kind: "used" }
+  /**
+   * The code was right, and no yes came: how the wait ended. The code is used up, but for `nobody`,
+   * where none started.
+   */
+  | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
+  /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
+  | { kind: "cancelled" }
   /** Nothing answered at its address. */
   | { kind: "unreachable"; name: string }
+  /**
+   * A link a computer made for itself, and no engine the app reaches showed its key, or not at its
+   * address: the code went nowhere.
+   */
+  | { kind: "not-reached" }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
-  | { kind: "failed"; name: string; reason?: string };
+  | { kind: "failed"; name: string; reason?: string }
+  /**
+   * Kept, but it couldn't be switched to as Switch does, its bots not here yet: by the name it is
+   * listed by, and its bot home, which says how that goes on.
+   */
+  | { kind: "added"; name: string; homeId: string }
+  /**
+   * For a code pasted on a listed computer's page: the code worked and its new session is kept, but
+   * its connection isn't up yet. It goes on trying by itself.
+   */
+  | { kind: "connecting"; name: string }
+  /**
+   * For a code pasted on a listed computer's page: it was for another one, connected now by the
+   * name it is listed by, or still `connecting`, and the page's is as it was (`was`: that other one
+   * before: not listed, connected already, or listed and not connected); another change to the
+   * computers runs, and nothing was done; or the page's computer isn't listed any more, and nothing
+   * was done.
+   */
+  | { kind: "another"; name: string; was: "new" | "connected" | "away"; connecting?: true }
+  | { kind: "busy" }
+  | { kind: "gone" };
 
 /**
  * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over
@@ -40,12 +175,10 @@ export type OtherComputerAnswer =
  */
 export type OtherComputerPhoneCode =
   | { kind: "made"; link: string; expiresAtMs: number; host?: string; codeId?: string }
+  | KeyMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }
   | { kind: "refused"; state: "phone-code-failed"; at: "status" | "pair" };
 
 /** The longest pasted text a read or Connect takes. */
 export const MAX_OTHER_COMPUTER_LINK_CHARS = 2048;
-
-/** Why a host without another computer refuses these commands. */
-export const NO_OTHER_COMPUTER = "This works in Clawtrate for Mac and Windows, on its own engine.";

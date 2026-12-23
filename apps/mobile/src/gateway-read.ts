@@ -85,6 +85,8 @@ export function useGatewayRead(
     gatewayOwnsUnread(connection) &&
     sameStamp(openedOn, gatewayStamp(connection));
   const opened = useRef(false);
+  // The task list can show the read before the engine answers the request.
+  const reading = useRef(false);
   // The task as it is now, and whether it may be read, for a read that lands later.
   const now = useRef({ task, may });
   useEffect(() => {
@@ -94,11 +96,13 @@ export function useGatewayRead(
   const unread = task.unread === true;
   const marker = task.unreadMarker ?? null;
   useEffect(() => {
-    if (!may || (opened.current && !(unread && marker === null))) return;
+    if (!may || reading.current || (opened.current && !(unread && marker === null))) return;
     const read = (asked: Task) => {
       if (visit?.key === asked.key && visit.keptUnread.current) return;
+      reading.current = true;
       void send({ type: "markTask", key: asked.key, unread: false, opened: true }).then(
         () => {
+          reading.current = false;
           opened.current = true;
           const { task: latest, may: still } = now.current;
           if (
@@ -110,7 +114,9 @@ export function useGatewayRead(
           )
             read(latest);
         },
-        () => {},
+        () => {
+          reading.current = false;
+        },
       );
     };
     read(now.current.task);

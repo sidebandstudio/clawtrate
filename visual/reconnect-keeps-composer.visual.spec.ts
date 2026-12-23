@@ -15,7 +15,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 
-const AWAY = "Can't reach this bot's machine right now.";
+const AWAY = "Can't reach this bot's computer right now.";
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
 const READ_ONLY = /Read-only/;
@@ -62,7 +62,7 @@ async function onEngine(page: Page, scene = "main") {
       ...state.connection,
       engine: true as const,
       computer: "this Mac",
-      requestedScopes: [],
+      gatewayRequestedScopes: [],
     },
   }));
   await expect(page.getByTestId("composer-input")).toBeVisible();
@@ -169,7 +169,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, "run-waiting");
       const card = page.getByTestId("approval-card");
       const allow = card.getByRole("button", { name: "Allow", exact: true });
-      const deny = card.getByRole("button", { name: "Deny" });
+      const deny = card.getByRole("button", { name: "Don't allow" });
       await expect(allow).toBeEnabled();
       const from = (await commands(page)).length;
       await drop(page);
@@ -284,11 +284,11 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
 
   const row = (page: Page) => page.getByTestId("shelf-row");
 
-  test("F-287: a queued message's Send now, Edit and Cancel write nothing while held", async ({
+  test("F-287: a queued message's Tell it now, Edit and Cancel write nothing while held", async ({
     page,
   }) => {
     const sent = await heldPress(page, "run-queued", async () => {
-      for (const name of ["Send now", "Edit", "Cancel"]) {
+      for (const name of ["Tell it now", "Edit", "Cancel"]) {
         const button = row(page).getByRole("button", { name });
         await expect(button).toHaveCount(1);
         await expect(button).toHaveAttribute("aria-disabled", "true");
@@ -359,6 +359,25 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       .click();
     await expect(page.getByText(READ_ONLY)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
+  });
+
+  test("#4175: a chat first opened while its engine is away keeps Send off, sends nothing and promises nothing for later", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    const from = (await commands(page)).length;
+    await drop(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Weekly backup check/ })
+      .click();
+    await expect(field(page)).toHaveAttribute("placeholder", "Message Otto");
+    await field(page).fill(DRAFT);
+    await expect(send(page)).toBeDisabled();
+    await expect(send(page)).toHaveAccessibleDescription(AWAY);
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue(DRAFT);
+    expect(await sentSince(page, from)).toEqual([]);
   });
 
   /** A draft with words, a linked task and an attached file, as a person leaves one. */
@@ -456,7 +475,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();
@@ -477,7 +496,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await page
@@ -558,7 +577,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();

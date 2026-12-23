@@ -2,10 +2,12 @@
 // for each start, hands it over the process's parent port, follows the engine where it listens,
 // starts it again when it ends unasked, and stops it when the app quits.
 import { serveComputer, type ComputerReply } from "./computer.ts";
-import { FILE_NOT_REMOVED_LINE, type ComputerHost } from "@clawtrate/engine";
+import type { ComputerHost } from "@clawtrate/engine";
+import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine/file-not-removed";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
-import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
+import { startEngineRuntime } from "../host/engine-runtime.ts";
+import type { EngineHostRuntime } from "../host/runtime.ts";
 import type { EngineAgents } from "./mode.ts";
 import type {
   EngineFileNotRemoved,
@@ -211,8 +213,12 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   /** When the running engine last said it listens; null until it has. */
   let upAt: number | null = null;
   let port: number | undefined;
-  let child: { process: EngineChild<Port>; port: EngineChannelPort; exited: Promise<void> } | null =
-    null;
+  let child: {
+    process: EngineChild<Port>;
+    port: EngineChannelPort;
+    exited: Promise<void>;
+    endComputer: (() => void) | undefined;
+  } | null = null;
   let attempt = 0;
   let cancelRestart: (() => void) | null = null;
   let stopping: Promise<void> | null = null;
@@ -226,7 +232,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     const forked = options.fork();
     const endComputer = options.computerHost && serveComputer(port1, options.computerHost);
     const exited = new Promise<void>((resolve) => forked.once("exit", resolve));
-    child = { process: forked, port: port1, exited };
+    child = { process: forked, port: port1, exited, endComputer };
     /** The port the engine kept, when this start found it taken. */
     let taken: number | undefined;
     /** Why the engine holds its record closed, when this start found it so. */
@@ -294,6 +300,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         ...(port === undefined ? {} : { port }),
         agents: options.agents,
         ...(options.computerHost && { useComputer: true as const }),
+        ...(options.computerHost?.activity && { computerActivity: true as const }),
         reachesHome: options.reachesHome === true,
       },
       [port2],
@@ -317,7 +324,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         if (!listened) first.reject(new Error("The engine was stopped before it listened."));
         const running = child;
         if (running === null) return;
-        options.computerHost?.close();
+        running.endComputer?.();
         running.port.postMessage({ type: "stop" });
         const closed = await Promise.race([
           running.exited.then(() => true),
@@ -383,7 +390,7 @@ export function startDesktopEngine<Port>(
   const started = (async () => {
     try {
       const listening = await engine.ready;
-      const made = await startHostRuntime({
+      const made = await startEngineRuntime({
         kind: "desktop",
         displayName: "Clawtrate Desktop",
         version,

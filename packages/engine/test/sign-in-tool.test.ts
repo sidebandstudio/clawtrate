@@ -1,0 +1,1521 @@
+// A bot opens an agent's own sign-in page (#4127): on an engine whose bots run on the scripted
+// agent, their turns call `sign_in_agent`. The agents' programs are files nothing runs, but for one
+// check whose stand-in prints what a sign-in might, and the sign-in's start is a stand-in that ends
+// when the check says. No program, page or account here is real.
+import {
+  cardDetails,
+  CODEX_HOME_VARIABLE,
+  CODEX_SIGN_IN,
+  programOnPath,
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentLook,
+  type OpenSessionInput,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  createToolEndpoint,
+  ENGINE_PROTOCOL,
+  setUpStarter,
+  SIGN_IN_LIMIT_MS,
+  SIGN_IN_LOOK_MS,
+  startEngine,
+  type EngineRecord,
+  type SetUpEnd,
+  type StartSetUpProgram,
+} from "../src/index.ts";
+import { ADD_REFUSALS, subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { CHANGED } from "../src/tools/asking.ts";
+import { SETTINGS_RULES } from "../src/tools/index.ts";
+import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
+import { ADD_TOOL_REFUSALS, SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
+import { ToolRefusal, type ToolContext, type ToolPrograms } from "../src/tools/tool.ts";
+import { briefTurnText } from "../src/turns/handoff.ts";
+import { ownerOnly, type From } from "../src/turns/speaker.ts";
+import { retryEffectHandlers } from "../src/turns/retry.ts";
+import type { CommitResult, Effect } from "../src/types.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+const ASK = "Sign in to Codex";
+const NOT_THE_OWNER =
+  "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
+  "Ask there, or use Settings.";
+const STOPPED = "The Codex sign-in was stopped.";
+/** What the server says of a command from the owner's own app. */
+const OWNERS: From = { allowed: "owner", owner: true };
+
+const MODELS = [1, 2, 3, 4, 5].map((n) => ({
+  id: `model-${n}`,
+  name: `Model ${n}`,
+  isDefault: n === 1,
+  efforts: [],
+  fast: false,
+}));
+const SIGNED_OUT: AgentLook = { found: true, signedIn: false };
+const SIGNED_IN: AgentLook = { found: true, signedIn: true, models: MODELS };
+
+const tool = (id: string, name: string, input: Frame): ScriptStep => ({
+  type: "tool",
+  id,
+  tool: name,
+  input,
+  tell: true,
+});
+const signIn = (id: string, agent = "codex") => tool(id, "sign_in_agent", { agent });
+/** The card a bot that asks first has for its call, as the adapters make it. */
+const CARD: ScriptStep = {
+  type: "ask",
+  id: "card",
+  kind: "approval",
+  prompt: SIGN_IN_WORDS.card("Codex"),
+  options: [
+    { id: "allow_once", label: "Allow" },
+    { id: "decline", label: "Decline" },
+  ],
+  ...cardDetails("sign_in_agent", { agent: "codex" }),
+};
+
+/** Waits until `check` holds. */
+const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let ids = 0;
+async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame, id?: string) {
+  const own = id ?? `s-${++ids}`;
+  peer.send({ t, id: own, kind, payload });
+  return until(peer, (frame) => frame.id === own && (frame.t === "result" || frame.t === "answer"));
+}
+const madeBy = (result: Frame) => (result.made as string[])[0]!;
+
+/** The task as the engine holds it once `done` holds of it. */
+async function snapshotWhen(peer: Peer, taskId: string, done: (shown: Frame) => boolean) {
+  for (;;) {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    if (done(shown)) return shown;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+async function shellOf(peer: Peer) {
+  peer.send({ t: "follow", stream: "shell" });
+  const shell = await until(peer, (each) => each.t === "shell");
+  peer.send({ t: "unfollow", stream: "shell" });
+  return shell;
+}
+
+const turnsEnded = (count: number) => (shown: Frame) =>
+  (shown.turns as Frame[]).filter((turn) => turn.status !== "running" && turn.status !== "queued")
+    .length >= count;
+const item = (shown: Frame, id: string) => (shown.items as Frame[]).find((each) => each.id === id);
+/** The call `id` is shown running as the engine's own, so its handler has it. */
+const called = (id: string) => (shown: Frame) => item(shown, id)?.engineTool === "sign_in_agent";
+/** What the call `id` failed with, in the tool's words. */
+const refusal = (shown: Frame, id: string) =>
+  item(shown, id)?.status === "failed" ? item(shown, id)?.detail : undefined;
+/** Every reply of the bot's, in order. */
+const replies = (shown: Frame) =>
+  (shown.messages as Frame[]).filter((each) => each.role === "bot").map((each) => each.text);
+/** The card that waits for an answer. */
+const openCard = (shown: Frame) =>
+  (shown.requests as Frame[]).find((request) => request.status === "open");
+/** The task's own lines of a sign-in, in order. */
+const lines = (shown: Frame) =>
+  (shown.messages as Frame[])
+    .map((message) => message.line as Frame | undefined)
+    .filter((line) => line?.kind === "subscription-checked");
+
+/** Stands in for the agents' programs, their looks and the sign-in's start. */
+function standIn() {
+  const path = tempDir("sign-in-path-");
+  const place = (name: string, script = "#!/bin/sh\nexit 3\n") => {
+    writeFileSync(join(path, name), script);
+    chmodSync(join(path, name), 0o755);
+  };
+  place("claude");
+  place("codex");
+  const launches: Parameters<StartSetUpProgram>[0][] = [];
+  const children: { exit(code: number): void; ends: number }[] = [];
+  const stand = {
+    path,
+    place,
+    launches,
+    children,
+    looks: { codex: SIGNED_OUT, claude: SIGNED_IN } as Record<string, AgentLook>,
+    /** What Codex's adapter says its sign-in is started with. */
+    args: CODEX_SIGN_IN,
+    /** How many times Codex was looked at. */
+    looked: 0,
+    /** Set, a look at Codex waits for it. */
+    hold: undefined as Promise<void> | undefined,
+    /** Codex's page signs the person in: its program ends once it has. */
+    signIn() {
+      stand.looks.codex = SIGNED_IN;
+      children.at(-1)!.exit(0);
+    },
+    start: ((launch) => {
+      launches.push(launch);
+      let ended!: (end: SetUpEnd) => void;
+      const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
+      const child = {
+        exited,
+        exit: (code: number) => ended({ code, signal: null, started: true }),
+        ends: 0,
+        end: async () => {
+          child.ends += 1;
+          ended({ code: null, signal: "SIGTERM", started: true });
+        },
+      };
+      children.push(child);
+      return child;
+    }) as StartSetUpProgram,
+  };
+  return stand;
+}
+
+/** A look at Codex that waits until `open` is called. */
+function heldLook(stand: ReturnType<typeof standIn>) {
+  let open!: () => void;
+  stand.hold = new Promise((resolve) => (open = resolve));
+  const before = stand.looked;
+  return { open, begun: () => soon(() => expect(stand.looked).toBeGreaterThan(before)) };
+}
+
+/**
+ * An engine with two bots, Ada and Bo, on it. Each turn plays the script `plays` names for its
+ * message's text. `opened` keeps what each session was opened with.
+ */
+async function engineWith(
+  plays: Record<string, ScriptStep[]>,
+  options: {
+    stand?: ReturnType<typeof standIn>;
+    log?: (line: string) => void;
+    /** What the bots are made with besides, in place of Claude Code and working without asking. */
+    bot?: Frame;
+    /** Puts into the record what it opens on, before the engine starts. */
+    before?: (record: EngineRecord, db: DatabaseSync) => void;
+  } = {},
+) {
+  const { stand = standIn(), log, before } = options;
+  const home = join(tempDir("engine-sign-in-"), "home");
+  if (before !== undefined) {
+    mkdirSync(home, { mode: 0o700 });
+    const path = join(home, "record.sqlite");
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    before(record, db);
+    db.close();
+    record.close();
+  }
+  const clock = manualClock();
+  const opened: OpenSessionInput[] = [];
+  const capabilities = { canSteer: true, asksEveryTime: true };
+  const adapterFor = (kind: string): AgentAdapter => ({
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
+    async look() {
+      if (kind === "codex") {
+        stand.looked += 1;
+        await stand.hold;
+      }
+      return stand.looks[kind] ?? { found: false };
+    },
+    async signInLaunch(input) {
+      const command = await programOnPath(kind, input.env);
+      if (command === undefined) return undefined;
+      const home = input.home === undefined ? {} : { [CODEX_HOME_VARIABLE]: input.home };
+      return { command, args: stand.args, cwd: input.cwd, env: { ...input.env, ...home } };
+    },
+    async openSession(input) {
+      opened.push(input);
+      const turns: ScriptStep[][] = [];
+      const session = await new ScriptedAgent({ turns, capabilities }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          const played = Object.keys(plays).find((text) => turn.text.includes(text));
+          turns.push(played === undefined ? [{ type: "say", pieces: ["Noted."] }] : plays[played]!);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  });
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapterFor(kind)] as const)),
+    env: { PATH: stand.path },
+    clock,
+    setUp: { start: stand.start, platform: "darwin", home: tempDir("person-"), canRun: () => true },
+    ...(log === undefined ? {} : { log }),
+  });
+  onTestFinished(() => engine.close());
+  const peer = await owner(engine.port);
+  const newBot = async (name: string) => {
+    const bot = { name, job: "Plans.", agent: "claude", permissions: "full", ...options.bot };
+    const id = madeBy(await send(peer, "command", "bot.create", bot));
+    const ready = (each: Frame) => each.id === id && each.status === "ready";
+    while (!((await shellOf(peer)).bots as Frame[]).some(ready))
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    return id;
+  };
+  const botId = await newBot("Ada");
+  const bo = await newBot("Bo");
+  // The look a client's following asks for is over, so a later one is a sign-in's own.
+  await soon(() => expect(stand.looked).toBeGreaterThan(0));
+  const newTask = async (title: string) =>
+    madeBy(await send(peer, "command", "task.create", { botId, title }));
+  const taskId = await newTask("Chores");
+  const say = (text: string, to: { by?: Peer; in?: string } = {}) =>
+    send(to.by ?? peer, "command", "message.send", { taskId: to.in ?? taskId, text });
+  const when = (done: (shown: Frame) => boolean, task = taskId) => snapshotWhen(peer, task, done);
+  /** Stops the task's running turn. */
+  const stop = async (task = taskId) => {
+    const shown = await when(() => true, task);
+    const turnId = (shown.turns as Frame[]).find((turn) => turn.status === "running")!.id;
+    return send(peer, "command", "turn.stop", { turnId });
+  };
+  /** A device paired with a code: it reads, operates and manages, and never owns. */
+  const pairDevice = async () => {
+    const { value } = await send(peer, "call", "device.code.create", {});
+    const device = await connect(engine.port);
+    const pair = { code: (value as Frame).code, name: "Ada's phone" };
+    device.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+    expect(await device.next()).toMatchObject({ scopes: ["read", "operate", "manage"] });
+    return device;
+  };
+  const launched = (count: number) => soon(() => expect(stand.launches).toHaveLength(count));
+  /** The task of the bot `of`, but the one named Chores, that has a turn, once there is one. */
+  const otherTask = async (of: string) => {
+    for (;;) {
+      for (const { id, botId: whose } of (await shellOf(peer)).tasks as Frame[]) {
+        if (whose !== of || id === taskId) continue;
+        const shown = await when(() => true, String(id));
+        if ((shown.turns as Frame[]).length > 0) return String(id);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  return {
+    ...{ engine, home, stand, clock, peer, opened, botId, bo, taskId },
+    ...{ newTask, say, when, stop, pairDevice, launched, otherTask },
+    ended: (count: number, task = taskId) => when(turnsEnded(count), task),
+  };
+}
+
+describe("#4127: a bot opens an agent's own sign-in page", () => {
+  it("#4127: the owner's ask opens the page once, waits for its real end, and one line says it", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    await e.say(ASK);
+    await e.launched(1);
+    // The program's own sign-in, as Settings starts it, and nothing else.
+    const [launch] = e.stand.launches;
+    expect(launch).toMatchObject({ args: [...CODEX_SIGN_IN], env: { PATH: e.stand.path } });
+    expect(launch!.command.endsWith("codex")).toBe(true);
+    // The card says whose sign-in it is from its start.
+    let shown = await e.when(called("sign"));
+    expect(item(shown, "sign")).toMatchObject({ status: "running", engineTitle: "Codex" });
+    // A look that finds it still signed out ends nothing, and nothing is said of it yet.
+    const { looked } = e.stand;
+    e.clock.advance(SIGN_IN_LOOK_MS);
+    await soon(() => expect(e.stand.looked).toBeGreaterThan(looked));
+    shown = await e.when(() => true);
+    expect(item(shown, "sign")).toMatchObject({ status: "running" });
+    expect(lines(shown)).toEqual([]);
+    expect(replies(shown)).toEqual([]);
+
+    e.stand.signIn();
+    shown = await e.ended(1);
+    expect(item(shown, "sign")).toMatchObject({ status: "completed", engineTitle: "Codex" });
+    expect(replies(shown)).toEqual(["Codex is signed in."]);
+    expect(lines(shown)).toEqual([
+      {
+        kind: "subscription-checked",
+        check: "signed-in",
+        agent: "codex",
+        subscription: null,
+        models: 5,
+      },
+    ]);
+    expect(e.stand.launches).toHaveLength(1);
+  });
+
+  it("#4127: an agent already signed in opens no page and writes no line", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    e.stand.looks.codex = SIGNED_IN;
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    expect(item(shown, "sign")).toMatchObject({ status: "completed" });
+    expect(replies(shown)).toEqual(["Codex was already signed in."]);
+    expect(lines(shown)).toEqual([]);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4127: a second call after it signed in opens no page and adds no second line", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign"), signIn("again")] });
+    await e.say(ASK);
+    await e.launched(1);
+    e.stand.signIn();
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual(["Codex is signed in.", "Codex was already signed in."]);
+    expect(lines(shown)).toHaveLength(1);
+    expect(e.stand.launches).toHaveLength(1);
+  });
+
+  it("#4127: a person's message while the page is open doesn't end the wait", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    await e.say(ASK);
+    await e.launched(1);
+    await e.say("I'm on it");
+    const shown = await e.when(called("sign"));
+    expect(item(shown, "sign")).toMatchObject({ status: "running" });
+    expect(e.stand.children[0]!.ends).toBe(0);
+    e.stand.signIn();
+    expect(replies(await e.ended(1))).toContain("Codex is signed in.");
+  });
+});
+
+describe("#4127: only the owner's own message lets a sign-in start", () => {
+  it("#4127: a paired device's message never starts one", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign"), signIn("again")] });
+    const device = await e.pairDevice();
+    expect(await e.say(ASK, { by: device })).toMatchObject({ ok: true });
+    const shown = await e.ended(1);
+    expect(refusal(shown, "sign")).toBe(NOT_THE_OWNER);
+    expect(refusal(shown, "again")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4127: a routine never starts one, though the owner made it and ran it", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: e.botId, name: "Morning", text: ASK, schedule };
+    const checkInId = madeBy(await send(e.peer, "command", "checkin.create", routine));
+    expect(await send(e.peer, "command", "checkin.run", { checkInId })).toMatchObject({ ok: true });
+    const shown = await e.ended(1, await e.otherTask(e.botId));
+    expect(refusal(shown, "sign")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4127: another bot's message never starts one, though the owner's message is behind it", async () => {
+    const e = await engineWith({
+      "Have Bo do it": [tool("message", "message_bot", { bot: "Bo", message: ASK })],
+      // Bo is given Ada's message as a brief, ahead of these words.
+      [briefTurnText]: [signIn("sign")],
+    });
+    await e.say("Have Bo do it");
+    const shown = await e.ended(1, await e.otherTask(e.bo));
+    expect(e.stand.launches).toEqual([]);
+    expect(shown.messages).toContainEqual(expect.objectContaining({ fromBot: e.botId, text: ASK }));
+    expect(refusal(shown, "sign")).toBe(NOT_THE_OWNER);
+  });
+
+  it("#4127: a device's message that joins the owner's turn before the call stops it, the owner's own doesn't", async () => {
+    const e = await engineWith({
+      [ASK]: [{ type: "heed", saying: "Heard: " }, signIn("sign")],
+    });
+    const device = await e.pairDevice();
+    await e.say(ASK);
+    await e.when((shown) => (shown.turns as Frame[]).at(-1)?.status === "running");
+    await e.say("Go ahead", { by: device });
+    expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+
+    await e.say(ASK);
+    await e.when((shown) => (shown.turns as Frame[]).at(-1)?.status === "running");
+    await e.say("Go ahead");
+    await e.launched(1);
+    e.stand.signIn();
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+  });
+
+  it("#4127: a device's answer to the bot's question in the owner's turn stops it, the owner's own doesn't", async () => {
+    const e = await engineWith({
+      [ASK]: [tool("ask", "ask_question", { question: "Now?", options: ["Yes"] }), signIn("sign")],
+    });
+    const device = await e.pairDevice();
+    const answerBy = async (by: Peer) => {
+      const open = (shown: Frame) =>
+        (shown.requests as Frame[]).find((request) => request.status === "open");
+      const request = open(await e.when((shown) => open(shown) !== undefined))!;
+      const answer = { text: "Yes" };
+      const payload = { turnId: request.turnId, requestId: request.id, answer };
+      expect(await send(by, "command", "request.answer", payload)).toMatchObject({ ok: true });
+    };
+    await e.say(ASK);
+    await answerBy(device);
+    expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+
+    await e.say(ASK);
+    await answerBy(e.peer);
+    await e.launched(1);
+    e.stand.signIn();
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+  });
+
+  it("#4127: only the owner allows the sign-in card: a paired device's Allow is refused and opens no page, its Decline is taken", async () => {
+    const e = await engineWith({ "Not now": [CARD], [ASK]: [CARD, signIn("sign")] });
+    const device = await e.pairDevice();
+    const open = (shown: Frame) =>
+      (shown.requests as Frame[]).find((request) => request.status === "open");
+    const answer = async (by: Peer, optionId: string) => {
+      const request = open(await e.when((shown) => open(shown) !== undefined))!;
+      const payload = { turnId: request.turnId, requestId: request.id, answer: { optionId } };
+      return send(by, "command", "request.answer", payload);
+    };
+    await e.say(ASK);
+    expect(await answer(device, "allow_once")).toMatchObject({ ok: false, reason: "not allowed" });
+    // The card still waits for the owner.
+    expect(open(await e.when(() => true))).toMatchObject({ id: "card", ownerOnly: true });
+    expect(e.stand.launches).toEqual([]);
+    expect(await answer(e.peer, "allow_once")).toMatchObject({ ok: true });
+    await e.launched(1);
+    e.stand.signIn();
+    expect(replies(await e.ended(1)).at(-1)).toBe("Codex is signed in.");
+
+    await e.say("Not now");
+    expect(await answer(device, "decline")).toMatchObject({ ok: true });
+    const shown = await e.ended(2);
+    expect((shown.requests as Frame[]).map((each) => each.answer)).toContainEqual({
+      optionId: "decline",
+    });
+    expect(e.stand.launches).toHaveLength(1);
+  });
+
+  it("#4127: the owner's app repeating a device's message, under its id, doesn't make it the owner's", async () => {
+    const e = await engineWith({
+      [ASK]: [tool("ask", "ask_question", { question: "Now?" }), signIn("sign")],
+    });
+    const device = await e.pairDevice();
+    const payload = { taskId: e.taskId, text: ASK };
+    await send(device, "command", "message.send", payload, "same-id");
+    const repeated = await send(e.peer, "command", "message.send", payload, "same-id");
+    expect(repeated).toMatchObject({ ok: true, committed: false });
+    const shown = await e.when((each) => (each.requests as Frame[]).length > 0);
+    const [request] = shown.requests as Frame[];
+    const answer = { turnId: request!.turnId, requestId: request!.id, answer: { text: "Yes" } };
+    await send(e.peer, "command", "request.answer", answer);
+    expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4127: what a message says of its own sender counts for nothing", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const device = await e.pairDevice();
+    const claims = {
+      owner: true,
+      scopes: ["owner"],
+      byOwner: true,
+      speaker: { owner: true, allowed: "owner" },
+      from: { owner: true, allowed: "owner" },
+    };
+    await send(device, "command", "message.send", { taskId: e.taskId, text: ASK, ...claims });
+    expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  /** A record whose one turn runs, started by the owner's message, and how to say who its words are from. */
+  function ownersTurn() {
+    const path = recordPath();
+    const record = testRecord(path);
+    onTestFinished(() => record.close());
+    // A retry runs only on the subscription its bot has.
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET subscription = 'codex'");
+    db.close();
+    const taskId = taskIdOf(createTask(record));
+    let next = 0;
+    const commit = (kind: string, payload: Frame, from?: From): CommitResult =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next, ...(from && { from }) });
+    const only = (turnId: string) => record.view((state) => ownerOnly(state, turnId));
+    commit("message.send", { taskId, text: "one" }, OWNERS);
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    // A turn that only waits is not running: nothing may start in it.
+    expect(only(turnId)).toBe(false);
+    commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+    expect(only(turnId)).toBe(true);
+    /** Ends the turn on its plan's limit, and gives the turn the engine runs its message in again. */
+    const triedAgain = async () => {
+      const failure = {
+        failureKind: "usage-limit",
+        failureMessage: "The usage limit was reached.",
+        resetsAt: 50_000,
+      };
+      commit("turn.end", { turnId, status: "failed", ...failure });
+      expect(only(turnId)).toBe(false);
+      commit("turn.retry.schedule", { turnId });
+      const effect = { payload: { turnId } } as unknown as Effect;
+      const due = (await retryEffectHandlers(record)["turn.retry"]!(effect))!;
+      commit(due.kind, due.payload);
+      const retry = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!;
+      commit("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
+      expect(record.view((state) => state.turn(retry.id)?.status)).toBe("running");
+      return retry.id;
+    };
+    return { taskId, commit, only, triedAgain };
+  }
+
+  it("#3617: the owner's words count only while their turn runs, and a retry of the owner's message is still theirs", async () => {
+    const { only, triedAgain } = ownersTurn();
+    expect(only(await triedAgain())).toBe(true);
+  });
+
+  it("#3617: a device's message that joined the owner's turn still counts when that turn is tried again", async () => {
+    const { taskId, commit, only, triedAgain } = ownersTurn();
+    const device: From = { allowed: "manage", owner: false };
+    const [messageId] = commit("message.send", { taskId, text: "two" }, device).receipt.made;
+    commit("message.hand", { messageId });
+    expect(only(await triedAgain())).toBe(false);
+  });
+
+  it("#3617: a joined message counts while it is in the turn, and the owner's words still count after the engine starts again", () => {
+    const path = recordPath();
+    let record = testRecord(path);
+    onTestFinished(() => record.close());
+    const taskId = taskIdOf(createTask(record));
+    let next = 0;
+    const commit = (kind: string, payload: Frame, from?: From): CommitResult =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next, ...(from && { from }) });
+    const only = (turnId: string) => record.view((state) => ownerOnly(state, turnId));
+    commit("message.send", { taskId, text: "one" }, OWNERS);
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+    // The engine started again: what it recorded is still there.
+    record.close();
+    let again = 0;
+    record = testRecord(path, { newId: () => `again-${++again}` });
+    expect(only(turnId)).toBe(true);
+    // The owner's own joins: still only the owner's words.
+    commit("message.send", { taskId, text: "two" }, OWNERS);
+    expect(only(turnId)).toBe(true);
+    // A paired device's joins: no longer.
+    commit("message.send", { taskId, text: "three" }, { allowed: "manage", owner: false });
+    expect(only(turnId)).toBe(false);
+    // So does a message the engine was told nothing of.
+    const fresh = taskIdOf(createTask(record, "create-2"));
+    commit("message.send", { taskId: fresh, text: "four" });
+    const unknown = record.snapshot(fresh).turns[0]!.id;
+    commit("turn.begin", { turnId: unknown, subscriptionId: "codex" });
+    expect(only(unknown)).toBe(false);
+  });
+});
+
+describe("#4127: Stop ends the sign-in", () => {
+  it("#4127: stopping the turn ends the page's program", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    await e.say(ASK);
+    await e.launched(1);
+    await e.when(called("sign"));
+    await e.stop();
+    await soon(() => expect(e.stand.children[0]!.ends).toBe(1));
+    const shown = await e.ended(1);
+    expect(item(shown, "sign")!.status).not.toBe("completed");
+    expect(lines(shown)).toEqual([]);
+  });
+
+  it("#4127: stopping the turn while the sign-in is still starting starts none", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const look = heldLook(e.stand);
+    await e.say(ASK);
+    await look.begun();
+    await e.when(called("sign"));
+    await e.stop();
+    await e.ended(1);
+    look.open();
+    e.stand.hold = undefined;
+    // A later turn can start one: the stopped one left nothing in its way, and started nothing.
+    await e.say(ASK);
+    await e.launched(1);
+    e.stand.signIn();
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+    expect(e.stand.launches).toHaveLength(1);
+  });
+
+  it("#4127: Stop in Settings ends it, also while it is still starting, and the card says so", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const stopSignIn = () => send(e.peer, "call", "agent.sign-in.stop", { agent: "codex" });
+    await e.say(ASK);
+    await e.launched(1);
+    expect(await stopSignIn()).toMatchObject({ value: { result: "stopped" } });
+    let shown = await e.ended(1);
+    expect(refusal(shown, "sign")).toBe(STOPPED);
+    expect(e.stand.children[0]!.ends).toBe(1);
+
+    const look = heldLook(e.stand);
+    await e.say(ASK);
+    // Nothing to stop until the call has begun it; from then on it is stopped before its look ends.
+    await soon(async () =>
+      expect(await stopSignIn()).toMatchObject({ value: { result: "stopped" } }),
+    );
+    shown = await e.ended(2);
+    expect(replies(shown)).toEqual([STOPPED, STOPPED]);
+    // Its look comes in after: nothing starts. A third ask, once that is over, opens nothing either.
+    e.stand.looks.codex = SIGNED_IN;
+    e.stand.hold = undefined;
+    look.open();
+    await e.say(ASK);
+    shown = await e.ended(3);
+    expect(replies(shown).at(-1)).toBe("Codex was already signed in.");
+    expect(e.stand.launches).toHaveLength(1);
+    expect(lines(shown)).toEqual([]);
+  });
+});
+
+describe("#4127: one sign-in per agent at a time", () => {
+  it("#4127: a second turn's call waits for the same sign-in and tells its real end", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const other = await e.newTask("Errands");
+    await e.say(ASK);
+    await e.launched(1);
+    await e.say(ASK, { in: other });
+    await e.when(called("sign"), other);
+    e.stand.signIn();
+    for (const task of [e.taskId, other]) {
+      const shown = await e.ended(1, task);
+      expect(replies(shown)).toEqual(["Codex is signed in."]);
+      expect(lines(shown)).toHaveLength(1);
+    }
+    expect(e.stand.launches).toHaveLength(1);
+  });
+
+  it("#4127: when the turn that started it stops, the one that waits is told it was stopped", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const other = await e.newTask("Errands");
+    await e.say(ASK);
+    await e.launched(1);
+    await e.say(ASK, { in: other });
+    await e.when(called("sign"), other);
+    await e.stop();
+    expect(refusal(await e.ended(1, other), "sign")).toBe(STOPPED);
+    expect(e.stand.children[0]!.ends).toBe(1);
+  });
+
+  it("#4127: stopping a turn that only waits leaves the sign-in open", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const other = await e.newTask("Errands");
+    await e.say(ASK);
+    await e.launched(1);
+    await e.say(ASK, { in: other });
+    await e.when(called("sign"), other);
+    await e.stop(other);
+    await e.ended(1, other);
+    expect(e.stand.children[0]!.ends).toBe(0);
+    e.stand.signIn();
+    expect(replies(await e.ended(1))).toEqual(["Codex is signed in."]);
+  });
+
+  it("#4127: one the person started in Settings is waited for, not started again", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const started = await send(e.peer, "call", "agent.sign-in", { agent: "codex" });
+    expect(started).toMatchObject({ value: { result: "started" } });
+    await e.say(ASK);
+    await e.when(called("sign"));
+    e.stand.signIn();
+    expect(replies(await e.ended(1))).toEqual(["Codex is signed in."]);
+    expect(e.stand.launches).toHaveLength(1);
+  });
+});
+
+describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
+  it("#4127: while another subscription of the agent signs in, the bot is told whose is open, and it can once that ends", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const added = await send(e.peer, "command", "subscription.add", {
+      agent: "codex",
+      name: "Work",
+    });
+    const work = { subscription: madeBy(added) };
+    expect(await send(e.peer, "call", "agent.sign-in", work)).toMatchObject({
+      value: { result: "started" },
+    });
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    const open = "Codex\u00a0·\u00a0Work is already signing in. Finish that first.";
+    expect(refusal(shown, "sign")).toBe(open);
+    expect(replies(shown)).toEqual([open]);
+    expect(lines(shown)).toEqual([]);
+    expect(e.stand.launches).toHaveLength(1);
+    // The other's page is left as it is.
+    expect(e.stand.children[0]!.ends).toBe(0);
+
+    await send(e.peer, "call", "agent.sign-in.stop", work);
+    await e.say(ASK);
+    await e.launched(2);
+    e.stand.signIn();
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+  });
+});
+
+describe("#4119: a bot that asks first adds a named subscription", () => {
+  const ADD = "Add my side account";
+
+  it("#4119: its card names it, a name taken while the card is up is refused after the yes, and a free one is added by a paired device's yes too", async () => {
+    const add = (id: string, name: string) =>
+      tool(id, "add_subscription", { agent: "codex", name });
+    const plays = { [ADD]: [add("taken", "Work"), add("side", "Side"), add("free", "Shop")] };
+    const e = await engineWith(plays, { bot: { permissions: "ask" } });
+    const device = await e.pairDevice();
+    const settingsAdds = (name: string) =>
+      send(e.peer, "command", "subscription.add", { agent: "codex", name });
+    const names = async () =>
+      ((await shellOf(e.peer)).subscriptions as Frame[])
+        .filter((each) => each.agent === "codex" && each.isDefault !== true)
+        .map((each) => each.name)
+        .sort();
+    const folders = () => readdirSync(join(e.home, "subscriptions"));
+    const allow = async (by: Peer, card: Frame) =>
+      send(by, "command", "request.answer", {
+        ...{ turnId: card.turnId, requestId: card.id },
+        answer: { optionId: "allow_once" },
+      });
+    const taken = "Another subscription of that agent has that name.";
+    expect(await settingsAdds("Work")).toMatchObject({ ok: true });
+
+    await e.say(ADD);
+    let shown = await e.when((each) => openCard(each) !== undefined);
+    // A name already taken asks for nothing.
+    expect(refusal(shown, "taken")).toBe(taken);
+    expect(shown.requests).toHaveLength(1);
+    const first = openCard(shown)!;
+    expect(first).toMatchObject({
+      kind: "approval",
+      prompt: 'Add a subscription of Codex named "Side"',
+    });
+    expect(first.ownerOnly).toBeUndefined();
+    expect(folders()).toHaveLength(1);
+
+    // The person adds one of that name in Settings, in another case, then allows the bot's.
+    expect(await settingsAdds("side")).toMatchObject({ ok: true });
+    expect(await allow(e.peer, first)).toMatchObject({ ok: true });
+    shown = await e.when((each) => openCard(each) !== undefined && openCard(each)!.id !== first.id);
+    expect(refusal(shown, "side")).toBe(taken);
+    expect(await names()).toEqual(["Work", "side"]);
+    expect(folders()).toHaveLength(2);
+
+    // Not the owner's alone, as a sign-in is: a device that may answer the bot's cards allows it.
+    expect(await allow(device, openCard(shown)!)).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(item(shown, "free")).toMatchObject({ status: "completed" });
+    expect(await names()).toEqual(["Shop", "Work", "side"]);
+    expect(folders()).toHaveLength(3);
+  });
+});
+
+describe("#3617: with a team, a bot adds a subscription only for the owner", () => {
+  const ADD = "Add my side account";
+  const side = { [ADD]: [tool("side", "add_subscription", { agent: "codex", name: "Side" })] };
+
+  /** An engine whose bots ask first, with a device of a Manager's, a Member's and the owner's. */
+  async function shared(team = true) {
+    const tokens: Record<string, string> = {};
+    const before = (record: EngineRecord, db: DatabaseSync) => {
+      const device = (person: string | null, owners = false) =>
+        addDevice(record, db, person, ["read", "operate", "manage"], owners);
+      Object.assign(tokens, { kit: device("kit"), sam: device("sam"), own: device(null, true) });
+      if (!team) return;
+      addPerson(db, "kit", "manager");
+      addPerson(db, "sam", "member");
+    };
+    const e = await engineWith(side, { bot: { permissions: "ask" }, before });
+    const by = async (credential: string | undefined) => {
+      const device = await connect(e.engine.port);
+      device.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      await until(device, (frame) => frame.t === "welcome");
+      return device;
+    };
+    const kit = await by(tokens.kit);
+    const names = async () =>
+      ((await shellOf(e.peer)).subscriptions as Frame[])
+        .filter((each) => each.isDefault !== true)
+        .map((each) => each.name);
+    const allow = (device: Peer, { turnId, id: requestId }: Frame) =>
+      send(device, "command", "request.answer", {
+        ...{ turnId, requestId, answer: { optionId: "allow_once" } },
+      });
+    const undo = async (device: Peer) => {
+      const added = (await e.when(() => true)).messages as Frame[];
+      const line = added.map((each) => each.line as Frame | undefined).find((each) => each?.addId);
+      return send(device, "command", "subscription.add.undo", { addId: line!.addId });
+    };
+    /** Asks as `device` for one, and gives its card once it is up. */
+    const card = async (device: Peer) => {
+      expect(await e.say(ADD, { by: device })).toMatchObject({ ok: true });
+      return openCard(await e.when((shown) => openCard(shown) !== undefined))!;
+    };
+    return {
+      ...e,
+      kit,
+      sam: await by(tokens.sam),
+      own: await by(tokens.own),
+      names,
+      allow,
+      undo,
+      card,
+    };
+  }
+
+  for (const [who, whose] of [
+    ["kit", "a Manager's"],
+    ["sam", "a Member's"],
+  ] as const) {
+    it(`#3617: a turn with ${whose} words adds no subscription, and is told so with no card`, async () => {
+      const e = await shared();
+      expect(await e.say(ADD, { by: e[who] })).toMatchObject({ ok: true });
+      const over = turnsEnded(1);
+      const shown = await e.when((each) => over(each) || openCard(each) !== undefined);
+      expect(shown.requests).toEqual([]);
+      expect(refusal(shown, "side")).toBe(ADD_REFUSALS.notTheOwner);
+      expect(await e.names()).toEqual([]);
+    });
+  }
+
+  it("#3617: the owner asks for a subscription from any device of theirs, and only the owner's own app allows its card", async () => {
+    const e = await shared();
+    const up = await e.card(e.own);
+    expect(up).toMatchObject({ kind: "approval", ownerOnly: true });
+    expect(await e.allow(e.kit, up)).toMatchObject({
+      ok: false,
+      reason: "Only the owner can allow this.",
+    });
+    expect(await e.names()).toEqual([]);
+    expect(await e.allow(e.peer, up)).toMatchObject({ ok: true });
+    expect(item(await e.ended(1), "side")).toMatchObject({ status: "completed" });
+    expect(await e.names()).toEqual(["Side"]);
+  });
+
+  it("#3617: only the owner's devices undo a subscription a bot added", async () => {
+    const e = await shared();
+    await e.allow(e.peer, await e.card(e.peer));
+    await e.ended(1);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
+    expect(await e.undo(e.sam)).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.own)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
+  });
+
+  it("#3617: with no team, any paired device asks for a subscription, allows its card and undoes it", async () => {
+    const e = await shared(false);
+    const up = await e.card(e.kit);
+    expect(up.ownerOnly).toBeUndefined();
+    expect(await e.allow(e.kit, up)).toMatchObject({ ok: true });
+    await e.ended(1);
+    expect(await e.names()).toEqual(["Side"]);
+    expect(await e.undo(e.kit)).toMatchObject({ ok: true });
+    expect(await e.names()).toEqual([]);
+  });
+});
+
+describe("#4119: a bot signs in a named subscription", () => {
+  /** An engine whose turns for `ASK` sign in the input each holds, and a named Codex one, Work. */
+  async function named(count = 1) {
+    const inputs: Frame[] = Array.from({ length: count }, () => ({ agent: "codex" }));
+    const e = await engineWith({
+      [ASK]: inputs.map((input, index) => tool(`sign-${index}`, "sign_in_agent", input)),
+    });
+    const added = await send(e.peer, "command", "subscription.add", {
+      agent: "codex",
+      name: "Work",
+    });
+    const work = madeBy(added);
+    return { e, work, inputs, home: join(e.home, "subscriptions", work) };
+  }
+
+  it("#4119: signs in a named subscription by its id, on its own folder, and the card, the reply and the line name it", async () => {
+    const { e, work, inputs } = await named();
+    inputs[0]!.subscription = work;
+    await e.say(ASK);
+    await e.launched(1);
+    expect(
+      e.stand.launches[0]!.env[CODEX_HOME_VARIABLE]?.endsWith(join("subscriptions", work)),
+    ).toBe(true);
+    let shown = await e.when(called("sign-0"));
+    expect(item(shown, "sign-0")).toMatchObject({
+      status: "running",
+      engineTitle: "Codex\u00a0·\u00a0Work",
+    });
+    e.stand.signIn();
+    shown = await e.ended(1);
+    expect(item(shown, "sign-0")).toMatchObject({
+      status: "completed",
+      engineTitle: "Codex\u00a0·\u00a0Work",
+    });
+    expect(replies(shown)).toEqual(["Codex\u00a0·\u00a0Work is signed in."]);
+    expect(lines(shown)).toEqual([
+      {
+        kind: "subscription-checked",
+        check: "signed-in",
+        agent: "codex",
+        subscription: "Work",
+        models: 5,
+      },
+    ]);
+  });
+
+  it("#3617: a named subscription goes by who the record says spoke: a device's message never signs it in, alone or in the owner's turn, and the owner's does", async () => {
+    const input: Frame = { agent: "codex" };
+    const e = await engineWith({
+      [ASK]: [tool("sign", "sign_in_agent", input)],
+      "Wait for me": [{ type: "heed", saying: "Heard: " }, tool("joined", "sign_in_agent", input)],
+    });
+    input.subscription = madeBy(
+      await send(e.peer, "command", "subscription.add", { agent: "codex", name: "Work" }),
+    );
+    const device = await e.pairDevice();
+    await e.say(ASK, { by: device });
+    expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
+
+    await e.say("Wait for me");
+    await e.when((shown) => (shown.turns as Frame[]).at(-1)?.status === "running");
+    await e.say("Go ahead", { by: device });
+    expect(refusal(await e.ended(2), "joined")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+
+    await e.say(ASK);
+    await e.launched(1);
+    e.stand.signIn();
+    expect(replies(await e.ended(3)).at(-1)).toBe("Codex\u00a0·\u00a0Work is signed in.");
+  });
+
+  it("#4119: an id that isn't listed, or is another agent's, is refused before anything opens", async () => {
+    const { e, inputs } = await named(2);
+    const claude = madeBy(
+      await send(e.peer, "command", "subscription.add", { agent: "claude", name: "Home" }),
+    );
+    inputs[0]!.subscription = "nobody";
+    inputs[1]!.subscription = claude;
+    await e.say(ASK);
+    const refused = "That subscription isn't listed. Call list_subscriptions for the ids.";
+    expect(replies(await e.ended(1))).toEqual([refused, refused]);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4119: a bot that asks first has a card that names the subscription, only the owner allows it, and one renamed while it is up isn't covered", async () => {
+    const inputs: Frame[] = [{ agent: "codex", subscription: "nobody" }, { agent: "codex" }];
+    const calls = inputs.map((input, index) => tool(`sign-${index}`, "sign_in_agent", input));
+    const e = await engineWith({ [ASK]: calls }, { bot: { permissions: "ask" } });
+    const name = 'Work "A" [B] (C) <D>';
+    const work = madeBy(
+      await send(e.peer, "command", "subscription.add", { agent: "codex", name }),
+    );
+    inputs[1]!.subscription = work;
+    const device = await e.pairDevice();
+    await e.say(ASK);
+    let shown = await e.when((each) => openCard(each) !== undefined);
+    // An id that isn't listed asks for nothing.
+    expect(refusal(shown, "sign-0")).toBe(SUBSCRIPTION_REFUSALS.noSubscription);
+    expect(shown.requests).toHaveLength(1);
+    const up = openCard(shown)!;
+    expect(up).toMatchObject({
+      kind: "approval",
+      prompt: `Open the sign-in page for Codex\u00a0·\u00a0${name} on the bot's computer`,
+      ownerOnly: true,
+    });
+    const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
+    expect(await send(device, "command", "request.answer", allow)).toMatchObject({
+      ok: false,
+      reason: "not allowed",
+    });
+    const renamed = { subscriptionId: work, name: "Home" };
+    expect(await send(e.peer, "command", "subscription.rename", renamed)).toMatchObject({
+      ok: true,
+    });
+    expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(refusal(shown, "sign-1")).toBe(CHANGED);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4119: a name kept with characters that hide or turn text is one line on the card, without them", () => {
+    const path = recordPath();
+    const record = testRecord(path, {
+      deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+    });
+    const { made } = record.commit({
+      id: "add",
+      kind: "subscription.add",
+      payload: { agent: "codex", name: "Work" },
+      at: 1,
+    }).receipt;
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(
+      "Work\u200b \u202egnp\u202c \u2066X\u2069",
+      made[0]!,
+    );
+    expect(record.view((state) => signInFor(state, "codex", made[0]))?.name).toBe(
+      "Codex\u00a0·\u00a0Work gnp X",
+    );
+  });
+
+  it("#4119: while the agent's own signs in, a named one waits its turn, and then signs in", async () => {
+    const { e, work, inputs } = await named();
+    inputs[0]!.subscription = work;
+    expect(await send(e.peer, "call", "agent.sign-in", { agent: "codex" })).toMatchObject({
+      value: { result: "started" },
+    });
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    const open = "Codex is already signing in. Finish that first.";
+    expect(refusal(shown, "sign-0")).toBe(open);
+    expect(replies(shown)).toEqual([open]);
+    expect(e.stand.children[0]!.ends).toBe(0);
+
+    await send(e.peer, "call", "agent.sign-in.stop", { agent: "codex" });
+    await e.say(ASK);
+    await e.launched(2);
+    e.stand.signIn();
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex\u00a0·\u00a0Work is signed in.");
+  });
+
+  it("#4425: a named one's sign-in that didn't finish says whose it was as Settings does", async () => {
+    const { e, work, inputs } = await named(2);
+    for (const input of inputs) input.subscription = work;
+    await e.say(ASK);
+    await e.launched(1);
+    e.stand.children[0]!.exit(1);
+    const shown = await e.ended(1);
+    const signIn = "The sign-in for Codex\u00a0·\u00a0Work";
+    expect(refusal(shown, "sign-0")).toBe(`${signIn} ended before it was finished.`);
+    expect(refusal(shown, "sign-1")).toBe(
+      `${signIn} was already ended in this turn, so it can't open again now. ` +
+        "The person can use Settings.",
+    );
+  });
+
+  it("#4119: a folder that moved or changed says so in the engine's own words, and opens nothing", async () => {
+    const { e, work, inputs, home } = await named();
+    inputs[0]!.subscription = work;
+    renameSync(home, join(tempDir("before-"), "home"));
+    mkdirSync(home);
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    const moved = "Codex\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.";
+    expect(refusal(shown, "sign-0")).toBe(moved);
+    expect(replies(shown)).toEqual([moved]);
+    expect(lines(shown)).toEqual([]);
+    expect(e.stand.launches).toEqual([]);
+  });
+});
+
+describe("#4127: a sign-in that didn't finish is a failed card with its reason", () => {
+  it("#4127: a closed or refused page and one out of time each say so, and nothing opens again in that turn", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign"), signIn("again")] });
+    const ways: [string, () => void][] = [
+      ["The Codex sign-in ended before it was finished.", () => e.stand.children.at(-1)!.exit(1)],
+      ["The Codex sign-in ran out of time.", () => e.clock.advance(SIGN_IN_LIMIT_MS)],
+    ];
+    for (const [index, [words, end]] of ways.entries()) {
+      await e.say(ASK);
+      // A new turn, asked by the person, may open it again; the same turn may not.
+      await e.launched(index + 1);
+      end();
+      const shown = await e.ended(index + 1);
+      const turnId = (shown.turns as Frame[]).at(-1)!.id;
+      const cards = (shown.items as Frame[]).filter((each) => each.turnId === turnId);
+      expect(cards).toMatchObject([
+        { status: "failed", engineTitle: "Codex", detail: words },
+        {
+          status: "failed",
+          engineTitle: "Codex",
+          detail:
+            "The Codex sign-in was already ended in this turn, so it can't open again now. " +
+            "The person can use Settings.",
+        },
+      ]);
+      expect(lines(shown)).toEqual([]);
+      expect(e.stand.launches).toHaveLength(index + 1);
+    }
+  });
+
+  it("#4127: once the person stops it, the bot can't open it again in that turn", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign"), signIn("again")] });
+    await e.say(ASK);
+    await e.launched(1);
+    await send(e.peer, "call", "agent.sign-in.stop", { agent: "codex" });
+    const shown = await e.ended(1);
+    expect(refusal(shown, "sign")).toBe(STOPPED);
+    expect(refusal(shown, "again")).toBe(SIGN_IN_WORDS.endedThisTurn("Codex sign-in"));
+    expect(e.stand.launches).toHaveLength(1);
+  });
+
+  it("#4127: a program that isn't there, one only a code can sign in, and one that doesn't start each say why", async () => {
+    const e = await engineWith({ [ASK]: [signIn("sign")] });
+    const said: unknown[] = [];
+    const ask = async () => {
+      await e.say(ASK);
+      const shown = await e.ended(said.length + 1);
+      expect((shown.items as Frame[]).at(-1)).toMatchObject({ status: "failed" });
+      said.push(replies(shown).at(-1));
+    };
+    e.stand.looks.codex = { found: false };
+    await ask();
+    e.stand.looks.codex = { found: true, signedIn: false, signedOutBecause: "unreachable" };
+    await ask();
+    // Not the program a sign-in is: the engine's own check refuses it before anything starts.
+    e.stand.looks.codex = SIGNED_OUT;
+    e.stand.args = [...CODEX_SIGN_IN, "--else"];
+    await ask();
+    expect(said).toEqual([
+      "Codex isn't on the bot's computer.",
+      "This sign-in needs a code. Use Settings.",
+      "The Codex sign-in couldn't start.",
+    ]);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4127: OpenCode and Kiro are the person's to sign in to, and an unknown agent is refused", async () => {
+    const e = await engineWith({
+      [ASK]: [signIn("opencode", "opencode"), signIn("kiro", "kiro"), signIn("other", "someone")],
+    });
+    await e.say(ASK);
+    expect(replies(await e.ended(1))).toEqual([
+      "Only the person can sign in to OpenCode, from Terminal on the bot's computer.",
+      "Only the person can sign in to Kiro, from Terminal on the bot's computer.",
+      "That agent isn't listed. Call list_subscriptions for the ids.",
+    ]);
+    expect(e.stand.launches).toEqual([]);
+  });
+});
+
+describe("#4127: a refusal before the card", () => {
+  it("#4127: one that holds for the rest of the turn is the tool's own too, whatever joins the turn", async () => {
+    const record = testRecord();
+    onTestFinished(() => record.close());
+    const taskId = taskIdOf(createTask(record));
+    let next = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
+    const begin = () => {
+      sendMessage(record, taskId, `message-${++next}`);
+      const turnId = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!.id;
+      commit("turn.begin", { turnId, subscriptionId: "codex" });
+      return turnId;
+    };
+    let owner = false;
+    let opened = 0;
+    const programs = {
+      list: () => [],
+      async signInUntilEnded() {
+        opened += 1;
+        return "stopped";
+      },
+    } as unknown as ToolPrograms;
+    const signIns = createTurnSignIns(record);
+    onTestFinished(() => signIns.close());
+    const contextOf = (turnId: string, more: Partial<ToolContext> = { programs }) =>
+      ({
+        record,
+        taskId,
+        turnId,
+        ownerOnly: () => owner,
+        signInsOf: signIns.of,
+        nextEvent: () => new Promise(() => {}),
+        ...more,
+      }) as ToolContext;
+    /** The call is refused before its card for the rest of the turn, and by the tool as it runs. */
+    const lasts = async (agent: string, context: ToolContext, refused: string) => {
+      expect(signInAgent.refusal!({ agent }, context)).toBe(refused);
+      await expect(async () => signInAgent.run({ agent }, context)).rejects.toThrow(
+        new ToolRefusal(refused),
+      );
+    };
+
+    const first = begin();
+    // Once refused for whose words it has, nothing in that turn makes it the owner's.
+    await lasts("codex", contextOf(first), NOT_THE_OWNER);
+    owner = true;
+    await lasts("codex", contextOf(first), NOT_THE_OWNER);
+    // What the agent and the engine alone decide.
+    await lasts("kiro", contextOf(first), SIGN_IN_WORDS.inTerminal("Kiro"));
+    await lasts("someone", contextOf(first), SIGN_IN_WORDS.noAgent);
+    await lasts("codex", contextOf(first, {}), SUBSCRIPTION_REFUSALS.noPrograms);
+    expect(opened).toBe(0);
+
+    // The next turn, the owner's, may open it: once, and not again after it was stopped.
+    commit("turn.end", { turnId: first, status: "finished" });
+    const second = begin();
+    expect(signInAgent.refusal!({ agent: "codex" }, contextOf(second))).toBeUndefined();
+    await expect(async () =>
+      signInAgent.run({ agent: "codex" }, contextOf(second)),
+    ).rejects.toThrow(new ToolRefusal(STOPPED));
+    expect(opened).toBe(1);
+    await lasts("codex", contextOf(second), SIGN_IN_WORDS.endedThisTurn("Codex sign-in"));
+    expect(opened).toBe(1);
+    // A turn that is over asks nothing either.
+    commit("turn.end", { turnId: second, status: "finished" });
+    expect(signInAgent.refusal!({ agent: "codex" }, contextOf(second))).toBe(NOT_THE_OWNER);
+  });
+
+  it("#4127: a page the person closed doesn't open again in that turn after its session was replaced", async () => {
+    const record = testRecord();
+    onTestFinished(() => record.close());
+    const taskId = taskIdOf(createTask(record));
+    let next = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
+    const begin = () => {
+      // The owner's own message, as the server stamps it.
+      const payload = { taskId, text: "Hello" };
+      const id = `message-${++next}`;
+      record.commit({ id, kind: "message.send", payload, at: 3000 + next, from: OWNERS });
+      const turnId = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!.id;
+      commit("turn.begin", { turnId, subscriptionId: "codex" });
+      return turnId;
+    };
+    let opened = 0;
+    const programs = {
+      list: () => [],
+      async signInUntilEnded() {
+        opened += 1;
+        return "not-finished";
+      },
+    } as unknown as ToolPrograms;
+    const clock = manualClock();
+    const endpoint = createToolEndpoint({
+      record,
+      clock,
+      programs,
+      botsRoot: tempDir("bots-"),
+      home: tempDir("home-"),
+    });
+    onTestFinished(() => endpoint.close());
+    const server = await serve(record, { tools: endpoint, clock });
+    const url = `http://127.0.0.1:${server.port}/mcp`;
+    endpoint.listening(url);
+    const session = () => endpoint.grant("bot-1", taskId)!;
+    /** The tool's words to a session's call. */
+    const call = async ({ toolServer }: ReturnType<typeof session>) => {
+      const mcp = new Client({ name: "test", version: "1" });
+      const headers = { Authorization: `Bearer ${toolServer.bearerToken}` };
+      await mcp.connect(
+        new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }),
+      );
+      try {
+        const called = await mcp.callTool({
+          name: "sign_in_agent",
+          arguments: { agent: "codex" },
+        });
+        return (called.content as { text?: string }[])[0]?.text;
+      } finally {
+        await mcp.close();
+      }
+    };
+
+    const turnId = begin();
+    const first = session();
+    expect(await call(first)).toBe(SIGN_IN_WORDS.notFinished("Codex sign-in"));
+    expect(opened).toBe(1);
+    // The same turn goes on in another session.
+    first.revoke();
+    const second = session();
+    const refused = SIGN_IN_WORDS.endedThisTurn("Codex sign-in");
+    expect(await call(second)).toBe(refused);
+    expect(opened).toBe(1);
+    // The next turn may open it.
+    commit("turn.end", { turnId, status: "finished" });
+    begin();
+    expect(await call(second)).toBe(SIGN_IN_WORDS.notFinished("Codex sign-in"));
+    expect(opened).toBe(2);
+  });
+
+  it("#4127: what a turn left of its sign-ins is let go when it ends, and a call that ends later leaves nothing", () => {
+    const record = testRecord();
+    onTestFinished(() => record.close());
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "message-1");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({
+      id: "begin",
+      kind: "turn.begin",
+      payload: { turnId, subscriptionId: "codex" },
+      at: 3000,
+    });
+    const signIns = createTurnSignIns(record);
+    onTestFinished(() => signIns.close());
+    signIns.of(turnId).set("codex", "ended");
+    expect(signIns.of(turnId).get("codex")).toBe("ended");
+    expect(signIns.size).toBe(1);
+    record.commit({
+      id: "end",
+      kind: "turn.end",
+      payload: { turnId, status: "finished" },
+      at: 4000,
+    });
+    expect(signIns.size).toBe(0);
+    signIns.of(turnId).set("codex", "ended");
+    expect(signIns.size).toBe(0);
+  });
+});
+
+it("#4442: every sentence of a sign-in says the bot's computer, never this computer", () => {
+  const said = Object.values(SIGN_IN_WORDS).map((words) =>
+    typeof words === "string" ? words : words("Codex"),
+  );
+  expect(SIGN_IN_WORDS.card("Codex")).toBe("Open Codex's sign-in page on the bot's computer");
+  for (const words of [
+    ...said,
+    SUBSCRIPTION_REFUSALS.noPrograms,
+    ADD_TOOL_REFUSALS.notHere("codex"),
+    ADD_TOOL_REFUSALS.noSignIn("codex"),
+    signInAgent.description,
+    SETTINGS_RULES,
+  ]) {
+    expect(words).not.toMatch(/this computer|computer this bot/u);
+  }
+});
+
+it("#4442: a bot that lists the subscriptions reads that a program isn't on the bot's computer", async () => {
+  const e = await engineWith({ [ASK]: [tool("list", "list_subscriptions", {})] });
+  e.stand.looks.codex = { found: false };
+  await e.say(ASK);
+  const [list] = replies(await e.ended(1));
+  expect(list).toContain("its program isn't on the bot's computer");
+  expect(list).not.toContain("this computer");
+});
+
+describe("#4127: what the sign-in shows stays on its page", () => {
+  it("#4127: a bot that asks first has a card that names the agent, and none for a call that will be refused", async () => {
+    const calls = [
+      signIn("kiro", "kiro"),
+      signIn("other", "someone"),
+      signIn("sign"),
+      signIn("again"),
+    ];
+    const e = await engineWith({ [ASK]: calls }, { bot: { permissions: "ask" } });
+    const device = await e.pairDevice();
+    await e.say(ASK);
+    let shown = await e.when((each) => openCard(each) !== undefined);
+    // One the person signs in to in Terminal, and one that isn't there, ask for nothing.
+    expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.inTerminal("Kiro"));
+    expect(refusal(shown, "other")).toBe(SIGN_IN_WORDS.noAgent);
+    expect(shown.requests).toMatchObject([
+      { status: "open", prompt: "Open Codex's sign-in page on the bot's computer" },
+    ]);
+    // A device's words join while the card is up: refused from now on, after the yes and with no
+    // other card.
+    await e.say("Go ahead", { by: device });
+    const { turnId, id: requestId } = openCard(shown)!;
+    const yes = { turnId, requestId, answer: { optionId: "allow_once" } };
+    expect(await send(e.peer, "command", "request.answer", yes)).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(refusal(shown, "sign")).toBe(NOT_THE_OWNER);
+    expect(refusal(shown, "again")).toBe(NOT_THE_OWNER);
+    expect(shown.requests).toHaveLength(1);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it.each([
+    ["Claude Code", { agent: "claude" }],
+    ["Codex", { agent: "codex" }],
+    ["OpenCode", { agent: "opencode", model: "model-1" }],
+  ])(
+    "#4168: a bot on %s that asks first has one card for a sign-in, and only the owner allows it",
+    async (_agent, runsOn) => {
+      const stand = standIn();
+      stand.place("opencode");
+      stand.looks = { claude: SIGNED_IN, codex: SIGNED_IN, opencode: SIGNED_IN };
+      const bot = { permissions: "ask", ...runsOn };
+      const e = await engineWith({ [ASK]: [signIn("sign")] }, { stand, bot });
+      const device = await e.pairDevice();
+      await e.say(ASK);
+      const up = openCard(await e.when((shown) => openCard(shown) !== undefined))!;
+      expect(up).toMatchObject({
+        kind: "approval",
+        prompt: SIGN_IN_WORDS.card("Codex"),
+        ownerOnly: true,
+      });
+      const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
+      expect(await send(device, "command", "request.answer", allow)).toMatchObject({
+        ok: false,
+        reason: "not allowed",
+      });
+      // It still waits for the owner, whose yes lets the call run.
+      expect(openCard(await e.when(() => true))).toMatchObject({ id: up.id });
+      expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
+      const shown = await e.ended(1);
+      expect(replies(shown)).toEqual(["Codex was already signed in."]);
+      expect(shown.requests).toHaveLength(1);
+    },
+  );
+
+  it("#4127: nothing a sign-in prints reaches the chat, the bot, the record or the log", async () => {
+    const secrets = [
+      "https://sign-in.example.com/made-up-page",
+      "MADE-UP-CODE-4127",
+      "someone@example.com",
+    ];
+    const stand = standIn();
+    // The one program here that runs: a script that prints what a sign-in might, and ends.
+    const prints = secrets.map((each) => `echo '${each}'\necho '${each}' >&2\n`).join("");
+    stand.place("codex", `#!/bin/sh\n${prints}exit 0\n`);
+    const launches: unknown[] = [];
+    const starter = setUpStarter();
+    stand.start = (launch) => {
+      launches.push(launch);
+      // The first can't be started, and its error holds the same words; the next one signs in.
+      if (launches.length === 1) throw new Error(secrets.join(" "));
+      stand.looks.codex = { ...SIGNED_IN, account: secrets[2] } as AgentLook;
+      return starter(launch);
+    };
+    const logged: string[] = [];
+    const e = await engineWith(
+      { [ASK]: [signIn("sign")] },
+      { stand, log: (line) => logged.push(line) },
+    );
+    await e.say(ASK);
+    expect(refusal(await e.ended(1), "sign")).toBe("The Codex sign-in couldn't start.");
+    await e.say(ASK);
+    const shown = await e.ended(2);
+    expect(replies(shown).at(-1)).toBe("Codex is signed in.");
+    expect(launches).toHaveLength(2);
+
+    await e.engine.close();
+    const files = (folder: string): string[] =>
+      readdirSync(folder).flatMap((name) => {
+        const path = join(folder, name);
+        const stat = statSync(path);
+        if (stat.isDirectory()) return files(path);
+        return stat.isFile() ? [readFileSync(path, "latin1")] : [];
+      });
+    const everywhere = [...e.peer.texts, ...logged, ...files(e.home)].join("\n");
+    expect(everywhere).toContain("Codex is signed in.");
+    for (const secret of secrets) expect(everywhere).not.toContain(secret);
+  });
+});

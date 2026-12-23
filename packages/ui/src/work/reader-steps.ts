@@ -88,15 +88,55 @@ export function pictureFile(picture: ChatPicture): ChatFile {
 /** A file's row in the conversation, or "" when it isn't drawn there. */
 export const rowOf = (file: ChatFile) => rows.get(file) ?? "";
 
-/** A file's row in the conversation, noted as the row is drawn. */
-export function noteRow(file: ChatFile, rowId: string) {
+/**
+ * The row each handed-over file is drawn in now, by the task and the file's message and id: a file
+ * drawn again in another row (a format joining its document's card) is found in its new one.
+ */
+const drawnRows = new Map<string, string>();
+/** How many of them are kept: the oldest go first. */
+const MAX_DRAWN_ROWS = 2_000;
+
+const drawnKey = (taskKey: string, file: ChatFile) =>
+  file.artifactId === null || file.messageId === undefined
+    ? null
+    : `${taskKey}\0${file.messageId}\0${file.artifactId}`;
+
+/**
+ * A file's row in the conversation, noted as the row is drawn; with its task, also by the file's
+ * identity (`currentRow`).
+ */
+export function noteRow(file: ChatFile, rowId: string, taskKey?: string) {
   rows.set(file, rowId);
+  const key = taskKey === undefined ? null : drawnKey(taskKey, file);
+  if (key === null) return;
+  drawnRows.delete(key);
+  drawnRows.set(key, rowId);
+  if (drawnRows.size > MAX_DRAWN_ROWS) drawnRows.delete(drawnRows.keys().next().value!);
+}
+
+/**
+ * The row a file opened from `rowId` is drawn in now, for "Show in chat": the one last noted for the
+ * task's file of the same message and id while it is in the page, else `rowId`. When neither is,
+ * the conversation says the file isn't in the chat.
+ */
+export function currentRow(
+  taskKey: string,
+  file: ChatFile,
+  rowId: string,
+  inPage: (id: string) => boolean = (id) =>
+    typeof document !== "undefined" && document.getElementById(id) !== null,
+): string {
+  const key = drawnKey(taskKey, file);
+  const drawn = key === null ? undefined : drawnRows.get(key);
+  return drawn !== undefined && drawn !== rowId && inPage(drawn) ? drawn : rowId;
 }
 
 /**
  * The request for the file a move lands on: the same task, the same gateway's stamps and the same
  * request number, so it stands exactly where the file it replaces stood; its own row and sent time.
+ * The place an answer named belongs to the file it was named for: it never moves on (#3880).
  */
 export function steppedRequest(request: ArtifactRequest, to: Handed): ArtifactRequest {
-  return { ...request, file: to.file, sentAt: to.sentAt, rowId: rows.get(to.file) ?? "" };
+  const { at: _named, ...rest } = request;
+  return { ...rest, file: to.file, sentAt: to.sentAt, rowId: rows.get(to.file) ?? "" };
 }

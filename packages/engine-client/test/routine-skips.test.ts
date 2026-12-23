@@ -1,0 +1,105 @@
+// Why the engine skipped a routine's run, as the routines the app lists and their runs carry it: the
+// engine keeps each run's kind of skip, and the app tells them apart.
+import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { routineOf, runOf } from "../src/commands/routines.ts";
+
+const checkIn = {
+  id: "routine-1",
+  botId: "wren",
+  name: "Morning brief",
+  text: "Write my brief.",
+  schedule: { kind: "cron" as const, expression: "30 7 * * 1-5", timeZone: "UTC" },
+  target: "one-task" as const,
+  taskId: null,
+  enabled: true,
+  pausedReason: null,
+  nextRunAt: 1_000,
+  lastRunAt: 500,
+  lastStatus: null,
+  lastError: null,
+  madeBy: "person" as const,
+};
+const run = {
+  id: "run-1",
+  checkInId: "routine-1",
+  slot: 500,
+  firedAt: 500,
+  taskId: null,
+  turnId: null,
+  status: "sent",
+  reason: null,
+  turn: null,
+};
+
+describe("#3537: why a run was skipped", () => {
+  it("#3537: a routine's last run and each run name their kind of skip", () => {
+    const kinds = [
+      ["skipped-missed", "missed"],
+      ["skipped-busy", "busy"],
+      ["skipped-too-soon", "too-soon"],
+      ["skipped-no-subscription", "no-subscription"],
+      ["skipped-away", "away"],
+    ] as const;
+    for (const [status, skip] of kinds) {
+      expect(routineOf({ ...checkIn, lastStatus: status } as never)).toMatchObject({
+        lastStatus: "skipped",
+        lastSkip: skip,
+      });
+      expect(runOf({ ...run, status } as never)).toMatchObject({ status: "skipped", skip });
+    }
+  });
+
+  it("#4319: a routine and its run skipped for the bot's daily run limit say so", () => {
+    const status = "skipped-run-limit";
+    const reason = "Its bot had used its 20 runs for the day.";
+    expect(routineOf({ ...checkIn, lastStatus: status } as never)).toMatchObject({
+      lastStatus: "skipped",
+      lastSkip: "run-limit",
+    });
+    expect(runOf({ ...run, status, reason } as never)).toMatchObject({
+      status: "skipped",
+      skip: "run-limit",
+      error: reason,
+    });
+  });
+
+  it("#4659: one skipped for the bot's weekly limit is told from the daily one, which has its status", () => {
+    const status = "skipped-run-limit";
+    const reason = WEEK_SKIPPED;
+    const routine = routineOf({ ...checkIn, lastStatus: status, lastError: reason } as never);
+    expect(routine).toMatchObject({ lastSkip: "week-limit", lastError: reason });
+    expect(routine).not.toHaveProperty("notRun");
+    expect(runOf({ ...run, status, reason } as never)).toMatchObject({
+      status: "skipped",
+      skip: "week-limit",
+      error: reason,
+    });
+    expect(routineOf({ ...checkIn, notRun: "week-limit" } as never).notRun).toBe("week-limit");
+  });
+
+  it("#3537: names none for a run that wasn't skipped, or a kind this app doesn't know", () => {
+    for (const status of ["sent", "failed", null, "skipped-later-kind"]) {
+      const routine = routineOf({ ...checkIn, lastStatus: status } as never);
+      expect(routine).not.toHaveProperty("lastSkip");
+      if (status !== null) expect(runOf({ ...run, status } as never)).not.toHaveProperty("skip");
+    }
+    // A kind it doesn't know still reads as skipped, as before.
+    expect(routineOf({ ...checkIn, lastStatus: "skipped-later-kind" } as never).lastStatus).toBe(
+      "skipped",
+    );
+  });
+
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "skipped-later-kind"])(
+    "#3537: a status %s this app doesn't know reads as skipped with no reason, and puts no function or object in a routine or a run",
+    (status) => {
+      const routine = routineOf({ ...checkIn, lastStatus: status } as never);
+      const one = runOf({ ...run, status } as never);
+      expect(routine).not.toHaveProperty("lastSkip");
+      expect(one).not.toHaveProperty("skip");
+      expect(routine.lastStatus).toBe("skipped");
+      expect(one.status).toBe("skipped");
+      expect(() => structuredClone([routine, one])).not.toThrow();
+    },
+  );
+});

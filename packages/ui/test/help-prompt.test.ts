@@ -14,7 +14,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { helpPrompt, systemName, type HelpPromptFacts } from "../src/help-prompt.ts";
 
-const info: HostInfo = { kind: "desktop", version: "0.9.4", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.9.4" };
 const down: ConnectionState = {
   ...initialState.connection,
   status: "reconnecting",
@@ -301,6 +301,12 @@ describe("F-677: the AI troubleshooting prompt", () => {
       expect(prompt, kind).toContain("> failed near password=[removed]");
       expect(prompt, kind).toContain("- this device is connecting with a pasted setup code.");
     }
+  });
+
+  it("#4509: a computer's shown name never reaches the prompt, as its full one doesn't", () => {
+    const connection = { ...down, engine: true as const, gatewayName: "fakemarkerbox.local" };
+    const facts = { ...planted("fakemarkerbox isn't signed in"), connection };
+    expect(helpPrompt(facts)).not.toContain("fakemarkerbox");
   });
 
   it("F-677: the system is named in fixed words only", () => {

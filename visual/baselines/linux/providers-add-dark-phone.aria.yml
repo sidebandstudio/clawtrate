@@ -1,0 +1,19 @@
+- status
+- region "Add a subscription":
+  - button "Back to Providers"
+  - heading "Add a subscription" [level=3]
+  - group "Add a subscription":
+    - radiogroup "Agent":
+      - listitem:
+        - radio "Claude Code Claude plan"
+      - listitem:
+        - radio "Codex ChatGPT plan" [checked]
+    - term: Name
+    - definition:
+      - textbox "Name":
+        - /placeholder: Work
+        - text: Personal 2
+    - paragraph: You sign in next. Your other subscriptions stay as they are.
+    - button "Add"
+  - status
+- status

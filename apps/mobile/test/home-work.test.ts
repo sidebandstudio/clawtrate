@@ -10,12 +10,11 @@ import {
 import { describe, expect, it } from "vitest";
 import { approvalCard, questionCard } from "../../../packages/engine-client/src/fold/cards.ts";
 import { createDrafts, draftKey } from "../src/drafts.ts";
-import { homeModel, taskRows, homeWork, newTaskBots } from "../src/lists.ts";
+import { homeModel, taskRows, homeWork, needsList, newTaskBots } from "../src/lists.ts";
 import {
   back,
   conversationRoute,
-  created,
-  current,
+  settled,
   HOME,
   recentVisits,
   startedTask,
@@ -49,7 +48,7 @@ const state: ClawtrateState = {
     engine: true,
     status: "connected",
     gatewayId: "garden",
-    canWrite: true,
+    canOperate: true,
   },
   discovery: { ...initialState.discovery, status: "ready" },
   bots: [pip, otto],
@@ -171,6 +170,203 @@ describe("F-707: work across bots", () => {
       ["Run a command", command],
       [command, undefined],
     ]);
+  });
+  it("#3783: a waiting row leads with the request the engine names and says what answering changes, before its cards load", () => {
+    const here = {
+      ...state,
+      tasksByBot: {
+        Pip: [
+          {
+            ...hike,
+            waitingSince: 9,
+            asking: {
+              requestId: "q1",
+              kind: "question" as const,
+              prompt: "Which  trail\n today?",
+              createdAt: 4,
+            },
+          },
+        ],
+        Otto: [
+          {
+            ...beds,
+            asking: {
+              requestId: "a1",
+              kind: "approval" as const,
+              prompt: "Water the beds",
+              createdAt: 6,
+              action: { kind: "file_change" as const, paths: ["/garden/beds.md"] },
+            },
+          },
+        ],
+      },
+    };
+    expect(
+      homeWork(here, {}, new Map()).needs.map((row) => [row.key, row.preview, row.change, row.at]),
+    ).toEqual([
+      ["Hike", "Which trail today?", "Your answer lets Pip go on.", 4],
+      ["Beds", "Change beds.md", "Allowing changes beds.md.", 6],
+    ]);
+  });
+  it("#4904: a request to open a web page names its site, over its address, before and after its cards load", () => {
+    const path = `beds?row=${"2".repeat(200)}&end=1`;
+    const action = { kind: "tool" as const, tool: "WebFetch" };
+    const prompt = `WebFetch: https://example.com/${path}`;
+    const asking = {
+      requestId: "turn:a1",
+      kind: "approval" as const,
+      prompt,
+      createdAt: 6,
+      action,
+    };
+    const card = approvalCard(
+      { ...request("a1", 6), kind: "approval", taskId: "Beds", prompt, action },
+      otto.id,
+    );
+    const rows = (loaded: boolean) =>
+      homeWork(
+        {
+          ...state,
+          tasksByBot: { Pip: [], Otto: [{ ...beds, asking }] },
+          transcripts: loaded ? { Beds: { ...transcript(beds), approvals: [card] } } : {},
+        },
+        {},
+        new Map(),
+      ).needs;
+    const address = expect.stringMatching(/^https:\/\/example\.com\/beds\?row=2+…2+&end=1$/u);
+    const change = "Allowing lets Otto open example.com.";
+    expect(rows(false)).toMatchObject([{ preview: address, change, whole: true }]);
+    expect(rows(true)).toMatchObject([
+      { preview: "Open example.com", call: address, change, whole: true },
+    ]);
+    const settled = {
+      asking,
+      botId: "Otto",
+      botName: "Otto",
+      taskKey: beds.key,
+      taskTitle: "Beds",
+    };
+    expect(needsList(state, [], [settled], false).shown).toMatchObject([
+      { preview: expect.stringMatching(/^https:\/\/example\.com\/[^…]+…2+&end=1$/u), whole: true },
+    ]);
+  });
+  it("#4445: a request to use the Mac names the computer the engine says, or the computer it runs on", () => {
+    const mac = { kind: "access" as const, computer: "consent" as const };
+    const asking = {
+      requestId: "turn:a1",
+      kind: "approval" as const,
+      prompt: "Otto wants to use this Mac",
+      createdAt: 6,
+      action: mac,
+    };
+    const on = (computer: string | undefined, loaded: boolean) =>
+      homeWork(
+        {
+          ...state,
+          connection: { ...state.connection, ...(computer === undefined ? {} : { computer }) },
+          tasksByBot: { Pip: [], Otto: [{ ...beds, asking }] },
+          transcripts: loaded
+            ? {
+                Beds: {
+                  ...transcript(beds),
+                  approvals: [
+                    approvalCard(
+                      {
+                        ...request("a1", 6),
+                        kind: "approval",
+                        taskId: "Beds",
+                        prompt: asking.prompt,
+                        action: mac,
+                      },
+                      otto.id,
+                    ),
+                  ],
+                },
+              }
+            : {},
+        },
+        {},
+        new Map(),
+      ).needs.map((row) => [row.preview, row.call, row.change]);
+    expect(on("Studio", false)).toEqual([
+      ["Otto wants to use Studio", undefined, "Allowing lets Otto use Studio."],
+    ]);
+    expect(on(undefined, false)).toEqual([
+      [
+        "Otto wants to use the computer it runs on",
+        undefined,
+        "Allowing lets Otto use the computer it runs on.",
+      ],
+    ]);
+    expect(on("Studio", true)).toEqual([
+      ["Get more access", "Otto wants to use Studio", "Allowing lets Otto use Studio."],
+    ]);
+    expect(on(undefined, true)).toEqual([
+      [
+        "Get more access",
+        "Otto wants to use the computer it runs on",
+        "Allowing lets Otto use the computer it runs on.",
+      ],
+    ]);
+  });
+  it("#3783: of a task's loaded cards, only the one it waits on says what answering changes", () => {
+    const here = {
+      ...state,
+      tasksByBot: {
+        Pip: [
+          {
+            ...hike,
+            asking: {
+              requestId: "turn:second",
+              kind: "question" as const,
+              prompt: "second",
+              createdAt: 30,
+            },
+          },
+        ],
+        Otto: [],
+      },
+      transcripts: {
+        Hike: {
+          ...transcript(hike),
+          questions: [questionCard(request("first", 10)), questionCard(request("second", 30))],
+        },
+      },
+    };
+    expect(homeWork(here, {}, new Map()).needs.map((row) => [row.preview, row.change])).toEqual([
+      ["first", undefined],
+      ["second", "Your answer lets Pip go on."],
+    ]);
+  });
+  it("#3783: a request no longer waiting stays quiet while its task is listed, open approvals first, past three folded", () => {
+    const work = homeWork(state, {}, new Map());
+    const asking = (requestId: string, kind: "question" | "approval") => ({
+      requestId,
+      kind,
+      prompt: `Ask ${requestId}`,
+      createdAt: 1,
+    });
+    const went = (botId: string, taskKey: string, requestId: string) => ({
+      asking: asking(requestId, "question"),
+      botId,
+      botName: botId,
+      taskKey,
+      taskTitle: taskKey,
+    });
+    const settled = [went("Pip", "Hike", "old"), went("Pip", "Gone", "gone")];
+    const listed = needsList(state, work.needs, settled, false);
+    expect(listed.shown.map((row) => [row.key, row.badge, row.settled, row.preview])).toEqual([
+      ["Beds", "Approval", undefined, "Ready"],
+      ["Hike", "Question", undefined, "Ready"],
+      ["Hike", null, "old", "Ask old"],
+    ]);
+    expect(listed.shown[2]).not.toHaveProperty("change");
+    expect(listed.folds).toBe(false);
+    const many = [1, 2, 3, 4].map((at) => ({ ...work.needs[0]!, key: `Beds${at}` }));
+    const folded = needsList(state, [work.needs[1]!, ...many], settled, false);
+    expect(folded.shown.map((row) => row.key)).toEqual(["Beds1", "Beds2", "Beds3", "Beds4"]);
+    expect(folded).toMatchObject({ hidden: 2, folds: true });
+    expect(needsList(state, [work.needs[1]!, ...many], settled, true).shown).toHaveLength(6);
   });
   it("orders Recent by activity including typing and keeps all tasks and main chats reachable", () => {
     const here = {
@@ -343,6 +539,6 @@ it("F-706: Back remembers the last five other tasks, without duplicates, and pre
     expect(back(conversationRoute(state, hike, from))).toEqual(list);
     const fresh = { name: "new", botId: pip.id, key: null, from } as const;
     expect(back(fresh)).toEqual(list);
-    expect(back(current(created(fresh, hike.key)(fresh), state))).toEqual(list);
+    expect(back(settled({ ...fresh, key: hike.key }, state))).toEqual(list);
   }
 });

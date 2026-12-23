@@ -33,7 +33,6 @@
     "mobile:build": "node apps/mobile/scripts/build.ts",
     "mobile:check": "node apps/mobile/scripts/check.ts",
     "mobile:dev": "node apps/mobile/scripts/dev.ts",
-    "dev-gateway": "node tools/dev-gateway/src/cli.ts",
     "brand:icons": "node tools/brand/src/make-icons.ts",
     "brand:strip": "node tools/brand/src/strip-logo.ts",
     "brand:creatures": "node tools/brand/src/make-creatures.ts",
@@ -42,7 +41,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",

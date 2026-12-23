@@ -1,0 +1,49 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:00 PM
+    - group "You":
+      - paragraph: The nightly backup keeps failing. Sort it out with Marlow.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group:
+      - text: Messaged Marlow · The nightly backup failed twice this week. How much room is left on the build server's disks? Replied
+      - list:
+        - listitem:
+          - text: Otto sent
+          - time: 5:01 PM
+          - paragraph: Which of these can go? The survey has every folder.
+          - button "large-files.md, Markdown, 2.1 KB. Open in the Work pane.": large-files.md Markdown · 2.1 KB
+          - button "Save large-files.md": Save
+          - status
+          - button "disk-survey-build-server-december.csv, CSV, 47 KB. Open in the Work pane.": disk-survey-build-server-december.csv CSV · 47 KB
+          - button "Save disk-survey-build-server-december.csv": Save
+          - status
+        - listitem:
+          - text: Marlow replied
+          - time: 5:04 PM
+          - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB, so the data disk is the tight one.
+      - button "Open this message in Marlow's task": Open in Marlow
+      - button "Open full exchange"
+    - group: Messaged Marlow · Can you clear the build caches older than two weeks? Tell me how much that frees. Replied
+    - group: Messaged Marlow · Thanks. Please list anything else over 10 GB that nobody has opened this year. Sent
+    - text: Today 5:18 PM
+    - group "Otto":
+      - paragraph: Marlow freed 41 GB, so tonight's backup has room. It is looking for what else can go.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: Marlow freed 41 GB, so tonight's backup has room. It is looking for what else can go."
+- status

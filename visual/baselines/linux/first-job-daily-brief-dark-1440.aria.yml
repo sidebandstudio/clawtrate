@@ -1,0 +1,69 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Make your first bot":
+  - banner:
+    - heading "Make your first bot" [level=2]
+    - button "Close"
+  - text: Name
+  - textbox "Name":
+    - /placeholder: Juniper
+    - text: Juniper
+  - text: What is it for?
+  - combobox "Choose a job":
+    - option "Write my own"
+    - option "Inbox triage"
+    - option "Meeting prep"
+    - option "Research"
+    - option "Daily brief" [selected]
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+    - text: When I ask for a daily brief, start with decisions and deadlines. Use the tasks, routines and notes I’ve made available. Link back to the source of each item, point out anything you couldn’t check and finish with what can wait. Ask before setting up a recurring brief.
+  - radiogroup "Subscription":
+    - list:
+      - listitem:
+        - radio "Codex" [checked]
+      - listitem:
+        - radio "Claude Code"
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Juniper to do now
+  - paragraph: Optional. Leave it empty and Create bot just opens Juniper's chat.
+  - group "Add starter bots too":
+    - heading "Add starter bots too" [level=3]
+    - list:
+      - listitem:
+        - checkbox "Scout Ask it to research a question and cite its sources"
+        - text: Scout Ask it to research a question and cite its sources
+      - listitem:
+        - checkbox "Sol Ask it for a morning brief and regular check-ins"
+        - text: Sol Ask it for a morning brief and regular check-ins
+      - listitem:
+        - checkbox "Patch Ask it to explain code and write or review changes"
+        - text: Patch Ask it to explain code and write or review changes
+      - listitem:
+        - checkbox "Keeper Ask it about its computer’s disks, logs and backups"
+        - text: Keeper Ask it about its computer’s disks, logs and backups
+  - contentinfo:
+    - button "Create bot"
+  - status
+- status

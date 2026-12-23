@@ -10,6 +10,8 @@
     - group "You":
       - paragraph: Make a page for the ridge loop, and its legs as JSON.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Here's the page, and the loop's legs.
@@ -19,6 +21,10 @@
     - iframe
     - paragraph:
       - button "Run in chat"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
     - button "Save legs.json": Save
     - status
@@ -26,11 +32,11 @@
     - button "Show all 39 lines"
     - button "Copy the text of legs.json": Copy
     - button "Open legs.json in the Work pane": Open in the pane
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - group "You":
       - paragraph: And the atlas and the photos?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: The atlas is large; the photos page didn't come through.
@@ -38,6 +44,10 @@
     - button "Save trail-atlas.html": Save
     - status
     - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
     - button "Save ridge-photos.html": Save
     - status
@@ -48,11 +58,11 @@
     - button "Save map-tiles.html": Save
     - status
     - paragraph: There's no preview for this kind of file.
-    - toolbar "Actions for Otto's message":
-      - button "More for Otto's message"
     - group "You":
       - paragraph: How do I use it for three legs?
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: "Import it and ask for three parts:"
@@ -60,25 +70,26 @@
         - button "Copy the code"
         - code: "from legs import STOPS, legs for leg in legs(STOPS, parts=3): print(\" → \".join(stop.name for stop in leg))"
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
   - button "Jump to latest"
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
   - button "Bot settings"
   - button "Close work panel"
-  - heading "Otto" [level=2]
-  - button "About changing Otto's name"
-  - paragraph: home server operations
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
-    - tab "Computer"
   - tabpanel "Library":
     - button "Back to this task's files"
     - heading "ridge-loop.html" [level=3]
@@ -96,6 +107,6 @@
       - tab "Preview"
       - tab "Source" [selected]
     - button "Wrap lines"
-    - text: "<!doctype html> <html lang=\"en\"> <head> <title>Ridge loop</title> <style> body { font: 15px/1.5 Georgia, serif; margin: 24px; color: #1d2a24; background: #f6f3ea; } h1 { font-size: 22px; margin: 0 0 4px; } .meta { color: #5b6b62; margin: 0 0 16px; } table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #d9d3c2; } .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; background: #dfe9d8; } </style> </head> <body> <h1>Ridge loop</h1> <p class=\"meta\">12.4 km, 640 m up, <span class=\"tag\">Moderate</span></p> <table> <tr><th>Stop</th><th>km</th><th>Note</th></tr> <tr><td>Lake car park</td><td>0</td><td>Water and toilets</td></tr> <tr><td>Fern gully</td><td>3.1</td><td>Muddy after rain</td></tr> <tr><td>Ridge top</td><td>6.0</td><td>Best view, windy</td></tr> <tr><td>Old mill</td><td>9.2</td><td>Shade for lunch</td></tr> <tr><td>Lake car park</td><td>12.4</td><td>Back where you started</td></tr> </table> <p>More on the <a href=\"https://trails.example/ridge-loop\">trail's own page</a>.</p> <script>document.body.dataset.ran = \"yes\";</script> </body> </html>"
+    - region "ridge-loop.html": "<!doctype html> <html lang=\"en\"> <head> <title>Ridge loop</title> <style> body { font: 15px/1.5 Georgia, serif; margin: 24px; color: #1d2a24; background: #f6f3ea; } h1 { font-size: 22px; margin: 0 0 4px; } .meta { color: #5b6b62; margin: 0 0 16px; } table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #d9d3c2; } .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; background: #dfe9d8; } </style> </head> <body> <h1>Ridge loop</h1> <p class=\"meta\">12.4 km, 640 m up, <span class=\"tag\">Moderate</span></p> <table> <tr><th>Stop</th><th>km</th><th>Note</th></tr> <tr><td>Lake car park</td><td>0</td><td>Water and toilets</td></tr> <tr><td>Fern gully</td><td>3.1</td><td>Muddy after rain</td></tr> <tr><td>Ridge top</td><td>6.0</td><td>Best view, windy</td></tr> <tr><td>Old mill</td><td>9.2</td><td>Shade for lunch</td></tr> <tr><td>Lake car park</td><td>12.4</td><td>Back where you started</td></tr> </table> <p>More on the <a href=\"https://trails.example/ridge-loop\">trail's own page</a>.</p> <script>document.body.dataset.ran = \"yes\";</script> </body> </html>"
   - status
 - status

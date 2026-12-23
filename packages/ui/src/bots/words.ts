@@ -1,6 +1,7 @@
 // The words the account screens use (docs/design/bots.md, sections 4 to 11),
 // from the engine's state. Pure functions; nothing here reads the gateway.
 
+import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
   labelKey,
@@ -22,6 +23,12 @@ export { providerName };
 export const FIRST_BOT_NAME = "Juniper";
 
 export const ASK_FIRST_LABEL = "Ask before changes";
+
+/** New bot's choice of whether the bot asks before changes; a new bot asks unless told not to. */
+export const ASK_FIRST_CHOICES = [
+  { id: "ask", name: "Ask me first" },
+  { id: "full", name: "Let it work without asking" },
+] as const;
 
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;
@@ -112,6 +119,8 @@ export const PROVIDER_ROW_WORDS = {
   notCheckedYet: "Not checked yet",
   /** A named one's own folder is confirmed signed out: "Signed out", or "Signed out · 1 bot". */
   signedOut: "Signed out",
+  /** One added in Clawtrate and never signed in: this alone, or with its bots, "· 1 bot". */
+  notSignedInYet: "Not signed in yet",
   /** A named one's own program couldn't be reached, so its sign-out isn't confirmed. */
   unreachable: "Clawtrate can’t reach this sign-in.",
   /** A named one's own look finished, and nothing it gave says whether it is signed in. */
@@ -186,6 +195,8 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
+
+export { PLAN_SERVICES };
 
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:
@@ -299,6 +310,37 @@ export function accountGroups(list: readonly GatewayAccount[], keptToo: boolean)
   if (keptToo)
     groups.push({ title: "Kept by one bot", accounts: list.filter((a) => a.keptBy !== null) });
   return groups.filter((group) => group.accounts.length > 0);
+}
+
+const readyPlan = (account: GatewayAccount, computer: string) =>
+  Object.hasOwn(PLAN_SERVICES, account.provider) && engineState(account, computer) === null;
+
+/**
+ * On the engine, New bot's blocks: the Claude and ChatGPT plans that can answer, then "Other": a
+ * plan that can't, and every other program. One untitled block when either is empty.
+ */
+export function planGroups(list: readonly GatewayAccount[], computer: string): Group[] {
+  const plans = list.filter((account) => readyPlan(account, computer));
+  const other = list.filter((account) => !readyPlan(account, computer));
+  return plans.length === 0 || other.length === 0
+    ? [{ title: "", accounts: [...list] }]
+    : [
+        { title: "", accounts: plans },
+        { title: "Other", accounts: other },
+      ];
+}
+
+/**
+ * The plan New bot starts on: the last bot's, while it can answer, else the first Claude or
+ * ChatGPT plan that can; null when none can, and the person chooses.
+ */
+export function startingPlan(accounts: AccountsState, computer: string): string | null {
+  const last = accounts.bindings.at(-1)?.account;
+  const lastReady = accounts.accounts.some(
+    (each) => each.id === last && engineState(each, computer) === null,
+  );
+  if (last && lastReady) return last;
+  return accounts.accounts.find((each) => readyPlan(each, computer))?.id ?? null;
 }
 
 /** What the person does in a sign-in, from the method's kind (section 5). */
@@ -507,8 +549,12 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
   return levels[Math.floor((levels.length - 1) / 2)]!;
 }
 
-/** Under an agent's default in a model menu, the model it runs now: "GPT A today". */
+/** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
+
+/** What a model's effort is called wherever a person sees it; its levels are `levelWord`'s. */
+export const EFFORT_LABEL = "How hard it thinks";
+export const EFFORT_SAVED = "Saved how hard it thinks";
 
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {

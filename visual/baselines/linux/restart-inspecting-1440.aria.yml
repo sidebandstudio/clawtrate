@@ -1,8 +1,8 @@
 - region "Updates":
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
-  - group "Update status": Clawtrate 0.1.0 Checking the downloaded update for Clawtrate 0.2.0…
-  - text: Update track
+  - group "Update status": Clawtrate Version 0.1.0 · Checking the downloaded update for Clawtrate 0.2.0…
+  - text: Update track Use this track for the next check.
   - radiogroup "Update track":
     - radio "Stable" [checked]
     - text: Stable
@@ -10,6 +10,8 @@
     - text: Beta
   - text: Download updates in the background Downloads each newer build as soon as it's found.
   - switch "Download updates in the background"
-  - group: Build details
-  - button "Credits and licenses"
+  - group: Build details Stable
   - status: Checking the downloaded update for Clawtrate 0.2.0…
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "This Mac": This Mac Engine 0.1.0

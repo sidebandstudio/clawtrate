@@ -1,0 +1,395 @@
+/* Settings › Computer use (ComputerUsePage.tsx): the card with the Mac's picture, the bots with
+   their switches, and the session's row. Every colour is the theme's own. */
+
+.cu-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+}
+
+.cu-hero-in {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6%;
+  min-height: 218px;
+  padding: 29px clamp(20px, 4cqw, 34px);
+}
+
+.cu-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(
+    ellipse at 83% 52%,
+    color-mix(in srgb, var(--accent) 13%, transparent),
+    transparent 48%
+  );
+}
+
+.cu-hero-words {
+  max-width: 370px;
+}
+
+.cu-hero-words h4 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.6px;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.cu-hero-words p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+
+/* Plain, with its words under the line above: the button's own space hangs out to the left. */
+.cu-guide {
+  margin: 17px 0 0 -12px;
+}
+
+/* A permission is missing: the button that sets it up, and the guide beside it. Ready, the guide
+   stands alone. */
+.cu-hero-actions {
+  display: contents;
+}
+
+.cu-hero-actions[data-offer] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 17px;
+}
+
+.cu-hero-actions[data-offer] .cu-guide {
+  margin: 0;
+}
+
+/* The Mac: a small picture, its colours its own in every theme, as a photo's are. */
+.cu-mac {
+  position: relative;
+  flex: none;
+  width: 33%;
+  max-width: 221px;
+  margin-right: 1.2%;
+  filter: drop-shadow(0 8px 7px #0002);
+}
+
+.cu-mac-screen {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 1.63;
+  overflow: hidden;
+  border: 5px solid #0c1017;
+  border-radius: 10px;
+  background: linear-gradient(148deg, #203c59 0%, #2c798b 31%, #78efc9 68%, #549fc3 97%);
+  box-shadow:
+    0 0 0 1px #b0b8c3cc,
+    0 3px 8px #081b2422;
+}
+
+/* Two waves over the desktop. */
+.cu-mac-screen::before,
+.cu-mac-screen::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  box-shadow: 0 -1px 8px #f1ffff33;
+}
+
+.cu-mac-screen::before {
+  inset: 25% -29% -40% 10%;
+  background: linear-gradient(165deg, #3b96a6, #184766, #192840);
+  transform: rotate(-33deg);
+}
+
+.cu-mac-screen::after {
+  inset: 52% -45% -120% -40%;
+  background: linear-gradient(172deg, #194370, #229790);
+  transform: rotate(24deg);
+}
+
+.cu-mac-window {
+  position: absolute;
+  inset: 20% 16%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 8px;
+  background: linear-gradient(147deg, #233746ec, #0e1723ed);
+  box-shadow:
+    0 5px 16px #11182747,
+    inset 0 0 0 1px #ffffff47;
+}
+
+.cu-mac-window img {
+  width: 27%;
+  height: auto;
+  border-radius: 21%;
+}
+
+.cu-mac-lines {
+  width: 37%;
+}
+
+.cu-mac-lines i {
+  display: block;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: #ffffff63;
+}
+
+.cu-mac-lines i + i {
+  width: 70%;
+  margin-top: 6px;
+  background: #ffffff30;
+}
+
+.cu-mac-pointer {
+  position: absolute;
+  right: 10%;
+  bottom: 17%;
+  width: 27px;
+  height: 27px;
+  color: #fff;
+  fill: #122831;
+  stroke-width: 0.9;
+  filter: drop-shadow(0 3px 4px #0006);
+}
+
+.cu-mac-foot {
+  position: relative;
+  left: -8%;
+  width: 116%;
+  height: 8px;
+  border-radius: 2px 2px 30px 30px;
+  background: linear-gradient(180deg, #d1dce7, #949daa 56%, #656e76);
+}
+
+.cu-mac-foot::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 43%;
+  width: 14%;
+  height: 4px;
+  border-radius: 0 0 8px 8px;
+  background: #797f88;
+}
+
+.cu-lock {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.cu-lock .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+/* A bot's avatar in the mark's place. */
+.cu-page .sp-icon:has(.avatar) {
+  width: 34px;
+}
+
+.cu-page .sp-icon .avatar {
+  width: 34px;
+  height: 34px;
+}
+
+/* A narrow card: the picture over the words, centred. */
+@container (max-width: 540px) {
+  .cu-hero-in {
+    flex-direction: column;
+    gap: 17px;
+  }
+
+  .cu-mac {
+    width: 156px;
+    margin: 6px auto 1px;
+  }
+
+  .cu-hero-words {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .cu-hero-words h4 {
+    font-size: 22px;
+  }
+
+  .cu-hero-words p {
+    font-size: 14px;
+  }
+
+  .cu-guide {
+    margin-left: 0;
+  }
+
+  .cu-hero-actions {
+    justify-content: center;
+  }
+}
+
+/* The setup card: its steps, each with its number, or a tick in the same place once it is done. */
+@media (min-width: 688px) {
+  .b-dialog:has(.cu-steps) {
+    width: min(560px, calc(100vw - 48px));
+  }
+}
+
+.cu-steps {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cu-step {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.cu-step-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bg-bubble);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.cu-step[data-done] .cu-step-mark {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cu-step-mark .icon,
+.cu-given .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.cu-step-in {
+  min-width: 0;
+}
+
+.cu-step-in h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 26px;
+}
+
+.cu-step-in > p {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.cu-step-in > .sp-card,
+.cu-step-in > .button,
+.cu-step-in > .sp-card ~ p {
+  margin-top: 10px;
+}
+
+/* The one that can be left out: the word stands where a number would, its title beside it, and the
+   rest under the other steps' words. */
+.cu-step[data-optional] {
+  display: block;
+}
+
+.cu-step[data-optional] .cu-step-mark {
+  float: left;
+  width: max-content;
+  margin-right: 12px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+}
+
+.cu-step[data-optional] h3 {
+  display: flow-root;
+}
+
+.cu-step[data-optional] .cu-step-in > :not(h3) {
+  clear: left;
+  margin-left: 38px;
+}
+
+.cu-step[data-optional] .cu-step-in > p {
+  margin-top: 4px;
+}
+
+.cu-step .sp-row {
+  padding: 9px 16px;
+}
+
+.cu-step .sp-icon:has(.avatar),
+.cu-step .sp-icon .avatar {
+  width: 30px;
+}
+
+.cu-step .sp-icon .avatar {
+  height: 30px;
+}
+
+.cu-step .sp-value {
+  max-width: none;
+}
+
+.cu-given {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cu-given .icon {
+  color: var(--accent);
+}
+
+/* On a phone, a permission's button goes under its words. */
+@media (max-width: 687px) {
+  .cu-step .sp-row:has(.sp-value .button) {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .cu-step .sp-row:has(.sp-value .button) .sp-words {
+    flex-basis: calc(100% - 35px);
+  }
+
+  .cu-step .sp-row:has(.sp-value .button) .sp-value {
+    margin-left: 35px;
+  }
+}
+
+/* The session that is running: its buttons at the row's end. */
+.sp-value > .cu-running {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  overflow: visible;
+}

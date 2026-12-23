@@ -10,11 +10,11 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Claude Code · Max.
+  - text: Marlow moves to Claude Code.
   - button "Remove…"
   - alertdialog "Remove Claude Code · Work?":
     - heading "Remove Claude Code · Work?" [level=2]
-    - paragraph: Marlow moves to Claude Code · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.
+    - paragraph: Marlow moves to Claude Code. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
     - button "Cancel"
     - button "Remove"
   - status

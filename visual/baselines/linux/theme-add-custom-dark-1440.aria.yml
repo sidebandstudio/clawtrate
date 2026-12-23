@@ -1,20 +1,29 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Appearance":
@@ -28,6 +37,7 @@
   - switch "Extended theme"
   - text: Colors only
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
@@ -81,38 +91,36 @@
     - radio "Small"
     - radio "Medium" [checked]
     - radio "Large"
-  - dialog "Add theme":
+  - status
+- dialog "Add theme":
+  - banner:
     - heading "Add theme" [level=2]
+    - paragraph: Your new theme · Dark
+    - button "Inspect"
+    - button "Minimize"
     - button "Close"
-    - group "Add theme using":
-      - button "Custom colors" [pressed]
-      - button "Import JSON"
-    - text: Theme name
-    - textbox "Theme name":
-      - /placeholder: My theme
-    - group "Appearance to edit":
-      - button "Light"
-      - button "Dark" [pressed]
-    - text: Background
-    - textbox "Background color": "#101112"
-    - code: "#101112"
-    - text: Sidebar
-    - textbox "Sidebar color": "#0b0c0d"
-    - code: "#0b0c0d"
-    - text: Accent
-    - textbox "Accent color": "#3ee6c1"
-    - code: "#3ee6c1"
-    - text: Your messages
-    - textbox "Your messages color": "#3ee6c1"
-    - code: "#3ee6c1"
-    - text: Text
-    - textbox "Text color": "#f3f3f2"
-    - code: "#f3f3f2"
-    - text: Secondary
-    - textbox "Secondary color": "#046c63"
-    - code: "#046c63"
-    - paragraph: Clawtrate adjusts contrast to keep text readable.
+  - text: Theme name
+  - textbox "Theme name":
+    - /placeholder: My theme
+  - group "Appearance to edit":
+    - button "Light"
+    - button "Dark" [pressed]
+  - radiogroup "Color controls":
+    - radio "Simple" [checked]
+    - radio "Advanced"
+  - button "Show where Background is used": Background
+  - textbox "Background color": "#101112"
+  - code: "#101112"
+  - button "Show where Accent is used": Accent
+  - textbox "Accent color": "#3ee6c1"
+  - code: "#3ee6c1"
+  - paragraph: "Worked out from these:"
+  - text: Cards and menus Muted text Your messages
+  - paragraph: 2 more colors are set in Advanced.
+  - contentinfo:
+    - paragraph:
+      - text: Text stays readable.
+      - button "About Text stays readable"
     - button "Cancel"
     - button "Save theme"
-  - status
 - status

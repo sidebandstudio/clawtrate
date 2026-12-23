@@ -1,24 +1,33 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Credits and licenses":
-  - button "Back to Updates"
+  - button "Back to Advanced"
   - heading "Credits and licenses" [level=3]
   - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
   - region "Core upstream projects":
@@ -98,6 +107,14 @@
           - /url: https://github.com/websockets/ws
         - text: MIT / ISC
         - paragraph: ws (Einar Otto Stangvik), Undici (Matteo Collina and Node.js Undici contributors), JSON5 (Aseem Kishore and contributors), Croner (Hexagon), toqr (Phil Pluckthun), and @ungap/structured-clone (Andrea Giammarchi).
+  - region "Pictures made for Clawtrate":
+    - heading "Pictures made for Clawtrate" [level=4]
+    - list:
+      - listitem:
+        - link "Bot team banners":
+          - /url: https://github.com/sidebandstudio/clawtrate/tree/main/packages/ui/src/assets
+        - text: MIT
+        - paragraph: team-homes.webp, team-outreach.webp and team-release.webp were made for Clawtrate, painted by code from shapes and colors. They use no one else's pictures.
   - region "Contributors":
     - heading "Contributors" [level=4]
     - list:
@@ -113,6 +130,7 @@
     - group: Cua Driver (ported code) MIT
     - group: T3 Code (ported code) MIT
     - group: "Rune Icons: server, laptop and plus (ported code) Apache-2.0"
+    - group: Lucide (ported code) ISC
     - group: T3 Code logo (T3 Code) MIT
     - group: Lobe Icons (OpenAI, xAI) MIT
     - group: GitHub Primer Octicons (GitHub Copilot) MIT
@@ -123,9 +141,13 @@
     - group: Tailscale logo, from Rune Icons (Tailscale) CC0 1.0
     - group: Anthropic logo, from Rune Icons (Anthropic) CC0 1.0
     - group: OpenCode logo, from Simple Icons (OpenCode) CC0 1.0
+    - group: Codex logo in colour, from Lobe Icons (Codex) MIT
     - group: Kiro logo, from Lobe Icons (Kiro) MIT
     - group: GitHub Copilot logo, from Lobe Icons (GitHub Copilot) MIT
     - group: OpenClaw logo (OpenClaw) MIT
+    - group: Google, Gmail and Google Calendar logos (Google, Gmail, Google Calendar) Trademark
+    - group: Slack icon (Slack) Trademark
+    - group: Discord symbol (Discord) Trademark
     - group: Figtree (@fontsource-variable/figtree 5.3.0) OFL-1.1
     - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.0) OFL-1.1
     - group: Electron and Chromium MIT and Chromium open-source licenses
@@ -141,7 +163,7 @@
     - group: "@jridgewell/gen-mapping and 2 other MIT packages MIT"
     - group: "@jridgewell/resolve-uri 3.1.3 MIT"
     - group: "@modelcontextprotocol/sdk 1.32.2 MIT"
-    - group: "@openclaw/gateway-client and 1 other MIT package MIT"
+    - group: "@openclaw/gateway-protocol 2026.10.6 MIT"
     - group: "@types/debug and 7 other MIT packages MIT"
     - group: accepts and 1 other MIT package MIT
     - group: ajv 8.20.0 MIT
@@ -205,7 +227,7 @@
     - group: inherits 2.0.4 ISC
     - group: inline-style-parser 0.2.9 MIT
     - group: ip-address 10.7.7 MIT
-    - group: ipaddr.js and 1 other MIT package MIT
+    - group: ipaddr.js 1.9.1 MIT
     - group: is-promise 4.0.0 MIT
     - group: isexe and 3 other ISC packages ISC
     - group: jose 6.3.0 MIT
@@ -263,4 +285,5 @@
     - group: ws 8.23.0 MIT
     - group: zod 4.6.7 MIT
     - group: zod-to-json-schema 3.25.2 ISC
+  - status
 - status

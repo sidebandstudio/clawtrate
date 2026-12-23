@@ -3,7 +3,7 @@
   - strong: Midnight Gold
   - button "Play animation"
   - heading "Studio" [level=4]
-  - button "Undo"
+  - button "Undo new theme": Undo
   - group "Theme action":
     - button "Refine" [pressed]
     - button "New"
@@ -15,7 +15,7 @@
     - group: Sonnet · High effort
     - status: Stopped designing the theme
   - textbox "Describe a theme":
-    - /placeholder: Refine Midnight Gold colors…
+    - /placeholder: Refine Midnight Gold…
     - text: a warmer sidebar
   - button "Attach image"
   - 'button "Choose theme model: Claude Code, Sonnet"': Sonnet

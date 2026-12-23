@@ -1,16 +1,33 @@
 // The control socket: a socket file in the engine's home that `serve` opens for the person at this
 // computer. Being able to open it is the proof, as the home is this user's alone: no secret is
 // asked for or sent. One request, one answer, each one line of JSON, then the socket closes.
-import { chmodSync, lstatSync, unlinkSync } from "node:fs";
-import { connect, createServer, type Server, type Socket } from "node:net";
-import { join } from "node:path";
+import { chmodSync, unlinkSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import {
+  askControlWithin,
+  checkControlPath,
+  controlPath,
+  socketAt,
+  type ControlAnswer,
+  type ControlRequest,
+} from "./control-client.ts";
 import type { ServerOwner } from "./server.ts";
-import { OPENSSL_MS } from "./lan/key.ts";
+import { administratorTerminals, type MadeCode, type TerminalPlace } from "./administrator.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
-/** The socket's file in the home. */
-export const CONTROL_SOCKET = "control.sock";
+export {
+  checkControlPath,
+  CONTROL_SOCKET,
+  controlFailure,
+  controlPath,
+  ControlPathTooLongError,
+  NoAnswerError,
+  NoEngineError,
+  type ControlAnswer,
+  type ControlRequest,
+} from "./control-client.ts";
+
 /** A request longer than this is refused. */
 export const MAX_CONTROL_REQUEST_BYTES = 1024;
 /** A connection that has not sent its request by then is cut. */
@@ -23,36 +40,6 @@ export const MAX_CONTROL_CONNECTIONS = 4;
 /** After its answer, what a connection still sends is read and dropped this long at most. */
 export const CONTROL_DRAIN_MS = 1000;
 
-/** The longest socket path the system takes, its closing zero byte included. */
-const SOCKET_PATH_LIMIT: Partial<Record<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
-
-export const controlPath = (home: string): string => join(home, CONTROL_SOCKET);
-
-export class ControlPathTooLongError extends Error {
-  constructor() {
-    super("The home's path is too long for its control socket; use a shorter --home.");
-    this.name = "ControlPathTooLongError";
-  }
-}
-
-/** Throws when `path` is longer than a socket's path may be on `platform`. */
-export function checkControlPath(path: string, platform: NodeJS.Platform): void {
-  const limit = SOCKET_PATH_LIMIT[platform] ?? 104;
-  if (Buffer.byteLength(path) >= limit) throw new ControlPathTooLongError();
-}
-
-export type ControlRequest =
-  /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
-  /** With `lan` true, a code for the local network, refused when the engine does not listen there. */
-  | { request: "code"; host?: string | null; lan?: true }
-  | { request: "status" }
-  | { request: "sharing-off" }
-  | { request: "tunnel-on" }
-  | { request: "tunnel-off" }
-  /** `port`, a port to listen on and keep, in place of the kept one. */
-  | { request: "lan-on"; port?: number }
-  | { request: "lan-off" };
-
 /**
  * How long a client waits for the answer to each kind: past the longest the engine takes to answer
  * it. A code waits on the tunnel's host and a turn on or off on Tailscale, each `TUNNEL_REQUEST_MS`
@@ -60,19 +47,17 @@ export type ControlRequest =
  */
 export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>> = {
   code: TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
+  "administrator-code": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 3,
   "tunnel-on": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   status: CONTROL_DEADLINE_MS * 2,
+  "administrator-challenge": CONTROL_DEADLINE_MS * 2,
+  "administrator-mark": CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
-  // Turning the local network on may wait for `openssl` to make the certificate.
-  "lan-on": OPENSSL_MS + CONTROL_DEADLINE_MS * 2,
+  "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
+  "key-renew": CONTROL_DEADLINE_MS * 2,
 };
-
-export type ControlAnswer =
-  | ({ ok: true } & Record<string, unknown>)
-  /** A refusal; an engine closed to apps says more with it (`ClosedControl`). */
-  | ({ ok: false; reason: string } & Record<string, unknown>);
 
 /**
  * What the control socket answers with: the server's owner calls and the engine's own facts; or,
@@ -101,6 +86,11 @@ export interface OpenControl {
    */
   start?: string;
   running?: () => boolean;
+  /**
+   * Whether a turn is running or queued: `update` waits, for a while, until none is. `waiting`, as
+   * it asks while it waits: an app may have told an update this engine runs to go now.
+   */
+  turnsRunning?: (waiting: boolean) => boolean;
   /** The engine's version; `ENGINE_VERSION`, but for an engine a test started as another. */
   version?: string;
 }
@@ -114,6 +104,7 @@ export async function answerControl(
   line: string,
   signal: AbortSignal,
   clock: ControlOptions["clock"],
+  terminals?: ReturnType<typeof administratorTerminals>,
 ): Promise<ControlAnswer> {
   let request: unknown;
   try {
@@ -126,17 +117,33 @@ export async function answerControl(
   }
   const { request: kind, ...rest } = request as Record<string, unknown>;
   const keys = Object.keys(rest);
-  if ("status" in engine) {
-    return kind === "status" && keys.length === 0
-      ? engine.status()
-      : { ok: false, reason: "starting" };
-  }
+  const waiting = keys.length === 1 && rest.waiting === true;
+  const status = kind === "status" && (keys.length === 0 || waiting);
+  if ("status" in engine) return status ? engine.status() : { ok: false, reason: "starting" };
   const owner = engine.owner;
-  const lanAsked = rest.lan === true && rest.host === undefined;
-  if (kind === "code" && keys.every((key) => key === "host" || key === "lan")) {
-    if (rest.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
-    let payload = rest;
-    if (rest.host === undefined && !lanAsked) {
+  if (kind === "administrator-challenge" && keys.length === 0 && terminals !== undefined) {
+    return { ok: true, challenge: terminals.challenge() };
+  }
+  // `pair --mine`: once the engine is connected to the administrator's own socket, the rest is said
+  // there alone, and this answer says only that it is.
+  if (kind === "administrator-mark" && keys.join() === "challenge" && terminals !== undefined) {
+    const terminal = await terminals.reach(rest.challenge);
+    if (terminal === undefined) return { ok: false, reason: "not-administrator" };
+    owner.markFromTerminal(terminal);
+    return { ok: true };
+  }
+  const { challenge, ...asked } = rest;
+  const lanAsked = asked.lan === true && asked.host === undefined;
+  /** A code; one `byAdministrator` never waits for a yes. */
+  const makeCode = async (
+    signal: AbortSignal,
+    byAdministrator: boolean,
+  ): Promise<ControlAnswer> => {
+    const { link, ...plain } = asked;
+    const keyless = link === true ? owner.noKey() : undefined;
+    if (keyless !== undefined) return { ok: false, reason: keyless };
+    let payload = plain;
+    if (asked.host === undefined && !lanAsked) {
       // The address the engine's own tunnel serves it at, which reaches it from anywhere; else the
       // local network while it listens there. A code no device could reach is never made.
       let cancel = (): void => {};
@@ -148,20 +155,46 @@ export async function answerControl(
       if (found === "slow") return { ok: false, reason: "slow" };
       const lan = owner.lan();
       const onLan = lan?.listening === true && (lan.addresses?.length ?? 0) > 0;
-      if (found.host === undefined && !onLan) return { ok: false, reason: "no-address" };
+      if (found.host === undefined && !onLan)
+        return { ok: false, reason: owner.noKey() ?? "no-address" };
       // The choice is passed on as made: a local network gone meanwhile refuses the code.
       payload = found.host === undefined ? { lan: true } : { host: found.host };
     }
     // A caller gone while the host was looked for is made no code.
     if (signal.aborted) return { ok: false, reason: "gone" };
-    const answered = await owner.call("device.code.create", payload, signal);
+    const answered = await owner.call("device.code.create", payload, signal, byAdministrator);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
-    const { code, codeId, expiresAt, host, pin } = answered.value as Record<string, unknown>;
+    const { code, codeId, expiresAt, host, pin, key } = answered.value as Record<string, unknown>;
     // The engine's own port and id with the code, so a caller knows which engine made it.
     const made = { code, codeId, expiresAt, host, port: engine.port, engineId: engine.engineId };
-    return { ok: true, ...made, ...(typeof pin === "string" && { pin }) };
+    return {
+      ok: true,
+      ...made,
+      ...(typeof pin === "string" && { pin }),
+      ...(typeof key === "string" && { key }),
+    };
+  };
+  const byAdministrator = kind === "administrator-code" && terminals !== undefined;
+  const codeKeys = ["host", "lan", "link", ...(byAdministrator ? ["challenge"] : [])];
+  if ((kind === "code" || byAdministrator) && keys.every((key) => codeKeys.includes(key))) {
+    if (asked.lan !== undefined && !lanAsked) return { ok: false, reason: "malformed" };
+    if (!byAdministrator) return makeCode(signal, false);
+    // No code is made before the engine is connected to the administrator's own Terminal. All about
+    // it goes there: this answer says only that it did.
+    const terminal = await terminals.reach(challenge);
+    if (terminal === undefined) return { ok: false, reason: "not-administrator" };
+    try {
+      const made = await makeCode(AbortSignal.any([signal, terminal.gone]), true);
+      if (made.ok) {
+        const { ok: _, ...line } = made;
+        if (await terminal.give(line as unknown as MadeCode, asked)) return { ok: true };
+      } else if (!terminal.gone.aborted) return made;
+      return { ok: false, reason: "not-administrator" };
+    } finally {
+      terminal.close();
+    }
   }
-  if (kind === "status" && keys.length === 0) {
+  if (status) {
     const sharing = owner.sharing();
     const { port, engineId } = engine;
     // What the shell shows of the tunnel, without whether a look or a change is under way.
@@ -181,6 +214,7 @@ export async function answerControl(
         start: engine.start,
         running: engine.running?.() === true,
       }),
+      ...(engine.turnsRunning !== undefined && { turnsRunning: engine.turnsRunning(waiting) }),
     };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
@@ -192,6 +226,11 @@ export async function answerControl(
   const lanOn = kind === "lan-on" && keys.every((key) => key === "port");
   if (lanOn || (kind === "lan-off" && keys.length === 0)) {
     const answered = await owner.call(kind === "lan-on" ? "lan.on" : "lan.off", rest, signal);
+    if ("refused" in answered) return { ok: false, reason: answered.refused };
+    return { ok: true, ...(answered.value as Record<string, unknown>) };
+  }
+  if (kind === "key-renew" && keys.length === 0) {
+    const answered = await owner.call("key.renew", {}, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }
@@ -244,16 +283,9 @@ export function finishConnection(
 export interface ControlOptions {
   clock: { after(ms: number, fn: () => void): () => void };
   platform: NodeJS.Platform;
+  /** Where the administrator's `pair` opens its socket; root's in /tmp, but for tests. */
+  terminal?: TerminalPlace;
 }
-
-const socketAt = (path: string) => {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
 
 /**
  * Listens at `<home>/control.sock`. Called only once the home's lock is held: a socket left by an
@@ -262,8 +294,9 @@ const socketAt = (path: string) => {
 export async function startControlSocket(
   home: string,
   engine: ControlEngine,
-  { clock, platform }: ControlOptions,
+  { clock, platform, terminal }: ControlOptions,
 ): Promise<ControlSocket> {
+  const terminals = administratorTerminals(clock, terminal);
   const path = controlPath(home);
   checkControlPath(path, platform);
   const found = socketAt(path);
@@ -315,7 +348,15 @@ export async function startControlSocket(
     };
     const take = (): void =>
       // A record that could not answer (it was closed) is answered as failed.
-      answer(answerControl(engine, Buffer.concat(chunks).toString("utf8"), gone.signal, clock));
+      answer(
+        answerControl(
+          engine,
+          Buffer.concat(chunks).toString("utf8"),
+          gone.signal,
+          clock,
+          terminals,
+        ),
+      );
     socket.on("data", (chunk: Buffer) => {
       if (asked) return;
       const end = chunk.indexOf(0x0a);
@@ -358,75 +399,10 @@ export async function startControlSocket(
   return { close };
 }
 
-export class NoEngineError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "NoEngineError";
-  }
-}
-
-/** No answer came from the engine within the request's wait (`CONTROL_WAIT_MS`). */
-export class NoAnswerError extends Error {
-  constructor() {
-    super("No answer came.");
-    this.name = "NoAnswerError";
-  }
-}
-
-/**
- * What a client's socket error means: no engine, the engine's busy answer (a reset or a broken
- * pipe before any answer was read is a connection refused at the limit), or the error itself.
- */
-export function controlFailure(
-  error: NodeJS.ErrnoException,
-  answerRead: boolean,
-): ControlAnswer | Error {
-  const code = error.code ?? "";
-  if (["ENOENT", "ECONNREFUSED", "ENOTSOCK"].includes(code))
-    return new NoEngineError(error.message);
-  if (!answerRead && (code === "ECONNRESET" || code === "EPIPE")) {
-    return { ok: false, reason: "busy" };
-  }
-  return error;
-}
-
-/**
- * Sends `request` to the engine serving `home` and resolves with its answer. With no socket
- * there, or nothing listening on it, it rejects with `NoEngineError`.
- */
-export function askControl(
+/** `askControlWithin`, for as long as the engine may take to answer that kind (`CONTROL_WAIT_MS`). */
+export const askControl = (
   home: string,
   request: ControlRequest,
   platform: NodeJS.Platform,
-): Promise<ControlAnswer> {
-  const path = controlPath(home);
-  try {
-    checkControlPath(path, platform);
-    if (socketAt(path)?.isSocket() !== true) throw new NoEngineError(`${path} is not a socket.`);
-  } catch (error) {
-    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-  }
-  return new Promise((resolve, reject) => {
-    const socket = connect(path);
-    const chunks: Buffer[] = [];
-    const wait = setTimeout(
-      () => socket.destroy(new NoAnswerError()),
-      CONTROL_WAIT_MS[request.request],
-    );
-    socket.once("close", () => clearTimeout(wait));
-    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
-    socket.on("data", (chunk: Buffer) => chunks.push(chunk));
-    socket.on("error", (error: NodeJS.ErrnoException) => {
-      const failure = controlFailure(error, chunks.length > 0);
-      if (failure instanceof Error) reject(failure);
-      else resolve(failure);
-    });
-    socket.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ControlAnswer);
-      } catch {
-        reject(new Error("The engine's answer could not be read."));
-      }
-    });
-  });
-}
+): Promise<ControlAnswer> =>
+  askControlWithin(home, request, platform, CONTROL_WAIT_MS[request.request]);

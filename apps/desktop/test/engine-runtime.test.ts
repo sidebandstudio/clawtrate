@@ -62,6 +62,61 @@ async function started(home = join(tempDir("engine-runtime-"), "home")) {
 }
 
 describe("startHostRuntime on the engine", () => {
+  it("#4730: its client reads which words were on the way to an answer, so a call reads only the answer aloud", async () => {
+    const runtime = await startHostRuntime({
+      kind: "web",
+      displayName: "Clawtrate Web",
+      version: "0.2.0",
+      engine: {
+        home: join(tempDir("engine-runtime-"), "home"),
+        agents: new Map([
+          [
+            "codex",
+            new ScriptedAgent({
+              turns: [
+                [
+                  { type: "say", pieces: ["I'll look at the beds."] },
+                  {
+                    type: "work",
+                    id: "look",
+                    kind: "command",
+                    title: "ls beds",
+                    status: "completed",
+                  },
+                  { type: "say", pieces: ["Both are dry."] },
+                ],
+              ],
+            }),
+          ],
+        ]),
+        env: {},
+      },
+    });
+    onTestFinished(() => runtime.stop());
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    const { gatewayId, target } = runtime.client.state.connection;
+    const { botId } = await session.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Helps with the garden.",
+      stamp: { gatewayId, target },
+    });
+    const { key } = await session.apply({ type: "createTask", botId, text: "Hello", label: null });
+    const said = await until(runtime, (state) => {
+      const chat = state.transcripts[key];
+      return chat?.runs.at(-1)?.state === "completed"
+        ? chat.items.filter((item) => item.role === "assistant")
+        : undefined;
+    });
+    expect(said.map((item) => item.progress)).toEqual([true, undefined]);
+  });
+
   it("starts the engine connected, answers a session's createTask, and stops it all", async () => {
     const home = join(tempDir("engine-runtime-"), "home");
     const runtime = await startHostRuntime({
@@ -76,7 +131,6 @@ describe("startHostRuntime on the engine", () => {
       kind: "web",
       version: "0.2.7",
       deviceName: "Clawtrate Web",
-      devGateway: null,
       engine: true,
     });
     expect(runtime.client.state.connection.status).toBe("connected");

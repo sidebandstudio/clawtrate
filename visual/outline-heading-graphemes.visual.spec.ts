@@ -82,8 +82,10 @@ const drawn = (page: Page) =>
  * The outline scene with the garden plan's read answered with `REPORT`, opened in the reader. The
  * fixture's own reads are left as they are; only that file's bytes change.
  */
-async function show(page: Page) {
+async function show(page: Page, segmenter: boolean) {
   await openFixture(page, `scene=artifact-outline&${OTTO_DISK}&panel=closed`, "dark");
+  // The wire module needs Segmenter at startup. Only the reader runs without it.
+  if (!segmenter) await page.evaluate(() => Reflect.deleteProperty(Intl, "Segmenter"));
   await page.evaluate(
     ([garden, report]) => {
       const bridge = (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture;
@@ -134,15 +136,11 @@ for (const segmenter of [true, false])
     const without = segmenter ? "" : "without Intl.Segmenter, ";
     test.describe(`outline heading graphemes ${size.name}${segmenter ? "" : " without Intl.Segmenter"}`, () => {
       test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
-      if (!segmenter)
-        test.beforeEach(async ({ page }) => {
-          await page.addInitScript(() => Reflect.deleteProperty(Intl, "Segmenter"));
-        });
 
       test(`F-632: ${without}a heading cut at its bound ends on whole characters, never part of one`, async ({
         page,
       }) => {
-        await show(page);
+        await show(page, segmenter);
         expect(await page.evaluate(() => typeof Intl.Segmenter)).toBe(
           segmenter ? "function" : "undefined",
         );
@@ -158,7 +156,7 @@ for (const segmenter of [true, false])
       test(`F-632: ${without}the report draws each cut heading whole, and choosing its row still jumps to it`, async ({
         page,
       }) => {
-        await show(page);
+        await show(page, segmenter);
         // The report's own headings are the text as written, each character whole.
         expect(await drawn(page).allTextContents()).toEqual(HEADINGS);
         for (const at of [1, 4, 5]) {

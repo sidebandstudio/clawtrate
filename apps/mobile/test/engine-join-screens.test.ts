@@ -3,9 +3,14 @@
 // words on the same page, the ended session's two buttons, and Forget's one confirm; then the rest.
 
 import { createElement, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
+import {
+  initialState,
+  type ClawtrateState,
+  type ConnectionState,
+  type JoinWait,
+} from "@clawtrate/core";
 import { BackIcon } from "../src/components/icons.tsx";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -21,7 +26,11 @@ import { engineConnectView } from "../src/navigation.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
-import type { SetupCodeProblem, SetupCodes } from "../src/engine-join.ts";
+import {
+  engineCodes as realCodes,
+  type SetupCodeProblem,
+  type SetupCodes,
+} from "../src/engine-join.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
@@ -30,29 +39,16 @@ const dotted = (...parts: (string | number)[]) => parts.join(".");
 const sheets = vi.hoisted(() => ({
   shown: [] as { options: Record<string, unknown>; chosen: (index: number) => void }[],
 }));
-/** Who listens for the keyboard to move. */
-const keyboard = vi.hoisted(() => new Map<string, (event: object) => void>());
-/** The keyboard's frame when it is already up, as `Keyboard.metrics()` reads it. */
-const keyboardUp = vi.hoisted(() => ({ at: undefined as object | undefined }));
-/** Each move Animated is asked for: to where, over how long, on which curve. */
-const timings = vi.hoisted(() => [] as object[]);
 /** Each address the app asked the system to open. */
 const opened = vi.hoisted(() => [] as string[]);
+/** What went on the clipboard. */
+const copied = vi.hoisted(() => [] as string[]);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const native = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
     ...native,
-    Animated: {
-      ...native.Animated,
-      timing: (...move: Parameters<typeof native.Animated.timing>) => {
-        timings.push(move[1]);
-        return native.Animated.timing(...move);
-      },
-    },
-    // A curve named by its points, so a check can tell the keyboard's from an even speed.
-    Easing: { ...native.Easing, bezier: (...points: number[]) => ({ bezier: points }) },
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -63,13 +59,6 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    Keyboard: {
-      addListener: (event: string, listener: (event: object) => void) => {
-        keyboard.set(event, listener);
-        return { remove: () => keyboard.delete(event) };
-      },
-      metrics: () => keyboardUp.at,
-    },
     Linking: { openURL: async (url: string) => void opened.push(url) },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
@@ -88,11 +77,19 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => {
+    copied.push(text);
+    return true;
+  },
+}));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/host/index.ts", () => ({
@@ -103,16 +100,16 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const HOST = "127.0.0.1:4410";
 // As the engine's `pairLink` writes it (packages/engine/src/serve.ts).
 const LINK = `clawtrate://pair?${new URLSearchParams({ host: HOST, code: "ABCDEFGHIJKLMNOPQRST" })}`;
 const drawn: ReactTestRenderer[] = [];
+const redeemed = vi.fn();
 
 afterEach(() => {
   for (const renderer of drawn.splice(0)) act(() => renderer.unmount());
   sheets.shown = [];
+  redeemed.mockClear();
 });
 
 async function draw(screen: ReactElement, runtime: Partial<Runtime>) {
@@ -163,7 +160,10 @@ function engineCodes(outcome: SetupCodeProblem | "paired", host = HOST): SetupCo
         url: engine.url,
         engine,
         expiresAtMs: Date.now() + 60_000,
-        redeem: async () => outcome,
+        redeem: async () => {
+          redeemed();
+          return outcome;
+        },
       },
     }),
     cancel: async () => {},
@@ -218,13 +218,45 @@ const labels = (renderer: ReactTestRenderer) =>
 const ids = (renderer: ReactTestRenderer) => buttons(renderer).map((button) => button.props.testID);
 
 describe("joining an engine, on screen", () => {
+  it("#3718: setup links to privacy without pairing and explains AI sharing before both ways to connect", async () => {
+    const welcome = await draw(
+      createElement(Welcome, { onCode: () => {}, onSample: () => {} }),
+      {},
+    );
+    const pasted = (await pasteAndReview("paired")).renderer;
+    const scanned = await scanAndReview("paired");
+    for (const screen of [welcome, pasted, scanned]) {
+      const link = screen.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "privacy-policy",
+      );
+      expect(link.props).toMatchObject({ accessibilityRole: "link", children: "Privacy policy" });
+      opened.length = 0;
+      await act(async () => link.props.onPress({ nativeEvent: {} }));
+      expect(opened).toEqual(["https://clawtrate.dev/privacy/#iphone"]);
+    }
+    for (const screen of [pasted, scanned]) {
+      const words = spoken(screen);
+      expect(words).toContain("Your messages and files go to this computer.");
+      expect(words).toContain(
+        "Allow its bots to share them and task results with their AI provider, such as OpenAI or Anthropic?",
+      );
+      expect(labels(screen)).toContain("Allow and connect");
+      await press(screen, "setup-code-back");
+      expect(ids(screen)).not.toContain("connect-setup-code");
+    }
+    expect(redeemed).not.toHaveBeenCalled();
+    const accepted = (await pasteAndReview("paired")).renderer;
+    await press(accepted, "connect-setup-code");
+    expect(redeemed).toHaveBeenCalledTimes(1);
+  });
+
   it("asks to connect to your computer on the first screen, and to another machine from one in use", async () => {
     const first = await draw(createElement(Welcome, { onCode: () => {}, onSample: () => {} }), {});
     expect(texts(first)).toEqual(
       expect.arrayContaining([
         "Your agents, orchestrated.",
         "Connect to your computer",
-        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+        "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
@@ -232,7 +264,7 @@ describe("joining an engine, on screen", () => {
       engine: true,
     });
     expect(texts(another)).not.toContain("Connect to your computer");
-    expect(texts(another)).toContain("Connect to another machine");
+    expect(texts(another)).toContain("Connect to another computer");
     expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
     expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
   });
@@ -257,7 +289,7 @@ describe("joining an engine, on screen", () => {
     expect(another.root.findAll((node) => node.props.testID === "get-mac")).toEqual([]);
   });
 
-  it("lifts the paste page's form with the keyboard, on the keyboard's own curve, and follows a frame change while it stays up (#2060, #2209)", async () => {
+  it("lifts the paste page's form with the keyboard, by how much the keyboard covers it (#2060, #2209, #2265)", async () => {
     const renderer = await draw(
       createElement(SetupCodeEntry, {
         source: "paste",
@@ -269,77 +301,7 @@ describe("joining an engine, on screen", () => {
     expect(
       padding.findAll((node) => node.props.testID === "setup-code-field").length,
     ).toBeGreaterThan(0);
-    const box = padding.children[0] as ReactTestInstance;
-    const bottom = () => box.props.style[1].paddingBottom;
-    await act(async () =>
-      box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
-    );
-    const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
-    timings.length = 0;
-    await act(async () =>
-      keyboard.get("keyboardWillShow")!({
-        endCoordinates: up,
-        duration: 250,
-        easing: "keyboard",
-      }),
-    );
-    expect(bottom().value).toBe(336);
-    // A hardware keyboard leaves only the bar above it, with a frame change and no hide.
-    await act(async () =>
-      keyboard.get("keyboardWillChangeFrame")!({
-        endCoordinates: { ...up, screenY: 789, height: 55 },
-        duration: 250,
-        easing: "keyboard",
-      }),
-    );
-    expect(bottom().value).toBe(55);
-    await act(async () =>
-      keyboard.get("keyboardWillHide")!({
-        endCoordinates: { ...up, screenY: 844 },
-        duration: 250,
-        easing: "keyboard",
-      }),
-    );
-    expect(bottom().value).toBe(0);
-    const rising = { bezier: [0.3, 0.95, 0.3, 0.95] };
-    const falling = { bezier: [0.3, 0.55, 0.1, 1] };
-    expect(timings).toEqual(
-      [
-        [336, rising],
-        [55, falling],
-        [0, falling],
-      ].map(([toValue, easing]) => ({ toValue, duration: 250, easing, useNativeDriver: false })),
-    );
-  });
-
-  it("puts the paste page's form above a keyboard that was up before it opened, and follows the keyboard's frame changes (#2265)", async () => {
-    const up = { screenX: 0, screenY: 508, width: 390, height: 336 };
-    keyboardUp.at = up;
-    try {
-      const renderer = await draw(
-        createElement(SetupCodeEntry, {
-          source: "paste",
-          onBack: () => {},
-        }),
-        { setupCodes: engineCodes("paired"), engine: true },
-      );
-      const box = renderer.root.findByType(KeyboardPadding).children[0] as ReactTestInstance;
-      const bottom = () => box.props.style[1].paddingBottom;
-      await act(async () =>
-        box.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } } }),
-      );
-      expect(bottom().value).toBe(336);
-      await act(async () =>
-        keyboard.get("keyboardWillChangeFrame")!({
-          endCoordinates: { ...up, screenY: 789, height: 55 },
-          duration: 250,
-          easing: "keyboard",
-        }),
-      );
-      expect(bottom().value).toBe(55);
-    } finally {
-      keyboardUp.at = undefined;
-    }
+    expect(padding.findByType("KeyboardAvoidingView" as never).props.behavior).toBe("padding");
   });
 
   it("offers no Advanced on the Welcome or the paste page", async () => {
@@ -368,11 +330,13 @@ describe("joining an engine, on screen", () => {
         {},
         ...[
           renderer.root.find(
-            (node) => (node.type as unknown) === "Text" && node.props.accessibilityLabel === label,
+            (node) =>
+              (node.type as unknown) === "Text" &&
+              (node.props.accessibilityLabel ?? node.props.children) === label,
           ).props.style,
         ].flat(Infinity),
       );
-    expect(centred(`Connect to ${HOST}?`)).toMatchObject({ textAlign: "center" });
+    expect(centred("Connect to your computer?")).toMatchObject({ textAlign: "center" });
     expect(centred(`This code leads to ${HOST}, on this device.`)).toMatchObject({
       textAlign: "center",
     });
@@ -380,14 +344,18 @@ describe("joining an engine, on screen", () => {
     expect(ids(renderer)).toContain("review-setup-code");
   });
 
-  it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
+  it("#3748: reviews an engine's code as Connect to your computer?, with its address on a grey line, no time, and no approval", async () => {
     const { renderer } = await pasteAndReview("paired");
     expect(spoken(renderer)).toEqual(
       expect.arrayContaining([
-        `Connect to ${HOST}?`,
+        "Connect to your computer?",
         `This code leads to ${HOST}, on this device.`,
       ]),
     );
+    expect(spoken(renderer).filter((text) => text.includes(HOST))).toHaveLength(1);
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "setup-code-address")[0]!.props.color,
+    ).toBe("text-muted");
     expect(texts(renderer).some((text) => text.includes("encrypted"))).toBe(false);
     expect(texts(renderer).some((text) => text.startsWith("Expires at"))).toBe(false);
     expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code"]);
@@ -414,18 +382,8 @@ describe("joining an engine, on screen", () => {
     const host = "garden-mac.home.example.net:8443";
     const { renderer } = await pasteAndReview("paired", { host });
     const at = "garden-\u2060mac.\u200Bhome.\u200Bexample.\u200Bnet:\u200B8443";
-    expect(texts(renderer)).toEqual(
-      expect.arrayContaining([
-        `Connect to ${at}?`,
-        `This code leads to ${at}, over an encrypted connection.`,
-      ]),
-    );
-    expect(spoken(renderer)).toEqual(
-      expect.arrayContaining([
-        `Connect to ${host}?`,
-        `This code leads to ${host}, over an encrypted connection.`,
-      ]),
-    );
+    expect(texts(renderer)).toContain(`This code leads to ${at}, over an encrypted connection.`);
+    expect(spoken(renderer)).toContain(`This code leads to ${host}, over an encrypted connection.`);
   });
 
   it("offers Scan a setup code once a scanned engine code is refused, which opens the scanner again", async () => {
@@ -464,6 +422,24 @@ describe("joining an engine, on screen", () => {
     expect(ids(renderer)).toContain("review-setup-code");
     expect(ids(renderer)).not.toContain("setup-code-advanced");
   });
+
+  it.each([
+    ["join-declined", "The request to connect was turned down."],
+    ["join-expired", "No one answered in time."],
+    ["join-closed", "The connection closed before anyone answered."],
+  ] as const)(
+    "#4124: a wait for a yes that ended as %s says how, and under it that the code is used up",
+    async (problem, line) => {
+      const { renderer } = await pasteAndReview(problem);
+      await press(renderer, "connect-setup-code");
+      expect(
+        renderer.root.find(
+          (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+        ).children,
+      ).toEqual([`${line}\nThat code is used up. Make a new one on your computer.`]);
+      expect(ids(renderer)).toContain("review-setup-code");
+    },
+  );
 
   it("names the computer it couldn't reach as the review showed it, not as a URL parser rewrites it", async () => {
     // A parser would lower-case this host and drop its 443.
@@ -504,6 +480,53 @@ describe("joining an engine, on screen", () => {
     }
   });
 
+  it("#4364: a link for a newer Clawtrate, scanned or pasted, says to update where a bad code says it can't be used", async () => {
+    const newer = "This code needs a newer Clawtrate. Update Clawtrate, then try again.";
+    const setupCodes = realCodes({
+      open: () => {
+        throw new Error("nothing is dialled");
+      },
+      deviceModel: () => null,
+      loopback: true,
+      joined: async () => {},
+      learn: () => {},
+    });
+    const line = (renderer: ReactTestRenderer, id: string) =>
+      renderer.root.find((node) => (node.type as unknown) === "Text" && node.props.testID === id)
+        .children;
+
+    const scan = await draw(createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }), {
+      setupCodes,
+      prepareScan: async () => "ready",
+    });
+    await scanned(scan, "not a code at all");
+    expect(line(scan, "scan-status")).toEqual([SETUP_CODE_WORDS.unreadable]);
+    await scanned(scan, "clawtrate://enroll?v=9");
+    expect(line(scan, "scan-status")).toEqual([newer]);
+    // The camera stays on, so today's code still works after it.
+    await scanned(scan, LINK);
+    expect(ids(scan)).toContain("connect-setup-code");
+
+    const paste = await draw(createElement(SetupCodeEntry, { source: "paste", onBack: () => {} }), {
+      setupCodes,
+    });
+    const enter = async (value: string) => {
+      const field = paste.root.find(
+        (node) =>
+          (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+      );
+      await act(async () => field.props.onChangeText(value));
+      await press(paste, "review-setup-code");
+    };
+    await enter("not a code at all");
+    expect(line(paste, "setup-code-problem")).toEqual([SETUP_CODE_WORDS.problems.invalid]);
+    await enter("clawtrate://enroll?v=9");
+    expect(line(paste, "setup-code-problem")).toEqual([newer]);
+    expect(ids(paste)).not.toContain("connect-setup-code");
+    await enter(LINK);
+    expect(ids(paste)).toContain("connect-setup-code");
+  });
+
   it("says what an engine session may do in plain words, and its version", () => {
     const at = (scopes: string[]) => ({
       ...initialState.connection,
@@ -523,6 +546,7 @@ describe("joining an engine, on screen", () => {
       engine: true,
       engineSession: {
         computer: "Garden Mac",
+        named: true,
         host: "garden.example.com:443",
         name: "iPhone 17",
         forget,
@@ -576,6 +600,7 @@ describe("joining an engine, on screen", () => {
           engine: true,
           engineSession: {
             computer: "Garden Mac",
+            named: true,
             host: "garden.example.com:443",
             name: "iPhone 17",
             forget,
@@ -604,6 +629,89 @@ describe("joining an engine, on screen", () => {
       expect(failure()).toEqual([]);
     },
   );
+
+  /** Engine codes whose one join waits as `join` says until Cancel, which uses its code up. */
+  function waitingCodes(join: JoinWait) {
+    const cancelled = vi.fn();
+    const engine = linkTo(HOST);
+    const codes: SetupCodes = {
+      inspect: () => ({
+        review: {
+          url: engine.url,
+          engine,
+          expiresAtMs: Date.now() + 60_000,
+          redeem: (waiting) =>
+            new Promise((resolve) => {
+              waiting?.(join);
+              codes.cancel = async () => {
+                cancelled();
+                resolve("join-cancelled");
+                return true;
+              };
+            }),
+        },
+      }),
+      cancel: async () => {},
+    };
+    return { codes, cancelled };
+  }
+
+  async function waitingPage(join: JoinWait) {
+    const { codes, cancelled } = waitingCodes(join);
+    const renderer = await draw(
+      createElement(SetupCodeEntry, { source: "paste", onBack: () => {} }),
+      {
+        setupCodes: codes,
+        engine: true,
+      },
+    );
+    const field = renderer.root.find(
+      (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+    );
+    await act(async () => field.props.onChangeText(LINK));
+    await press(renderer, "review-setup-code");
+    await press(renderer, "connect-setup-code");
+    return { renderer, cancelled };
+  }
+
+  it("#4647: the waiting page says it waits for a yes on another device, with the administrator's command to copy, and without that line when the engine sent none", async () => {
+    const command = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
+    const told = (await waitingPage({ expiresAt: Date.now() + 600_000, command })).renderer;
+    expect(spoken(told)).toEqual([
+      "Waiting for your yes on another device.",
+      "No other device? Run this in Terminal on your bots' computer:",
+      command,
+      "Copy command",
+      "Cancel",
+    ]);
+    // Drawn whole between its words, never broken after a hyphen or a slash (design rule 25).
+    expect(texts(told)[2]).toBe(command.replace(/[-/]/g, "$&\u2060"));
+    expect(labels(told)).toEqual(["Copy command", "Cancel"]);
+    copied.length = 0;
+    const copy = told.root.find(
+      (node) =>
+        (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "Copy command",
+    );
+    await act(async () => copy.props.onPress({ nativeEvent: {} }));
+    // Copy loads the clipboard's module when first pressed.
+    await vi.waitFor(() => expect(copied).toEqual([command]), { timeout: 5_000 });
+
+    const untold = (await waitingPage({ expiresAt: Date.now() + 600_000 })).renderer;
+    expect(texts(untold)).toEqual(["Waiting for your yes on another device.", "Cancel"]);
+    expect(labels(untold)).toEqual(["Cancel"]);
+  });
+
+  it("#4124: Cancel on the waiting page ends the join, and the code entry says only that the code is used up", async () => {
+    const { renderer, cancelled } = await waitingPage({ expiresAt: Date.now() + 600_000 });
+    await press(renderer, "setup-code-waiting-cancel");
+    expect(cancelled).toHaveBeenCalledTimes(1);
+    expect(ids(renderer)).toContain("review-setup-code");
+    expect(
+      renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "setup-code-problem",
+      ).children,
+    ).toEqual(["That code is used up. Make a new one on your computer."]);
+  });
 });
 
 describe("the engine's connection screens", () => {
@@ -650,12 +758,12 @@ describe("the engine's connection screens", () => {
     const renderer = await screen({ onAnother });
     expect([texts(renderer)[2], labels(renderer)]).toEqual([
       "Connecting to Garden Mac…",
-      ["Use another machine"],
+      ["Use another computer"],
     ]);
     await press(renderer, "use-another-machine");
     expect(onAnother).toHaveBeenCalledOnce();
     expect(forget).not.toHaveBeenCalled();
-    expect(labels(await screen({ name: "your machine" }))).toEqual([]);
+    expect(labels(await screen({ name: "your computer" }))).toEqual([]);
   });
 
   it("can't reach: Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
@@ -664,8 +772,8 @@ describe("the engine's connection screens", () => {
     const tailscale = await card(`wss://${tailnet}/ws`);
     expect(texts(tailscale).slice(2)).toEqual([
       "Can't reach Garden Mac",
-      "Clawtrate keeps trying. Your bots keep running there.",
-      "Check that Garden Mac is on and connected to Tailscale.",
+      "Clawtrate keeps trying.",
+      "Check that Garden Mac is on and connected to your private network (Tailscale).",
       "Try now",
     ]);
     await press(tailscale, "try-now");
@@ -688,7 +796,7 @@ describe("the engine's connection screens", () => {
       "This iPhone and Garden Mac are on different versions",
       "Update Clawtrate on both, then press Try again.",
       "Try again",
-      "Use another machine",
+      "Use another computer",
       `${tailnet} · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0`,
     ]);
     await press(renderer, "protocol-retry");

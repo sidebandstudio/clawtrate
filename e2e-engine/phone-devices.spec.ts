@@ -139,7 +139,7 @@ async function thisMacPage() {
   const settings = settingsPage(page);
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="here"] .mh-open').click();
@@ -178,7 +178,6 @@ test.beforeAll(async ({ browser }) => {
     agents: lookingAgents(),
     env: {},
     lan: {
-      openssl: () => undefined,
       bonjour: {
         publish: () => Promise.reject(new Error("nothing is published here")),
         close: async () => {},
@@ -445,7 +444,7 @@ test("F-506: Remove reaches only a phone that joined with a code made here, only
   await expect(sheet).toHaveCount(0);
   await expect(page.getByTestId("this-mac-phone")).toHaveCount(0);
   await expect(page.getByText("Garden iPad is connected")).toHaveCount(0);
-  expect(computers.paired()?.current).toBe(true);
+  expect(computers.client.state.connection.otherComputer?.current).toBe(true);
   // A Remove for that machine's phone, from a page of the app, reaches nothing.
   const switched = revokes();
   expect(

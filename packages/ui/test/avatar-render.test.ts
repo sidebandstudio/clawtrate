@@ -131,7 +131,6 @@ describe("the creature renderer", () => {
   it("F-020: puts the laptop away as working ends, and the next pose waits for it", () => {
     vi.useFakeTimers();
     vi.stubGlobal("document", { getElementById: () => ({}) });
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
       const choice = FAMILIES[0]!;
       const creature = (state: FaceState) => createElement(Creature, { choice, state });

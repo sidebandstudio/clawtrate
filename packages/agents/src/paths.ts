@@ -54,16 +54,24 @@ export function pathFacts(folder: string, parts: readonly string[]): PathFacts {
 }
 
 /**
+ * Whether the absolute `path` is below `folder` as written, with no `.` or `..` part: a file it may
+ * make there, which need not exist yet. Links on the way are not followed.
+ */
+export function isPathInside(folder: string, path: string): boolean {
+  if (!isAbsolute(path) || resolve(path) !== path) return false;
+  const rest = relative(folder, path);
+  return rest !== "" && !isAbsolute(rest) && rest !== ".." && !rest.startsWith(`..${sep}`);
+}
+
+/**
  * Whether `path` is a plain file below `folder`, reached as `pathFacts` walks: absolute, written
  * as the system resolves it (no `.` or `..` part, no doubled or trailing separator), no link on
  * the way below the folder, and the file's only name (no hard link to a file elsewhere).
  */
 export function isFileInside(folder: string, path: string): boolean {
-  if (!isAbsolute(path) || resolve(path) !== path) return false;
-  const rest = relative(folder, path);
-  if (rest === "" || isAbsolute(rest) || rest === ".." || rest.startsWith(`..${sep}`)) return false;
+  if (!isPathInside(folder, path)) return false;
   try {
-    const entry = walkTo(folder, rest.split(sep));
+    const entry = walkTo(folder, relative(folder, path).split(sep));
     return typeof entry === "object" && entry.isFile() && entry.nlink === 1;
   } catch {
     return false;

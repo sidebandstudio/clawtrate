@@ -1,12 +1,15 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { ViewProps } from "react-native";
 import type { WindowShape } from "../presentation/panes.ts";
+import { useTheme } from "../theme/index.ts";
 import { barHoldsItems, type BarAction, type BarItem } from "../presentation/vertical-bar.ts";
 import type { ChatMenuChoice } from "../presentation/chat-menu.ts";
 
 export type BarProps = ViewProps & {
   items: BarItem[];
   focusItem?: string | undefined;
+  /** The chosen section's colour. */
+  tint: string;
   onItemPress: (event: { nativeEvent: { id: string; choice?: ChatMenuChoice } }) => void;
 };
 
@@ -22,11 +25,27 @@ export const VerticalBarHost = createContext<{
   ScrollHeaderGuide?: ComponentType<ScrollHeaderGuideProps>;
 } | null>(null);
 
+export const BarSections = createContext<BarAction[]>([]);
 const BarScope = createContext(true);
+// The bar is one native view: of the screens laid out around it, only one may fill it.
+const BarOwner = createContext(true);
 
-export function VerticalBarScope({ active, children }: { active: boolean; children: ReactNode }) {
+export function VerticalBarScope({
+  active,
+  owns = true,
+  children,
+}: {
+  active: boolean;
+  owns?: boolean;
+  children: ReactNode;
+}) {
   const parent = useContext(BarScope);
-  return <BarScope.Provider value={parent && active}>{children}</BarScope.Provider>;
+  const parentOwns = useContext(BarOwner);
+  return (
+    <BarScope.Provider value={parent && active}>
+      <BarOwner.Provider value={parentOwns && owns}>{children}</BarOwner.Provider>
+    </BarScope.Provider>
+  );
 }
 
 export function useVerticalBar(active = true): boolean {
@@ -41,14 +60,17 @@ export function useFoldedVerticalBar(active = true): boolean {
 }
 
 export function VerticalBar({
-  actions,
+  actions: screenActions,
   focusItem,
 }: {
   actions: BarAction[];
   focusItem?: string | undefined;
 }) {
   const host = useContext(VerticalBarHost);
-  if (!host) return null;
+  const owns = useContext(BarOwner);
+  const { c } = useTheme();
+  const actions = [...screenActions, ...useContext(BarSections)];
+  if (!host || !owns) return null;
   return (
     <host.BarView
       style={{ position: "absolute", width: 0, height: 0 }}
@@ -56,6 +78,7 @@ export function VerticalBar({
       collapsable={false}
       accessibilityElementsHidden
       focusItem={focusItem}
+      tint={c.accent}
       items={actions.map((action) => {
         const { choose: _choose, ...rest } = action;
         if (!("press" in rest)) return rest;

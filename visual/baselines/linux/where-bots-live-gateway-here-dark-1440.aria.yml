@@ -6,29 +6,19 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
-      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
-      - list "Bot list":
-        - listitem:
-          - button "main's chats" [expanded]
-          - button "main, primary bot": main
-          - button "New task with main"
-          - list "main's tasks":
-            - listitem:
-              - button "Main"
+      - strong: No bots
   - status
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
-  - text: Bots on another machine? Use this Mac to work with them.
+  - text: Bots on another computer? Use this Mac to work with them.
   - button "Connect"
   - status
 - dialog "Clawtrate now runs your bots itself":
@@ -55,6 +45,6 @@
       - paragraph: gamebox
       - paragraph: Clawtrate can't run bots on Windows yet.
     - listitem:
-      - button "Another machine A server or another computer, over SSH or with a setup code"
+      - button "Another computer A server or another computer, over SSH or with a setup code"
   - button "Skip for now"
 - status

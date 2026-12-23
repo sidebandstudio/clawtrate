@@ -1,20 +1,29 @@
 - banner: Clawtrate
 - status
 - navigation "Bots":
-  - button "Search"
   - button "Collapse sidebar"
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "Usage"
-    - button "Gateway"
-    - button "General"
-    - button "Appearance"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Appearance":
@@ -28,6 +37,7 @@
   - switch "Extended theme"
   - text: Colors only
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
@@ -81,15 +91,12 @@
     - radio "Small"
     - radio "Medium" [checked]
     - radio "Large"
-  - dialog "Add theme":
-    - heading "Add theme" [level=2]
+  - dialog "Import theme":
+    - heading "Import theme" [level=2]
     - button "Close"
-    - group "Add theme using":
-      - button "Custom colors"
-      - button "Import JSON" [pressed]
-    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors.
-    - text: Choose a JSON file
-    - button "Choose a JSON file"
+    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors. A VS Code color theme, or its light and dark files together, opens in the theme editor first.
+    - text: Choose or drop a theme file
+    - button "Choose or drop a theme file"
     - textbox "Theme JSON":
       - /placeholder: Or paste your theme JSON here
     - button "Cancel"

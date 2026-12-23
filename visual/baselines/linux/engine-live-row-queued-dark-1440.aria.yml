@@ -69,6 +69,10 @@
       - button "More for your message"
     - group "Otto":
       - paragraph: Cleared 9 GB of old logs on the media box. Checking the other machines next.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - group "Otto, thinking.": Thinking
     - group: Routine Check the free space on every disk and say which ones are under 20%. Queued
     - group: Message from Pip · When the disks are clear, start the nightly backup again. Queued
@@ -76,6 +80,6 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Send when it's done" [disabled]
   - status: Otto is working
 - status

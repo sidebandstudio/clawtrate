@@ -79,7 +79,7 @@
     - listitem: Label Written
     - listitem: Model Written
     - listitem: "Fallback list: none Written"
-    - listitem: Effort Written
+    - listitem: How hard it thinks Written
     - listitem: AGENTS.md Written
   - paragraph: "What its tools, skills and models do can still differ from the bot the file came from: the gateway decides, with its own defaults."
   - contentinfo:

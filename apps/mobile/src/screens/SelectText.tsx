@@ -3,12 +3,17 @@
 // (all of it when nothing is) into the composer as a block quote (F-260). For a shortened message,
 // it waits for the whole read and offers a retry if only the start is available. Under Reduce Motion, and
 // until it is known to be off, the sheet fades in rather than sliding.
+// In a bot's reply on an engine that takes quotes, Quote beside Copy turns the sheet to the passage
+// and a comment above the keyboard, with Add to draft, and Send when the composer holds nothing
+// else (#3224). The sheet keeps the selection and the comment while the chat stays (a Duo fold).
 
 import { taskLinkMarkdown, type Task } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
+import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
+import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
@@ -46,6 +51,7 @@ export function SelectText({
   canUse,
   onRetry,
   onAddToChat,
+  quote = null,
   onClose,
 }: {
   result: { text: string; failure?: string } | null;
@@ -54,11 +60,152 @@ export function SelectText({
   onRetry?: (() => void) | undefined;
   /** Where the connection writes: the words go into the composer as a block quote. */
   onAddToChat: ((words: string) => void) | null;
+  /** In a bot's reply, where the engine takes quotes and the connection writes. */
+  quote?: {
+    bot: string;
+    /** The composer holds nothing else: Send may go with the passage alone. */
+    offersSend: () => boolean;
+    /** False when the draft can't take another. */
+    onAdd: (passage: Passage, comment: string) => boolean;
+    /** Why it didn't go, or null once sent. */
+    onSend: (passage: Passage, comment: string) => Promise<string | null>;
+  } | null;
   onClose: () => void;
 }) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
+  const [quoting, setQuoting] = useState<{ passage: Passage; sends: boolean } | null>(null);
+  const [comment, setComment] = useState("");
+  const [quoteNote, setQuoteNote] = useState<string | null>(null);
+  const [quoteSending, setQuoteSending] = useState(false);
+  // Only a whole reply's words can be checked against the engine's.
+  const passage =
+    quote && result && result.failure === undefined && selection
+      ? passageAt(result.text, selection)
+      : null;
+  // Write access lost while the sheet is open: Select Text again, until it is back.
+  if (quoting && quote)
+    return (
+      <Modal
+        supportedOrientations={SHEET_TURNS}
+        visible
+        animationType={sheet}
+        presentationStyle="pageSheet"
+        onRequestClose={onClose}
+      >
+        <ScreenFrame testID="quote-sheet" top={false} style={{ flex: 1, backgroundColor: c.bg }}>
+          <ClockRow
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              padding: S["space-4"],
+              gap: S["space-3"],
+            }}
+          >
+            <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
+              {QUOTE_WORDS.title}
+            </Txt>
+            <RoundButton label={W.done} onPress={onClose} testID="quote-close">
+              <CloseIcon color={c.text} />
+            </RoundButton>
+          </ClockRow>
+          {/* The comment and buttons sit under the passage, at the sheet's top, where the
+              keyboard never covers them. */}
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: S["space-4"],
+              paddingBottom: S["space-4"],
+              gap: S["space-3"],
+            }}
+          >
+            {/* On iPhone Duo folded the clock and connection mark run down one side: the rows
+                keep clear of them. */}
+            <ClockRow style={{ gap: S["space-3"] }}>
+              <View
+                testID="quote-excerpt"
+                accessible
+                accessibilityLabel={`${quote.bot}: ${quoting.passage.text}`}
+                style={{
+                  borderLeftWidth: 2,
+                  borderLeftColor: c["accent-line"],
+                  paddingLeft: S["space-2"],
+                }}
+              >
+                <Txt size={S["text-sm"]} weight="medium" color="text-muted">
+                  {quote.bot}
+                </Txt>
+                <Txt size={S["text-sm"]} color="text-muted" numberOfLines={6}>
+                  {quoting.passage.text}
+                </Txt>
+              </View>
+              {quoteNote && (
+                <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
+                  {quoteNote}
+                </Txt>
+              )}
+              <TextInput
+                testID="quote-comment"
+                autoFocus
+                multiline
+                value={comment}
+                maxLength={MAX_QUOTE_CHARS}
+                placeholder={QUOTE_WORDS.comment}
+                placeholderTextColor={c["text-faint"]}
+                accessibilityLabel="Comment"
+                keyboardAppearance={scheme}
+                onChangeText={setComment}
+                style={{
+                  maxHeight: 120,
+                  fontFamily: FONTS.regular,
+                  fontSize: TOUCH.bodyText,
+                  lineHeight: lineHeight(TOUCH.bodyText),
+                  color: c.text,
+                  borderRadius: S["radius-lg"],
+                  borderWidth: 1,
+                  borderColor: c.border,
+                  paddingHorizontal: S["space-3"],
+                  paddingVertical: S["space-2"],
+                }}
+              />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+                <Button
+                  testID="quote-add"
+                  label={QUOTE_WORDS.add}
+                  variant="primary"
+                  disabled={quoteSending}
+                  style={{ minHeight: TOUCH.taskRow }}
+                  onPress={() => {
+                    if (canUse?.() === false) return;
+                    if (quote.onAdd(quoting.passage, comment)) onClose();
+                    else setQuoteNote(QUOTE_WORDS.full);
+                  }}
+                />
+                {quoting.sends && (
+                  <Button
+                    testID="quote-send"
+                    label={QUOTE_WORDS.send}
+                    disabled={quoteSending}
+                    style={{ minHeight: TOUCH.taskRow }}
+                    onPress={() => {
+                      if (canUse?.() === false) return;
+                      setQuoteSending(true);
+                      setQuoteNote(null);
+                      void quote.onSend(quoting.passage, comment).then((refused) => {
+                        setQuoteSending(false);
+                        if (refused === null) onClose();
+                        else setQuoteNote(refused);
+                      });
+                    }}
+                  />
+                )}
+              </View>
+            </ClockRow>
+          </ScrollView>
+        </ScreenFrame>
+      </Modal>
+    );
   const field = result && (
     <TextInput
       testID="select-text-field"
@@ -171,6 +318,17 @@ export function SelectText({
                   if (canUse?.() === false) return;
                   onAddToChat(selectedText(result.text, selection));
                   onClose();
+                }}
+              />
+            )}
+            {passage && (
+              <Button
+                testID="select-quote"
+                label={QUOTE_WORDS.quote}
+                style={{ minHeight: TOUCH.taskRow }}
+                onPress={() => {
+                  if (canUse?.() === false) return;
+                  setQuoting({ passage, sends: quote!.offersSend() });
                 }}
               />
             )}

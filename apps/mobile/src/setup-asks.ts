@@ -6,6 +6,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import type { SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { botListStamp } from "../../../packages/ui/src/stamp.ts";
 import type { Runtime } from "./runtime.ts";
@@ -104,6 +105,7 @@ export function createSetupAsks(
         ...(ask.firstMessage ? { firstMessage: ask.text } : {}),
         // On the engine, a made bot's whole job, shown before the ask is pressed.
         ...(ask.job !== undefined ? { job: ask.job } : {}),
+        ...(ask.refused !== undefined && { refused: ask.refused }),
         ask: async () => {
           const now = read();
           if (pending.get(task.botId) !== ask || !available(ask, now, key, sessionId) || !ask.stamp)
@@ -111,8 +113,11 @@ export function createSetupAsks(
           const sending: Pending = { ...ask, key, sessionId, state: "sending" };
           pending.set(task.botId, sending);
           changed();
+          const pressed = ask.firstMessage || ask.state === "unasked";
+          if (pressed) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           let messageId = id;
           let unanswered = false;
+          let refused: string | undefined;
           try {
             if (id) await send({ type: "retryMessage", key, messageId: id });
             else {
@@ -126,15 +131,27 @@ export function createSetupAsks(
               messageId = receipt.messageId;
             }
           } catch (error) {
-            // A refusal leaves the same ask available for a press. One that went and whose answer
-            // was lost is in the chat or on its way there, as the composer's: never offered again.
+            // A refusal leaves the same ask available for a press, with the engine's words, as the
+            // composer's notice says them. One that went and whose answer was lost is in the chat
+            // or on its way there, as the composer's: never offered again.
             unanswered = unansweredSend(error);
+            if (!unanswered) refused = error instanceof Error ? error.message : String(error);
+            if (pressed && !unanswered && pending.get(task.botId) === sending)
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+                () => {},
+              );
           } finally {
             if (pending.get(task.botId) === sending) {
               // Only a queued message belongs to the conversation where it was sent.
-              const bound = messageId !== null ? sending : ask;
+              const { refused: _before, ...bound } = messageId !== null ? sending : ask;
               if (unanswered) pending.delete(task.botId);
-              else pending.set(task.botId, { ...bound, state: "unasked", messageId });
+              else
+                pending.set(task.botId, {
+                  ...bound,
+                  state: "unasked",
+                  messageId,
+                  ...(refused !== undefined && { refused }),
+                });
               changed();
             }
           }

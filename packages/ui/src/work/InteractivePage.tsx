@@ -1,9 +1,106 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
-import type { ChatFile } from "@clawtrate/core";
-import { HandedNote, useHandedText } from "../HandedPreview.tsx";
-import { CloseIcon, EyeIcon, DownloadIcon, ExpandIcon, RefreshIcon } from "../icons.tsx";
-import { useLiveFrame, useOnScreen } from "./PageFrame.tsx";
+import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
+import { useClawtrateState } from "../bridge.tsx";
+import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
+import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
+import { useLiveFrame } from "./live-frame.ts";
+import { useOnScreen } from "./PageFrame.tsx";
+import {
+  forgetPageValues,
+  keepPageValues,
+  leavePageValues,
+  pageResult,
+  pageStopped,
+  pageValues,
+  type PageValues,
+} from "./page-values.ts";
+import {
+  addDraft,
+  clearEdits,
+  draftOf,
+  dropDraft,
+  dropEmptyDraft,
+  editOutcomeOf,
+  editRequest,
+  editRunOf,
+  editsOf,
+  failVersion,
+  firstVersion,
+  followEditRuns,
+  goneVersion,
+  heldEdits,
+  meetVersions,
+  offeredVersions,
+  PAGE_EDIT_WORDS,
+  pageFiles,
+  pickPart,
+  removeEdit,
+  settleEditRun,
+  startEditRun,
+  startVersion,
+  useEditsTick,
+  versionFailed,
+  versionLate,
+  versionsOf,
+  versionStarted,
+  writeDraft,
+  type MarkedEdit,
+  type PagePart,
+  type PartPlace,
+} from "./page-edits.ts";
+import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
+
+/**
+ * Sends one message to the bot of the conversation the page is in, as its composer sends one, as a
+ * reply to the message `replyTo` names, under the caller's own `sendId` (`sendMessage`). Null when
+ * it didn't go; its message's id once it has, null when no answer said it. Given by the
+ * conversation, whose composer it is. Refused at the bot's weekly limit, the composer offers
+ * `again`, which sends the page's edits then once more, `past` it.
+ */
+export type PageRequest = (request: {
+  text: string;
+  replyTo?: string;
+  sendId: string;
+  past: boolean;
+  again: () => void;
+}) => Promise<{ messageId: string | null } | null>;
+export const PageRequestContext = createContext<RefObject<PageRequest | null> | null>(null);
+
+/**
+ * What the frame reports while the host marks: the part under the pointer, the one pressed, where
+ * pinned ones are, and which of them the page doesn't show, each by its pin's key.
+ */
+type MarkReport =
+  | { hover: Box | null }
+  | { pointed: PagePart & { box: Box } }
+  | { pinned: Map<number, Box>; lost: Set<number> };
+/** A part to pin: the frame says where it is under `key`. */
+type Pin = { key: number; id: number } & PartPlace;
+
+const isBox = (value: unknown): value is Box =>
+  Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
+const KINDS = new Set(["heading", "figure", "row", "part"]);
+const MAX_PLACE_CHARS = 4000;
+const placeIn = (at: unknown): PartPlace | null => {
+  const { start, place, name, words, same } = (at ?? {}) as Record<string, unknown>;
+  const text = [start, place, name, words].every(
+    (each) => typeof each === "string" && each.length <= MAX_PLACE_CHARS,
+  );
+  return text && Number.isSafeInteger(same)
+    ? ({ start, place, name, words, same } as PartPlace)
+    : null;
+};
 
 type PageRuntime = { frame: string; worker: string };
 let cachedRuntime: PageRuntime | null = null;
@@ -27,24 +124,87 @@ export const interactivePage = (file: ChatFile) =>
   file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null;
 
 // The iframe receives a constant, hash-checked shell. Never interpolate page
-// bytes into srcdoc. Source goes through postMessage to its private worker.
+// bytes into srcdoc. Source goes through postMessage to its private worker. `result` names the
+// result whose values the page starts with and keeps (page-values.ts); without it, it keeps none.
+// A version drawn in place of another starts, until it has values of its own, with `start`. While
+// `marking`, the person's pointer and keys go to marking, not to the page (`onMark`). One `away`
+// goes on starting under the version drawn in its place, where nothing reaches it, and says how
+// tall it is once it is drawn.
 export function PageSurface({
   source,
   title,
+  result,
+  start,
+  marking = false,
+  away = false,
+  pins,
   onClose,
   onHeight,
+  onMark,
+  onStarted,
+  onLate,
+  onFailed,
 }: {
   source: string;
   title: string;
+  result?: string;
+  start?: PageValues;
+  marking?: boolean;
+  away?: boolean;
+  pins?: readonly Pin[];
   onClose: () => void;
   onHeight: (height: number) => void;
+  onMark?: (report: MarkReport) => void;
+  /** The page started. */
+  onStarted?: () => void;
+  /** The page hasn't started in its time. It goes on starting. */
+  onLate?: () => void;
+  /** The page stopped before it started. The height of the version drawn in its place, if any. */
+  onFailed?: () => number | undefined;
 }) {
   const element = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState("");
+  // Not drawn in its time. It may only be slow (#4288): it goes on starting under the note, which
+  // goes once it draws.
+  const [slow, setSlow] = useState(false);
+  const tall = useRef<number | null>(null);
+  const sized = useEffectEvent((height: number) => {
+    tall.current = height;
+    if (!away) onHeight(height);
+  });
+  useEffect(() => {
+    if (!away && tall.current !== null) onHeight(tall.current);
+  }, [away, onHeight]);
   const [runtime, setRuntime] = useState<PageRuntime | null>(() => cachedRuntime);
-  // Each Try again: a runtime that didn't load is loaded again.
+  // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
+  // What it is to start with wins over what it was left with: it is what the person saw last.
+  const [carried] = useState(() => start ?? []);
+  useLayoutEffect(() => {
+    if (result !== undefined && carried.length > 0) keepPageValues(result, carried);
+  }, [result, carried]);
+  // The result's values outlive this frame, for when the page is met again (page-values.ts).
+  useEffect(
+    () => () => {
+      if (result !== undefined) leavePageValues(result);
+    },
+    [result],
+  );
+  const mark = useEffectEvent((report: MarkReport) => onMark?.(report));
+  const startedNow = useEffectEvent(() => onStarted?.());
+  const late = useEffectEvent(() => onLate?.());
+  const failed = useEffectEvent(() => onFailed?.());
+  const marks = useRef({ marking, pins: pins ?? [] });
+  marks.current = { marking, pins: pins ?? [] };
+  const pinKey = (pins ?? []).map((pin) => pin.key).join(",");
+  // Marking and the pinned parts go to the frame as they change, and again whenever it opens.
+  useEffect(() => {
+    element.current?.contentWindow?.postMessage(
+      { openPage: true, mark: marking, pins: [...marks.current.pins] },
+      "*",
+    );
+  }, [marking, pinKey]);
   useEffect(() => {
     if (runtime !== null) return;
     let alive = true;
@@ -72,7 +232,13 @@ export function PageSurface({
       frame?.contentWindow?.postMessage(
         {
           openPage: true,
-          ...(started ? {} : { source, runtime: runtime!.worker }),
+          ...(started
+            ? {}
+            : {
+                source,
+                runtime: runtime!.worker,
+                kept: result === undefined ? [] : pageValues(result),
+              }),
           dark: styles.colorScheme === "dark",
           theme: {
             "--background": color("--bg"),
@@ -84,10 +250,16 @@ export function PageSurface({
         "*",
       );
       started = true;
+      frame?.contentWindow?.postMessage(
+        { openPage: true, mark: marks.current.marking, pins: [...marks.current.pins] },
+        "*",
+      );
     }
+    // Whether the page itself has started: an error before then is one it never started with.
+    let up = false;
     const timeout = setTimeout(() => {
-      onHeight(96);
-      setError("The page didn’t start.");
+      setSlow(true);
+      late();
     }, 10000);
     function receive(event: MessageEvent) {
       const data = event.data;
@@ -95,6 +267,8 @@ export function PageSurface({
         return;
       if (data.listening) {
         started = false;
+        // A new start of the page: where the last one drew its parts says nothing of this one.
+        mark({ pinned: new Map(), lost: new Set() });
         open();
         return;
       }
@@ -102,13 +276,52 @@ export function PageSurface({
         close();
         return;
       }
+      if ("kept" in data) {
+        if (result !== undefined) keepPageValues(result, data.kept);
+        return;
+      }
+      if (data.started && !up) {
+        up = true;
+        if (result !== undefined) pageStopped(result, false);
+        startedNow();
+      }
+      if ("hover" in data) {
+        mark({ hover: isBox(data.hover) ? data.hover : null });
+        return;
+      }
+      if (data.pointed) {
+        const { id, kind, label, box } = data.pointed;
+        const at = placeIn(data.pointed.at);
+        if (
+          at &&
+          Number.isSafeInteger(id) &&
+          KINDS.has(kind) &&
+          typeof label === "string" &&
+          isBox(box)
+        )
+          mark({ pointed: { id, kind, label, at, box } });
+        return;
+      }
+      if (Array.isArray(data.pinned)) {
+        const pinned = new Map<number, Box>();
+        for (const entry of data.pinned.slice(0, 50))
+          if (Array.isArray(entry) && Number.isSafeInteger(entry[0]) && isBox(entry.slice(1)))
+            pinned.set(entry[0], entry.slice(1) as Box);
+        const lost = Array.isArray(data.lost) ? data.lost.slice(0, 50) : [];
+        mark({ pinned, lost: new Set(lost.filter(Number.isSafeInteger)) });
+        return;
+      }
       if (data.error) {
         clearTimeout(timeout);
-        onHeight(96);
+        if (result !== undefined) pageStopped(result, true);
+        // With another version drawn in its place, what is under the page stays where it is: a
+        // press on Apply lands on it.
+        sized((up ? undefined : failed()) ?? 96);
         setError("This page stopped working.");
       } else if (Number.isFinite(data.height)) {
         clearTimeout(timeout);
-        onHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
+        setSlow(false);
+        sized(Math.min(16000, Math.max(80, Math.ceil(data.height))));
       }
     }
     const theme = new MutationObserver(() => {
@@ -126,62 +339,323 @@ export function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, onHeight, error, runtime]);
-  if (error)
-    return (
-      <p className="handed-note" role="status">
-        {error}{" "}
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            setError("");
-            setAttempt((count) => count + 1);
-          }}
-        >
-          Try again
-        </button>
-      </p>
-    );
+  }, [source, result, error, runtime, attempt]);
+  const note = (words: string) => (
+    <p className="handed-note" role="status">
+      {words}{" "}
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          setError("");
+          setSlow(false);
+          setAttempt((count) => count + 1);
+        }}
+      >
+        Try again
+      </button>
+    </p>
+  );
+  if (error) return note(error);
   if (!runtime) return null;
   return (
-    <iframe
-      ref={element}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-      title={title}
-      srcDoc={runtime.frame}
+    <>
+      <iframe
+        key={attempt}
+        ref={element}
+        inert={slow || away}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        title={title}
+        srcDoc={runtime.frame}
+      />
+      {slow && !away && note("This page hasn’t started yet.")}
+    </>
+  );
+}
+
+/** Save, its state and what it says are of the version drawn, which may not be the row's own file. */
+interface PageTools {
+  onStop?: () => void;
+  onSave?: (file: ChatFile) => void;
+  saving?: (file: ChatFile) => boolean;
+  note?: (file: ChatFile) => string | null;
+}
+
+const NO_ITEMS: readonly TranscriptItem[] = [];
+const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
+
+/**
+ * A page a bot published, live in the conversation. A page that revises one shown earlier is
+ * drawn there, in place of it (`PageSheet`), and here only says so once it has started.
+ */
+export function InteractivePage(props: { taskKey: string; file: ChatFile } & PageTools) {
+  const { taskKey, file } = props;
+  const { connection, transcripts } = useClawtrateState();
+  const transcript = transcripts[taskKey];
+  useEditsTick();
+  const items = transcript?.items ?? NO_ITEMS;
+  // Met before the page is drawn, so its notes are there on a new version from its first draw.
+  const files = useMemo(() => meetVersions(pageFiles(items)), [items]);
+  const id = file.artifactId;
+  const first = id === null ? null : firstVersion(files, id);
+  if (id !== null && first !== id)
+    return versionStarted(id) ? <RevisedHere first={first!} title={titleOf(file)} /> : null;
+  const versions = id === null ? [] : versionsOf(files, id);
+  const ids = offeredVersions(versions.map((each) => each.artifactId!));
+  const offered = versions.filter((each) => ids.includes(each.artifactId!));
+  return (
+    <PageSheet
+      {...props}
+      file={offered.at(-1) ?? file}
+      earlier={offered.slice(0, -1)}
+      first={id}
+      latest={versions.at(-1)?.artifactId ?? null}
+      transcript={transcript}
+      revises={connection.pageRevisions === true}
     />
   );
 }
 
-interface PageTools {
-  onStop?: () => void;
-  onSave?: () => void;
-  saving?: boolean;
-  note?: string | null;
+/** Where a revision's own message says the page it revised was revised in place. */
+function RevisedHere({ first, title }: { first: string; title: string }) {
+  return (
+    <p className="page-revised-note">
+      {PAGE_EDIT_WORDS.revisedHere(title)}{" "}
+      <button
+        type="button"
+        className="link-button"
+        onClick={() =>
+          document
+            .querySelector(`[data-page="${CSS.escape(first)}"]`)
+            ?.scrollIntoView({ block: "start", behavior: "smooth" })
+        }
+      >
+        {PAGE_EDIT_WORDS.show}
+      </button>
+    </p>
+  );
 }
 
-export function InteractivePage({
+/** A version's text, as `useHandedText` reads it, keeping whether its contents are gone. */
+function useVersionText(
+  taskKey: string,
+  file: ChatFile,
+  wanted: boolean,
+): [HandedRead, () => void] {
+  const [read, retry] = useHandedText(taskKey, file, wanted);
+  const id = file.artifactId;
+  const found = read.status === "shown" || (read.status === "failed" && read.gone === true);
+  const isGone = read.status === "failed";
+  useEffect(() => {
+    if (id !== null && found) goneVersion(id, isGone);
+  }, [id, found, isGone]);
+  return [read, retry];
+}
+/** Whether a read ended without the page's text. */
+const notRead = (file: ChatFile, read: HandedRead) => handedNote(file.name, read, "page") !== null;
+const NONE: readonly string[] = [];
+
+type Drawable = { file: ChatFile; text: string };
+const didNotStart = ({ file }: Drawable) => versionFailed(file.artifactId ?? "");
+/**
+ * A version drawn, the last that worked before it, with the height that one had, and a revision
+ * past its time to start, still starting under it.
+ */
+type Drawn = Drawable & {
+  begun?: PageValues;
+  start?: PageValues;
+  before?: Drawable & { height: number };
+  late?: Drawn;
+};
+/** The version to draw again once `drawn` didn't start. One that didn't start either is none. */
+const wayBack = (drawn: Drawn) =>
+  drawn.before && didNotStart(drawn) && !didNotStart(drawn.before) ? drawn.before : undefined;
+
+function PageSheet({
   taskKey,
   file,
+  earlier,
+  first,
+  latest,
+  transcript,
+  revises,
   ...tools
-}: { taskKey: string; file: ChatFile } & PageTools) {
+}: {
+  taskKey: string;
+  /** The version asked for: the latest that didn't fail, of the page that begins with `first`. */
+  file: ChatFile;
+  /** Those before it that didn't fail, oldest first: the last that can be read stands in for it. */
+  earlier: readonly ChatFile[];
+  first: string | null;
+  /** The page's latest version, also when it failed. */
+  latest: string | null;
+  transcript: Transcript | undefined;
+  /** The engine gives a bot the page its edits are for. Without that they can't be applied. */
+  revises: boolean;
+} & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
-  const [read, retry] = useHandedText(taskKey, file, visible || expanded);
+  const [read, retry] = useVersionText(taskKey, file, visible || expanded);
+  const resultOf = (each: ChatFile) => pageResult(taskKey, each.artifactId!);
+  const versionsBefore = (version: string | null) => {
+    const at = earlier.findIndex((each) => each.artifactId === version);
+    return at < 0 ? earlier : earlier.slice(0, at);
+  };
+  const drawFirst = (version: Drawable) => {
+    const id = version.file.artifactId;
+    if (id === null || pageValues(pageResult(taskKey, id)).length > 0) return version;
+    const start = versionsBefore(id)
+      .map((each) => pageValues(resultOf(each)))
+      .findLast((values) => values.length > 0);
+    return start ? { ...version, begun: start, start } : version;
+  };
   // Use the same initial viewport as preview_page for full-height layouts.
   // Pages with natural height shrink or grow to fit after the first paint.
   const [height, setHeight] = useState(720);
   const [revision, restart] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
-  const title = file.name.replace(/\.html?$/i, "");
-  const live = useLiveFrame((visible || expanded) && read.status === "shown", expanded, true);
+  // The version drawn is the one asked for once its text is read. Until then the one drawn before
+  // stays, so a revision replaces the page only once it can be drawn, and begins with the values
+  // of the frame it replaces (`begun`), read here while that frame still holds them. One that
+  // didn't start may have written over its own: whatever takes its place begins as it did.
+  // One drawn first, made while the page was away, begins with those of the nearest version before
+  // it that has any (`drawFirst`). `start` is those values until this version starts or is
+  // restarted. `before` is the last version that started before it, kept with its text: if this
+  // one doesn't start, that one is drawn again without being read again. One that only hasn't
+  // started in its time goes on starting under it (`late`), and takes its place if it starts.
+  const [drawn, setDrawn] = useState<Drawn | null>(() =>
+    read.status === "shown" ? drawFirst({ file, text: read.text }) : null,
+  );
+  // While the version asked for can't be read, the last one before it that can is drawn, so the
+  // page is the same whether the chat stayed open or was opened again. `unread` are those tried.
+  const [unread, setUnread] = useState(NONE);
+  const missing = notRead(file, read) && drawn?.file.artifactId !== file.artifactId;
+  if (!missing && unread.length > 0) setUnread(NONE);
+  const nearest = missing ? earlier.findLast((each) => !unread.includes(each.artifactId!)) : null;
+  const instead = nearest && nearest.artifactId !== drawn?.file.artifactId ? nearest : null;
+  const [insteadRead, retryInstead] = useVersionText(
+    taskKey,
+    instead ?? file,
+    instead !== null && (visible || expanded),
+  );
+  if (instead && notRead(instead, insteadRead)) setUnread([...unread, instead.artifactId!]);
+  // Without one, the last that can be read is sought.
+  const back = drawn ? wayBack(drawn) : undefined;
+  const ready: Drawable | undefined =
+    read.status === "shown"
+      ? { file, text: read.text }
+      : (back ??
+        (instead && insteadRead.status === "shown"
+          ? { file: instead, text: insteadRead.text }
+          : undefined));
+  if (ready && (drawn?.file.artifactId !== ready.file.artifactId || drawn.text !== ready.text)) {
+    const old = drawn?.file.artifactId;
+    if (!old) setDrawn(drawFirst(ready));
+    else if (old === ready.file.artifactId) setDrawn({ ...drawn, ...ready });
+    else {
+      const begun = didNotStart(drawn) ? drawn.begun : pageValues(pageResult(taskKey, old));
+      const before = versionStarted(old)
+        ? { file: drawn.file, text: drawn.text, height }
+        : drawn.before;
+      const late = versionLate(old) ? drawn : undefined;
+      setDrawn({
+        ...ready,
+        ...(begun && { begun, start: begun }),
+        ...(before && { before }),
+        ...(late && { late }),
+      });
+    }
+  }
+  // Once a version has started, or is restarted, those before it let go of their values: drawn
+  // again later, one must not bring back what was cleared since.
+  const letGoBefore = (version: string | null) => {
+    for (const each of versionsBefore(version)) forgetPageValues(resultOf(each));
+  };
+  const again = () => {
+    retry();
+    retryInstead();
+  };
+  const seedUsed = () =>
+    setDrawn((now) => {
+      if (!now?.start) return now;
+      const { start: _used, ...rest } = now;
+      return rest;
+    });
+  const shownFile = drawn?.file ?? file;
+  const under = drawn?.late;
+  const title = titleOf(shownFile);
+  const version = shownFile.artifactId;
+  const result = version === null ? undefined : pageResult(taskKey, version);
+  const live = useLiveFrame((visible || expanded) && drawn !== null, expanded, true);
   const inline = useRef<HTMLDivElement>(null);
   const [host] = useState(() =>
     typeof document === "undefined" ? null : document.createElement("div"),
   );
+  // Marking edits: only on a page a bot published here, in a conversation that can send them.
+  const request = useContext(PageRequestContext);
+  const editable = request !== null && version !== null && first !== null && !tools.onStop;
+  const [markingOn, setMarking] = useState(false);
+  const marking = markingOn && revises;
+  const [hover, setHover] = useState<Box | null>(null);
+  const [pinned, setPinned] = useState<ReadonlyMap<number, Box>>(new Map());
+  const [lost, setLost] = useState<ReadonlySet<number>>(new Set());
+  const edits = version === null ? [] : editsOf(version);
+  const note = version === null ? null : draftOf(version);
+  // A pick puts the person in the note field, also when it changes nothing: what they type next
+  // goes on in the note they were writing.
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [picks, setPicks] = useState(0);
+  useEffect(() => {
+    if (picks > 0) field.current?.focus({ preventScroll: true });
+  }, [picks]);
+  // An empty field closes with the version it was opened on, and with the view.
+  useEffect(() => {
+    if (version !== null) return () => dropEmptyDraft(version);
+  }, [version]);
+  const run = version === null ? null : editRunOf(version);
+  const outcome = latest === null ? null : editOutcomeOf(latest);
+  // After each draw: a request ends with what the record says and with the version drawn starting.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (version === null || transcript?.status !== "ready") return;
+    followEditRuns(version, transcript, !opened.current);
+    opened.current = true;
+  });
+  // Marking ends. A note with words in it stays in its field.
+  const markOff = () => {
+    setMarking(false);
+    setHover(null);
+    if (version !== null) dropEmptyDraft(version);
+  };
+  const applyNow = useRef<(past: boolean) => void>(() => {});
+  const apply = async (past = false) => {
+    const send = request?.current;
+    const shown = drawn?.file;
+    if (!send || !shown || version === null || !transcript) return;
+    const text = editRequest(title, editsOf(version));
+    const going = startEditRun(version, transcript);
+    if (!going) return;
+    markOff();
+    const replyTo = shown.messageId ? { replyTo: shown.messageId } : {};
+    const again = () => applyNow.current(true);
+    settleEditRun(going, await send({ text, sendId: going.sendId, ...replyTo, past, again }));
+  };
+  useEffect(() => {
+    applyNow.current = (past) => void apply(past);
+  });
+  // The edits are on their way until a page that answers them starts, also while it waits for the
+  // page to be seen.
+  const status = run
+    ? PAGE_EDIT_WORDS.applying(heldEdits(run.version))
+    : outcome?.kind === "applied"
+      ? PAGE_EDIT_WORDS.applied(outcome.count)
+      : outcome
+        ? PAGE_EDIT_WORDS.noPage
+        : latest !== null && versionFailed(latest) && version !== null && versionStarted(version)
+          ? PAGE_EDIT_WORDS.notStarted
+          : null;
   // The conversation must keep its keyboard shortcuts when this is inline.
   // Move the existing frame to the top layer only on Expand, as for reply visuals.
   useLayoutEffect(() => {
@@ -198,12 +672,20 @@ export function InteractivePage({
     if (expanded) modal.scrollTop = 0;
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
-  if (expanded && read.status !== "shown") setExpanded(false);
+  if (expanded && drawn === null) setExpanded(false);
+  // A note from another version points at nothing here: the frame is never asked about it.
+  const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.id) : undefined);
+  const pins = edits.flatMap((edit, at) => {
+    const box = boxOf(edit);
+    return box ? [{ n: at + 1, part: edit.part, box }] : [];
+  });
+  const chosen = (note && boxOf(note)) ?? null;
   return (
     <div
       ref={watch}
       className="interactive-page"
       data-testid="interactive-page"
+      data-page={first ?? undefined}
       style={expanded ? { height: height + 40 } : undefined}
     >
       <div ref={inline} className="interactive-sheet" role="group" aria-label={title} />
@@ -224,7 +706,7 @@ export function InteractivePage({
             <div className="interactive-tools">
               <span className="interactive-title">{title}</span>
               <span className="interactive-status" role="status">
-                {tools.note}
+                {tools.note?.(shownFile)}
               </span>
               {tools.onStop && (
                 <button
@@ -241,12 +723,25 @@ export function InteractivePage({
                 <button
                   type="button"
                   className="icon-button"
-                  aria-label={"Save " + file.name}
+                  aria-label={"Save " + shownFile.name}
                   title="Save HTML"
-                  aria-disabled={tools.saving}
-                  onClick={tools.onSave}
+                  aria-disabled={tools.saving?.(shownFile)}
+                  onClick={() => tools.onSave?.(shownFile)}
                 >
                   <DownloadIcon aria-hidden="true" />
+                </button>
+              )}
+              {editable && revises && live && drawn !== null && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-pressed={marking}
+                  aria-label={marking ? PAGE_EDIT_WORDS.done : PAGE_EDIT_WORDS.mark}
+                  title={marking ? PAGE_EDIT_WORDS.done : PAGE_EDIT_WORDS.mark}
+                  disabled={run !== null}
+                  onClick={() => (marking ? markOff() : setMarking(true))}
+                >
+                  <EditIcon aria-hidden="true" />
                 </button>
               )}
               {live && (
@@ -255,7 +750,12 @@ export function InteractivePage({
                   className="icon-button"
                   aria-label="Restart page"
                   title="Restart page"
-                  onClick={() => restart((n) => n + 1)}
+                  onClick={() => {
+                    if (result !== undefined) forgetPageValues(result);
+                    letGoBefore(version);
+                    seedUsed();
+                    restart((n) => n + 1);
+                  }}
                 >
                   <RefreshIcon aria-hidden="true" />
                 </button>
@@ -264,7 +764,7 @@ export function InteractivePage({
                 ref={expand}
                 type="button"
                 className="icon-button"
-                disabled={read.status !== "shown"}
+                disabled={drawn === null}
                 aria-label={expanded ? "Close expanded page" : "Expand page"}
                 title={expanded ? "Close" : "Expand"}
                 onClick={() => setExpanded(!expanded)}
@@ -272,25 +772,136 @@ export function InteractivePage({
                 {expanded ? <CloseIcon aria-hidden="true" /> : <ExpandIcon aria-hidden="true" />}
               </button>
             </div>
-            {read.status === "shown" || read.status === "waiting" || read.status === "loading" ? (
-              <div className="interactive-content" style={{ height }}>
-                {live && read.status === "shown" ? (
-                  <PageSurface
-                    key={revision}
-                    title={title}
-                    source={read.text}
-                    onClose={() => setExpanded(false)}
-                    onHeight={setHeight}
-                  />
-                ) : (
-                  <span className="interactive-wait">
-                    {read.status === "shown" ? "Expand to use this page." : "Loading page…"}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
-            )}
+            <div className="interactive-stage">
+              {drawn !== null || read.status === "waiting" || read.status === "loading" ? (
+                <div className="interactive-content" style={{ height }}>
+                  {live && drawn !== null ? (
+                    <>
+                      {/* First, so the version drawn is over it and it stays as it is once it
+                          takes that one's place. */}
+                      {under && (
+                        <PageSurface
+                          key={`${under.file.artifactId}:${revision}`}
+                          away
+                          title={titleOf(under.file)}
+                          source={under.text}
+                          result={resultOf(under.file)}
+                          onClose={() => {}}
+                          onHeight={setHeight}
+                          onStarted={() => {
+                            forgetPageValues(resultOf(drawn.file));
+                            letGoBefore(version);
+                            startVersion(under.file.artifactId!);
+                            setDrawn((now) => {
+                              if (!now?.late) return now;
+                              const { start: _used, ...rest } = now.late;
+                              return rest;
+                            });
+                          }}
+                          onFailed={() => {
+                            failVersion(under.file.artifactId!);
+                            return void setDrawn((now) => {
+                              if (!now?.late) return now;
+                              const { late: _given, ...rest } = now;
+                              return rest;
+                            });
+                          }}
+                        />
+                      )}
+                      <PageSurface
+                        key={`${version}:${revision}`}
+                        title={title}
+                        source={drawn.text}
+                        {...(result === undefined ? {} : { result })}
+                        {...(drawn.start === undefined ? {} : { start: drawn.start })}
+                        marking={marking}
+                        pins={[...edits, ...(note ? [note] : [])]
+                          .filter((each) => each.on === version)
+                          .flatMap(({ id, part }) =>
+                            part.at ? [{ key: id, id: part.id, ...part.at }] : [],
+                          )}
+                        onClose={() => {
+                          // While marking, Escape closes the note first, as it does in its field.
+                          if (!marking) setExpanded(false);
+                          else if (note && version !== null) dropDraft(version);
+                          else markOff();
+                        }}
+                        onHeight={setHeight}
+                        onMark={(report) => {
+                          if ("hover" in report) setHover(report.hover);
+                          else if ("pinned" in report) {
+                            setPinned(report.pinned);
+                            setLost(report.lost);
+                          } else if (version !== null) {
+                            const { box, ...part } = report.pointed;
+                            setHover(null);
+                            pickPart(version, part);
+                            // Where it is until the frame says so itself, as it does for each pin.
+                            const open = draftOf(version);
+                            if (open?.part.id === part.id && open.part.at?.start === part.at?.start)
+                              setPinned((known) => new Map(known).set(open.id, box));
+                            setPicks((n) => n + 1);
+                          }
+                        }}
+                        onStarted={() => {
+                          seedUsed();
+                          letGoBefore(version);
+                          if (version !== null) startVersion(version);
+                        }}
+                        onLate={() => {
+                          if (version !== null && version !== first) failVersion(version, true);
+                        }}
+                        onFailed={() => {
+                          if (version !== null && version !== first) failVersion(version);
+                          return wayBack(drawn)?.height;
+                        }}
+                      />
+                      {editable && (marking || pins.length > 0 || chosen) && (
+                        <PageMarks hover={marking ? hover : null} chosen={chosen} pins={pins} />
+                      )}
+                    </>
+                  ) : (
+                    <span className="interactive-wait">
+                      {drawn !== null ? "Expand to use this page." : "Loading page…"}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <HandedNote name={file.name} read={read} kind="page" onRetry={again} />
+              )}
+              {/* A version that couldn't be read leaves the one before it drawn, and says so. */}
+              {drawn !== null && drawn.file.artifactId !== file.artifactId && (
+                <HandedNote name={file.name} read={read} kind="page" onRetry={again} />
+              )}
+              {note && version !== null && (
+                <PageNote
+                  note={note}
+                  field={field}
+                  held={run !== null || !editable}
+                  onWrite={(text) => writeDraft(version, text)}
+                  onAdd={() => addDraft(version)}
+                  onCancel={() => dropDraft(version)}
+                />
+              )}
+            </div>
+            {editable &&
+              live &&
+              drawn !== null &&
+              version !== null &&
+              (marking || edits.length > 0 || run !== null || status !== null) && (
+                <PageEditsBar
+                  marking={marking}
+                  edits={edits}
+                  lost={lost}
+                  applying={run !== null}
+                  status={status}
+                  offered={revises}
+                  canApply={request?.current != null}
+                  onRemove={removeEdit}
+                  onRemoveAll={() => clearEdits(version)}
+                  onApply={() => void apply()}
+                />
+              )}
           </>,
           host,
         )}

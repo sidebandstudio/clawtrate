@@ -6,9 +6,7 @@
   - heading "Pip" [level=1]
   - heading "Nothing here yet" [level=2]
   - paragraph: Ask Pip anything. Bigger work can go in its own task.
-  - region "Access":
-    - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Pip's work and read its approvals and questions here, but not answer them.
   - status
 - button "Close work panel"
 - dialog "Work":
@@ -19,19 +17,35 @@
   - button "About changing Pip's name"
   - paragraph: planning
   - region "Bot settings":
-    - heading "About" [level=3]
-    - term: What it's for
-    - definition: Plans my week and reminds me of what's coming up.
-    - heading "Model" [level=3]
-    - button "Runs on, openai · Home. Open.": Runs on openai · Home
-    - 'button "Model: gpt-5.5-mini" [disabled]': gpt-5.5-mini
-    - 'button "Effort: Low" [disabled]': Effort Low
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes" [disabled]
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition: Plans my week and reminds me of what's coming up.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes" [disabled]
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, openai · Home. Open.": Runs on openai · Home
+      - 'button "Model: gpt-5.5-mini" [disabled]': gpt-5.5-mini
+      - 'button "How hard it thinks: Low" [disabled]': How hard it thinks Low
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
-    - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
+    - text: Messages from other bots Any of your other bots can message Pip.
+    - combobox "Messages from other bots" [disabled]:
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill" [disabled]
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"
@@ -52,7 +66,7 @@
   - definition: PNG, 1 by 1
   - term: Model
   - definition: openai/gpt-5.5-mini · its account, Home, left out
-  - term: Effort
+  - term: How hard it thinks
   - definition: low
   - term: What it's for
   - definition:
@@ -80,7 +94,7 @@
     - listitem: Which messages go to the bot
     - listitem: Other files in the bot's folder
   - contentinfo:
-    - button "Reload from gateway"
+    - button "Reload from Studio"
     - button "Export file…"
   - status
 - status

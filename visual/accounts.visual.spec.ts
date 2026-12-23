@@ -19,7 +19,8 @@ import {
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+// Settings → Accounts is an OpenClaw gateway's, so every scene here is on one (`gateway=on`).
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin`;
 
 /** Settings, on Accounts. */
 async function accounts(page: Page) {
@@ -51,7 +52,11 @@ const SCENES: Scene[] = [
   // Settings → Accounts
   { name: "settings-accounts", query: ADMIN, ready: accounts },
   { name: "settings-accounts-unlabelled", query: `${ADMIN}&labels=none`, ready: accounts },
-  { name: "settings-accounts-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: accounts },
+  {
+    name: "settings-accounts-read",
+    query: `gateway=on&scene=main&${OTTO_DISK}&access=read`,
+    ready: accounts,
+  },
   { name: "settings-accounts-empty", query: `${ADMIN}&accounts=none`, ready: accounts },
   // Marlow's and Pip's reads failed while the others answered: the note says whose (#1292).
   {
@@ -146,13 +151,18 @@ test.describe("1440 dark", () => {
         .getByRole("textbox", { name: "What is it for?" })
         .fill("Keeps my notes in order.");
       await dialog.getByRole("button", { name: "Next" }).click();
-      await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+      await dialog.getByRole("radio", { name: /^Codex/ }).click();
       await dialog.getByTestId("create").click();
       if (said === null) {
         await expect(dialog.getByTestId("create")).toHaveText("Creating…");
         await expect(dialog.getByTestId("create")).toBeDisabled();
       } else await expect(dialog.getByTestId("create-not-sent")).toHaveText(said);
       await expect(dialog).toBeVisible();
+      // While it waits for its answer, what it was sent with stays as shown: no way back yet.
+      if (said === null) {
+        await expect(dialog.getByRole("button", { name: "Back to the picture" })).toHaveCount(0);
+        continue;
+      }
       await dialog.getByRole("button", { name: "Back to the picture" }).click();
       await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
       await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(

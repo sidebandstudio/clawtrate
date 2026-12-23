@@ -1,0 +1,216 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the fern essay, the creek survey and both copies of the ravine essay.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
+    - button "fern-essay.docx, Word document, 7.2 KB. Open in the Work pane.": fern-essay.docx Word document · 7.2 KB
+    - button "Save fern-essay.docx": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "creek-survey.docx, Word document, 9.4 KB. Open in the Work pane.": creek-survey.docx Word document · 9.4 KB
+    - button "Save creek-survey.docx": Save
+    - status
+    - button "ravine-essay.docx, Word document, 10 KB. Open in the Work pane.": ravine-essay.docx Word document · 10 KB
+    - button "Save ravine-essay.docx": Save
+    - status
+    - button "ravine-essay-unmarked.docx, Word document, 10 KB. Open in the Work pane.": ravine-essay-unmarked.docx Word document · 10 KB
+    - button "Save ravine-essay-unmarked.docx": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "creek-survey.docx" [level=3]
+    - button "About creek-survey.docx"
+    - button "Outline"
+    - button "Find in this file"
+    - button "Save creek-survey.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 6 of 8
+    - button "Next file"
+    - region "creek-survey.docx":
+      - group "Page 1 of 2":
+        - heading "Alder Creek water survey" [level=1]
+        - paragraph: "This report sets out what the volunteer crew measured along Alder Creek over the first week of July: where the water was sampled, what each sample showed, and what the crew will do before the autumn survey. Every reading was taken by hand at the same hour of the morning, and every bottle was labelled at the bank."
+        - heading "Sites" [level=1]
+        - list:
+          - listitem: • The footbridge below the mill, where the creek is widest.
+          - listitem: • The bend by the old orchard, in deep shade.
+          - listitem: • The culvert under the ridge road, after the storm drain joins.
+        - heading "Readings" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Clarity Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Clarity":
+                - paragraph:
+                  - strong: Clarity
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C Clear 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "Clear":
+                - paragraph: Clear
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C Clear 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "Clear":
+                - paragraph: Clear
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C Cloudy 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "Cloudy":
+                - paragraph: Cloudy
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+        - paragraph:
+          - emphasis: Readings taken at 09:00 on each of five mornings; the table gives the mean.
+        - paragraph: Samples are filed under AC-2026-07 in the club's freezer.
+      - group "Page 2 of 2":
+        - heading "Next steps" [level=1]
+        - list:
+          - listitem: 1. Sample the culvert again after the next heavy rain.
+          - listitem: 2. Ask the road crew where the storm drain begins.
+          - listitem: 3. Repeat the full survey in the first week of October.
+        - heading "Day sheets" [level=2]
+        - paragraph: The crew keeps a paper copy of each day's sheet with the samples. Lines in this paragraph are at least eighteen points apart.
+  - status
+- status

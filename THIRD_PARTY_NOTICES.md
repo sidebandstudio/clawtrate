@@ -11,8 +11,6 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6, 2026.11.13 and
 | File in this repository                    | Ported from                                                                                                                                                        |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `packages/core/src/desktop.ts`             | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                                                         |
-| `packages/core/src/computer-node.ts`       | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`                                           |
-| `packages/core/test/task-actions.test.ts`  | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                                                      |
 | `packages/import/src/home.ts`              | `src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)` |
 | `packages/import/src/agent-id.ts`          | `packages/normalization-core/src/agent-id.ts (normalizeAgentId, commit 82cdef4)`                                                                                   |
 | `packages/import/src/transcript-tree.ts`   | `src/config/sessions/transcript-tree.ts (active branch selection, commit 82cdef4)`                                                                                 |
@@ -26,8 +24,9 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6, 2026.11.13 and
 | `packages/import/src/hermes/homes.ts`      | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                 |
 | `packages/import/src/hermes/home.ts`       | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                    |
 | `packages/engine/src/tools/computer.ts`    | `extensions/cua-computer/src/actions.ts (v2026.12.2)`                                                                                                              |
-| `apps/desktop/src/main/computer/driver.ts` | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
-| `apps/desktop/src/main/computer/mac.ts`    | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
+| `packages/engine/src/mac/driver.ts`        | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
+| `packages/engine/src/mac/host.ts`          | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
+| `apps/desktop/packaging/mac/engine-host.m` | `CuaDriverHostCoordinator.swift (v2026.12.2)`                                                                                                                      |
 | `apps/desktop/packaging/mac/console.m`     | `MacDesktopAvailabilityPlatform.swift (v2026.12.2)`                                                                                                                |
 | `apps/desktop/packaging/computer.ts`       | `scripts/stage-cua-driver-macos.sh (v2026.12.2)`                                                                                                                   |
 
@@ -59,10 +58,11 @@ SOFTWARE.
 
 Source: https://github.com/trycua/cua, 0.37.0. Licence: MIT.
 
-| File in this repository                | Ported from                                                                                     |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `apps/desktop/packaging/computer.ts`   | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz`                                           |
-| `apps/desktop/packaging/mac/preview.m` | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)` |
+| File in this repository                    | Ported from                                                                                     |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `apps/desktop/packaging/computer.ts`       | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz`                                           |
+| `apps/desktop/packaging/mac/preview.m`     | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)` |
+| `apps/desktop/packaging/mac/engine-host.m` | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (single setup frame)`                |
 
 ```text
 MIT License
@@ -225,12 +225,13 @@ SOFTWARE.
 
 Source: https://github.com/openai/codex, tag rust-v0.171.0. Licence: Apache-2.0.
 
-| File in this repository              | Ported from                                                                                                                 |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `packages/agents/src/codex/protocol` | `codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)` |
+| File in this repository                             | Ported from                                                                                                                        |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/agents/src/codex/protocol`                | `codex-rs/app-server-protocol/schema/typescript (tag rust-v0.171.0, the files the Codex adapter uses and what they import)`        |
+| `packages/agents/src/codex/background-terminals.ts` | `codex-rs/app-server-protocol/src/protocol/v2/thread.rs (tag rust-v0.171.0, the background terminal types, written in TypeScript)` |
 
 ```text
-packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. They are types only: nothing of them is in a built app.
+packages/agents/src/codex/protocol holds TypeScript types that Codex generates for its app-server protocol, copied unchanged from codex-rs/app-server-protocol/schema/typescript at tag rust-v0.171.0, with a first line naming the tag. Codex's LICENSE (Apache License 2.0) and NOTICE are copied beside them. packages/agents/src/codex/background-terminals.ts holds the types of two experimental requests Codex leaves out of what it generates, written by hand from its Rust types at the same tag. They are types only: nothing of them is in a built app.
 ```
 
 ### Hermes Agent
@@ -283,26 +284,56 @@ Source: https://github.com/Runeicons/runeicons, commit 0da26cdcd739. Licence: Ap
 packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons (public/normal/code/server.svg, public/normal/gadgets/laptop.svg and public/normal/indicators/plus.svg at commit 0da26cdcd739), their paths unchanged and their stroke scaled to the app's. Rune Icons publishes its icons under the Apache License 2.0 (its LICENSE, Part 1). Built with Rune Icons by the Rune Icons Team (https://runeicons.com).
 ```
 
+### Lucide
+
+Source: https://github.com/lucide-icons/lucide, 0.503.0. Licence: ISC.
+
+| File in this repository     | Ported from                                                                                                                              |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/ui/src/icons.tsx` | `icons/bell.svg, icons/audio-lines.svg, icons/blocks.svg, icons/refresh-ccw.svg, icons/shield-check.svg, icons/arrow-left.svg (0.503.0)` |
+
+```text
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
 ## Third-party logos
 
-| Source                                                                                 | Marks                                                    | File in this repository                       | Licence                                                            |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
-| Klaviyo wordmark (https://www.klaviyo.com/)                                            | Klaviyo                                                  | `site/assets/logos/klaviyo.svg`               | Trademark                                                          |
-| Microsoft wordmark (https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg) | Microsoft                                                | `site/assets/logos/microsoft.svg`             | Trademark                                                          |
-| Zipline wordmark (https://www.zipline.com/)                                            | Zipline                                                  | `site/assets/logos/zipline.svg`               | Trademark                                                          |
-| T3 Code logo (https://github.com/pingdotgg/t3code)                                     | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`             | MIT                                                                |
-| Lobe Icons (https://github.com/lobehub/lobe-icons)                                     | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24)             | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| Simple Icons (https://simpleicons.org)                                                 | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
-| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons)             | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)                   | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                  | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| OpenCode logo, from Simple Icons (https://simpleicons.org)                             | OpenCode                                                 | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                     | Kiro                                                     | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)           | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| OpenClaw logo (https://github.com/openclaw/openclaw)                                   | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Source                                                                                               | Marks                                                    | File in this repository                         | Licence                                                            |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
+| Klaviyo wordmark (https://www.klaviyo.com/)                                                          | Klaviyo                                                  | `site/assets/logos/klaviyo.svg`                 | Trademark                                                          |
+| Microsoft wordmark (https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg)               | Microsoft                                                | `site/assets/logos/microsoft.svg`               | Trademark                                                          |
+| Zipline wordmark (https://www.zipline.com/)                                                          | Zipline                                                  | `site/assets/logos/zipline.svg`                 | Trademark                                                          |
+| T3 Code logo (https://github.com/pingdotgg/t3code)                                                   | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`               | MIT                                                                |
+| Lobe Icons (https://github.com/lobehub/lobe-icons)                                                   | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx`   | MIT                                                                |
+| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24)                           | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx`   | MIT                                                                |
+| Simple Icons (https://simpleicons.org)                                                               | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx`   | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
+| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons)                           | Claude Code                                              | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)                                 | Codex                                                    | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                                | Hermes                                                   | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)                             | Tailscale                                                | `packages/ui/src/agent-logos.ts`                | CC0 1.0                                                            |
+| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)                             | Anthropic                                                | `packages/ui/src/agent-logos.ts`                | CC0 1.0                                                            |
+| OpenCode logo, from Simple Icons (https://simpleicons.org)                                           | OpenCode                                                 | `packages/ui/src/agent-logos.ts`                | CC0 1.0                                                            |
+| Codex logo in colour, from Lobe Icons (https://github.com/lobehub/lobe-icons)                        | Codex                                                    | `packages/ui/src/assets/codex-color.svg`        | MIT                                                                |
+| Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                                   | Kiro                                                     | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                         | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| OpenClaw logo (https://github.com/openclaw/openclaw)                                                 | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Google, Gmail and Google Calendar logos (https://developers.google.com/identity/branding-guidelines) | Google, Gmail, Google Calendar                           | `packages/ui/src/connections/logos`             | Trademark                                                          |
+| Slack icon (https://slack.com/media-kit)                                                             | Slack                                                    | `packages/ui/src/connections/logos/slack.svg`   | Trademark                                                          |
+| Discord symbol (https://discord.com/branding)                                                        | Discord                                                  | `packages/ui/src/connections/logos/discord.svg` | Trademark                                                          |
 
 ### Klaviyo wordmark
 
@@ -448,6 +479,34 @@ Source: https://simpleicons.org (simple-icons 16.38.1 (icons/opencode.svg), the 
 
 Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.
 
+### Codex logo in colour, from Lobe Icons
+
+Source: https://github.com/lobehub/lobe-icons (@lobehub/icons-static-svg 1.106.0 (icons/codex-color.svg), its shapes and colours unchanged, spacing only between path numbers).
+
+```text
+MIT License
+
+Copyright (c) 2023-present LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Kiro logo, from Lobe Icons
 
 Source: https://github.com/lobehub/lobe-icons (@lobehub/icons-static-svg 1.106.0 (icons/kiro.svg), its one path unchanged).
@@ -531,6 +590,24 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### Google, Gmail and Google Calendar logos
+
+Source: https://developers.google.com/identity/branding-guidelines (Google's own files from www.gstatic.com, unchanged: the "G" (googleg_gradient v1), Gmail and Calendar (2026, v2), listed in packages/ui/src/connections/logos/SOURCES.md).
+
+The Google, Gmail and Google Calendar marks belong to Google LLC. They appear unchanged in Settings › Connections, only to identify a Google account and what a permission on it is for.
+
+### Slack icon
+
+Source: https://slack.com/media-kit (Slack's own file SLA-Slack-icon-RGB.svg from its logo collection, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md).
+
+The Slack name and icon belong to Slack Technologies, LLC. The icon appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Slack.
+
+### Discord symbol
+
+Source: https://discord.com/branding (Discord's own file Discord-Symbol-Blurple.svg from its branding page, unchanged, listed in packages/ui/src/connections/logos/SOURCES.md).
+
+The Discord name and symbol belong to Discord Inc. The symbol appears unchanged in Settings › Connections, beside the name, only to say a bot is linked to Discord.
 
 ## Embedded fonts and shipped runtime libraries
 

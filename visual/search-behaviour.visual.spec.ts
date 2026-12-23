@@ -10,7 +10,7 @@ import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixtu
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const BASE = `scene=main&${OTTO_DISK}&search=on&routines=on`;
+const BASE = `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=on`;
 
 const palette = (page: Page) => page.getByTestId("search-palette");
 const field = (page: Page) => palette(page).getByRole("combobox", { name: "Search" });
@@ -31,7 +31,9 @@ const sent = (page: Page, type: string) =>
     (type) =>
       (
         window as unknown as {
-          clawtrateFixture: { sent: Array<{ type: string; botId?: string; offset?: number }> };
+          clawtrateFixture: {
+            sent: Array<{ type: string; key?: string; botId?: string; offset?: number }>;
+          };
         }
       ).clawtrateFixture.sent.filter((each) => each.type === type),
     type,
@@ -296,7 +298,11 @@ test("F-033: a bot or task list that couldn't be read is said with nothing match
     "Couldn't load the gateway's bots. Searched the bots loaded before.",
     "Couldn't load the task list. Searched the titles of the tasks loaded before.",
   ];
-  await search(page, "kayak", `scene=discovery-error&${OTTO_DISK}&search=on&routines=on`);
+  await search(
+    page,
+    "kayak",
+    `gateway=on&scene=discovery-error&${OTTO_DISK}&search=on&routines=on`,
+  );
   await expect(lines()).toHaveText(["No results for “kayak”.", ...STALE]);
   await expect(announcer(page)).toHaveText(["No results for “kayak”.", ...STALE].join(" "));
   await expect(group(page, "bots")).toHaveCount(0);
@@ -369,7 +375,7 @@ test("F-033: while the gateway is still indexing, a search that finds no message
 test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, and closes the palette", async ({
   page,
 }) => {
-  await search(page, "marlow");
+  await search(page, "marlow", `${BASE}&notify=on`);
   await expect(options(page, "bots").first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(palette(page)).toHaveCount(0);
@@ -394,7 +400,7 @@ test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, 
   await page.keyboard.type("quiet hours");
   await page.keyboard.press("Enter");
   const settings = settingsPage(page);
-  await expect(settings.locator("#b-section-title")).toHaveText("General");
+  await expect(settings.locator("#b-section-title")).toHaveText("Notifications");
 });
 
 test("F-033: a message opens in its conversation, scrolled into view and ringed, and the announcer says where", async ({
@@ -412,13 +418,28 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
     .locator(".transcript .msg-unit")
     .filter({ hasText: "Yes, clear the transcode cache." });
   await expect(unit).toBeInViewport();
-  await expect(unit.locator(".bubble")).toHaveClass(/search-hit/);
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  await expect(unit).toHaveAttribute("data-found", "ring");
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");
   await expect(page.getByTestId("chat-link-announcer")).toHaveText(
     "Opened Disk almost full on the media box, at the user message of Nov 16",
   );
+});
+
+test("#3090: a message far back in a task with hundreds of messages opens in place", async ({
+  page,
+}) => {
+  await search(page, "(note-3)", `scene=main&bot=pip&task=agent:pip:week&search=on&long=1000`);
+  await options(page, "messages").filter({ hasText: "(note-3)" }).click();
+  await expect(palette(page)).toHaveCount(0);
+  const unit = page.locator(".transcript .msg-unit").filter({ hasText: "(note-3)" });
+  await expect(unit).toBeInViewport();
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
+  await expect(turn).toContainText("(note-3)");
 });
 
 test("F-033: from Settings, a message in the task under it and a routine while Routines is under it close Settings", async ({
@@ -433,8 +454,9 @@ test("F-033: from Settings, a message in the task under it and a routine while R
   await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
   await expect(palette(page)).toHaveCount(0);
   await expect(settingsPage(page)).toHaveCount(0);
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");
 
   await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
@@ -544,7 +566,8 @@ test("F-033: Try again opens a result whose first open was refused", async ({ pa
   expect(await sent(page, "openSession")).not.toContainEqual({ type: "openSession", key });
   await release(page);
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
   // Accepted: the chat itself opens it, as the window's open task.
   await expect.poll(() => sent(page, "openSession")).toContainEqual({ type: "openSession", key });
 });
@@ -587,7 +610,8 @@ test("F-033: Try again on a history that failed opens the message once the histo
   await release(page);
   await expect(palette(page)).toHaveCount(0);
   await expect(page.locator(".title-pill-task")).toHaveText("Disk almost full on the media box");
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
 });
 
 /**
@@ -654,7 +678,8 @@ test("F-033: Try again in a view the host no longer counts opens the message onc
     .toBe("ready");
   await answerReread(page);
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
 });
 
 test("F-033: a refusal of Try again that comes after search closed opens nothing", async ({
@@ -761,48 +786,6 @@ test("F-033: a retry of the selected task's history doesn't reopen it once the s
   expect((await sessionsAfter(page, key)).at(-1)).toBe("closeSession");
 });
 
-test("the fixture reads a history again after pairing, and drops a read that a disconnect overtook", async ({
-  page,
-}) => {
-  const key = "agent:otto:disk-space";
-  // Paired by the second "Check now": the histories it loads can be read again.
-  await openFixture(page, "scene=pairing&search=on", "light");
-  const reread = await page.evaluate(async (key) => {
-    const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    await fixture.send({ type: "retry" });
-    await fixture.send({ type: "retry" });
-    fixture.hold();
-    fixture.setState((state) => {
-      const transcripts = { ...state.transcripts };
-      delete transcripts[key];
-      return { ...state, transcripts };
-    });
-    // A second view opens the task, so the dropped history is read again.
-    await fixture.sendFrom("other", { type: "openSession", key });
-    const reading = fixture.getState().transcripts[key]?.status;
-    fixture.release();
-    return [reading, fixture.getState().transcripts[key]?.status];
-  }, key);
-  expect(reread).toEqual(["loading", "ready"]);
-
-  // A disconnect before the history answers clears the task; the late answer doesn't bring it back.
-  await openFixture(page, `scene=main&search=on`, "light");
-  const after = await page.evaluate(async (key) => {
-    const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    fixture.hold();
-    fixture.setState((state) => {
-      const transcripts = { ...state.transcripts };
-      delete transcripts[key];
-      return { ...state, transcripts };
-    });
-    await fixture.sendFrom("other", { type: "openSession", key });
-    await fixture.send({ type: "disconnect" });
-    fixture.release();
-    return fixture.getState().transcripts[key];
-  }, key);
-  expect(after).toBeUndefined();
-});
-
 test("F-033: closing search stops the per-bot searches still queued", async ({ page }) => {
   await search(page, "backup", `${BASE}&src=truncated`);
   await page.evaluate(() =>
@@ -891,8 +874,8 @@ test.describe("at drawer width", () => {
       .locator(".transcript .msg-unit")
       .filter({ hasText: "Yes, clear the transcode cache." });
     await expect(unit).toBeInViewport();
-    const turn = page.locator(".turn[data-search-focus]");
-    await expect(turn).toBeFocused();
+    const turn = page.locator(".transcript [data-found]");
+    await expect(page.getByTestId("transcript")).toBeFocused();
     await expect(turn).toContainText("Yes, clear the transcode cache.");
   });
 });
@@ -900,7 +883,7 @@ test.describe("at drawer width", () => {
 test("F-033: a routine past the ones this device keeps opens its page, read with its bot's routines", async ({
   page,
 }) => {
-  await search(page, "trail", `scene=main&${OTTO_DISK}&search=on&routines=truncated`);
+  await search(page, "trail", `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=truncated`);
   const routine = options(page, "routines").first();
   await expect(routine).toHaveAccessibleName("Routine Trail conditions, Pip, on. Opens routine.");
   await routine.click();
@@ -1075,7 +1058,7 @@ test("F-033: files are searched per bot, names only, and only a refusal has a li
 test("F-033: offline, one line says the gateway's sources were not searched and the device's own still filter", async ({
   page,
 }) => {
-  await search(page, "otto", `scene=offline&${OTTO_DISK}&search=on`);
+  await search(page, "otto", `gateway=on&scene=offline&${OTTO_DISK}&search=on`);
   const offline = "Messages, files and routines weren't searched: 127.0.0.1:18789 isn't connected.";
   await expect(palette(page).getByTestId("search-status")).toHaveText(offline);
   for (const id of ["messages", "files", "routines"]) await expect(group(page, id)).toHaveCount(0);
@@ -1152,4 +1135,38 @@ test("F-033: after Search each bot for more, a bot still indexing keeps its line
   ]);
   await expect(group(page, "messages")).not.toContainText("Marlow");
   await expect(announcer(page)).toContainText(`Pip · ${indexing}`);
+});
+
+test("#4069: a routine's run shown in the chat a result was opened from leaves that chat open for the way back", async ({
+  page,
+}) => {
+  const left = "agent:pip:week";
+  await search(
+    page,
+    "clear the transcode",
+    `scene=main&bot=pip&task=${left}&search=on&routines=on`,
+  );
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await expect(page.getByTestId("way-back")).toHaveCount(1);
+  const closed = async () => (await sent(page, "closeSession")).filter((each) => each.key === left);
+  const view = page.getByTestId("routines-view");
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await view.getByTestId("routine-row").filter({ hasText: "Plan the week" }).click();
+  // The row opens the routine's editor; its runs are one press on.
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
+  await view.getByTestId("run-row").first().click();
+  await expect(view.getByTestId("run-view")).toBeVisible();
+  await view.getByRole("button", { name: "Back to Plan the week, all runs" }).click();
+  await expect(view.getByTestId("run-row").first()).toBeVisible();
+  expect(await closed()).toEqual([]);
+  // Another chat ends the way back, and that closes it.
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  await expect(page.getByTestId("way-back")).toHaveCount(0);
+  await expect.poll(async () => (await closed()).length).toBe(1);
 });

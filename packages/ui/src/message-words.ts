@@ -13,6 +13,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { sentence } from "./format.ts";
 
 /** The reactions offered by the react button: one emoji each, as the gateway takes them. */
 export const REACTIONS: Array<{ emoji: string; name: string }> = [
@@ -112,9 +113,9 @@ export function messageOf(
 }
 
 /** A reaction's name: what it is, how many, and what choosing it does. */
-export function reactionName(reaction: MessageReaction, canWrite: boolean): string {
+export function reactionName(reaction: MessageReaction, canOperate: boolean): string {
   const count = `${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}`;
-  if (!canWrite) return `${reaction.emoji} ${count}`;
+  if (!canOperate) return `${reaction.emoji} ${count}`;
   return reaction.mine
     ? `${reaction.emoji} ${count}, yours among them. Remove yours`
     : `${reaction.emoji} ${count}. Add yours`;
@@ -132,6 +133,10 @@ export const reactionRefused = (error: unknown): string =>
 export function replyQuoteWords(reference: Pick<ReplyReference, "text" | "sender">): string {
   return `${reference.sender ?? "A message"}: ${reference.text ?? "a message no longer shown"}`;
 }
+
+/** What the line above a reply says to a screen reader: its `words`, and what a press does. */
+export const replyLineName = (words: string, open: boolean): string =>
+  `Replying to ${sentence(words)} ${open ? "Open the thread" : "Not in the loaded history"}`;
 
 /** What the line above the person's answer to a bot's question says to a screen reader. */
 export function questionQuoteWords(question: string): string {

@@ -11,7 +11,7 @@ import {
   themeFileName,
   themeFileText,
 } from "../src/appearance/theme-file.ts";
-import { THEMES } from "../src/appearance/themes.ts";
+import { THEMES, type Theme } from "../src/appearance/themes.ts";
 
 const OCEAN = THEMES.find((theme) => theme.id === "ocean")!;
 const HEX = /^#[0-9a-f]{6}$/;
@@ -225,7 +225,9 @@ describe("#3218: optional theme settings", () => {
     heightFocus: 50,
   } as const;
   const settings = { scene: "harbor", look, layout } as const;
-  const theme = { ...OCEAN, id: "custom-0123456789abcdef", ...settings };
+  // Without Ocean's own snow, which a file leaves out: these are the choices both keep.
+  const { alive: _alive, ...stored } = OCEAN;
+  const theme = { ...stored, id: "custom-0123456789abcdef", ...settings };
 
   it("shares the same choices across both palettes and keeps them on this device", () => {
     for (const side of ["dark", "light"] as const) {
@@ -308,7 +310,12 @@ describe("#3218: optional theme settings", () => {
   });
 
   it("reads only known look choices and never exports arbitrary fields or pictures", () => {
-    const more = { ...settings, look: { ...look, style: "other" }, art: {}, photo: "picture" };
+    const more = {
+      ...settings,
+      look: { ...look, style: "other" },
+      art: {} as NonNullable<Theme["art"]>,
+      photo: "picture",
+    };
     const read = readThemeFile(file({ accent: "#abc" }, more));
     expect(read).toMatchObject(settings);
     if (!read.ok) throw new Error(read.line);

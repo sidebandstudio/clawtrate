@@ -11,6 +11,7 @@ import type {
   AskOnceAnswer,
   AskOnceInput,
   ChangedFile,
+  MessageEvent,
   NameTaskInput,
   NoticeEvent,
   OpenSessionInput,
@@ -21,6 +22,7 @@ import type {
   TurnFailure,
   ToolServer,
   TurnInput,
+  UsageEvent,
   WorkItemEvent,
   WorkItemKind,
   WorkItemStatus,
@@ -28,11 +30,26 @@ import type {
 import type { Clock } from "./clock.ts";
 import { forConversation, turnText } from "./context.ts";
 import { ENGINE_TICKET, startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
+import { ruleRefusal } from "./rule-check.ts";
+import { type BotRules, refusalText } from "./rules.ts";
 import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
-  /** One message, streamed piece by piece; the last piece ends its streaming. */
-  | { readonly type: "say"; readonly pieces: readonly string[]; readonly id?: string }
+  /**
+   * One message, streamed piece by piece; the last piece ends its streaming. With `found`, the
+   * last engine tool call's result text comes after the pieces, as an agent says what it found.
+   * With `unfinished`, the last piece streams too: the message is never whole, as when its run
+   * ends first.
+   */
+  | {
+      readonly type: "say";
+      readonly pieces: readonly string[];
+      readonly found?: true;
+      readonly unfinished?: true;
+      readonly id?: string;
+      readonly phase?: MessageEvent["phase"];
+      readonly responseId?: string;
+    }
   /** Shows a work item, or updates one shown earlier with the same id. */
   | {
       readonly type: "work";
@@ -43,6 +60,7 @@ export type ScriptStep =
       readonly input?: unknown;
       readonly status?: WorkItemStatus;
       readonly changes?: readonly ChangedFile[];
+      readonly reads?: readonly string[];
     }
   /** Asks, and waits for the answer before the next step. */
   | {
@@ -52,22 +70,50 @@ export type ScriptStep =
       readonly prompt: string;
       readonly options?: readonly RequestOption[];
       readonly action?: RequestAction;
+      readonly itemId?: string;
+      /** The whole text the prompt shows the first words of (`RequestEvent.text`). */
+      readonly text?: string;
+      readonly textCut?: true;
+      readonly ownerOnly?: true;
+      readonly ruleAsked?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
   /** Reports limits, as a program does when it learns them. */
   | { readonly type: "limits"; readonly limits: AgentLimits }
+  /** Says what was used so far, as a program does once a call to its model came back. */
+  | ({ readonly type: "usage" } & Pick<UsageEvent, "of" | "count" | "atLeast" | "covers">)
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
+  /** Says the tools the session has, by the program's names (`ToolsEvent`). */
+  | {
+      readonly type: "tools";
+      readonly tools: readonly string[];
+      readonly unheld?: readonly string[];
+      readonly unheldTools?: readonly string[];
+    }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   /**
    * Calls one of the engine's own tools by name, as an agent's program does: over the tool server
    * the engine gave the session, with its token. Shown as a tool call that completes with the
-   * call's result, or fails with the tool's words; the next step waits for it.
+   * call's result, or fails with the tool's words; the next step waits for it. With `tell`, it then
+   * says the tool's words, as an agent tells the person what the tool found.
    */
   | {
       readonly type: "tool";
+      readonly id: string;
+      readonly tool: string;
+      readonly input?: Readonly<Record<string, unknown>>;
+      readonly tell?: boolean;
+    }
+  /**
+   * Uses one of the agent program's own tools, by Claude Code's name for it (`mcp__mail__send`,
+   * `Write`, `Bash`), with its input: refused by the bot's rules as Claude Code's hook refuses it,
+   * shown as a failed call that names what was blocked and by which rule, or else shown as done.
+   */
+  | {
+      readonly type: "use";
       readonly id: string;
       readonly tool: string;
       readonly input?: Readonly<Record<string, unknown>>;
@@ -111,6 +157,9 @@ const CAPABILITIES: AgentCapabilities = {
   canResumeAfterRestart: false,
   permissionModes: [],
   hasSpeedOption: false,
+  asksEveryTime: true,
+  ownFolderOnly: true,
+  engineTickets: true,
 };
 
 export class ScriptedAgent implements AgentAdapter {
@@ -141,19 +190,19 @@ export class ScriptedAgent implements AgentAdapter {
   }
 
   async openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    input?.beforeActing?.();
     if (input) this.opened.push(input);
     const asked = input?.resumeSessionId;
     const gone = asked !== undefined && this.#options.gone === true;
     const sessionId = gone ? this.#options.sessionId : (asked ?? this.#options.sessionId);
     const { canSteer } = this.capabilities();
     const steered = canSteer ? this.steered : undefined;
-    const server = input?.toolServer;
     const given = {
       started: this.started,
       prompts: this.prompts,
       resumed: asked !== undefined && !gone,
     };
-    return new ScriptedSession(this.#options, sessionId, steered, given, server, gone);
+    return new ScriptedSession(this.#options, sessionId, steered, given, gone, input);
   }
 }
 
@@ -164,6 +213,8 @@ interface Turn {
   wake: (() => void) | null;
   /** The engine tool call in flight, ended with the turn. */
   calling: AbortController | null;
+  /** The last engine tool call's result text, or its failure's: what a `found` say says. */
+  found: string;
   /** The words of each steer no `heed` step has taken yet, in order. */
   steers: string[];
   /** Resumes a `heed` step waiting for a steer. */
@@ -177,7 +228,10 @@ class ScriptedSession implements AgentSession {
   /** Where steered text goes; none when it cannot steer. */
   readonly #steered: string[] | undefined;
   readonly #given: { started: TurnInput[]; prompts: string[]; resumed: boolean };
+  readonly #beforeActing: OpenSessionInput["beforeActing"];
   readonly #toolServer: ToolServer | undefined;
+  /** The bot's rules and folder, when it has rules. */
+  readonly #ruled: { rules: BotRules; folder: string } | undefined;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   #state: SessionEvent;
@@ -190,13 +244,16 @@ class ScriptedSession implements AgentSession {
     sessionId: string | undefined,
     steered: string[] | undefined,
     given: { started: TurnInput[]; prompts: string[]; resumed: boolean },
-    toolServer: ToolServer | undefined,
     gone: boolean,
+    input?: OpenSessionInput,
   ) {
     this.#options = options;
     this.#steered = steered;
     this.#given = given;
-    this.#toolServer = toolServer;
+    this.#beforeActing = input?.beforeActing;
+    this.#toolServer = input?.toolServer;
+    this.#ruled =
+      input?.rules === undefined ? undefined : { rules: input.rules, folder: input.cwd };
     const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
     const said = gone ? { conversationGone: true as const } : {};
     this.#state = { type: "session", status: "ready", ...id, ...said };
@@ -219,6 +276,7 @@ class ScriptedSession implements AgentSession {
     if (!this.#steered && script.some((step) => step.type === "heed")) {
       throw new Error("a script that heeds a steer needs an agent that can steer");
     }
+    this.#beforeActing?.();
     this.#turnsStarted += 1;
     this.#given.started.push(input);
     this.#given.prompts.push(turnText(forConversation(input, this.#given.resumed), input.files));
@@ -228,6 +286,7 @@ class ScriptedSession implements AgentSession {
       asking: null,
       wake: null,
       calling: null,
+      found: "",
       steers: [],
       heeding: null,
     };
@@ -240,6 +299,7 @@ class ScriptedSession implements AgentSession {
     if (!this.#steered) throw new Error("the scripted agent cannot steer");
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
+    this.#beforeActing?.();
     this.#steered.push(input.text);
     turn.steers.push(input.text);
     turn.heeding?.();
@@ -255,6 +315,7 @@ class ScriptedSession implements AgentSession {
     if (!turn || asking?.id !== input.requestId) {
       throw new Error(`no open request ${input.requestId}`);
     }
+    this.#beforeActing?.();
     turn.asking = null;
     this.#emitFor(turn, { ...asking, status: "answered" });
     turn.wake?.();
@@ -291,7 +352,7 @@ class ScriptedSession implements AgentSession {
       if (step.type === "end") return this.#end(turn, step);
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
-        const { id, kind, title, detail, input, changes } = step;
+        const { id, kind, title, detail, input, changes, reads } = step;
         const status = step.status ?? "running";
         const shown = {
           type: "work_item",
@@ -303,10 +364,12 @@ class ScriptedSession implements AgentSession {
           ...(detail === undefined ? {} : { detail }),
           ...(input === undefined ? {} : { input }),
           ...(changes === undefined ? {} : { changes }),
+          ...(reads === undefined ? {} : { reads }),
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [], action } = step;
+        const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
+        const { ownerOnly, ruleAsked } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -316,6 +379,11 @@ class ScriptedSession implements AgentSession {
           options,
           status: "open",
           ...(action === undefined ? {} : { action }),
+          ...(itemId === undefined ? {} : { itemId }),
+          ...(text === undefined ? {} : { text }),
+          ...(textCut === undefined ? {} : { textCut }),
+          ...(ownerOnly === undefined ? {} : { ownerOnly }),
+          ...(ruleAsked === undefined ? {} : { ruleAsked }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));
@@ -324,12 +392,18 @@ class ScriptedSession implements AgentSession {
         turn.wake = null;
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
+      } else if (step.type === "usage") {
+        this.#emitFor(turn, { ...step, turnId: turn.id });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
+      } else if (step.type === "tools") {
+        this.#emit(step);
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {
         await this.#call(turn, step);
+      } else if (step.type === "use") {
+        this.#use(turn, step);
       } else if (step.type === "heed") {
         if (turn.steers.length === 0) {
           await new Promise<void>((resolve) => (turn.heeding = resolve));
@@ -370,6 +444,7 @@ class ScriptedSession implements AgentSession {
       // The engine's ticket for this item, sent with this call alone: the engine marks the item.
       const ticket = server.ticket?.(turn.id, step.id);
       const result = await callTool(server, step.tool, input, calling.signal, ticket);
+      turn.found = result.text;
       if (result.isError) {
         this.#emitFor(turn, { ...item, status: "failed", detail: result.text });
       } else {
@@ -377,6 +452,7 @@ class ScriptedSession implements AgentSession {
         const done = { ...item, status: "completed" } as const;
         this.#emitFor(turn, started === undefined ? done : { ...done, startedTaskId: started });
       }
+      if (step.tell === true) this.#say(turn, { type: "say", pieces: [result.text] });
     } catch (error) {
       // Ended with the turn: the turn's own end settles the item.
       if (calling.signal.aborted) return;
@@ -387,16 +463,47 @@ class ScriptedSession implements AgentSession {
     }
   }
 
+  #use(turn: Turn, step: Extract<ScriptStep, { type: "use" }>) {
+    const { id, tool, input = {} } = step;
+    const item = {
+      type: "work_item",
+      turnId: turn.id,
+      id,
+      kind: "tool_call",
+      status: "running",
+      title: tool,
+      input,
+    } as const;
+    this.#emitFor(turn, item);
+    const ruled = this.#ruled;
+    const blocked = ruled && ruleRefusal(ruled.rules, ruled.folder, tool, input);
+    this.#emitFor(
+      turn,
+      blocked === undefined
+        ? { ...item, status: "completed" }
+        : { ...item, status: "failed", detail: refusalText(blocked.what), blocked },
+    );
+  }
+
   #say(turn: Turn, step: Extract<ScriptStep, { type: "say" }>) {
     turn.messages += 1;
     const id = step.id ?? `${turn.id}:message:${turn.messages}`;
-    const pieces = step.pieces.length > 0 ? step.pieces : [""];
+    const said = step.found ? [...step.pieces, turn.found] : step.pieces;
+    const pieces = said.length > 0 ? said : [""];
     let text = "";
     for (const [index, piece] of pieces.entries()) {
       if (this.#turn !== turn) return;
       text += piece;
-      const streaming = index < pieces.length - 1;
-      this.#emitFor(turn, { type: "message", turnId: turn.id, id, text, streaming });
+      const streaming = step.unfinished === true || index < pieces.length - 1;
+      this.#emitFor(turn, {
+        type: "message",
+        turnId: turn.id,
+        id,
+        text,
+        streaming,
+        ...(!streaming && step.phase && { phase: step.phase }),
+        ...(!streaming && step.responseId && { responseId: step.responseId }),
+      });
     }
   }
 

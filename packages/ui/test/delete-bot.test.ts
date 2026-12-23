@@ -16,12 +16,16 @@ import {
   deleteLines,
   deleteOffer,
   finalLine,
+  finalUndoLine,
   folderLabel,
   folderOption,
   newestOnly,
   LEFT_LINE,
+  leadLine,
   resultView,
   sharedLine,
+  undoable,
+  undoLine,
 } from "../src/bots/delete-words.ts";
 
 const read = (over: Partial<BotDeleteRead> = {}): BotDeleteRead => ({
@@ -55,20 +59,32 @@ const answered = (over: Partial<Extract<BotDeleteOutcome, { kind: "answered" }>>
     ...over,
   }) satisfies BotDeleteOutcome;
 
+describe("Delete bot…: a team's lead", () => {
+  it("#4322: the team stays and needs a new lead, and its chats go with the bot, however many", () => {
+    const line = (chats: number) => leadLine("Pip", { team: "Real estate", chats });
+    expect(line(0)).toBe("Pip leads the team Real estate. The team stays and needs a new lead.");
+    expect(line(1)).toBe(
+      "Pip leads the team Real estate. The team stays and needs a new lead, but its chat goes with Pip.",
+    );
+    expect(line(3)).toBe(
+      "Pip leads the team Real estate. The team stays and needs a new lead, but its 3 chats go with Pip.",
+    );
+  });
+});
+
 describe("Delete bot…: who may delete", () => {
-  const connected = { status: "connected" as const, canAdmin: true };
+  const connected = { status: "connected" as const, canManage: true };
 
   it("F-050: the Main Bot is never offered a delete, whatever the access", () => {
-    expect(deleteOffer({ isDefault: true }, connected, {})).toBe("main");
-    expect(deleteOffer({ isDefault: false }, connected, {})).toBe("ready");
+    expect(deleteOffer({ isDefault: true }, connected)).toBe("main");
+    expect(deleteOffer({ isDefault: false }, connected)).toBe("ready");
   });
 
-  it("F-050: a connection without admin, or a read-only host, is told why; offline is its own state", () => {
-    expect(deleteOffer({ isDefault: false }, { ...connected, canAdmin: false }, {})).toBe(
+  it("F-050: a connection without admin is told why; offline is its own state", () => {
+    expect(deleteOffer({ isDefault: false }, { ...connected, canManage: false })).toBe(
       "needs-admin",
     );
-    expect(deleteOffer({ isDefault: false }, connected, { readOnly: true })).toBe("needs-admin");
-    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canAdmin: true }, {})).toBe(
+    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canManage: true })).toBe(
       "offline",
     );
   });
@@ -485,6 +501,57 @@ describe("Delete bot…: typing the name to confirm", () => {
     for (const on of [undefined, "this Mac"])
       for (const ticked of [false, true])
         expect(finalLine("Pip", ticked, on)).not.toMatch(/undone/);
+  });
+});
+
+describe("#4726: a delete the app can undo", () => {
+  const kept = read({ workspace: null, restorable: true });
+
+  it("#4726: Undo is offered only on the engine, for a bot it can put back, with the folder kept", () => {
+    expect(undoable(kept, false, "this Mac")).toBe(true);
+    expect(undoable(kept, true, "this Mac")).toBe(false);
+    expect(undoable(read(), false, "this Mac")).toBe(false);
+    expect(undoable(kept, false)).toBe(false);
+  });
+
+  it("#4726: with Undo, the dialog says how long, and what doesn't come back; without it, that it can't be undone", () => {
+    expect(undoLine("Pip", true)).toBe("You can undo this for a few seconds after you delete Pip.");
+    expect(undoLine("Pip", false)).toBe("Deleting Pip can't be undone.");
+    expect(finalUndoLine("Pip")).toBe(
+      "Once Undo is gone, the app can't bring Pip and its tasks back.",
+    );
+    expect(deleteLines("Pip", kept, false, "this Mac", true)).toEqual({
+      goes: [
+        "Pip, with its settings and its place in your sidebar",
+        "Any access to your accounts, any Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
+      ],
+      stays: [
+        "Its tasks and routines stay on this computer's disk",
+        "Its folder, with its job, instructions, memory, skills and files",
+        "What Pip said in other bots' tasks",
+      ],
+    });
+  });
+
+  it("#4726: what Undo doesn't bring back names only what the bot has, or says that isn't known, and its work always", () => {
+    const line = (accounts: boolean | null, links: boolean | null) =>
+      deleteLines("Pip", { ...kept, ends: { accounts, links } }, false, "this Mac", true).goes[1];
+    expect(line(true, true)).toBe(
+      "Its access to your accounts, its Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
+    );
+    expect(line(true, false)).toBe(
+      "Its access to your accounts, and work queued or in progress; Undo doesn't bring these back",
+    );
+    expect(line(false, true)).toBe(
+      "Its Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
+    );
+    expect(line(null, true)).toBe(
+      "Any access to your accounts, its Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
+    );
+    expect(line(null, false)).toBe(
+      "Any access to your accounts, and work queued or in progress; Undo doesn't bring these back",
+    );
+    expect(line(false, false)).toBe("Work queued or in progress; Undo doesn't bring it back");
   });
 });
 

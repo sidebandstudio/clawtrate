@@ -8,7 +8,6 @@ import {
   firstChoice,
   initialAccountsState,
   initialState,
-  mapAgents,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -18,10 +17,13 @@ import {
   type ClawtrateState,
   type GatewayAccount,
 } from "@clawtrate/core";
+import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentModels } from "../../../packages/engine-client/src/fold/accounts.ts";
+import { KNOWN_AGENTS } from "../../../packages/engine/src/wire/frames.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
 import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
@@ -39,6 +41,7 @@ import {
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
 import { BotJob } from "../src/components/BotJob.tsx";
@@ -70,6 +73,9 @@ vi.mock("react-native", () => ({
   View: "View",
   useWindowDimensions: () => dimensions,
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: () => null }));
 vi.mock("../src/components/CreaturePicker.tsx", async (actual) => ({
@@ -100,8 +106,6 @@ const account: GatewayAccount = {
 const stamp = { gatewayId: "gateway-1", target: 4, connectedAt: 35 };
 const drawn: ReactTestRenderer[] = [];
 const JOB = "Keeps my reading list.";
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // The look New bot starts from is random: each check starts from the first of every list.
 beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -151,7 +155,7 @@ function setupState(): ClawtrateState {
   return {
     ...initialState,
     connection: { ...initialState.connection, ...stamp, status: "connected" },
-    bots: mapAgents({ agents: [{ id: "first" }, { id: "second" }] }),
+    bots: [plainBot("first", "first"), plainBot("second", "second")],
     discovery: { ...initialState.discovery, botsRead: stamp },
   };
 }
@@ -159,7 +163,14 @@ function setupState(): ClawtrateState {
 async function sheet(
   defaultModel: string | null,
   admin = true,
-  options?: { accounts?: GatewayAccount[]; labels?: boolean; engine?: true; simulator?: true },
+  options?: {
+    accounts?: GatewayAccount[];
+    models?: ClawtrateState["accounts"]["models"];
+    labels?: boolean;
+    engine?: true;
+    simulator?: true;
+    nodes?: (node: ReactElement) => object | null;
+  },
 ) {
   let state: ClawtrateState = {
     ...initialState,
@@ -169,8 +180,8 @@ async function sheet(
       status: "connected",
       // A protected address: the only kind at which the phone asks for admin.
       gatewayUrl: "wss://gateway.example",
-      canWrite: true,
-      canAdmin: admin,
+      canOperate: true,
+      canManage: admin,
       ...(options?.engine && { engine: true, computer: "Garden Mac" }),
     },
     accounts: {
@@ -184,7 +195,7 @@ async function sheet(
       ],
       labels: options?.labels ?? true,
       defaultModel,
-      models: [
+      models: options?.models ?? [
         {
           provider: "openai",
           id: "model",
@@ -235,7 +246,8 @@ async function sheet(
   await act(async () => {
     renderer = create(element(), {
       createNodeMock: (node) =>
-        (node.props as { testID?: string }).testID === "new-bot-job" ? { focus } : null,
+        options?.nodes?.(node) ??
+        ((node.props as { testID?: string }).testID === "new-bot-job" ? { focus } : null),
     });
   });
   drawn.push(renderer);
@@ -367,6 +379,51 @@ describe("New bot on iPhone", () => {
     dimensions.fontScale = 3;
     const large = await sheet("openai/model");
     expect(large.host("new-bot-name").props.autoFocus).toBe(false);
+  });
+
+  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come", async () => {
+    type Scrolled = { nativeEvent: { contentOffset: { y: number } } };
+    // In the window the sheet's scroll runs from 100 to the buttons at 400. In its content the job
+    // field starts at 200, and each line it grows by comes before a scroll could finish.
+    let bottom = 430;
+    let at = 0;
+    let moving: number | undefined;
+    let report = (_event: Scrolled) => {};
+    const scrolled = (y: number) => {
+      at = y;
+      moving = undefined;
+      report({ nativeEvent: { contentOffset: { y } } });
+    };
+    const ui = await sheet("openai/model", true, {
+      nodes: (node) => {
+        const props = node.props as { testID?: string; onScroll?: (event: Scrolled) => void };
+        if (node.type === "ScrollView") {
+          report = props.onScroll!;
+          return {
+            measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
+            // An animated scroll is halfway when the next line comes, and has reported nothing.
+            scrollTo: ({ y, animated }: { y: number; animated: boolean }) => {
+              if (!animated) return scrolled(y);
+              at = (at + y) / 2;
+              moving = y;
+            },
+          };
+        }
+        return props.testID === "new-bot-job"
+          ? {
+              isFocused: () => true,
+              measureInWindow: (done: (...at: number[]) => void) =>
+                done(0, 300 - at, 390, bottom - 200),
+            }
+          : null;
+      },
+    });
+    for (const _line of [1, 2, 3]) {
+      bottom += 50;
+      await act(async () => ui.host("new-bot-job").props.onContentSizeChange());
+    }
+    if (moving !== undefined) scrolled(moving);
+    expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
   it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
@@ -649,7 +706,7 @@ describe("New bot on iPhone", () => {
     expect((await opened([account, home])).text()).not.toContain("Choose an account");
     expect(
       (await opened([{ ...account, status: "missing" } as GatewayAccount, notHere])).text(),
-    ).toContain("Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.");
+    ).toContain("Sign in to OpenAI on Garden Mac first, in Clawtrate on your computer.");
   });
 
   it("on the engine: only an account that can answer is chosen for you; with none that can, nothing is, Create stays off and the line says where to set one up", async () => {
@@ -675,7 +732,9 @@ describe("New bot on iPhone", () => {
       expect(none.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
       expect(none.host("new-bot-create").props.disabled).toBe(true);
       expect(none.text()).toContain(
-        "Set up Claude Code or Codex on Garden Mac from Clawtrate on your computer.",
+        status === "not-found"
+          ? "Set up an agent on Garden Mac first, in Clawtrate on your computer."
+          : "Sign in to OpenAI on Garden Mac first, in Clawtrate on your computer.",
       );
     }
   });
@@ -702,6 +761,46 @@ describe("New bot on iPhone", () => {
       "test-bot",
       newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
     );
+  });
+
+  it("#3829: New bot shows each agent's default model by name and sends its id", async () => {
+    const models = KNOWN_AGENTS.flatMap((agent) =>
+      agentModels(agent, { sequence: 0, bots: [], tasks: [], subscriptions: [] }),
+    );
+    for (const provider of KNOWN_AGENTS) {
+      const ui = await sheet(null, true, {
+        engine: true,
+        accounts: [{ ...account, id: `${provider}:work`, provider }],
+        models,
+      });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.text()).toContain(defaultModelName(provider));
+      await ui.press("new-bot-create");
+      expect(ui.send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "createBot", provider, model: "default" }),
+      );
+    }
+  });
+
+  it("#3747: on the engine New bot asks first unless the person lets it work without asking", async () => {
+    const made = async (choose?: string) => {
+      const ui = await sheet("openai/model", true, { engine: true });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.radio("Ask me first").props.accessibilityState.checked).toBe(true);
+      expect(ui.radio("Let it work without asking").props.accessibilityState.checked).toBe(false);
+      if (choose) await ui.press(choose);
+      await ui.press("new-bot-create");
+      return ui.send.mock.calls.find(([command]) => command.type === "createBot")![0];
+    };
+    expect(await made()).toMatchObject({ permissions: "ask" });
+    expect(await made("new-bot-ask-first-full")).toMatchObject({ permissions: "full" });
+    // On a gateway nothing keeps it, and nothing is offered.
+    const gateway = await sheet("openai/model");
+    await gateway.job();
+    await gateway.press("new-bot-next");
+    expect(gateway.text()).not.toContain("Ask me first");
   });
 
   it.each([
@@ -906,8 +1005,8 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
     ...stamp,
     status: "connected",
     gatewayUrl: "wss://gateway.example",
-    canWrite: true,
-    canAdmin: false,
+    canOperate: true,
+    canManage: false,
   };
   const send = vi.fn(async (command: BridgeCommand) =>
     command.type === "setBotJob" ? { job: command.job } : undefined,
@@ -945,7 +1044,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   await press("bot-job-access-ask");
   expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
 
-  connection = { ...connection, canAdmin: true };
+  connection = { ...connection, canManage: true };
   await act(async () => renderer.update(element()));
   await press("bot-job-change");
   const field = find("bot-job-field")[0]!;
@@ -973,8 +1072,8 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     ...stamp,
     status: "connected",
     gatewayUrl: "wss://gateway.example",
-    canWrite: true,
-    canAdmin: true,
+    canOperate: true,
+    canManage: true,
   };
   const send = vi.fn(async (command: BridgeCommand) =>
     command.type === "setBotJob" ? { job: command.job } : undefined,

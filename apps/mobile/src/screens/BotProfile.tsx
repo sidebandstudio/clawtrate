@@ -1,6 +1,6 @@
 import {
-  INSTRUCTION_FILES,
   MAX_MARKDOWN_NESTING,
+  listedBots,
   ROOT_MEMORY,
   READ_SCOPE,
   formatModelRef,
@@ -12,6 +12,7 @@ import {
   type ClawtrateState,
   type GatewayStamp,
   type InstructionFile,
+  type MemoryEntry,
   type UsagePeriod,
 } from "@clawtrate/core";
 import {
@@ -23,7 +24,29 @@ import {
   type ComponentRef,
   type ReactNode,
 } from "react";
-import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import {
+  Button as UIButton,
+  Form,
+  HStack,
+  Host,
+  Image as UIImage,
+  RNHostView,
+  Section as FormSection,
+  Spacer,
+  VStack,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityHidden,
+  accessibilityLabel,
+  background,
+  frame,
+  ignoreSafeArea,
+  listRowBackground,
+  refreshable,
+  scrollContentBackground,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import { AccessibilityInfo, ScrollView, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import {
   INSTRUCTION_NAMES,
@@ -34,6 +57,7 @@ import {
 import {
   ASK_FIRST_LABEL,
   askFirstLine,
+  EFFORT_LABEL,
   levelWord,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
@@ -41,19 +65,38 @@ import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/re
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
 import { Markdown } from "../components/Markdown.tsx";
+import { MemoryList } from "../components/MemoryList.tsx";
+import { MEMORY_WORDS } from "../presentation/memory.ts";
+import { folderWords } from "../../../../packages/ui/src/live.ts";
+import { USES_PROFILE, usesProfileLine } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
+import { FormSwitch, Uncovered, useFormAlert, ValueRow, Words } from "../components/FormWords.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
+import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
+import { ProfileRules } from "../components/ProfileRules.tsx";
+import {
+  RULES_LABEL,
+  rulesOffered,
+  rulesSummary,
+} from "../../../../packages/ui/src/bots/rule-words.ts";
+import {
+  BOT_SETTINGS_SECTIONS,
+  HOW_IT_WORKS,
+  MORE_GROUP,
+  PERSONALITY,
+} from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
+import { useWhereItWorks } from "../components/WhereItWorks.tsx";
+import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
-import { NameValueRow } from "../components/NameValueRow.tsx";
-import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, PageTitle, Txt } from "../components/ui.tsx";
 import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { sameRoutineGateway } from "../navigation.ts";
 import {
   profileConnection,
@@ -76,26 +119,142 @@ type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
   | { kind: "instruction"; name: InstructionFile }
   | { kind: "memory"; path: string }
-  | { kind: "skill"; key: string };
+  | { kind: "memories" }
+  | { kind: "skill"; key: string }
+  | { kind: "rules" };
 
 const gap = S["space-3"];
+const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
 
-function AskFirst({ bot, name, shown }: { bot: Bot; name: string; shown: ShownStamp | null }) {
-  const { client, send, redactExcerpt } = useRuntime();
+/**
+ * React Native content as one row of the form. Sized to its content, React Native would lay it
+ * out without the row's width, so a long line would run past the row: it takes the row's width
+ * from SwiftUI instead, and gives the row the height it then needs.
+ */
+function Native({ children }: { children: ReactNode }) {
+  const [height, setHeight] = useState<number | null>(null);
+  return (
+    <VStack modifiers={height === null ? [] : [frame({ height })]}>
+      <RNHostView>
+        <View onLayout={(event) => setHeight(Math.ceil(event.nativeEvent.layout.height))}>
+          {children}
+        </View>
+      </RNHostView>
+    </VStack>
+  );
+}
+
+/** A row that opens a page of the profile, with the system's disclosure chevron. */
+function OpenRow({
+  name,
+  detail,
+  id,
+  onPress,
+}: {
+  name: string;
+  detail?: string;
+  id?: string;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  return (
+    <UIButton
+      {...(id ? { testID: id } : {})}
+      onPress={onPress}
+      modifiers={[accessibilityLabel(detail ? `${name}, ${detail}` : name)]}
+    >
+      <HStack spacing={12}>
+        <VStack alignment="leading" spacing={2}>
+          <Words>{name}</Words>
+          {detail ? (
+            <Words color="text-muted" sub>
+              {detail}
+            </Words>
+          ) : null}
+        </VStack>
+        <Spacer />
+        <UIImage
+          systemName="chevron.right"
+          size={13}
+          color={c["text-faint"]}
+          modifiers={[accessibilityHidden()]}
+        />
+      </HStack>
+    </UIButton>
+  );
+}
+
+function RowProblem({
+  text,
+  retry,
+  retryId,
+}: {
+  text: string;
+  retry: () => void;
+  retryId?: string | undefined;
+}) {
+  useFormAlert(text);
+  return (
+    <>
+      <Words color="text-muted">{text}</Words>
+      <UIButton {...(retryId ? { testID: retryId } : {})} label="Try again" onPress={retry} />
+    </>
+  );
+}
+
+/** A read's rows in the form, or its loading line, or its problem with Try again. */
+function RowResult<T>({
+  result,
+  subject,
+  retry,
+  retryId,
+  children,
+}: {
+  result: Read<T>;
+  subject: string;
+  retry: () => void;
+  retryId?: string;
+  children: (value: T) => ReactNode;
+}) {
+  if (result.status === "loading") return <Words color="text-muted">{`Loading ${subject}…`}</Words>;
+  if (result.status === "error")
+    return (
+      <RowProblem text={profileIssue(result.error, subject)} retry={retry} retryId={retryId} />
+    );
+  return children(result.value);
+}
+
+/**
+ * A switch of the bot's own on the engine, saved as it is turned, with its refusal under it. It is
+ * the system's switch: a React Native switch hosted in a form row stopped taking presses once the
+ * form redrew the rows around it, until the page was scrolled (#4412).
+ */
+function BotSwitch({
+  id,
+  label,
+  line,
+  on,
+  shown,
+  save,
+}: {
+  id: string;
+  label: string;
+  line: string;
+  on: boolean;
+  shown: ShownStamp | null;
+  save: (on: boolean, stamp: GatewayStamp) => Promise<unknown>;
+}) {
+  const { client, redactExcerpt } = useRuntime();
   const [pending, setPending] = useState<boolean | null>(null);
   const [failure, setFailure] = useState<string>();
-  const change = async (on: boolean) => {
+  useFormAlert(failure);
+  const change = async (next: boolean) => {
     const now = client.store.get();
-    if (!shown || !now.connection.canAdmin || pending !== null) return;
-    setPending(on);
+    if (!shown || !now.connection.canManage || pending !== null) return;
+    setPending(next);
     setFailure(undefined);
     try {
-      await send({
-        type: "setBotPermissions",
-        botId: bot.id,
-        permissions: on ? "ask" : "full",
-        stamp: editStamp(now, shown),
-      });
+      await save(next, editStamp(now, shown));
     } catch (error) {
       setFailure(refusalWords(error, redactExcerpt));
     } finally {
@@ -103,13 +262,12 @@ function AskFirst({ bot, name, shown }: { bot: Bot; name: string; shown: ShownSt
     }
   };
   return (
-    <FastModeRow
-      id="bot-ask-first"
-      label={ASK_FIRST_LABEL}
-      line={askFirstLine(name)}
-      on={pending ?? bot.permissions === "ask"}
-      disabled={!shown || pending !== null}
-      failure={failure}
+    <FormSwitch
+      id={id}
+      label={label}
+      line={failure ?? line}
+      on={pending ?? on}
+      held={!shown || pending !== null}
       onSwitch={change}
     />
   );
@@ -119,16 +277,22 @@ function AskFirst({ bot, name, shown }: { bot: Bot; name: string; shown: ShownSt
 function BotNotifications({ botId, push }: { botId: string; push: Push }) {
   const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
   const { off } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  const { c } = useTheme();
   if (permission !== "granted") return null;
+  // One row that carries the section's name, so no label above it (standard.md, 14).
   return (
-    <FastModeRow
-      id="bot-notifications"
-      label="Notifications"
-      line="On this iPhone."
-      on={!off.includes(botId)}
-      disabled={false}
-      onSwitch={(on) => push.setBot(botId, on)}
-    />
+    <FormSection modifiers={[listRowBackground(c["bg-bubble"])]}>
+      <Native>
+        <FastModeRow
+          id="bot-notifications"
+          label={NOTIFICATIONS}
+          line="On this iPhone."
+          on={!off.includes(botId)}
+          disabled={false}
+          onSwitch={(on) => push.setBot(botId, on)}
+        />
+      </Native>
+    </FormSection>
   );
 }
 
@@ -145,6 +309,7 @@ function Header({
   active?: boolean;
   inRail?: boolean;
 }) {
+  if (useNavBar()) return <NavBar title={title} />;
   return (
     <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: S["space-4"], gap }}>
       {!inRail && <BackButton label={back} onPress={onBack} />}
@@ -181,45 +346,6 @@ function Title({
         </Txt>
       )}
     </View>
-  );
-}
-
-function Row({
-  name,
-  detail,
-  id,
-  onPress,
-}: {
-  name: string;
-  detail?: string;
-  id?: string;
-  onPress: () => void;
-}) {
-  const { c } = useTheme();
-  return (
-    <Pressable
-      testID={id}
-      accessibilityRole="button"
-      accessibilityLabel={detail ? `${name}, ${detail}` : name}
-      onPress={() => onPress()}
-      style={({ pressed }) => ({
-        minHeight: TOUCH.taskRow,
-        flexDirection: "row",
-        alignItems: "center",
-        gap,
-        padding: gap,
-        borderRadius: S["radius-md"],
-        backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
-      })}
-    >
-      <View style={{ flex: 1 }}>
-        <Txt weight="medium">{name}</Txt>
-        {!!detail && <Txt color="text-muted">{detail}</Txt>}
-      </View>
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <ChevronIcon color={c["text-muted"]} />
-      </View>
-    </Pressable>
   );
 }
 
@@ -310,13 +436,13 @@ type Props = {
   bot: Bot;
   state: ClawtrateState;
   stamp: GatewayStamp;
+  /** The page it opens on, over the profile: Rules, from the chat after "Always allow". */
+  opensOn?: "rules";
   left: number;
   rail?: boolean;
   reader: Readers;
   visible: boolean;
   backLabel?: string;
-  preview: ReactNode;
-  onPreview?: ((reveal: BackReveal | null) => void) | undefined;
   onBack: () => void;
   onRoutines: () => void;
   onUsage: () => void;
@@ -330,13 +456,12 @@ export function BotProfile({
   bot,
   state,
   stamp,
+  opensOn,
   left,
   rail,
   reader,
   visible,
   backLabel,
-  preview,
-  onPreview,
   onBack,
   onRoutines,
   onUsage,
@@ -347,11 +472,16 @@ export function BotProfile({
   const runtime = useRuntime();
   const { client, send, engine } = runtime;
   const machine = useMachine();
-  const { c } = useTheme();
-  const foldedBar = useFoldedVerticalBar(visible);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const { c, scheme } = useTheme();
+  const navBar = useNavBar();
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const folded = useFoldedVerticalBar();
+  const foldedBar = useFoldedVerticalBar(visible && !navBar);
+  const [detail, setDetail] = useState<Detail | null>(
+    opensOn === "rules" ? { kind: "rules" } : null,
+  );
   const [reveal, setReveal] = useState<BackReveal | null>(null);
-  const [pull, setPull] = useState(false);
   // The effort choices remount on each settings read. A save under way and its refusal outlive
   // that, and the read after a save never joins one that started before it landed (#1967). They
   // belong to the model they were for: another model's choices start closed.
@@ -392,11 +522,16 @@ export function BotProfile({
       JSON.stringify([settingsKey, effortSaves]),
     ),
   );
-  const [agents, retryAgents] = useKeyedRead(scope, () =>
-    ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
+  const instructionsKey = scope === null ? null : JSON.stringify([scope, bot.instructionsRev ?? 0]);
+  const [agents, retryAgents] = useKeyedRead(instructionsKey, () =>
+    ask(
+      "agents",
+      () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md"),
+      instructionsKey!,
+    ),
   );
-  const [soul, retrySoul] = useKeyedRead(scope, () =>
-    ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md")),
+  const [soul, retrySoul] = useKeyedRead(instructionsKey, () =>
+    ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md"), instructionsKey!),
   );
   const [memory, retryMemory] = useKeyedRead(scope, () =>
     ask("memory", () => send({ type: "listMemory", botId: bot.id })),
@@ -418,6 +553,28 @@ export function BotProfile({
   const [skills, retrySkills] = useKeyedRead(scope, () =>
     ask("skills", () => client.readProfileSkills(bot.id, stamp)),
   );
+  // Read again after each change made here, so the page shows the engine's items and sources.
+  const [memorySaves, setMemorySaves] = useState(0);
+  const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
+  const [memoryItems, retryMemoryItems] = useKeyedRead(itemsKey, () =>
+    ask(
+      "memory-items",
+      () => send({ type: "listMemoryItems", botId: bot.id }).then((list) => list.items),
+      itemsKey!,
+    ),
+  );
+  // Sample data and an engine before memory items keep the memory files.
+  const withItems = engine && memoryItems.status !== "error";
+  // The page keeps its items while it reads them again after a change, so it doesn't blink.
+  const [kept, setKept] = useState<{ scope: string; items: MemoryEntry[] } | null>(null);
+  if (memoryItems.status === "ready" && scope !== null && kept?.items !== memoryItems.value)
+    setKept({ scope, items: memoryItems.value });
+  const pageItems =
+    memoryItems.status === "ready"
+      ? memoryItems.value
+      : kept?.scope === scope && memoryItems.status === "loading"
+        ? kept.items
+        : null;
 
   const memoryPath = detail?.kind === "memory" ? detail.path : null;
   const isRoot = ROOT_MEMORY.some((path) => path === memoryPath);
@@ -446,13 +603,18 @@ export function BotProfile({
     ),
   );
 
-  const loading = [identity, settings, agents, soul, memory, roots, skills].some(
-    (read) => read.status === "loading",
-  );
-  if (pull && (!loading || at === null)) setPull(false);
+  const loading = [
+    identity,
+    settings,
+    agents,
+    soul,
+    memory,
+    roots,
+    skills,
+    ...(engine ? [memoryItems] : []),
+  ].some((read) => read.status === "loading");
   const refresh = () => {
     if (at === null || loading) return;
-    setPull(true);
     for (const retry of [
       retryIdentity,
       retrySettings,
@@ -461,6 +623,7 @@ export function BotProfile({
       retryMemory,
       retryRoots,
       retrySkills,
+      ...(engine ? [retryMemoryItems] : []),
     ])
       retry();
   };
@@ -474,7 +637,7 @@ export function BotProfile({
   // The engine's scopes are its own, not the gateway's: every device it lets in reads.
   const jobScope =
     roster && (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
-      ? scope
+      ? instructionsKey
       : null;
   // The unsent picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
@@ -484,9 +647,10 @@ export function BotProfile({
     sameRoutineGateway(stamp, connection) &&
     (connection.status === "reconnecting" ||
       connection.status === "connecting" ||
-      (connection.status === "connected" && connection.canAdmin));
+      (connection.status === "connected" && connection.canManage));
+  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const identityStamp =
-    visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
+    visible && detail === null && scope !== null && connection.canManage ? roster : null;
   const configuredModel =
     settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
       ? parseModelRef(settings.value.model.text)
@@ -523,7 +687,7 @@ export function BotProfile({
       : null;
   const model = details.status === "ready" ? details.value?.name?.trim() : null;
   const namedModel = model ? clean(model) : null;
-  // On the engine a model that reports no effort has no Effort at all.
+  // On the engine a model that reports no effort has no row for it at all.
   const noEffort = engine && details.status === "ready" && !details.value?.levels.length;
   const modelName =
     namedModel ??
@@ -549,32 +713,75 @@ export function BotProfile({
       ? skill
         ? cleanValue(skill.name)
         : "Skill"
-      : detail?.kind === "memory"
-        ? isRoot
-          ? rootName(detail.path)
-          : clean(detail.path)
-        : detail && INSTRUCTION_NAMES[detail.name];
+      : detail?.kind === "memories"
+        ? MEMORY_WORDS.title
+        : detail?.kind === "memory"
+          ? isRoot
+            ? rootName(detail.path)
+            : clean(detail.path)
+          : detail?.kind === "rules"
+            ? RULES_LABEL
+            : detail && INSTRUCTION_NAMES[detail.name];
+  const usesProfile = bot.usesProfile !== false;
+  const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
+  // A change on the memory page is held to the bot list it was made from, then read again.
+  const memoryStamp = () => {
+    if (!roster) throw new Error("The bot profile's connection changed.");
+    return editStamp(client.store.get(), roster);
+  };
+  const changed = (work: Promise<unknown>) =>
+    work.then(
+      () => setMemorySaves((n) => n + 1),
+      (error: unknown) => {
+        setMemorySaves((n) => n + 1);
+        throw new Error(refusalWords(error, runtime.redactExcerpt));
+      },
+    );
   const rootShown =
     roots.status !== "ready" || roots.value.some(({ file, error }) => error || file?.hash);
   const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
   const backTo = backLabel ?? `Back to ${name}'s tasks`;
+  const offline = at === null;
+  const surface = listRowBackground(c["bg-bubble"]);
+  const bare = listRowBackground("transparent");
+  const titled = (title: string) => ({
+    header: (
+      <Words sub color="text-muted" testID={`profile-section-${title}`}>
+        {title}
+      </Words>
+    ),
+    modifiers: [surface],
+  });
+  const whereItWorks = useWhereItWorks(bot, state, titled(WORKS_ON_WORDS.group));
+  const fastRefusedNow =
+    fastRefused?.scope === scope &&
+    fastRefused.model === bot.model &&
+    !(
+      details.status === "ready" &&
+      details !== fastRefused.details &&
+      offersFastMode(details.value)
+    );
+  const fastShown =
+    settings.status === "ready" &&
+    // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
+    (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
   return (
     <View style={{ flex: 1 }}>
       {foldedBar && <VerticalBar actions={[barBack(detail ? "Back to profile" : backTo, close)]} />}
       <BackLayer shown={detail === null} reveal={detail ? reveal : null}>
-        <SwipeBack
-          page="profile"
-          left={left}
-          onBack={visible && !detail ? onBack : undefined}
-          preview={preview}
-          onPreview={onPreview}
+        <ScreenFrame
+          top={!navBar}
+          rail={rail || folded}
+          pane={left > 0 ? "detail" : undefined}
+          style={{ flex: 1, backgroundColor: c.bg }}
+          testID="bot-profile"
         >
-          <ScreenFrame
-            rail={rail || foldedBar}
-            pane={left > 0 ? "detail" : undefined}
-            style={{ flex: 1, backgroundColor: c.bg }}
-            testID="bot-profile"
-          >
+          {navBar ? (
+            <NavBar
+              title={detail && detailTitle ? detailTitle : "Profile"}
+              inner={detail ? { back: "Profile", onBack: close } : undefined}
+            />
+          ) : (
             <Header
               title="Profile"
               back={backTo}
@@ -582,239 +789,333 @@ export function BotProfile({
               inRail={foldedBar}
               active={visible && detail === null}
             />
-            <ScrollView
-              automaticallyAdjustKeyboardInsets
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={content}
-              refreshControl={
-                <RefreshControl refreshing={pull} onRefresh={refresh} tintColor={c["text-muted"]} />
-              }
-            >
-              <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
-                <ProfileIdentity
-                  key={keepEditor ? JSON.stringify([stamp.target, stamp.gatewayId, bot.id]) : null}
-                  bot={bot}
-                  name={name}
-                  label={label}
-                  shown={identityStamp}
-                />
-                {scope && renameWarning && (
-                  <Txt accessibilityRole="alert" testID="profile-rename-warning">
-                    {clean(renameWarning)}
-                  </Txt>
-                )}
-                {identity.status === "error" && (
-                  <Problem
-                    text={profileIssue(identity.error, "bot details")}
-                    retry={retryIdentity}
-                  />
-                )}
-              </View>
-              {tasks && <ProfileTasks bot={bot} state={state} {...tasks} />}
-              <BotJob
-                key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
-                active={visible && detail === null}
-                bot={bot}
-                connection={state.connection}
-                scope={jobScope}
-                onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
-                load={() =>
-                  ask("job", async () => {
-                    const result = await send({ type: "readBotJob", botId: bot.id });
-                    if (!sameStamp(stamp, result.stamp))
-                      throw new Error("The bot profile's connection changed.");
-                    return result;
-                  })
-                }
-              />
-              <View style={{ gap: gap }}>
-                <Row name="Routines" onPress={onRoutines} id="profile-routines" />
-                {/* One bot's usage is its counts, which the engine doesn't keep: no row to an empty page. */}
-                {!engine && <Row name="Usage" onPress={onUsage} id="profile-usage" />}
-                <Row name="Files" onPress={onFiles} id="profile-files" />
-              </View>
-              <View style={{ gap: gap }}>
-                {/* Each name is a heading, as a section's is, for VoiceOver's Headings rotor (#1947).
-                    The phone has no picker for a bot's model: a muted name, as read-only rows have. */}
-                <NameValueRow
-                  label="Model"
-                  labelProps={{
-                    color: "text-muted",
-                    accessibilityRole: "header",
-                    testID: "profile-model-label",
-                  }}
-                  value={modelName}
-                  valueProps={{ testID: "profile-model-value" }}
-                />
-                {!noEffort && (
-                  <View style={{ gap: S["space-2"] }}>
-                    {(at === null || settings.status !== "ready") && (
-                      <NameValueRow
-                        label="Effort"
-                        labelProps={{ weight: "medium", accessibilityRole: "header" }}
+          )}
+          <Uncovered.Provider value={visible && detail === null}>
+            <Host style={{ flex: 1 }} colorScheme={scheme}>
+              <Form
+                modifiers={[
+                  scrollContentBackground("hidden"),
+                  background(c.bg),
+                  tint(c.accent),
+                  refreshable(async () => refresh()),
+                  // A page on the rail already sits clear of the vertical bar; its inset would narrow
+                  // the form again.
+                  ...(foldedBar || left > 0
+                    ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })]
+                    : []),
+                ]}
+              >
+                <FormSection modifiers={[bare]}>
+                  <Native>
+                    <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
+                      <ProfileIdentity
+                        key={
+                          keepEditor
+                            ? JSON.stringify([stamp.target, stamp.gatewayId, bot.id])
+                            : null
+                        }
+                        bot={bot}
+                        name={name}
+                        label={label}
+                        shown={identityStamp}
                       />
-                    )}
-                    {at !== null && (
-                      <Result
-                        result={settings}
-                        subject="effort"
-                        retry={retrySettings}
-                        retryId="profile-effort-retry"
-                      >
-                        {(value) => {
-                          const level = value.effort.text
-                            ? levelWord(cleanValue(value.effort))
-                            : "Not reported";
-                          return identityStamp && effortModel ? (
-                            <ProfileEffort
-                              key={JSON.stringify([settingsKey, effortModel])}
-                              bot={bot}
-                              shown={identityStamp}
-                              model={effortModel}
-                              effort={value.effort.cut ? null : value.effort.text}
-                              value={level}
-                              levels={
-                                details.status === "ready"
-                                  ? {
-                                      status: "ready",
-                                      value: [...new Set(details.value?.levels)],
-                                    }
-                                  : details
-                              }
-                              retry={retryDetails}
-                              save={effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT}
-                              setSave={(save) => setEffortSave({ model: bot.model, save })}
-                              reread={() => {
-                                setEffortSaves((n) => n + 1);
-                                retrySettings();
-                              }}
-                            />
-                          ) : (
-                            <NameValueRow
-                              label="Effort"
-                              labelProps={{ weight: "medium", accessibilityRole: "header" }}
-                              value={level}
-                              valueProps={{ testID: "profile-effort-value" }}
-                            />
-                          );
-                        }}
-                      </Result>
-                    )}
-                  </View>
+                      {scope && renameWarning && (
+                        <Txt accessibilityRole="alert" testID="profile-rename-warning">
+                          {clean(renameWarning)}
+                        </Txt>
+                      )}
+                      {identity.status === "error" && (
+                        <Problem
+                          text={profileIssue(identity.error, "bot details")}
+                          retry={retryIdentity}
+                        />
+                      )}
+                    </View>
+                  </Native>
+                </FormSection>
+                {tasks && (
+                  <FormSection modifiers={[bare]}>
+                    <Native>
+                      <ProfileTasks bot={bot} state={state} {...tasks} />
+                    </Native>
+                  </FormSection>
                 )}
-                {settings.status === "ready" && (
-                  <ProfileFastMode
-                    key={settingsKey}
-                    botId={bot.id}
-                    modelName={namedModel}
-                    shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
-                    setting={settings.value}
-                    model={details.status === "ready" ? details.value : null}
-                    refused={
-                      fastRefused?.scope === scope &&
-                      fastRefused.model === bot.model &&
-                      !(
-                        details.status === "ready" &&
-                        details !== fastRefused.details &&
-                        offersFastMode(details.value)
-                      )
-                    }
-                    onRefused={() =>
-                      setFastRefused({
-                        scope,
-                        model:
-                          client.store.get().bots.find((each) => each.id === bot.id)?.model ?? null,
-                        details,
-                      })
-                    }
-                  />
-                )}
-                {engine && <AskFirst key={bot.id} bot={bot} name={name} shown={identityStamp} />}
-                {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
-              </View>
-              {at === null ? (
-                <Txt color="text-muted">{notConnected(machine)}</Txt>
-              ) : (
-                <>
-                  <Section name="Instructions">
-                    {INSTRUCTION_FILES.map((file) => (
-                      <Result
+                <FormSection modifiers={[surface]}>
+                  <OpenRow name="Files" onPress={onFiles} id="profile-files" />
+                </FormSection>
+                <FormSection {...titled(INSTRUCTIONS)}>
+                  {/* Mounted whether or not the profile is connected, so an unsent job outlives a
+                    reconnect. */}
+                  <Native>
+                    <BotJob
+                      key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
+                      active={visible && detail === null}
+                      bot={bot}
+                      connection={state.connection}
+                      scope={jobScope}
+                      onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
+                      load={() =>
+                        ask(
+                          "job",
+                          async () => {
+                            const result = await send({ type: "readBotJob", botId: bot.id });
+                            if (!sameStamp(stamp, result.stamp))
+                              throw new Error("The bot profile's connection changed.");
+                            return result;
+                          },
+                          jobScope!,
+                        )
+                      }
+                    />
+                    {offline && <Txt color="text-muted">{notConnected(machine)}</Txt>}
+                  </Native>
+                  {!offline &&
+                    (
+                      [
+                        ["AGENTS.md", HOW_IT_WORKS],
+                        ["SOUL.md", PERSONALITY],
+                      ] as const
+                    ).map(([file, fileName]) => (
+                      <RowResult
                         key={file}
                         result={instruction(file)}
-                        subject={INSTRUCTION_NAMES[file].toLowerCase()}
+                        subject={fileName.toLowerCase()}
                         retry={retryInstruction(file)}
                       >
                         {(value) =>
                           value === null ? (
-                            <Txt color="text-muted">{INSTRUCTION_NAMES[file]} isn't written.</Txt>
+                            <Words color="text-muted">{`${fileName} isn't written.`}</Words>
                           ) : (
-                            <Row
+                            <OpenRow
                               id={`profile-${file}`}
-                              name={INSTRUCTION_NAMES[file]}
+                              name={fileName}
                               onPress={() => setDetail({ kind: "instruction", name: file })}
                             />
                           )
                         }
-                      </Result>
+                      </RowResult>
                     ))}
-                  </Section>
-                  <Section name="Memory">
-                    <Result result={roots} subject="memory files" retry={retryRoots}>
-                      {(files) =>
-                        files.map(({ path, file, error }) =>
-                          error ? (
-                            <Problem
-                              key={path}
-                              text={`Couldn't load ${rootName(path).replace("What", "what")}.`}
-                              retry={retryRoots}
-                            />
-                          ) : (
-                            file?.hash && (
-                              <Row
-                                key={path}
-                                id={`profile-${path}`}
-                                name={rootName(path)}
-                                detail={fullDate(file.modifiedAt)}
-                                onPress={() => setDetail({ kind: "memory", path })}
+                </FormSection>
+                {!offline && (
+                  <FormSection {...titled(MEMORY)}>
+                    {withItems ? (
+                      <>
+                        <RowResult result={memoryItems} subject="memories" retry={retryMemoryItems}>
+                          {(items) => {
+                            const count = items.filter(
+                              (item) => usesProfile || item.scope !== "personal",
+                            ).length;
+                            return (
+                              <OpenRow
+                                id="profile-memories"
+                                name={remembersHeading(name)}
+                                detail={count ? MEMORY_WORDS.count(count) : MEMORY_WORDS.nothing}
+                                onPress={() => setDetail({ kind: "memories" })}
                               />
+                            );
+                          }}
+                        </RowResult>
+                        <BotSwitch
+                          key={bot.id}
+                          id="bot-uses-profile"
+                          label={USES_PROFILE}
+                          line={usesProfileLine(name)}
+                          on={usesProfile}
+                          shown={identityStamp}
+                          save={(on, stamp) =>
+                            send({ type: "setBotUsesProfile", botId: bot.id, on, stamp })
+                          }
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <RowResult result={roots} subject="memory files" retry={retryRoots}>
+                          {(files) =>
+                            files.map(({ path, file, error }) =>
+                              error ? (
+                                <RowProblem
+                                  key={path}
+                                  text={`Couldn't load ${rootName(path).replace("What", "what")}.`}
+                                  retry={retryRoots}
+                                />
+                              ) : file?.hash ? (
+                                <OpenRow
+                                  key={path}
+                                  id={`profile-${path}`}
+                                  name={rootName(path)}
+                                  detail={fullDate(file.modifiedAt)}
+                                  onPress={() => setDetail({ kind: "memory", path })}
+                                />
+                              ) : null,
                             )
-                          ),
-                        )
+                          }
+                        </RowResult>
+                        <RowResult result={memory} subject="notes" retry={retryMemory}>
+                          {(list) => (
+                            <>
+                              {list.notesError && (
+                                <RowProblem
+                                  text={profileIssue(list.notesError, "notes")}
+                                  retry={retryMemory}
+                                />
+                              )}
+                              {/* A memory file's row already says what it holds: one line, not two. */}
+                              {!list.notesError && list.files.length === 0 && !rootShown && (
+                                <Words color="text-muted">No notes yet</Words>
+                              )}
+                              {list.files.map(({ path, modifiedAt }) => (
+                                <OpenRow
+                                  key={path}
+                                  name={clean(path)}
+                                  detail={fullDate(modifiedAt)}
+                                  onPress={() => setDetail({ kind: "memory", path })}
+                                />
+                              ))}
+                              {list.truncated && (
+                                <Words color="text-muted">
+                                  Some notes couldn't fit in this list.
+                                </Words>
+                              )}
+                            </>
+                          )}
+                        </RowResult>
+                      </>
+                    )}
+                  </FormSection>
+                )}
+                {engine && (
+                  <FormSection {...titled(PERMISSIONS)}>
+                    <BotSwitch
+                      key={bot.id}
+                      id="bot-ask-first"
+                      label={ASK_FIRST_LABEL}
+                      line={askFirstLine(name)}
+                      on={bot.permissions === "ask"}
+                      shown={identityStamp}
+                      save={(on, stamp) =>
+                        send({
+                          type: "setBotPermissions",
+                          botId: bot.id,
+                          permissions: on ? "ask" : "full",
+                          stamp,
+                        })
                       }
-                    </Result>
-                    <Result result={memory} subject="notes" retry={retryMemory}>
-                      {(list) => (
-                        <>
-                          {list.notesError && (
-                            <Problem
-                              text={profileIssue(list.notesError, "notes")}
-                              retry={retryMemory}
-                            />
-                          )}
-                          {/* A memory file's row already says what it holds: one line, not two. */}
-                          {!list.notesError && list.files.length === 0 && !rootShown && (
-                            <Txt color="text-muted">No notes yet</Txt>
-                          )}
-                          {list.files.map(({ path, modifiedAt }) => (
-                            <Row
-                              key={path}
-                              name={clean(path)}
-                              detail={fullDate(modifiedAt)}
-                              onPress={() => setDetail({ kind: "memory", path })}
-                            />
-                          ))}
-                          {list.truncated && (
-                            <Txt color="text-muted">Some notes couldn't fit in this list.</Txt>
-                          )}
-                        </>
-                      )}
-                    </Result>
-                  </Section>
-                  <Section name="Skills">
-                    <Result result={skills} subject="skills" retry={retrySkills}>
+                    />
+                    {!offline && rulesOffered(bot, agent) && (
+                      <OpenRow
+                        id="profile-rules"
+                        name={RULES_LABEL}
+                        detail={rulesSummary(bot.rules)}
+                        onPress={() => setDetail({ kind: "rules" })}
+                      />
+                    )}
+                  </FormSection>
+                )}
+                {whereItWorks.section}
+                <FormSection {...titled(MODEL)}>
+                  <ValueRow
+                    name="Model"
+                    value={modelName}
+                    nameId="profile-model-label"
+                    valueId="profile-model-value"
+                  />
+                  {!noEffort && (offline || settings.status !== "ready") && (
+                    <ValueRow name={EFFORT_LABEL} />
+                  )}
+                  {!noEffort && !offline && (
+                    <RowResult
+                      result={settings}
+                      subject="effort"
+                      retry={retrySettings}
+                      retryId="profile-effort-retry"
+                    >
+                      {(value) => {
+                        const level = value.effort.text
+                          ? levelWord(cleanValue(value.effort))
+                          : "Not reported";
+                        return identityStamp && effortModel ? (
+                          <ProfileEffort
+                            key={JSON.stringify([settingsKey, effortModel])}
+                            bot={bot}
+                            shown={identityStamp}
+                            model={effortModel}
+                            effort={value.effort.cut ? null : value.effort.text}
+                            value={level}
+                            levels={
+                              details.status === "ready"
+                                ? {
+                                    status: "ready",
+                                    value: [...new Set(details.value?.levels)],
+                                  }
+                                : details
+                            }
+                            retry={retryDetails}
+                            save={effortSave.model === bot.model ? effortSave.save : IDLE_EFFORT}
+                            setSave={(save) => setEffortSave({ model: bot.model, save })}
+                            reread={() => {
+                              setEffortSaves((n) => n + 1);
+                              retrySettings();
+                            }}
+                          />
+                        ) : (
+                          <ValueRow
+                            name={EFFORT_LABEL}
+                            value={level}
+                            valueId="profile-effort-value"
+                          />
+                        );
+                      }}
+                    </RowResult>
+                  )}
+                  {settings.status === "ready" && fastShown && (
+                    <ProfileFastMode
+                      key={settingsKey}
+                      botId={bot.id}
+                      modelName={namedModel}
+                      shown={
+                        modelKey !== null && details.status === "loading" ? null : identityStamp
+                      }
+                      setting={settings.value}
+                      model={details.status === "ready" ? details.value : null}
+                      refused={fastRefusedNow}
+                      onRefused={() =>
+                        setFastRefused({
+                          scope,
+                          model:
+                            client.store.get().bots.find((each) => each.id === bot.id)?.model ??
+                            null,
+                          details,
+                        })
+                      }
+                    />
+                  )}
+                </FormSection>
+                {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
+                {/* One row that carries the section's name, so no label above it (standard.md, 14). */}
+                <FormSection modifiers={[surface]}>
+                  <OpenRow name={ROUTINES} onPress={onRoutines} id="profile-routines" />
+                </FormSection>
+                <FormSection {...titled(MORE_GROUP)}>
+                  {engine && (
+                    <Native>
+                      <ProfileBotMessages
+                        key={`bot-messages-${bot.id}`}
+                        bot={bot}
+                        // The bots the lists show (F-562), by the same rule.
+                        others={listedBots(state).filter((each) => each.id !== bot.id)}
+                        shown={identityStamp}
+                      />
+                    </Native>
+                  )}
+                  {/* One bot's usage is its counts, which the engine doesn't keep: no row to an empty page. */}
+                  {!engine && <OpenRow name="Usage" onPress={onUsage} id="profile-usage" />}
+                </FormSection>
+                {!offline && (
+                  <FormSection {...titled("Skills")}>
+                    <RowResult result={skills} subject="skills" retry={retrySkills}>
                       {({ rows, truncated }) => (
                         <>
-                          {rows.length === 0 && <Txt color="text-muted">No skills</Txt>}
+                          {rows.length === 0 && <Words color="text-muted">No skills</Words>}
                           {rows.map((row) => {
                             const title = cleanValue(row.name);
                             const description = cleanValue(row.description);
@@ -827,7 +1128,7 @@ export function BotProfile({
                                   ? "On"
                                   : "Off";
                             return (
-                              <Row
+                              <OpenRow
                                 key={row.key}
                                 name={title}
                                 detail={[status, description].filter(Boolean).join(" · ")}
@@ -836,31 +1137,34 @@ export function BotProfile({
                             );
                           })}
                           {truncated && (
-                            <Txt color="text-muted">Some skills couldn't fit in this list.</Txt>
+                            <Words color="text-muted">Some skills couldn't fit in this list.</Words>
                           )}
                         </>
                       )}
-                    </Result>
-                  </Section>
-                </>
-              )}
-              {engine && at !== null && connection.canAdmin && (
-                <Button
-                  testID="profile-delete"
-                  label="Delete bot…"
-                  labelColor="danger"
-                  onPress={() => onDelete(name)}
-                  style={{ minHeight: TOUCH.taskRow, alignSelf: "flex-start" }}
-                />
-              )}
-            </ScrollView>
-          </ScreenFrame>
-        </SwipeBack>
+                    </RowResult>
+                  </FormSection>
+                )}
+                {engine && !offline && connection.canManage && (
+                  <FormSection modifiers={[surface]}>
+                    <UIButton
+                      testID="profile-delete"
+                      label="Delete bot…"
+                      role="destructive"
+                      onPress={() => onDelete(name)}
+                    />
+                  </FormSection>
+                )}
+              </Form>
+            </Host>
+          </Uncovered.Provider>
+          {whereItWorks.sheet}
+        </ScreenFrame>
       </BackLayer>
       {detail && detailTitle && (
         <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
           <ScreenFrame
-            rail={rail || foldedBar}
+            top={!navBar}
+            rail={rail || folded}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"
@@ -868,12 +1172,12 @@ export function BotProfile({
             {(sideIndicators) => (
               <>
                 <ScreenScrollHeader bodyID="profile-detail-body">
-                  {!foldedBar && (
+                  {!foldedBar && !navBar && (
                     <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
                       <BackButton label="Back to profile" onPress={close} />
                     </ClockRow>
                   )}
-                  {(sideIndicators || foldedBar) && (
+                  {(sideIndicators || foldedBar || memoriesPage) && !navBar && (
                     <ClockRow
                       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
@@ -881,98 +1185,171 @@ export function BotProfile({
                     </ClockRow>
                   )}
                 </ScreenScrollHeader>
-                <ScrollView
-                  testID="profile-detail-body"
-                  key={detailTitle}
-                  contentContainerStyle={content}
-                >
-                  {!sideIndicators && !foldedBar && <Title text={detailTitle} active={visible} />}
-                  {at === null ? (
-                    <Txt color="text-muted">{notConnected(machine)}</Txt>
-                  ) : (
-                    <>
-                      {(detail.kind === "instruction" || isRoot) && (
-                        <Txt color="text-muted" testID="profile-file-name">
-                          {instructionFileLine(
-                            detail.kind === "instruction" ? detail.name : memoryPath!,
-                          )}
-                        </Txt>
-                      )}
-                      {detail.kind === "instruction" && (
-                        <Result
-                          result={instruction(detail.name)}
-                          subject={detail.name}
-                          retry={retryInstruction(detail.name)}
-                        >
-                          {(value) =>
-                            value ? (
-                              <Document
-                                text={cleanValue(value)}
-                                markdown={
-                                  connection.engine === true &&
-                                  detail.name === "SOUL.md" &&
-                                  !value.cut
-                                }
-                              />
-                            ) : (
-                              <Txt>This file is missing.</Txt>
-                            )
-                          }
-                        </Result>
-                      )}
-                      {detail.kind === "memory" &&
-                        (isRoot ? (
-                          <Result result={roots} subject="this file" retry={retryRoots}>
-                            {() =>
-                              root && root.file ? (
-                                <Document text={clean(root.file.content)} />
+                {memoriesPage ? (
+                  <MemoryList
+                    items={pageItems!}
+                    bot={name}
+                    usesProfile={usesProfile}
+                    canEdit={connection.canManage && roster !== null}
+                    missingFolder={folderWords(bot)}
+                    inRail={foldedBar || left > 0}
+                    clean={clean}
+                    botName={(id) => {
+                      const each = state.bots.find((one) => one.id === id);
+                      return each ? clean(each.name, each.cut?.includes("name")) : null;
+                    }}
+                    taskName={(id) => {
+                      const task = Object.values(state.tasksByBot)
+                        .flat()
+                        .find((each) => each.key === id);
+                      return task ? clean(task.title) : null;
+                    }}
+                    change={(id, text) =>
+                      changed(
+                        send({
+                          type: "changeMemoryItem",
+                          botId: bot.id,
+                          id,
+                          text,
+                          stamp: memoryStamp(),
+                        }),
+                      )
+                    }
+                    add={(scope, text, taskId) =>
+                      changed(
+                        send({
+                          type: "addMemoryItem",
+                          botId: bot.id,
+                          scope,
+                          ...(taskId === undefined ? {} : { taskId }),
+                          text,
+                          stamp: memoryStamp(),
+                        }),
+                      )
+                    }
+                  />
+                ) : detail.kind === "rules" ? (
+                  <>
+                    {!sideIndicators && !foldedBar && !navBar && (
+                      <View style={{ paddingHorizontal: S["space-4"] }}>
+                        <Title text={detailTitle} active={visible} />
+                      </View>
+                    )}
+                    {at === null ? (
+                      <Txt color="text-muted" style={{ padding: S["space-4"] }}>
+                        {notConnected(machine)}
+                      </Txt>
+                    ) : (
+                      <ProfileRules
+                        bot={bot}
+                        agent={agent}
+                        name={name}
+                        // The profile's own rows take no edits while a page covers them; this is that page.
+                        shown={visible && scope !== null && connection.canManage ? roster : null}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <ScrollView
+                    testID="profile-detail-body"
+                    key={detailTitle}
+                    contentContainerStyle={content}
+                  >
+                    {!sideIndicators && !foldedBar && !navBar && (
+                      <Title text={detailTitle} active={visible} />
+                    )}
+                    {at === null ? (
+                      <Txt color="text-muted">{notConnected(machine)}</Txt>
+                    ) : (
+                      <>
+                        {(detail.kind === "instruction" || isRoot) && (
+                          <Txt color="text-muted" testID="profile-file-name">
+                            {instructionFileLine(
+                              detail.kind === "instruction" ? detail.name : memoryPath!,
+                            )}
+                          </Txt>
+                        )}
+                        {detail.kind === "instruction" && (
+                          <Result
+                            result={instruction(detail.name)}
+                            subject={detail.name}
+                            retry={retryInstruction(detail.name)}
+                          >
+                            {(value) =>
+                              value ? (
+                                <Document
+                                  text={cleanValue(value)}
+                                  markdown={
+                                    connection.engine === true &&
+                                    detail.name === "SOUL.md" &&
+                                    !value.cut
+                                  }
+                                />
                               ) : (
-                                <Problem text="Couldn't load this file." retry={retryRoots} />
+                                <Txt>This file is missing.</Txt>
                               )
                             }
                           </Result>
-                        ) : (
-                          <Result result={note} subject="this note" retry={retryNote}>
-                            {(value) => <Document text={clean(value.content)} />}
-                          </Result>
-                        ))}
-                      {detail.kind === "skill" && !skill && (
-                        <Txt color="text-muted">This skill is unavailable.</Txt>
-                      )}
-                      {skill && (
-                        <>
-                          {skill.description.text && (
-                            <Section name="Use when…">
-                              <Txt>{cleanValue(skill.description)}</Txt>
-                            </Section>
-                          )}
-                          {/* On the engine an agent's own skill has no text here: one line says so. */}
-                          {engine && skillKey === null ? (
-                            <Txt color="text-muted" testID="profile-skill-agent">
-                              {agentSkillWords(agentNameOf(state.accounts, bot.id))}
-                            </Txt>
+                        )}
+                        {detail.kind === "memory" &&
+                          (isRoot ? (
+                            <Result result={roots} subject="this file" retry={retryRoots}>
+                              {() =>
+                                root && root.file ? (
+                                  <Document text={clean(root.file.content)} />
+                                ) : (
+                                  <Problem text="Couldn't load this file." retry={retryRoots} />
+                                )
+                              }
+                            </Result>
                           ) : (
-                            <Section name="Instructions">
-                              {skillKey !== null ? (
-                                <Result
-                                  result={card}
-                                  subject="these instructions"
-                                  retry={retryCard}
-                                >
-                                  {(value) => <Document text={cleanValue(value)} />}
-                                </Result>
-                              ) : (
-                                <Txt color="text-muted">
-                                  The gateway doesn't include instructions for this skill.
-                                </Txt>
-                              )}
-                            </Section>
-                          )}
-                        </>
-                      )}
-                    </>
-                  )}
-                </ScrollView>
+                            <Result result={note} subject="this note" retry={retryNote}>
+                              {(value) => <Document text={clean(value.content)} />}
+                            </Result>
+                          ))}
+                        {detail.kind === "skill" && !skill && (
+                          <Txt color="text-muted">This skill is unavailable.</Txt>
+                        )}
+                        {skill && (
+                          <>
+                            {skill.description.text && (
+                              <Section name="Use when…">
+                                <Txt>{cleanValue(skill.description)}</Txt>
+                              </Section>
+                            )}
+                            {/* On the engine an agent's own skill has no text here: one line says so. */}
+                            {engine && skillKey === null ? (
+                              <Txt color="text-muted" testID="profile-skill-agent">
+                                {agentSkillWords(agentNameOf(state.accounts, bot.id))}
+                              </Txt>
+                            ) : (
+                              <Section name="Instructions">
+                                {skillKey !== null ? (
+                                  <Result
+                                    result={card}
+                                    subject="these instructions"
+                                    retry={retryCard}
+                                  >
+                                    {(value) => <Document text={cleanValue(value)} />}
+                                  </Result>
+                                ) : (
+                                  <Txt color="text-muted">
+                                    The gateway doesn't include instructions for this skill.
+                                  </Txt>
+                                )}
+                              </Section>
+                            )}
+                          </>
+                        )}
+                        {detail.kind === "memories" && (
+                          <Result result={memoryItems} subject="memories" retry={retryMemoryItems}>
+                            {() => null}
+                          </Result>
+                        )}
+                      </>
+                    )}
+                  </ScrollView>
+                )}
               </>
             )}
           </ScreenFrame>
@@ -989,7 +1366,6 @@ export function ProfileUsage({
   onBack,
   left,
   rail,
-  onPreview,
 }: {
   bot: Bot;
   state: ClawtrateState;
@@ -997,34 +1373,31 @@ export function ProfileUsage({
   onBack: () => void;
   left: number;
   rail: boolean;
-  onPreview: (reveal: BackReveal | null) => void;
 }) {
   const runtime = useRuntime();
   const { c } = useTheme();
-  const foldedBar = useFoldedVerticalBar();
+  const navBar = useNavBar();
+  const folded = useFoldedVerticalBar();
+  const foldedBar = folded && !navBar;
   const [period, setPeriod] = useState<UsagePeriod>("week");
   return (
-    <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
-      <ScreenFrame
-        rail={rail || foldedBar}
-        style={{ backgroundColor: c.bg, flex: 1 }}
-        pane={left > 0 ? "detail" : undefined}
-      >
-        {foldedBar && <VerticalBar actions={[barBack("Back to profile", onBack)]} />}
-        <Header title="Usage" back="Back to profile" onBack={onBack} inRail={foldedBar} />
-        <Usage
-          state={state}
-          now={now}
-          botId={bot.id}
-          botName={profileWords(
-            { text: bot.name, cut: bot.cut?.includes("name") === true },
-            runtime,
-          )}
-          period={period}
-          onPeriod={setPeriod}
-          onBot={() => {}}
-        />
-      </ScreenFrame>
-    </SwipeBack>
+    <ScreenFrame
+      top={!navBar}
+      rail={rail || folded}
+      style={{ backgroundColor: c.bg, flex: 1 }}
+      pane={left > 0 ? "detail" : undefined}
+    >
+      {foldedBar && <VerticalBar actions={[barBack("Back to profile", onBack)]} />}
+      <Header title="Usage" back="Back to profile" onBack={onBack} inRail={foldedBar} />
+      <Usage
+        state={state}
+        now={now}
+        botId={bot.id}
+        botName={profileWords({ text: bot.name, cut: bot.cut?.includes("name") === true }, runtime)}
+        period={period}
+        onPeriod={setPeriod}
+        onBot={() => {}}
+      />
+    </ScreenFrame>
   );
 }

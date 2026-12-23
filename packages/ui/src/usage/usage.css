@@ -394,3 +394,112 @@
 .c-limit-which.c-limit-none {
   font-weight: var(--weight-regular, 400);
 }
+
+/* On the engine, a plan with no figure to show says why on its own line under its name. */
+.facts.c-limits
+  > .c-limit:is(
+    [data-state="stale"],
+    [data-state="missing"],
+    [data-state="signed-out"],
+    [data-state="not-installed"],
+    [data-state="offline"]
+  ) {
+  grid-template-areas:
+    "which"
+    "figures";
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+
+.c-limit:is(
+    [data-state="stale"],
+    [data-state="missing"],
+    [data-state="signed-out"],
+    [data-state="not-installed"],
+    [data-state="offline"]
+  )
+  .c-limit-figures {
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+/* What used the plans, apart from the limits: a card for each, with a row for each bot, task,
+   routine or source and its share; or, from an older engine, one card with their runs counted. */
+.c-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.c-runs .b-group {
+  margin-bottom: 0;
+}
+
+.facts.c-run-rows > .c-run-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.c-run-row .b-row-main {
+  overflow-wrap: anywhere;
+}
+
+.c-use-plan {
+  margin: 0 2px 8px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+.c-run-count {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The group opens on a press: its heading is the button, and its figures are read then. */
+.c-runs-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0 -2px;
+  padding: 2px 4px 2px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.c-runs-toggle .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.c-runs-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.c-runs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (hover: hover) {
+  .c-runs-toggle:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .c-runs-toggle .icon {
+    transition: none;
+  }
+}

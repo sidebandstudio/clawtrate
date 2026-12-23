@@ -178,7 +178,7 @@ describe("Extended design replies", () => {
       ...design,
       art: { ...art, layers: Array<string>(7).fill(disc.padEnd(1500)) },
     };
-    expect(themeQuestion("x".repeat(1000), current).length).toBeLessThanOrEqual(
+    expect(themeQuestion("x".repeat(1000), readExtendedTheme(current)!).length).toBeLessThanOrEqual(
       ASK_AGENT_PROMPT_MAX_CHARS,
     );
   });

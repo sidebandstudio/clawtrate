@@ -1,6 +1,11 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import type { EngineLine } from "@clawtrate/core";
+import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";
+import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
+import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";
+import { botChangedWords } from "./bots/changed-words.ts";
+import { blockedWords } from "./bots/rule-words.ts";
+import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";
 
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
@@ -11,6 +16,12 @@ const plain = (text: string): EngineLineWords => ({ before: text, path: null, af
 export const PRODUCT_NAMES: Readonly<Record<"openclaw" | "hermes", string>> = {
   openclaw: "OpenClaw",
   hermes: "Hermes",
+};
+
+/** The programs a `tools-shadowed` line names, as a person knows them (`ENGINE_AGENT_NAMES`). */
+const SHADOWING_PROGRAMS: Readonly<Record<string, string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
 };
 
 /** "7 Dec" in the reader's own order. */
@@ -24,14 +35,267 @@ export const freshStartWords = (product: "openclaw" | "hermes", at: number, bot:
 });
 
 /**
- * What a line says; `bot` is the task's bot's name. `working` is a line's own action under way
- * (Undo, on a bot's made line or its own rename). A line with an action gets only its words;
- * its buttons and what became of them are the screen's. Null for a kind this build doesn't know.
+ * A learned skill's row, the same on every screen: what the bot did, what Undo is doing, or what it
+ * did once the record says so.
+ */
+export function skillLineWords(
+  line: Extract<EngineLine, { kind: "skill-learned" }>,
+  working = false,
+): string {
+  const made = line.change === "made";
+  if (line.undone) {
+    return made ? `Archived the skill ${line.name}` : `Put back the earlier skill ${line.name}`;
+  }
+  if (working) return `Undoing the skill ${line.name}…`;
+  return made ? `Learned a skill: ${line.name}` : `Updated the skill ${line.name}`;
+}
+
+/**
+ * What a line calls a subscription: of its agent, by the last part of its name as the line keeps
+ * it, in its place in the sentence, and by its id where the line has one. `subscriptionNameOf` where
+ * a screen gives none; the Mac gives its own (`programNames`).
+ */
+export type LineNames = (
+  agent: string,
+  name: string | null,
+  place: NamePlace,
+  id?: string,
+) => string;
+
+const sideName = (side: RunsOnSide, named: LineNames): string =>
+  named(side.agent, side.subscription, "inside", side.subscriptionId);
+
+/** What a bot runs on, as its line says it: "your ChatGPT plan", or "GPT-5 on your ChatGPT plan". */
+function runsOnWords(side: RunsOnSide, named: LineNames): string {
+  const where = sideName(side, named);
+  return side.model === null ? where : `${side.model} on ${where}`;
+}
+
+type RoutineLine = Extract<EngineLine, { kind: "routine-changed" }>;
+
+/** A routine's name as a line says it, in quotes, apart so a screen can isolate it. */
+export type RoutineLineParts = { before: string; name: string; after: string };
+
+/** A kind of schedule, as a routine's line says it runs. */
+const ROUTINE_KIND_WORDS: Record<NonNullable<RoutineLine["kinds"]>["to"], string> = {
+  once: "once",
+  every: "at a set interval",
+  days: "on set days each week",
+  cron: "on a custom schedule",
+};
+
+/**
+ * A bot's own change to its routine, the same on every screen: what the bot did, what Undo is
+ * doing, or what it did once the record says so. `bot` is the task's bot's name. A change of its
+ * schedule that changed its kind names both kinds.
+ */
+export function routineLineParts(
+  line: RoutineLine,
+  bot: string,
+  working = false,
+): RoutineLineParts {
+  const at = (before: string, after: string) => ({ before, name: line.name, after });
+  if (line.undone) {
+    switch (line.change) {
+      case "paused":
+        return at("“", "” is on again.");
+      case "resumed":
+        return at("“", "” is paused again.");
+      case "schedule":
+        return at("“", "” runs as it did before.");
+      case "message":
+        return at("“", "” has its earlier message again.");
+      case "removed":
+        return at("“", "” is back.");
+    }
+  }
+  if (working) return at("Putting back “", "”…");
+  switch (line.change) {
+    case "paused":
+      return at(`${bot} paused the routine “`, "”.");
+    case "resumed":
+      return at(`${bot} resumed the routine “`, "”.");
+    case "schedule": {
+      const { kinds } = line;
+      if (kinds === undefined) return at(`${bot} changed when the routine “`, "” runs.");
+      const [to, from] = [ROUTINE_KIND_WORDS[kinds.to], ROUTINE_KIND_WORDS[kinds.from]];
+      return at(`${bot} changed when the routine “`, `” runs: now ${to}, instead of ${from}.`);
+    }
+    case "message":
+      return at(`${bot} changed the message of the routine “`, "”.");
+    case "removed":
+      return at(`${bot} removed the routine “`, "”.");
+  }
+}
+
+/** The routine line's words whole. */
+export const routineLineWords = (line: RoutineLine, bot: string, working = false): string => {
+  const { before, name, after } = routineLineParts(line, bot, working);
+  return `${before}${name}${after}`;
+};
+
+type SettingChanged = Extract<EngineLine, { kind: "bot-setting-changed" }>;
+
+/**
+ * A bot's change to its own settings, the same on every screen: what changed, what Undo is doing,
+ * or what it did once the record says so. `bot` is the task's bot's name.
+ */
+export function settingLineWords(line: SettingChanged, bot: string, working = false): string {
+  if (line.setting === "asking") {
+    if (line.undone) return "Ask before changes is off again.";
+    if (working) return "Turning Ask before changes off…";
+    return `${bot} turned on Ask before changes.`;
+  }
+  const what = line.setting === "job" ? "job" : "instructions";
+  // Once undone, a line says what is so now: a line never reads like a button.
+  if (line.undone) return `${bot}'s earlier ${what} ${what === "job" ? "is" : "are"} back.`;
+  if (working) return `Putting back ${bot}'s earlier ${what}…`;
+  return `${bot} changed its ${what}.`;
+}
+
+/** A bot's own change to View only of its Mac, as `settingLineWords` says its other settings'. */
+export function macViewOnlyLineWords(
+  line: Extract<EngineLine, { kind: "mac-view-only" }>,
+  bot: string,
+  working = false,
+): string {
+  if (line.undone) return `${bot} is back to View and control in Computer use.`;
+  if (working) return `Putting back View and control for ${bot}…`;
+  return `${bot} changed itself to View only in Computer use.`;
+}
+
+/** The job a job line shows under its words, in quotes, with "…" when it was cut. */
+export const settingJobWords = (line: SettingChanged): string | null =>
+  line.setting === "job" && line.job !== undefined
+    ? `“${line.job}${line.jobCut ? "…" : ""}”`
+    : null;
+
+type RunSettingChanged = Extract<EngineLine, { kind: "run-setting-changed" }>;
+
+/**
+ * A bot's change to how hard it thinks, or its fast mode turned off, the same on every screen: what
+ * changed, what Undo is doing, or what it did once the record says so. The levels are the effort
+ * menu's names (`levelWord`); `bot` is the task's bot's name.
+ */
+export function runSettingLineWords(line: RunSettingChanged, bot: string, working = false): string {
+  if (line.setting === "fast") {
+    if (line.undone) return "Fast mode is on again.";
+    if (working) return "Turning fast mode back on…";
+    return `${bot} turned off fast mode.`;
+  }
+  // None was set before, and its model offers no level to name now.
+  if (line.undone && line.from === undefined) return `How hard ${bot} thinks is back as it was.`;
+  const from = levelWord(line.from ?? null);
+  if (line.undone) return `${bot} thinks at ${from} again.`;
+  if (working) return `Putting back how hard ${bot} thinks…`;
+  return `${bot} changed how hard it thinks from ${from} to ${levelWord(line.to ?? null)}.`;
+}
+
+/** A bot's own change to its daily or weekly limit, as `runSettingLineWords` says its effort's. */
+export function limitLineWords(line: LimitLowered, bot: string, working = false): string {
+  const { from, to } = line;
+  if (line.kind === "week-limit-lowered") {
+    const [was, now] = [from, to].map((each) => each?.toLocaleString("en-US"));
+    const limit = `${bot}'s weekly limit`;
+    if (line.undone)
+      return was === undefined
+        ? `${bot} has no weekly limit again.`
+        : `${limit} is ${was} tokens again.`;
+    if (working)
+      return was === undefined ? `Removing ${limit}…` : `Putting back ${limit} of ${was} tokens…`;
+    return was === undefined
+      ? `${bot} set its weekly limit to ${now} tokens.`
+      : `${bot} lowered its weekly limit from ${was} to ${now} tokens.`;
+  }
+  if (line.undone) return `${bot}'s daily run limit is ${from ?? "off"} again.`;
+  if (working) {
+    return from === undefined
+      ? `Turning off ${bot}'s daily run limit…`
+      : `Putting back ${bot}'s limit of ${from}…`;
+  }
+  return from === undefined
+    ? `${bot} set its daily run limit to ${to}.`
+    : `${bot} lowered its daily run limit from ${from} to ${to}.`;
+}
+
+/**
+ * A bot's move to another agent, subscription or model, the same on every screen: what the task's
+ * bot `bot` did, what Undo is doing, or what it did once the record says so. Whether it moved
+ * itself goes by the bots' ids, so a rename since changes nothing of it.
+ */
+export function runsOnLineWords(
+  line: Extract<EngineLine, { kind: "runs-on-changed" }>,
+  bot: { id: string; name: string },
+  working = false,
+  named: LineNames = subscriptionNameOf,
+): string {
+  const itself = line.botId === bot.id;
+  if (line.undone)
+    return itself
+      ? `${bot.name} moved back to ${runsOnWords(line.from, named)}.`
+      : `${bot.name} moved ${line.bot} back to ${runsOnWords(line.from, named)}.`;
+  if (working) return `Putting back ${runsOnWords(line.from, named)}…`;
+  // With no model chosen, its agent's program picks one: said of the bot that moved.
+  const picks =
+    line.to.model === null
+      ? `, and ${itself ? "" : `${line.bot} `}now uses the model ${ENGINE_AGENT_NAMES[line.to.agent] ?? line.to.agent} picks`
+      : "";
+  return `${bot.name} moved ${itself ? "itself" : line.bot} to ${runsOnWords(line.to, named)}${picks}.`;
+}
+
+/** A line's Undo, whole: "Undo: back to GPT-5 on your ChatGPT plan". */
+export const runsOnUndoWords = (
+  line: Extract<EngineLine, { kind: "runs-on-changed" }>,
+  named: LineNames = subscriptionNameOf,
+) => `Undo: back to ${runsOnWords(line.from, named)}`;
+
+/**
+ * A subscription the person signed in on the page a bot opened, or whose models the bot read again,
+ * as its line says it.
+ */
+export function subscriptionLineWords(
+  line: Extract<EngineLine, { kind: "subscription-checked" }>,
+  bot: string,
+  named: LineNames = subscriptionNameOf,
+): string {
+  const { agent, subscription } = line;
+  const models = `${line.models} ${line.models === 1 ? "model" : "models"}`;
+  if (line.check === "models")
+    return `${bot} read the models for ${named(agent, subscription, "inside")} again: ${models} listed.`;
+  // None counted: the program listed none just then, which is not said as none there.
+  return `${named(agent, subscription, "start")} is signed in.${line.models === 0 ? "" : ` ${models} available.`}`;
+}
+
+/**
+ * A named subscription a bot added, the same on every screen: what the task's bot `bot` did, what
+ * Undo is doing, or that it was removed once the record says so. Its name is the one Settings gives
+ * it ("Your ChatGPT plan · Side"), from the line alone, so it stays once the subscription is gone.
+ */
+export function addedLineWords(
+  line: Extract<EngineLine, { kind: "subscription-added" }>,
+  bot: string,
+  working = false,
+  named: LineNames = subscriptionNameOf,
+): string {
+  const { agent, name, subscriptionId } = line;
+  if (line.undone) return `${named(agent, name, "start", subscriptionId)} was removed.`;
+  const where = named(agent, name, "inside", subscriptionId);
+  if (working) return `Removing ${where}…`;
+  return `${bot} added ${where}.`;
+}
+
+/**
+ * What a line says; `bot` is the task's bot's name, and `botId` its id, which a bot's move needs
+ * to say whom it moved (without it, that line has no words here). `working` is a line's own action
+ * under way (Undo, on a bot's made line or its own rename). A line with an action gets only its
+ * words; its buttons and what became of them are the screen's. Null for a kind this build doesn't
+ * know.
  */
 export function engineLineWords(
   line: EngineLine,
   bot: string,
   working = false,
+  botId?: string,
 ): EngineLineWords | null {
   switch (line.kind) {
     case "fresh-start":
@@ -49,6 +313,16 @@ export function engineLineWords(
     }
     case "skills-left":
       return plain(`${line.count} more couldn't be set up.`);
+    case "tools-shadowed": {
+      const program = SHADOWING_PROGRAMS[line.agent];
+      if (program === undefined) return null;
+      return plain(
+        `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
+          `Rename or remove that server in ${program}'s settings.`,
+      );
+    }
+    case "blocked":
+      return plain(blockedWords(line.what, line.rule));
     case "bot-made":
       return plain(
         line.undone
@@ -65,6 +339,28 @@ export function engineLineWords(
             ? `Putting back ${line.from}…`
             : `${line.from} renamed itself to ${line.to}.`,
       );
+    case "bot-changed":
+      return plain(botChangedWords(line, bot, Date.now()));
+    case "skill-learned":
+      return plain(skillLineWords(line, working));
+    case "runs-on-changed":
+      return botId === undefined
+        ? null
+        : plain(runsOnLineWords(line, { id: botId, name: bot }, working));
+    case "subscription-added":
+      return plain(addedLineWords(line, bot, working));
+    case "subscription-checked":
+      return plain(subscriptionLineWords(line, bot));
+    case "bot-setting-changed":
+      return plain(settingLineWords(line, bot, working));
+    case "mac-view-only":
+      return plain(macViewOnlyLineWords(line, bot, working));
+    case "asking-turned-off":
+      return plain(askingTurnedOffWords(line, bot, false));
+    case "run-setting-changed":
+      return plain(runSettingLineWords(line, bot, working));
+    case "routine-changed":
+      return plain(routineLineWords(line, bot, working));
     default:
       return null;
   }

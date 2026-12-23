@@ -58,6 +58,13 @@ const botRow = (page: Page, name: string) =>
 const routineMessages = (page: Page, text: string) =>
   page.getByTestId("transcript").getByLabel(new RegExp(`^Routine: ${text}\\b`));
 const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
+/** Opens a routine's newest run from the sidebar: its row, then the run under it. */
+async function openRun(page: Page, bot: string, routine: string): Promise<void> {
+  const row = tasksOf(page, bot).getByTestId("routine-runs").filter({ hasText: routine });
+  await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await tasksOf(page, bot).locator("li[data-run]").getByTestId("task").first().click();
+}
 
 async function openRoutines(page: Page): Promise<void> {
   await page.goto(url());
@@ -247,6 +254,86 @@ test("live: another viewer's delete takes the row away, and an open page says it
   expect(await readBack(open.id)).toBeNull();
 });
 
+test("a pause and a delete are said with Undo, and Undo puts each back: the deleted routine comes back with its runs", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Burnet");
+  const made = await seedRoutine(url(), { botId, name: "Burnet log", schedule: HOURLY });
+  await runNow(made.id);
+  await expect.poll(async () => (await runsOf(made.id)).runs.length).toBe(1);
+  await openRoutines(page);
+  const notice = view(page).getByTestId("rail-notice");
+  // Paused from its switch; Undo turns it on again, on the engine.
+  await row(page, made.name).getByRole("switch").click();
+  await expect(notice).toContainText("Paused “Burnet log”");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect.poll(async () => (await readBack(made.id))?.enabled).toBe(true);
+  // Deleted from its row's menu at once, with no confirmation: the engine keeps it, so Undo is
+  // offered and puts it back.
+  await row(page, made.name).locator(".r-row-main").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  await expect(page.getByTestId("routine-delete")).toHaveCount(0);
+  await expect(row(page, made.name)).toHaveCount(0);
+  expect(await readBack(made.id)).toBeNull();
+  await expect(notice).toContainText("Deleted “Burnet log”");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(row(page, made.name)).toBeVisible();
+  expect(await readBack(made.id)).toMatchObject({ name: made.name, enabled: true });
+  expect((await runsOf(made.id)).runs).toHaveLength(1);
+});
+
+test("a pause's Undo leaves the routine paused once another viewer resumed and paused it again", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Hollowmere");
+  const made = await seedRoutine(url(), { botId, name: "Hollowmere hour", schedule: HOURLY });
+  await openRoutines(page);
+  const notice = view(page).getByTestId("rail-notice");
+  const toggle = row(page, made.name).getByRole("switch");
+  await toggle.click();
+  await expect(notice).toContainText("Paused “Hollowmere hour”");
+  // Another viewer resumes it, then pauses it again: the same state, but that viewer's pause.
+  expect((await act("setRoutineEnabled", { id: made.id, enabled: true })).status).toBe("saved");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect((await act("setRoutineEnabled", { id: made.id, enabled: false })).status).toBe("saved");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(
+    notice.getByText("Couldn't resume: it changed meanwhile.", { exact: true }),
+  ).toBeVisible();
+  expect((await readBack(made.id))?.enabled).toBe(false);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+});
+
+test("a delete's Undo can't put back another viewer's delete, once that viewer put it back and deleted it again", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Bramblefen");
+  const made = await seedRoutine(url(), { botId, name: "Bramblefen hour", schedule: HOURLY });
+  await openRoutines(page);
+  const notice = view(page).getByTestId("rail-notice");
+  await row(page, made.name).locator(".r-row-main").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  await expect(notice).toContainText("Deleted “Bramblefen hour”");
+  // Another viewer puts it back, then deletes it again.
+  const other = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
+    type: "restoreRoutine",
+    id: made.id,
+    listedOn: state.connection.hello,
+    stamp,
+  }));
+  expect(other.status).toBe("restored");
+  await expect(row(page, made.name)).toBeVisible();
+  expect((await act("removeRoutine", { id: made.id })).status).toBe("removed");
+  await expect(row(page, made.name)).toHaveCount(0);
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(notice).toContainText("Couldn't put back “Bramblefen hour”: it changed meanwhile.");
+  expect(await readBack(made.id)).toBeNull();
+  await expect(row(page, made.name)).toHaveCount(0);
+});
+
 test("F-024: a routine fires on the engine's own schedule: its run and its bot show working until the turn ends, and the run stays in its history", async ({
   page,
 }) => {
@@ -277,7 +364,7 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
     .getByRole("button", { name: `Back to ${name}, all runs` })
     .click();
   await botRow(page, "Vetch").click();
-  await tasksOf(page, "Vetch").getByTestId("task").filter({ hasText: name }).click();
+  await openRun(page, "Vetch", name);
   await page.getByRole("button", { name: "Stop Vetch" }).click();
   await expect(botRow(page, "Vetch")).not.toHaveAttribute("data-state", "working");
   // The routine's history keeps the one run, and says how its turn ended.
@@ -301,7 +388,7 @@ test("F-024: a routine fires on the engine's own schedule: its run and its bot s
   await expect(view(page).getByTestId("run-row").first()).toContainText("Stopped");
 });
 
-test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in recency order", async ({
+test("F-193: a routine's runs stand in one row after the bot's tasks, and take no task's place", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Woad");
@@ -312,11 +399,18 @@ test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in
   // Its main conversation is one of the rows, as Main.
   const tasks = tasksOf(page, "Woad").locator('[data-testid="task"], [data-testid="main-task"]');
   await expect(tasks).toHaveCount(4);
-  await expect(tasks.filter({ hasText: made.name })).toHaveCount(0);
-  await runNow(made.id);
-  await expect(tasks.first()).toHaveAccessibleName("Main");
-  await expect(tasks.nth(1)).toContainText(made.name);
-  await expect(tasks).toHaveCount(4);
+  const before = await tasks.allTextContents();
+  const row = tasksOf(page, "Woad").getByTestId("routine-runs");
+  await expect(row).toHaveCount(0);
+  for (const runs of ["1 run", "2 runs"]) {
+    await runNow(made.id);
+    await expect(row).toHaveAccessibleName(new RegExp(`^Woad recent, routine, ${runs}(,|$)`));
+    await expect
+      .poll(async () => (await runsOf(made.id)).runs.every((run) => run.turn === "done"))
+      .toBe(true);
+  }
+  await expect(row).toHaveCount(1);
+  expect(await tasks.allTextContents()).toEqual(before);
 });
 
 test("F-190 F-193: a run opens its conversation as the run sent it, from the routine's page and from the rail", async ({
@@ -342,7 +436,7 @@ test("F-190 F-193: a run opens its conversation as the run sent it, from the rou
   await expect(view(page).getByTestId("run-view")).toContainText("Done");
   // The rail: the run's own task under Zinnia opens the same conversation.
   await botRow(page, "Zinnia").click();
-  await tasksOf(page, "Zinnia").getByTestId("task").filter({ hasText: name }).click();
+  await openRun(page, "Zinnia", name);
   await expect(routineMessages(page, "Say hello")).toHaveCount(1);
   await expect(
     page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
@@ -377,7 +471,7 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   await runNow(made.id);
   await page.goto(url());
   await botRow(page, "Sorrel").click();
-  await tasksOf(page, "Sorrel").getByTestId("task").filter({ hasText: name }).click();
+  await openRun(page, "Sorrel", name);
   const composer = page.getByTestId("composer-input");
   await composer.fill("Ask a question");
   await composer.press("Enter");

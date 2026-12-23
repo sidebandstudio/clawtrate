@@ -6,7 +6,10 @@ import type { Bot, Routine } from "@clawtrate/core";
 import type { MouseEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
-import { RoutineSwitch, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
+import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
+import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
+import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
+import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import { ENGINE_RUN, scheduleWords, viewerZone, when } from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
@@ -98,6 +101,10 @@ function lastWords(routine: Routine, now: number): string {
 const runningNow = (routine: Routine) =>
   routine.runningAt !== null || (routine.lastTurn === "running" && !routine.waitingSessionKey);
 
+/** A one-time routine its bot's daily limit skipped: it is off with no run made, and Run now runs it. */
+const skippedOnce = (routine: Routine) =>
+  !routine.enabled && routine.schedule.kind === "at" && routine.lastSkip === "run-limit";
+
 /** A row's line under its name: who, how often, and what is happening now. */
 function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: number }) {
   const who = routine.madeBy === "bot" ? `Made by ${bot}` : bot;
@@ -111,6 +118,9 @@ function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: nu
   return (
     <span className="r-row-line">
       {who} · {cadence(routine)}
+      {/* One that didn't run at its bot's weekly or daily run limit says so under its row. */}
+      {skippedOnce(routine) && !routine.notRun && "\u00a0· Skipped"}
+      {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
       {runningNow(routine) && " · Running now"}
       {routine.enabled && routine.lastStatus === "error" && (
         <>
@@ -128,7 +138,14 @@ export function rowLabel(routine: Routine, bot: string, now: number): string {
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
   const how = cadence(routine);
-  if (!routine.enabled) return `${routine.name}, ${bot}${waiting}, paused, ${how}${made}`;
+  if (!routine.enabled) {
+    const skipped = routine.notRun
+      ? `, didn't run at its bot's ${routine.notRun === "run-limit" ? "daily run" : "weekly"} limit`
+      : skippedOnce(routine)
+        ? ", skipped"
+        : "";
+    return `${routine.name}, ${bot}${waiting}, paused, ${how}${skipped}${made}`;
+  }
   const next =
     routine.nextRunAt === null
       ? ", no next run"
@@ -145,6 +162,52 @@ function Mark({ routine }: { routine: Routine }) {
         ? "failed"
         : null;
   return state && <span className="glyph" data-state={state} aria-hidden="true" />;
+}
+
+/**
+ * Under the row of a one-time routine whose time came at its bot's weekly or daily run limit: that
+ * it didn't run, with Run now; and under any row, a Run now the weekly limit refused.
+ */
+function RowRun({
+  routine,
+  admin,
+  actions,
+}: {
+  routine: Routine;
+  admin: boolean;
+  actions: RoutineActions;
+}) {
+  const note = actions.runs[routine.id];
+  if (note?.status === "failed" && note.week)
+    return (
+      <div className="r-row-note">
+        <RunAtLimit routine={routine} actions={actions} />
+      </div>
+    );
+  if (!routine.notRun) return null;
+  return (
+    <div className="r-row-note r-run-status" role="status" data-testid="routine-not-run">
+      <span>
+        {note
+          ? runNoteWords(note, false)
+          : routine.notRun === "run-limit"
+            ? RUN_LIMIT_DIDNT_RUN
+            : WEEK_LIMIT_WORDS.didntRun}
+      </span>
+      {admin && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          aria-label={`Run ${routine.name} now`}
+          disabled={note?.status === "starting"}
+          onClick={() => void actions.runNow(routine)}
+        >
+          Run now
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function ScheduleList({
@@ -278,6 +341,7 @@ export function ScheduleList({
                       </button>
                     </div>
                   )}
+                  <RowRun routine={routine} admin={admin} actions={actions} />
                   {actions.notes[routine.id] && (
                     <p className="r-row-note" role="alert" data-testid="row-note">
                       {actions.notes[routine.id]}

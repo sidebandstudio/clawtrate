@@ -2,7 +2,7 @@ import { skillNoteWords, updateNoticeText, type TranscriptItem } from "@clawtrat
 import { useContext, useState } from "react";
 import { ActionEnvContext } from "./actions/ActionCards.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
-import { ChevronIcon } from "./icons.tsx";
+import { OwnLine } from "./OwnLine.tsx";
 import { screenStamp, shownStamp } from "./stamp.ts";
 
 /** The gateway's skill notes folded into a line (F-560): only items that carry one. */
@@ -42,12 +42,12 @@ function SkillNoteUndo({
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const [phase, setPhase] = useState<UndoPhase>({ status: "ready" });
   // What this viewer may change: a host pinned read-only changes nothing.
-  const readOnly = useContext(ActionEnvContext)?.readOnly ?? !connection.canWrite;
+  const readOnly = useContext(ActionEnvContext)?.readOnly ?? !connection.canOperate;
   const online = connection.status === "connected";
   const { agentId, reviewId } = note.skillNote;
   const byGateway = agentId !== null;
   if (readOnly) return null;
-  if (byGateway && !connection.canAdmin)
+  if (byGateway && !connection.canManage)
     return (
       <p className="skill-note-undo" data-testid="skill-note-undo">
         Undoing it needs admin access to this gateway.
@@ -142,20 +142,9 @@ export function SkillNoteLine({
   taskKey: string;
   botName: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const words = skillNotesWords(notes);
   return (
-    <details
-      className="run-line skill-note-line"
-      data-testid="skill-note-line"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="event-line" aria-label={words}>
-        <span className="run-skill">{words}</span>
-        <ChevronIcon className="chevron" />
-      </summary>
-      <SkillNoteBody notes={notes} taskKey={taskKey} botName={botName} />
-    </details>
+    <OwnLine words={skillNotesWords(notes)} testId="skill-note-line">
+      {() => <SkillNoteBody notes={notes} taskKey={taskKey} botName={botName} />}
+    </OwnLine>
   );
 }

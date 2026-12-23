@@ -3,13 +3,13 @@ import {
   botMainConversation,
   firstChoice,
   initialState,
-  mapAgents,
   STARTER_BOTS,
   type BridgeCommand,
   type ClawtrateState,
   type GatewayAccount,
 } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
+import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -21,6 +21,7 @@ import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { randomLook } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { plainBot } from "./fixtures/plain-state.ts";
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -36,6 +37,9 @@ vi.mock("react-native", async () => ({
   },
   useWindowDimensions: () => ({ scale: 3, fontScale: 1, width: 390, height: 844 }),
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/CreaturePicker.tsx", () => ({
@@ -52,8 +56,6 @@ vi.mock("../src/reads-store.ts", () => ({
     set: (key: string, value: string) => settings.set(key, value),
   },
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const text = "What is taking up disk space?";
 const account = (provider: string): GatewayAccount => ({
   id: provider + ":plan",
@@ -79,8 +81,8 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
       engine: true,
       computer: "Garden Mac",
       status: "connected",
-      canAdmin: true,
-      canWrite: true,
+      canManage: true,
+      canOperate: true,
     },
     discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
     accounts: {
@@ -140,7 +142,7 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
       const botId = command.name.toLowerCase();
       state = {
         ...state,
-        bots: [...state.bots, ...mapAgents({ agents: [{ id: botId, name: command.name }] })],
+        bots: [...state.bots, plainBot(botId, command.name)],
       };
       return { botId, missing: [] };
     }
@@ -206,9 +208,9 @@ it("F-005: only a current empty engine roster with manage access offers a first 
   expect(p.flow.first?.name).toBe("Juniper");
   await p.revise({ discovery: { ...discovery, botsRead: null } });
   expect(p.flow.first).toBeNull();
-  await p.revise({ discovery, connection: { ...connection, canAdmin: false } });
+  await p.revise({ discovery, connection: { ...connection, canManage: false } });
   expect(p.flow.first).toBeNull();
-  await p.revise({ connection, bots: mapAgents({ agents: [{ id: "ada" }] }) });
+  await p.revise({ connection, bots: [plainBot("ada", "ada")] });
   expect(p.flow.first).toBeNull();
   expect(p.flow.starters).toBeNull();
 });
@@ -285,7 +287,7 @@ it("F-005: with nothing ready, Read again keeps the text until a subscription ca
 it("F-005: a bot arriving during picture capture prevents a second first bot", async () => {
   const p = await phone();
   const first = p.flow.first!;
-  await p.revise({ bots: mapAgents({ agents: [{ id: "pip" }] }) });
+  await p.revise({ bots: [plainBot("pip", "pip")] });
   await act(async () => first.submit(text, p.capture));
   expect(p.send.mock.calls.every(([cmd]) => cmd.type === "refreshAccounts")).toBe(true);
   expect(p.words()).toBe(text);
@@ -312,7 +314,7 @@ it.each([["juniper"], [undefined]])(
     expect(p.words()).toBe(text);
     await p.revise({
       connection: { ...connection, status: "disconnected" },
-      bots: mapAgents({ agents: [{ id: "juniper", name: "Juniper" }] }),
+      bots: [plainBot("juniper", "Juniper")],
     });
     expect(p.ask()).toBeNull();
     await p.revise({ connection: { ...connection, connectedAt: 4 } });
@@ -333,7 +335,7 @@ it("F-005: a bot with the same name but a different reserved ID cannot take the 
   const p = await phone();
   p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["juniper-2"]));
   await p.submit();
-  await p.revise({ bots: mapAgents({ agents: [{ id: "juniper", name: "Juniper" }] }) });
+  await p.revise({ bots: [plainBot("juniper", "Juniper")] });
   expect(p.ask()).toBeNull();
   expect(p.words()).toBe(text);
 });
@@ -341,6 +343,8 @@ it("F-005: a bot with the same name but a different reserved ID cannot take the 
 it("F-005: one Send makes the bot once, then a refusal leaves the person's message in its chat for Retry", async () => {
   const p = await phone();
   p.send.mockClear();
+  vi.mocked(impactAsync).mockClear();
+  vi.mocked(notificationAsync).mockClear();
   const first = p.flow.first!;
   await act(async () => {
     await Promise.all([first.submit(text, p.capture), first.submit(text, p.capture)]);
@@ -357,6 +361,8 @@ it("F-005: one Send makes the bot once, then a refusal leaves the person's messa
   const ask = p.ask()!;
   p.send.mockRejectedValueOnce(new Error("Refused"));
   await ask.ask();
+  expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
+  expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
   expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
   expect(p.read().bots).toHaveLength(1);
   await p.ask()!.ask();
@@ -410,7 +416,7 @@ it("F-714: a starter that finished after losing the reply is Added without anoth
   await act(async () => p.flow.starters!.add(p.capture));
   p.send.mockClear();
   await p.revise({
-    bots: [...p.read().bots, ...mapAgents({ agents: [{ id: "scout-2", name: "Scout" }] })],
+    bots: [...p.read().bots, plainBot("scout-2", "Scout")],
   });
   expect(p.flow.starters!.rows.scout?.at).toBe("added");
   expect(p.send).not.toHaveBeenCalled();
@@ -430,7 +436,7 @@ it.each(["failed", "unconfirmed"])(
     await act(async () => p.flow.starters!.add(p.capture));
     p.failed.add("scout-2");
     await p.revise({
-      bots: [...p.read().bots, ...mapAgents({ agents: [{ id: "scout-2", name: "Scout" }] })],
+      bots: [...p.read().bots, plainBot("scout-2", "Scout")],
     });
     p.send.mockClear();
     expect(p.host("starter-retry-scout").props.disabled).toBe(true);

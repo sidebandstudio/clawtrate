@@ -1,0 +1,43 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Kitchen Mac":
+  - button "Back to Computers"
+  - heading "Kitchen Mac" [level=3]
+  - text: Over SSH Connected
+  - button "Switch to Kitchen Mac": Switch
+  - textbox "New name for Kitchen Mac" [invalid]:
+    - /placeholder: mac-mini
+    - text: The Mac in the kitchen that everyone in the house shares for photos
+  - button "Save"
+  - button "Cancel"
+  - text: Its own name is mac-mini.
+  - alert: That name can't be used. Use one line of up to 60 characters.
+  - button "Remove Clawtrate from Kitchen Mac…"
+  - status: Renamed to Kitchen Mac
+- status

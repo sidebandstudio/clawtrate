@@ -4,7 +4,9 @@
 // `no-network` or `failed`, Turn on refused that way; `joined`, a code, then the phone that joined
 // with it; `expiring`, a code that expires as it is shown; `remove-fails`, as `joined` with its
 // Remove refused; `sharing-off-fails`, on, with Turn off sharing refused; `not-listening`, on and
-// not listening because another program holds its port. Every address, code and pin here is made
+// not listening because another program holds its port; `no-key`, the same because the engine's key
+// is gone, with Make a new key; `key-by-hand`, one that can't be read and the engine can't move,
+// until the second press. Every address, code and pin here is made
 // up for pictures.
 
 import type {
@@ -28,10 +30,15 @@ export const JOINED_PHONE = { deviceId: "device-iphone", name: "iPhone" };
 /** The state on this Mac's own engine, as its owner, with the Wi-Fi on or off. */
 export function onThisMac(state: ClawtrateState, wifi: string): ClawtrateState {
   const on = wifi === "on" || wifi === "sharing-off-fails";
+  const stopped = { on: true, listening: false, port: 4791 };
   const lan =
     wifi === "not-listening"
-      ? { on: true, listening: false, reason: "port-taken" as const, port: 4791 }
-      : { on, listening: on };
+      ? { ...stopped, reason: "port-taken" as const }
+      : wifi === "no-key"
+        ? { ...stopped, reason: "no-certificate" as const }
+        : wifi === "key-by-hand"
+          ? { ...stopped, reason: "key-unreadable" as const }
+          : { on, listening: on };
   return {
     ...state,
     connection: {
@@ -44,6 +51,9 @@ export function onThisMac(state: ClawtrateState, wifi: string): ClawtrateState {
     },
   };
 }
+
+/** The first press of Make a new key was answered with the command. */
+let movedByHand = false;
 
 /** The answer to a Wi-Fi command, or undefined for any other command. */
 export function phoneWifiAnswer(
@@ -106,6 +116,18 @@ export function phoneWifiAnswer(
         codeId: WIFI_CODE_ID,
       });
     }
+    case "engineKeyRenew": {
+      if (wifi === "key-by-hand" && !movedByHand) {
+        movedByHand = true;
+        const lan = "/Volumes/Bots/engine/lan";
+        const command = `sudo mv ${lan}/key.pem ${lan}/key-unreadable-1.pem`;
+        return answered({ kind: "by-hand", command });
+      }
+      return answered({ kind: "made" }, () => {
+        const now = state();
+        set({ ...now, connection: { ...now.connection, lan: { on: true, listening: true } } });
+      });
+    }
     case "phoneRemove":
       return answered({ kind: wifi === "remove-fails" ? "failed" : "removed" });
     case "sharingOff":
@@ -128,8 +150,8 @@ export function phoneWifiAnswer(
 // `not-signed-in`, `not-running`, `no-https`, `version`), the engine's look says so and Turn on
 // answers it; `no-port`, `pending`, `slow`, `failed`, `refused` or `busy`, Turn on refused that
 // way; `retry`, the first Turn on `slow`, the next a code; `new-code-fails`, a code, then Make a
-// new code `slow`; `joined`, a code, then the phone that
-// joined with it; `expiring`, a code that expires as it is shown; `off-fails`, `off-changed` and
+// new code `slow`; `no-key`, the engine's key gone, so Turn on makes no code until Make a new key;
+// `joined`, a code, then the phone that joined with it; `expiring`, a code that expires as it is shown; `off-fails`, `off-changed` and
 // `off-not-running`, on, with Turn off refused or the entry left; `off-fails-once`, on, the first
 // Turn off refused and the next one taking it down. The address is made up.
 
@@ -225,6 +247,10 @@ export function tailscaleAnswer(
       const asks = tailscaleAsks++;
       const refusedNow =
         (tailscale === "retry" && asks === 0) || (tailscale === "new-code-fails" && asks > 0);
+      if (tailscale === "no-key" && !keyRenewed)
+        return answered({ kind: "no-key", why: "gone" } satisfies PhoneTailscaleCode, () =>
+          setTunnel(on),
+        );
       const reason = refusedNow ? "slow" : ON_REFUSED.find((each) => each === tailscale);
       if (reason !== undefined)
         return answered({ kind: "failed", reason } satisfies PhoneTailscaleCode);
@@ -262,6 +288,9 @@ export function tailscaleAnswer(
         if (answer.kind === "off") setTunnel({ ...off, on: false });
       });
     }
+    case "engineKeyRenew":
+      keyRenewed = true;
+      return answered({ kind: "made" });
     // This PC's sheet and Sharing card, with no Wi-Fi to answer them: a typed address's code as
     // the Wi-Fi's sheet makes it, every device out, and Tailscale left as it is.
     case "phoneAddressCode":
@@ -279,3 +308,5 @@ export function tailscaleAnswer(
 let tailscaleAsks = 0;
 /** How many times Turn off was pressed with `off-fails-once`. */
 let tailscaleOffs = 0;
+/** Make a new key was answered with `no-key`. */
+let keyRenewed = false;

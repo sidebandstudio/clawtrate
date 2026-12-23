@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  engineRowTitle,
   newTaskMade,
   neverRan,
   neverStarted,
@@ -34,6 +35,7 @@ import {
   endingPlace,
   stopNoteSaysCut,
   isActive,
+  isTerminal,
   nothingNewWords,
   runningRunId,
   questionPending,
@@ -41,12 +43,13 @@ import {
   ATTEMPT_FAILURE_WORDS,
   reasonFromWords,
   type OutgoingMessage,
+  type QuestionCard,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import type { HandoffStop } from "@clawtrate/core";
+import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { machineName } from "./format.ts";
+import { machineName, sentence } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -113,18 +116,14 @@ export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | n
   return phraseCall(calls, ctx);
 }
 
-// The two names the agent programs report for calls on the engine's own server.
-// A second "__" belongs to a different server, even if its name starts with ours.
-const OWN_TOOL = /^(?:mcp__clawtrate__|clawtrate: )([a-z][a-z0-9_]{0,72})$/;
-
 /**
- * Which of the engine's own tools a call is, by the tool its record names and nothing else: never
- * by words in a message, a command or a result. The one place the call's identity is read, so the
- * tool row's mark follows it alone.
+ * Which of the engine's own tools a call is, as the engine's record says its handler took it
+ * (`ActionCall.engineTool`), and nothing else: never by the tool's name, nor by words in a message,
+ * a command or a result. Another server's tool of the same name and an imported row are none. The
+ * one place the call's identity is read, so the tool row's mark follows it alone.
  */
 export function engineToolOf(call: ActionCall): string | null {
-  const code = OWN_TOOL.exec(call.name)?.[1];
-  return code && !code.includes("__") ? code : null;
+  return call.engineTool ?? null;
 }
 
 type ToolWords = [action: string, running: string, done: string];
@@ -141,9 +140,62 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_task", ["start a task", "Starting a task", "Started a task"]],
   ["message_bot", ["message a bot", "Messaging a bot", "Messaged a bot"]],
   ["read_task", ["read a task", "Reading a task", "Read a task"]],
+  ["list_tasks", ["list tasks", "Listing tasks", "Listed tasks"]],
+  ["message_task", ["message a task", "Messaging a task", "Messaged a task"]],
   ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
+  ["list_routines", ["list routines", "Listing routines", "Listed routines"]],
+  ["pause_routine", ["pause a routine", "Pausing a routine", "Paused a routine"]],
+  ["resume_routine", ["resume a routine", "Resuming a routine", "Resumed a routine"]],
+  [
+    "change_routine_schedule",
+    ["change when a routine runs", "Changing when a routine runs", "Changed when a routine runs"],
+  ],
+  [
+    "change_routine_message",
+    ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
+  ],
+  ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
+  ["list_bot_teams", ["list your bot teams", "Listing your bot teams", "Listed your bot teams"]],
+  ["propose_bot_team", ["propose a bot team", "Proposing a bot team", "Proposed a bot team"]],
+  ["remember", ["remember something", "Remembering", "Remembered"]],
+  ["forget", ["forget something", "Forgetting", "Forgot"]],
+  ["replace_memory", ["update something remembered", "Updating", "Updated"]],
   ["computer", ["use the computer", "Using the computer", "Used the computer"]],
+  ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
+  ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
+  ["propose_brief", ["propose a brief", "Proposing a brief", "Proposed a brief"]],
+  [
+    "list_subscriptions",
+    ["list the subscriptions", "Listing the subscriptions", "Listed the subscriptions"],
+  ],
+  ["set_bot_model", ["change a bot's model", "Changing a bot's model", "Changed a bot's model"]],
+  [
+    "refresh_models",
+    ["read the models again", "Reading the models again", "Read the models again"],
+  ],
+  ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
+  ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["list_computers", ["list your computers", "Listing your computers", "Listed your computers"]],
+  [
+    "connect_computer_again",
+    ["connect a computer again", "Connecting a computer again", "Connected a computer again"],
+  ],
+  ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
+  // A send and a start are their Messaged card once the engine has the record of it.
+  [
+    "list_t3_threads",
+    ["list the T3 Code threads", "Listing the T3 Code threads", "Listed the T3 Code threads"],
+  ],
+  [
+    "read_t3_thread",
+    ["read a T3 Code thread", "Reading a T3 Code thread", "Read a T3 Code thread"],
+  ],
+  ["send_to_t3_thread", ["message T3 Code", "Messaging T3 Code", "Messaged T3 Code"]],
+  [
+    "start_t3_thread",
+    ["start a T3 Code thread", "Starting a T3 Code thread", "Started a T3 Code thread"],
+  ],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -165,48 +217,44 @@ export function ownToolWords(
  */
 const OWN_ROW = new Set(["computer", "message_bot", "ask_question", "start_task"]);
 
-/** A title as a row shows it: one line, at most 60 characters. */
+/** A title as a row shows it (`engineRowTitle`): one line, at most 60 characters. */
 function titleText(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const text = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
-  if (text === "") return null;
-  return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
-}
-
-/** The title a read task's result names: its JSON's `title`, once the call returned it. */
-function readTitle(call: ActionCall): unknown {
-  if (call.status !== "returned" || call.isError || !call.text) return null;
-  try {
-    const result: unknown = JSON.parse(call.text);
-    return typeof result === "object" && result !== null ? Reflect.get(result, "title") : null;
-  } catch {
-    return null;
-  }
+  return typeof value === "string" ? engineRowTitle(value) : null;
 }
 
 /**
- * The tools a title can name, with the verbs said before it and where the title comes from: only
- * the call's own recorded arguments or result. Any other tool's row keeps its plain words.
+ * The tools a title can name, with the verbs said before it. The title is the one the engine's
+ * record kept for the call (`ActionCall.engineTitle`), never the call's arguments or result. Any
+ * other tool's row keeps its plain words.
  */
-const TITLED: Record<
-  string,
-  { verbs: [running: string, done: string]; of: (c: ActionCall) => unknown }
-> = {
-  render_page: {
-    verbs: ["Rendering", "Rendered"],
-    of: (c) => (typeof c.args.title === "string" ? c.args.title.replace(/\.html?$/i, "") : null),
-  },
-  send_file: {
-    verbs: ["Sending", "Sent"],
-    of: (c) => (typeof c.args.path === "string" ? c.args.path.split(/[\\/]/).pop() : null),
-  },
-  schedule_check_in: { verbs: ["Scheduling", "Scheduled"], of: (c) => c.args.name },
-  make_bot: { verbs: ["Creating", "Created"], of: (c) => c.args.name },
-  read_task: { verbs: ["Reading task", "Read task"], of: readTitle },
+const TITLED: Record<string, [running: string, done: string]> = {
+  render_page: ["Rendering", "Rendered"],
+  send_file: ["Sending", "Sent"],
+  schedule_check_in: ["Scheduling", "Scheduled"],
+  pause_routine: ["Pausing", "Paused"],
+  resume_routine: ["Resuming", "Resumed"],
+  change_routine_schedule: ["Rescheduling", "Rescheduled"],
+  change_routine_message: ["Rewording", "Reworded"],
+  remove_routine: ["Removing", "Removed"],
+  make_bot: ["Creating", "Created"],
+  read_task: ["Reading task", "Read task"],
+  message_task: ["Messaging task", "Messaged task"],
+  remember: ["Remembering", "Remembered"],
+  forget: ["Forgetting", "Forgot"],
+  replace_memory: ["Updating", "Updated"],
 };
 
-/** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
-export type ToolRow = { action: string; running: string; done: string; title: string | null };
+/**
+ * A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. `failed`,
+ * for a failed call that may have done its work all the same, in place of "Couldn't ‹action›".
+ */
+export type ToolRow = {
+  action: string;
+  running: string;
+  done: string;
+  failed?: string;
+  title: string | null;
+};
 
 /**
  * The Clawtrate tool row of a recognized engine tool that has no row of its own; null for any
@@ -222,11 +270,117 @@ export function clawtrateToolRow(
   const code = engineToolOf(call);
   if (!words || !code || !TOOL_WORDS.has(code) || OWN_ROW.has(code)) return null;
   const [action, running, done] = words;
+  // Named by the engine from the call's start, and in every state: the page waits for the person.
+  const agent = code === "sign_in_agent" ? titleText(call.engineTitle) : null;
+  if (agent !== null)
+    return {
+      action: `sign in to ${agent}`,
+      running: `Waiting for you to sign in to ${agent}`,
+      done: `Signed in to ${agent}`,
+      title: agent,
+    };
+  // Who the engine recorded the saved draft is to; an engine from before it kept that says no one.
+  const to = code === "save_gmail_draft" ? titleText(call.engineTitle) : null;
+  // It keeps that on a failed call only when Gmail never said no, so the draft may be there.
+  if (to !== null)
+    return {
+      action,
+      running,
+      done: `${done} to ${to}`,
+      failed: `Tried to ${action} to ${to}`,
+      title: to,
+    };
   const titled = TITLED[code];
-  const title = titled ? titleText(titled.of(call)) : null;
-  if (!titled || title === null) return { action, running, done, title: null };
-  const [now, then] = titled.verbs;
-  return { action, running: `${now} “${title}”`, done: `${then} “${title}”`, title };
+  const title = titled ? titleText(call.engineTitle) : null;
+  // A call that found what it makes already there says so: the row made nothing.
+  const said = (made: string) => {
+    if (call.existed !== true) return made;
+    return code === "replace_memory"
+      ? "Already remembered"
+      : `Already ${made.charAt(0).toLowerCase()}${made.slice(1)}`;
+  };
+  if (!titled || title === null) return { action, running, done: said(done), title: null };
+  const [now, then] = titled;
+  return { action, running: `${now} “${title}”`, done: `${said(then)} “${title}”`, title };
+}
+
+/**
+ * A run that called a recognized Clawtrate tool (`clawtrateToolRow`): its actions fold under its
+ * live row while it runs and under one line once it ends, with commands shown or hidden.
+ */
+export function callsClawtrateTool(run: Run, ctx: ReadingContext, engine: boolean): boolean {
+  return (
+    engine &&
+    run.steps.some(
+      (step) =>
+        step.kind === "tool" &&
+        step.toolCallId !== null &&
+        clawtrateToolRow(callFromStep(step, run), ctx, true) !== null,
+    )
+  );
+}
+
+/**
+ * The failed call a finished run that called a Clawtrate tool ended on, which stays in view with
+ * its error while the rest fold: its id, and whether its row says why, as the record gives it
+ * (#3339). Null for any other run.
+ */
+export function failedCallKept(
+  run: Run,
+  ctx: ReadingContext,
+  engine: boolean,
+): { callId: string; reasonShown: boolean } | null {
+  if (!isTerminal(run.state) || !callsClawtrateTool(run, ctx, engine)) return null;
+  return failedCallEndedOn(run, ctx);
+}
+
+/** A run's last call, when it failed (`failedCallKept`). */
+export function failedCallEndedOn(
+  run: Run,
+  ctx: ReadingContext,
+): { callId: string; reasonShown: boolean } | null {
+  const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
+  if (last?.status !== "failed") return null;
+  const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);
+  return { callId: last.toolCallId!, reasonShown };
+}
+
+/** What a Clawtrate tool acts on, as the bold line of an opened tool row names it with no title. */
+const TOOL_NOUNS: Record<string, string> = {
+  rename_bot: "The bot's name",
+  set_bot_picture: "The bot's picture",
+  send_file: "A file",
+  preview_page: "A page",
+  render_page: "An HTML page",
+  read_task: "A task",
+  list_tasks: "Tasks",
+  message_task: "A task",
+  schedule_check_in: "A routine",
+  list_routines: "Routines",
+  pause_routine: "A routine",
+  resume_routine: "A routine",
+  change_routine_schedule: "A routine",
+  change_routine_message: "A routine",
+  remove_routine: "A routine",
+  make_bot: "A new bot",
+  list_bot_teams: "Your bot teams",
+  propose_bot_team: "A bot team",
+  remember: "A memory",
+  forget: "A memory",
+  start_brief: "Your brief",
+  publish_brief: "Your brief",
+  propose_brief: "Your brief",
+  sign_in_agent: "An agent's sign-in",
+  save_gmail_draft: "A draft",
+  list_t3_threads: "T3 Code threads",
+  read_t3_thread: "A T3 Code thread",
+  send_to_t3_thread: "T3 Code",
+  start_t3_thread: "T3 Code",
+};
+
+/** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
+export function clawtrateToolName(row: ToolRow, call: ActionCall): string {
+  return row.title ?? TOOL_NOUNS[engineToolOf(call) ?? ""] ?? "A tool";
 }
 
 /** The status line's words for a running call: its card's running words (section 5). */
@@ -317,6 +471,18 @@ export function liveThought(run: Run): string | null {
 }
 
 /**
+ * The first line of the run's latest progress note while nothing of the run came after it, for the
+ * iPhone, which folds a marked note into the run's work. The Mac draws every note as a message.
+ */
+function liveNote(run: Run, transcript: Transcript): string | null {
+  if (run.text.trim()) return null;
+  const last = transcript.items.findLast((item) => item.runId === run.id);
+  if (!last?.progress) return null;
+  const text = last.blocks.find((block) => block.kind === "text")?.text.trim() ?? "";
+  return text.split("\n", 1)[0]!.replace(/[*`]/g, "").trim() || null;
+}
+
+/**
  * The status line of a run that is running, waiting or stopping: one phrase
  * and the avatar's state, by the table in section 5. While the connection is
  * lost it stops and says what was last seen; back on the connection, until the
@@ -344,6 +510,8 @@ export function statusLineFor(
     readCall?: (call: ActionCall) => ActionCall;
     /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
     nothingNewFor?: number | null;
+    /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
+    personAtMac?: boolean | undefined;
   },
 ): StatusLineView {
   let view: StatusLineView;
@@ -351,6 +519,8 @@ export function statusLineFor(
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
   const found = phraseCallOf(run, ctx);
   const call = found && options.readCall ? options.readCall(found) : found;
+  // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
+  const note = options.quiet === undefined ? liveNote(run, transcript) : null;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -392,6 +562,15 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
+  } else if (options.personAtMac) {
+    view = {
+      state: "thinking",
+      badge: null,
+      phrase: "Waiting while you use the Mac",
+      tone: "muted",
+      startedAt: null,
+      callId: null,
+    };
   } else if (call) {
     const words = ownToolWords(call, ctx, options.engine === true);
     const row = clawtrateToolRow(call, ctx, options.engine === true);
@@ -401,6 +580,7 @@ export function statusLineFor(
       phrase:
         row?.running ??
         words?.[1] ??
+        note ??
         (options.quiet
           ? kindPhrase(call, ctx)
           : options.quiet === false
@@ -415,10 +595,14 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
+    // While reply text arrives and the reply waits behind its dots, the bot is writing (#3080).
+    const writing = run.text.trim() !== "" && !run.textComplete;
     view = {
       state: "thinking",
       badge: null,
-      phrase: phasePhrase(run.phase) ?? actionWords.PHRASES.thinking,
+      phrase: writing
+        ? actionWords.PHRASES.writing
+        : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,
       callId: null,
@@ -447,10 +631,11 @@ export function statusLineFor(
       callId: view.callId,
     };
   }
-  // Reconnecting and catching up keep their own lines, above; a run waiting on someone or stopping
-  // is never called quiet.
+  // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
+  // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && canGoQuiet(run, transcript)) view.nothingNew = nothingNewWords(minutes);
+  if (minutes !== null && !options.personAtMac && canGoQuiet(run, transcript))
+    view.nothingNew = nothingNewWords(minutes);
   return view;
 }
 
@@ -505,8 +690,10 @@ export function statusLineName(
   shows: boolean,
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
-  if (shows) return `${bot.name}, ${words}: ${view.phrase}. Show the action.`;
-  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "" : `: ${view.phrase}`}.`;
+  // On the iPhone the phrase can be a note's first line, often with its stop.
+  const phrase = sentence(view.phrase);
+  if (shows) return `${bot.name}, ${words}: ${phrase} Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${phrase}`}`;
 }
 
 /** The lifecycle words the announcer speaks for a run (section 2). */
@@ -526,6 +713,8 @@ export function lifecycleWords(
   if (!last || !last.outcomeKnown) return null;
   if (last.state === "stopped") return "Stopped";
   if (last.state === "completed") return `${bot.name} finished`;
+  // Its machine dropped before its end was known: the engine's own line, never a failure.
+  if (last.state === "failed" && last.error?.kind === "machine-away") return last.error.message;
   if (last.state === "failed") return `${bot.name} couldn't finish`;
   return null;
 }
@@ -569,7 +758,11 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Steer" | "Queue" | "Hold" | null;
+  modeWord: "Now" | "After" | "Wait" | "Answer" | null;
+  /** The open question eligible for Send answer, even while Queue is selected. */
+  answers: QuestionCard | null;
+  /** The question that offers Queue, even when a chip prevents a typed answer. */
+  queueQuestion: string | null;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
@@ -585,9 +778,17 @@ export function composerFor(
     bot: string;
     connected: boolean;
     chosen: "steer" | "queue" | null;
+    /** The question for which the person chose to queue this message instead of answering. */
+    queueFor?: string | null;
     engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
+    /** This connection may answer a question; without it, an open question reads as before. */
+    canAnswer?: boolean;
+    /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
+    wordsOnly?: boolean;
+    /** The engine can make a message wait beside a turn that would take it (`queueSends`). */
+    queueSends?: boolean;
   },
 ): ComposerView {
   const run = currentRun(transcript);
@@ -596,22 +797,38 @@ export function composerFor(
   const away = offline && options.holding !== true;
   // The engine keeps a question answerable after its run ends. The gateway can still
   // take an ordinary message as an answer even when no run is shown.
-  const held = options.engine
-    ? run?.pendingCards.some((card) => card.kind === "question")
-    : !!transcript && questionPending(transcript, run);
+  const pending = options.engine
+    ? run?.pendingCards.find((card) => card.kind === "question")
+    : undefined;
+  const held = options.engine ? !!pending : !!transcript && questionPending(transcript, run);
+  // Offline, a held message still waits for the reconnect, as before.
+  const open =
+    held && options.canAnswer && !offline
+      ? (transcript?.questions.find((card) => card.status === "pending" && card.ordinary) ?? null)
+      : null;
+  const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
+  const answers = options.wordsOnly === false ? null : typed;
+  const asking = open
+    ? typed
+      ? "Type your answer, or pick one above"
+      : "Pick an answer above"
+    : `Answer above, or message ${options.bot}`;
+  const holdWord = answers ? "Answer" : "Wait";
   if (!run || !transcript) {
     return {
       placeholder: away
         ? "Offline. Messages send when you reconnect."
         : held
-          ? `Answer above, or message ${options.bot}`
+          ? asking
           : `Message ${options.bot}`,
       mode: held ? "hold" : "send",
       stoppable: null,
       stopping: false,
-      modeWord: !offline && held ? "Hold" : null,
+      modeWord: !offline && held ? holdWord : null,
       menu: held ? "hold" : "idle",
       offline,
+      answers,
+      queueQuestion: null,
     };
   }
   if (run.state === "stopping") {
@@ -625,15 +842,22 @@ export function composerFor(
       modeWord: null,
       menu: "run",
       offline,
+      answers: null,
+      queueQuestion: null,
     };
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
-  const mode: SendMode = held ? "hold" : options.chosen === "queue" ? "queue" : "steer";
+  // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
+  const queueQuestion =
+    pending && (!run.steerable || options.queueSends) ? (open?.id ?? pending.id) : null;
+  const queueInstead = queueQuestion !== null && queueQuestion === options.queueFor;
+  const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
+  const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;
   return {
     placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
-        ? `Answer above, or message ${options.bot}`
+        ? prompt
         : `Message ${options.bot}`,
     mode,
     // Offline the composer is its offline form: Send alone.
@@ -641,9 +865,11 @@ export function composerFor(
     stoppable:
       isActive(run.state) && !offline && runningRunId(transcript, run.id) === run.id ? run : null,
     stopping: false,
-    modeWord: offline ? null : mode === "hold" ? "Hold" : mode === "queue" ? "Queue" : "Steer",
+    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "After" : "Now",
     menu: held ? "hold" : "run",
     offline,
+    answers,
+    queueQuestion,
   };
 }
 
@@ -653,11 +879,11 @@ export function sendName(mode: SendMode): string {
     case "send":
       return "Send";
     case "steer":
-      return "Request a steer";
+      return "Tell it now";
     case "queue":
-      return "Queue after this turn";
+      return "Send when it's done";
     case "hold":
-      return "Hold until you answer";
+      return "Wait for my answer";
   }
 }
 
@@ -1080,6 +1306,16 @@ export function botOfSession(bots: readonly Pick<Bot, "id" | "name">[], key: str
   return bots.find((each) => each.id === id)?.name ?? id;
 }
 
+/** Each of `each` once, in the order it first comes, with how often it does. */
+function counted(each: readonly string[]): Map<string, number> {
+  const times = new Map<string, number>();
+  for (const one of each) times.set(one, (times.get(one) ?? 0) + 1);
+  return times;
+}
+
+/** A bot stopped with a run: its name, and how many of its runs were when more than one. */
+const withRuns = (name: string, runs: number) => (runs === 1 ? name : `${name} (${runs} runs)`);
+
 /** "a, b and c". */
 function listed(words: string[]): string {
   return words.length <= 1
@@ -1100,8 +1336,8 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
   const stopped: string[] = [];
   if (also.helpers > 0)
     stopped.push(also.helpers === 1 ? "1 helper run" : `${also.helpers} helper runs`);
-  for (const key of also.bots) stopped.push(`${nameOf(key)}'s run for this message`);
-  if (stopped.length > 0) lines.push(`Stopped with it: ${listed(stopped)}.`);
+  for (const [name, runs] of counted(also.bots.map(nameOf))) stopped.push(withRuns(name, runs));
+  if (stopped.length > 0) lines.push(`Also stopped: ${listed(stopped)}.`);
   for (const key of also.refused)
     lines.push(`The gateway refused to stop ${nameOf(key)}'s run for this message.`);
   for (const key of also.unanswered)
@@ -1122,7 +1358,7 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
 /**
  * On the engine, the lines for the runs a run's messages to other bots started, each as the
  * engine's record says what a person's Stop did to it. Under a stopped run's note (`source`
- * `stopped`), the confirmed stops come first, together on one line ("Stopped with it: …"), then
+ * `stopped`), the confirmed stops come first, together on one line ("Also stopped: …"), then
  * each other outcome on a line of its own. Beside a run that completed or failed instead (`ended`),
  * each run has its own line, the confirmed stops first, each saying that run stopped, and nothing
  * says the run itself was stopped. Within each group the runs are in the order they were started. Each
@@ -1140,10 +1376,9 @@ export function handoffLines(
   const lines: HandoffLine[] = [];
   if (source === "stopped" && confirmed.length > 0) {
     lines.push({
-      stopped: confirmed.map(({ taskId, botId }) => ({
-        taskId,
+      stopped: [...counted(confirmed.map((each) => each.botId))].map(([botId, runs]) => ({
         botId,
-        text: `${name(botId, false)}'s run for this message`,
+        text: withRuns(name(botId, false), runs),
       })),
     });
   }
@@ -1166,18 +1401,18 @@ export function handoffLines(
 export function handoffWords(lines: readonly HandoffLine[]): string[] {
   return lines.map((line) =>
     "stopped" in line
-      ? `Stopped with it: ${listed(line.stopped.map((each) => each.text))}.`
+      ? `Also stopped: ${listed(line.stopped.map((each) => each.text))}.`
       : line.text,
   );
 }
 
 /**
- * One handoff line: the confirmed stops together, each run's words with the task it started and its
- * bot's id ("Stopped with it: …"), or one run's outcome, as the engine's record says it, with its
- * words, its task and its bot's id. The task tells two runs of one bot apart; it is never shown.
+ * One handoff line: the confirmed stops together ("Also stopped: …"), each bot once with its words
+ * and its id, or one run's outcome, as the engine's record says it, with its words, its task and its
+ * bot's id. The task tells two runs of one bot apart; it is never shown.
  */
 export type HandoffLine =
-  | { stopped: { taskId: string; botId: string; text: string }[] }
+  | { stopped: { botId: string; text: string }[] }
   | { text: string; stop: HandoffStop; taskId: string; botId: string };
 
 /**
@@ -1200,12 +1435,25 @@ export type TurnErrorEnding = Exclude<
   { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
 >;
 
+/** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
+export const REASON_UNDER_DETAILS = "The reason is under Details.";
+
+/**
+ * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
+ * do instead: a conversation too long to go on, or a rule the bot's agent can't be held to. The
+ * program's own words, or that line again, are beside it.
+ */
+const saysWhatToDo = (run: Run): boolean =>
+  run.error?.kind === "other" && run.error.detail !== undefined;
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
   // On the engine its record's kind says first; the program's words only where it says no more.
   if (engine) {
     switch (run.error?.kind) {
+      case "busy":
+        return "Try again in a moment.";
       case "process-ended":
         return "The agent program stopped before the turn finished.";
       case "usage-limit":
@@ -1217,6 +1465,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "auth-required":
         return "This model needs a sign-in with its provider.";
     }
+    if (saysWhatToDo(run)) return run.error!.message;
   }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];
@@ -1226,9 +1475,19 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   if (/^(?:The connection dropped\b|Connection error\b)/i.test(reason))
     return "The connection to the model's provider dropped.";
   // A refusal is the gateway's own classification: the engine records none.
-  if (engine) return run.error?.message ? "The reason is under Details." : "No reason was given.";
+  if (engine) return run.error?.message ? REASON_UNDER_DETAILS : "No reason was given.";
   return "The model's provider refused the request.";
 }
+
+/** Engine failure kinds whose card says to change something first: the same send fails again. */
+const CHANGE_FIRST = new Set([
+  "model-refused",
+  "not-found",
+  "not-signed-in",
+  "auth-required",
+  "choice-needed",
+  "home-changed",
+]);
 
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
@@ -1250,10 +1509,13 @@ export function turnErrorOf(
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
   const earlier = forEarlierMessage(run, transcript);
-  const notRun =
+  const instead =
+    engine && (ending.kind === "failed" || ending.kind === "not-run") && saysWhatToDo(run);
+  const words =
     ending.kind === "not-run" || ending.kind === "not-started"
       ? notRunWords(ending, bot, earlier, connection)
       : null;
+  const notRun = words && instead ? { ...words, reason: run.error!.message, ways: [] } : words;
   // A message the gateway couldn't run while the task was still being set up is a race of its own
   // (#1314): a second one is no sign that sending again won't help, and says the same.
   const repeated =
@@ -1262,6 +1524,7 @@ export function turnErrorOf(
     ending.cause?.kind !== "passing-fault" &&
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
+  const busy = engine && ending.kind === "failed" && run.error?.kind === "busy";
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -1280,7 +1543,8 @@ export function turnErrorOf(
       ? retry
       : null;
   const reason = notRun
-    ? cause?.kind === "other" &&
+    ? !instead &&
+      cause?.kind === "other" &&
       namesModel(cause) &&
       (repeated || !resend) &&
       !run.retryGatewayChanged
@@ -1290,8 +1554,8 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off."
-        : "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
+        ? "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off."
+        : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"
@@ -1304,18 +1568,27 @@ export function turnErrorOf(
   const resentAway = sentAgain?.away === true;
   // A not-run retry that left and has not settled as a failure.
   const sending = sentAgain?.sending === true;
+  // Try again leads only where sending the same again can work (#3774).
+  const retryLeads =
+    !repeated &&
+    reason !== "Choose another model for this bot." &&
+    !instead &&
+    !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
+  // The engine's line said again under Details says nothing the card doesn't: no Details then.
+  const own = run.error?.detail ?? null;
   return {
     earlier,
     notRun,
     repeated,
     cause,
-    title,
+    title: busy ? ending.reason : title,
     retry,
     resend,
     sending,
     reason,
-    details,
+    details: busy ? own : instead ? (own === reason ? null : own) : details,
     resentAway,
+    retryLeads,
   };
 }
 
@@ -1404,4 +1677,99 @@ export function withOpenQuestions(transcript: Transcript, engine: boolean): Tran
   return questions.length === transcript.questions.length
     ? transcript
     : { ...transcript, questions };
+}
+
+/**
+ * Why a restart didn't carry a run on, from the record's reasons alone:
+ * "its model and folder changed while the engine was off", "its time limit passed while the engine
+ * was off", "the engine restarted three times in five minutes", joined with "and". `withPrefix`
+ * reads it as "Not resumed: …", for a run whose message never reached its agent; without, as a
+ * sentence of its own, for work whose outcome is unknown. Undefined for no reason.
+ */
+export function recoveryReasonLine(
+  reasons: readonly RecoveryReason[] | undefined,
+  withPrefix: boolean,
+): string | undefined {
+  if (reasons === undefined || reasons.length === 0) return undefined;
+  const names: Partial<Record<RecoveryReason, string>> = {
+    model: "model",
+    account: "account",
+    folder: "folder",
+  };
+  const moved = reasons.flatMap((reason) => names[reason] ?? []);
+  const off = [
+    ...(moved.length > 0 ? [`its ${joinedWithAnd(moved)} changed`] : []),
+    ...(reasons.includes("time-limit") ? ["its time limit passed"] : []),
+  ];
+  const clauses = [
+    ...(off.length > 0 ? [`${off.join(" and ")} while the engine was off`] : []),
+    ...(reasons.includes("restarts") ? ["the engine restarted three times in five minutes"] : []),
+  ];
+  if (clauses.length === 0) return undefined;
+  const said = clauses.join(", and ");
+  return withPrefix ? `Not resumed: ${said}.` : `${said[0]!.toUpperCase()}${said.slice(1)}.`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function joinedWithAnd(words: readonly string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** What a run's restart note says, from its recovery alone: its lines, and what it offers. */
+export type RestartNote = {
+  kind: "not-resumed" | "unknown" | "waiting" | "resumed";
+  /** The note's first line, bold; none for a run waiting on its question, which says nothing. */
+  title: string;
+  /** Its further lines, each a sentence. */
+  lines: string[];
+  /** Try again, which sends the run's own message: only for a run whose message never reached its agent. */
+  sendAgain: boolean;
+  /** Review work, which takes the person to the last affected action or partial answer. */
+  review: boolean;
+};
+
+/**
+ * A run's restart note, from the record (`Run.recovery`), never from words; undefined for a run with
+ * none, which an earlier engine's restart stop (`restarted` alone) draws as it did.
+ */
+export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
+  const recovery = run.recovery;
+  if (recovery === undefined) return undefined;
+  switch (recovery.outcome) {
+    case "resumed":
+      return {
+        kind: "resumed",
+        title: `${bot} picked up where it left off after the engine restarted.`,
+        lines: [],
+        sendAgain: false,
+        review: false,
+      };
+    case "waiting":
+      // Its question's card, answerable, and the bar that says it asked, say it all.
+      return { kind: "waiting", title: "", lines: [], sendAgain: false, review: false };
+    case "not-resumed": {
+      const reason = recoveryReasonLine(recovery.reasons, true);
+      return {
+        kind: "not-resumed",
+        title: `${bot} stopped when Clawtrate restarted.`,
+        lines: reason === undefined ? [] : [reason],
+        sendAgain: true,
+        review: false,
+      };
+    }
+    case "unknown": {
+      const reason = recoveryReasonLine(recovery.reasons, false);
+      return {
+        kind: "unknown",
+        title: `${bot} couldn't continue after the engine restarted.`,
+        lines: [
+          ...(recovery.action === true ? ["Check whether the last action finished."] : []),
+          ...(reason === undefined ? [] : [reason]),
+        ],
+        sendAgain: false,
+        review: recovery.target !== undefined,
+      };
+    }
+  }
 }

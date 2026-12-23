@@ -21,7 +21,7 @@ export function StudioNotice({ open }: { open(): void }) {
             open();
           },
         },
-        ...(result.undo ? { second: { label: "Undo", onSelect: result.undo } } : {}),
+        ...(result.undo ? { second: { label: "Undo", undo: true, onSelect: result.undo } } : {}),
       }}
       dismiss={session.dismiss}
     />

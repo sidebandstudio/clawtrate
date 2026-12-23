@@ -257,7 +257,9 @@ export function FirstBot({
             (ready || failed) && (
               <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
                 <Txt size={S["text-sm"]} color="text-muted">
-                  {failed ? `Couldn't load the accounts on ${machine}.` : noAccountsOn(machine)}
+                  {failed
+                    ? `Couldn't load the accounts on ${machine}.`
+                    : noAccountsOn(machine, state.accounts)}
                 </Txt>
                 <Button
                   testID="first-bot-refresh"

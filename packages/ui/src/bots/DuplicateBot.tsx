@@ -15,7 +15,6 @@ import {
   type ConnectionState,
   type GatewayAccount,
   type ReadStamp,
-  type HostInfo,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -51,14 +50,12 @@ export function DuplicateBot({
   bot,
   bots,
   connection,
-  info,
   onClose,
 }: {
   bot: { id: string; name: string };
   /** The bots the app holds: whether the engine's refusal is of the name. */
   bots: readonly Pick<Bot, "id" | "name">[];
   connection: ConnectionState;
-  info: HostInfo;
   /** Unused: the copy's account was the gateway's to choose. */
   accounts?: GatewayAccount[];
   /** `open`: the copy to open, once it is made or the person chose "Open". */
@@ -122,7 +119,7 @@ export function DuplicateBot({
   useEffect(load, [load]);
 
   const sourceName = "source" in phase ? phase.source.name : bot.name;
-  const offer = copyOffer(connection, info);
+  const offer = copyOffer(connection);
   const on = machineName(connection);
   const busy = phase.at === "making" || (phase.at === "unconfirmed" && phase.checking === true);
 

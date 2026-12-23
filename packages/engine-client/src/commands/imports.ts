@@ -6,7 +6,8 @@ import {
   gatewayStamp,
   MAX_IMPORT_BOTS,
   sameStamp,
-  type HelloStamp,
+  CHANGED_WHILE_CHOOSING,
+  type ImportStamp,
   type ImportBotPreview,
   type ImportLeftItem,
   type ImportProduct,
@@ -72,13 +73,14 @@ export const START_ELSEWHERE = "That start can't be checked on this connection."
  * connection the window stamped and only with `manage`; null when the host no longer holds it for
  * this window (another document, or never). Anything else throws: the window asks again later.
  */
-function heldStart(viewer: Viewer, ref: string, stamp: HelloStamp): HeldStart | null {
+function heldStart(viewer: Viewer, ref: string, stamp: ImportStamp): HeldStart | null {
   const { client, recovery, signal } = viewer;
   const start = recovery?.held(ref);
   if (start === undefined || signal.aborted) return null;
   heldToHello(client, stamp);
   const now = client.state.connection;
-  if (now.status !== "connected" || now.gatewayId !== start.engine || !now.canAdmin)
+  if (now.clientId !== stamp.clientId) throw new Error(CHANGED_WHILE_CHOOSING);
+  if (now.status !== "connected" || now.gatewayId !== start.engine || !now.canManage)
     throw new Error(START_ELSEWHERE);
   return start;
 }
@@ -196,7 +198,10 @@ export const IMPORT_COMMANDS = {
     }
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
-  async importStart({ home, path, bots, agent, pictures, stamp }, { client, signal, recovery }) {
+  async importStart(
+    { home, path, bots, agent, pictures, stamp, ref: requested },
+    { client, signal, recovery },
+  ) {
     onThisConnection(client, stamp, signal);
     // Its own id, made for this start only: what the engine answers for, if its answer is lost.
     const startId = `import-start:${randomHex()}`;
@@ -223,7 +228,7 @@ export const IMPORT_COMMANDS = {
       if (!(error instanceof OutcomeUnknownError)) throw error;
       const importId = error.made?.[0];
       if (importId !== undefined) return { importId, unconfirmed: true as const };
-      const ref = attempt === undefined ? null : recovery!.install(attempt, startId);
+      const ref = attempt === undefined ? null : recovery!.install(attempt, startId, requested);
       return ref === null
         ? { importId: null, unconfirmed: true as const }
         : { importId: null, unconfirmed: true as const, ref };

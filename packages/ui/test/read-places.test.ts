@@ -94,6 +94,25 @@ describe("F-634: a file reopens at the same place", () => {
     expect(topOf(unscrolled.body, unscrolled.scroller)).toBeNull();
   });
 
+  it("#3463 F-634: resizing between sheets keeps the space before the next paragraph", () => {
+    const pane = fakePane(20, 50, 410, 150);
+    const top = topOf(pane.body, pane.scroller)!;
+    expect(top).toEqual({ at: 3, within: 0, gap: 40 });
+    const narrow = fakePane(15, 50, 0, 120);
+    scrollToTop(narrow.body, narrow.scroller, top);
+    expect(narrow.scroller.scrollTop).toBe(320);
+  });
+
+  it("#3463 F-634: a fast scroll near the end of a long document measures only a few blocks", () => {
+    const pane = fakePane(20, 5_000, 99_970);
+    expect(topOf(pane.body, pane.scroller)).toEqual({ at: 4_998, within: 0.5 });
+    expect(pane.reads()).toBeLessThan(16);
+    pane.scroller.scrollTop = 99_980;
+    expect(topOf(pane.body, pane.scroller)).toEqual({ at: 4_999, within: 0 });
+    pane.scroller.scrollTop = 100_000;
+    expect(topOf(pane.body, pane.scroller)).toBeNull();
+  });
+
   it("F-634: Source stays Source: the view is kept with the place, for its content", () => {
     start();
     keepPlace(where("task:notes/inventory.md"), {
@@ -362,14 +381,20 @@ describe("F-634: a recording reopens where it was paused", () => {
 });
 
 /** A pane of `count` lines `height` px high, from the scroller's top, scrolled to `scrollTop`. */
-function fakePane(height: number, count: number, scrollTop: number) {
+function fakePane(height: number, count: number, scrollTop: number, step = height) {
+  let reads = 0;
   const scroller = { scrollTop, getBoundingClientRect: () => ({ top: 0 }) };
   const lines = Array.from({ length: count }, (_, at) => ({
     getBoundingClientRect: () => {
-      const top = at * height - scroller.scrollTop;
+      reads += 1;
+      const top = at * step - scroller.scrollTop;
       return { top, bottom: top + height, height };
     },
   }));
   const body = { querySelectorAll: () => lines };
-  return { body: body as unknown as HTMLElement, scroller: scroller as unknown as HTMLElement };
+  return {
+    body: body as unknown as HTMLElement,
+    scroller: scroller as unknown as HTMLElement,
+    reads: () => reads,
+  };
 }

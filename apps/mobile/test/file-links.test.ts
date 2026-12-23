@@ -40,8 +40,6 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/host/index.ts", () => ({}));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const ENGINE = "engine-1";
 const TASK = "task-1";
 const drawnOn = { gatewayId: ENGINE, target: 1, connectedAt: 20 };

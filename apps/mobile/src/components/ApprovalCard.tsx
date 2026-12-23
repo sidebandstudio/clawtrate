@@ -1,18 +1,70 @@
 import {
+  allowedActionOf,
+  ALWAYS_ANY_SITE,
   approvalHeadline,
+  COMMAND_ASK_LINES,
+  commandStart,
   decisionRefusal,
+  shownExactly,
+  WEB_ASK_CHARS,
+  webAsk,
   type ApprovalCard as Approval,
+  type ApprovalDecision,
   type Bot,
+  type ConnectionState,
   type GatewayStamp,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
-import { View } from "react-native";
-import { resolvedView, sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
+import { useWindowDimensions, View } from "react-native";
+import { alwaysAllowedLine } from "../../../../packages/ui/src/bots/rule-words.ts";
+import {
+  allowLabel,
+  resolvedView,
+  sendableDecisions,
+} from "../../../../packages/ui/src/cards/model.ts";
+import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
+import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
+import { allowedOn, availableMac, engineMachine } from "../../../../packages/ui/src/format.ts";
+import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
+import { FileNames } from "./FileNames.tsx";
+import { MailCard } from "./MailCard.tsx";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
+
+const MONO = { size: S["text-sm"], style: { fontFamily: FONTS.mono } };
+
+/**
+ * The start of a command (`commandStart`), three lines at most. The system marks a cut within a line
+ * with "…"; one that falls at a line break gets its mark here, once the lines are laid out.
+ */
+function CommandStart({ text }: { text: string }) {
+  const { width, fontScale } = useWindowDimensions();
+  const at = `${width} ${fontScale} ${text}`;
+  const [cut, setCut] = useState({ at: "", text: "" });
+  const marked = cut.at === at;
+  return (
+    <Txt
+      {...MONO}
+      testID="approval-asked"
+      numberOfLines={COMMAND_ASK_LINES}
+      onTextLayout={
+        marked
+          ? undefined
+          : ({ nativeEvent: { lines } }) => {
+              const drawn = lines.map((line) => line.text).join("");
+              if (lines.length >= COMMAND_ASK_LINES && drawn.length < text.length)
+                setCut({ at, text: `${drawn.trimEnd()}…` });
+            }
+      }
+    >
+      {marked ? cut.text : text}
+    </Txt>
+  );
+}
 
 export function ApprovalCard({
   card,
@@ -20,50 +72,112 @@ export function ApprovalCard({
   taskKey,
   opened,
   enabled,
+  connection,
+  onRules,
 }: {
   card: Approval;
   bot: Bot;
   taskKey: string;
   opened: GatewayStamp;
   enabled: boolean;
+  connection: ConnectionState;
+  /** Opens the bot's Rules, where an action allowed for good is taken back. */
+  onRules?: (() => void) | undefined;
 }) {
   const { client, send, redact } = useRuntime();
   const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState(false);
   const pending = useRef(false);
-  const [busy, setBusy] = useState<"allow-once" | "deny" | null>(null);
-  const prompt = card.plugin?.title ?? "";
-  const headline = card.action ? approvalHeadline(card.action, prompt) : null;
-  const title = redact(headline?.words ?? prompt);
-  const call = headline && redact(headline.call);
-  const callText = call && (
-    <Txt testID="approval-call" size={S["text-sm"]} style={{ fontFamily: FONTS.mono }}>
-      {call}
+  const [busy, setBusy] = useState<ApprovalDecision | null>(null);
+  if (card.action?.mail)
+    return (
+      <MailCard
+        card={card}
+        mail={card.action.mail}
+        bot={bot}
+        taskKey={taskKey}
+        opened={opened}
+        enabled={enabled}
+      />
+    );
+  const asked = card.plugin?.title ?? "";
+  const prompt = card.action?.computer === "consent" ? macAsk(asked, allowedOn(connection)) : asked;
+  // What a bot asks to change is one of its settings: only who may change that may allow it.
+  const control = card.action?.macControl !== undefined;
+  const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
+  const mac = control ? engineMachine(connection) : undefined;
+  const asks = control
+    ? macControlWords(bot.name, mac)
+    : card.stopAsking && stopAskingWords(bot.name);
+  const mayChange = (now: ConnectionState) =>
+    control ? availableMac(now) !== undefined : now.canManage;
+  const title = redact(asks?.title ?? headline?.words ?? prompt);
+  const reason = asks?.line ?? card.action?.reason;
+  // A credential is hidden before a long address is cut, so the cut leaves no part of one.
+  const web = headline && webAsk(card.action, redact(prompt));
+  // A command still to be allowed: what would not show is written as its code, here and in Details.
+  const command =
+    headline && card.status === "pending" && card.action?.kind === "command" && card.action.command
+      ? shownExactly(redact(card.action.command))
+      : null;
+  const call = command ?? (headline && redact(headline.call));
+  // The address or the search a web request is for: on the card itself, and text alone.
+  const webText = web && web.short(WEB_ASK_CHARS);
+  const mono = (testID: string, text: string) => (
+    <Txt testID={testID} {...MONO}>
+      {text}
     </Txt>
   );
+  const allowed = card.decision === "allow-always" ? allowedActionOf(card.action) : null;
+  if (card.status === "allowed" && allowed) {
+    const line = redact(alwaysAllowedLine(bot.name, allowed));
+    return (
+      // Inset as the chat's engine lines are, with Rules under it at the same edge.
+      <View style={{ alignItems: "flex-start", paddingHorizontal: 14, paddingTop: 5 }}>
+        <Txt testID="approval-always-line" size={S["text-sm"]} color="text-muted">
+          {line}
+        </Txt>
+        {onRules && (
+          <Button
+            testID="approval-rules"
+            label="Rules"
+            variant="quiet"
+            small
+            spoken={`${bot.name}'s rules`}
+            onPress={onRules}
+            style={{ paddingHorizontal: 0 }}
+          />
+        )}
+      </View>
+    );
+  }
   if (card.status !== "pending") {
-    const { tag } = resolvedView(card, [bot], bot, undefined);
+    const { tag, sentence } = resolvedView(card, [bot], bot, undefined, mac);
+    const outcome = asks ? redact(sentence) : title;
     return (
       <RequestFrame
         testID="approval-folded"
         folded
-        label={[`${tag}. ${title}`, call].filter(Boolean).join(". ")}
+        label={[`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ")}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
-        <Txt color="text-muted">{title}</Txt>
-        {callText}
+        <Txt color="text-muted">{outcome}</Txt>
+        <FileNames files={card.plugin?.files} />
+        {call && mono("approval-call", webText ?? call)}
       </RequestFrame>
     );
   }
 
-  const decisions = sendableDecisions(card, false);
-  const decide = async (decision: "allow-once" | "deny") => {
+  const decisions = sendableDecisions(card, false, connection);
+  const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (
       !enabled ||
       pending.current ||
       !state.connection.canApprove ||
+      (asks && decision !== "deny" && !mayChange(state.connection)) ||
       sendWait(opened, state) !== null
     )
       return;
@@ -80,6 +194,11 @@ export function ApprovalCard({
         expiresInDays: null,
         shownDigest: null,
       });
+      void Haptics.notificationAsync(
+        decision === "deny"
+          ? Haptics.NotificationFeedbackType.Warning
+          : Haptics.NotificationFeedbackType.Success,
+      ).catch(() => {});
     } catch (reason) {
       setError(refusalWords(reason, redact));
     } finally {
@@ -87,6 +206,18 @@ export function ApprovalCard({
       setBusy(null);
     }
   };
+  const always = decisions.has("allow-always");
+  const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
+    <Button
+      testID={testID}
+      label={label}
+      style={{ minHeight: TOUCH.taskRow }}
+      {...(primary ? { variant: "primary" as const } : {})}
+      disabled={!enabled || busy !== null}
+      busy={busy === decision}
+      onPress={() => void decide(decision)}
+    />
+  );
   return (
     <RequestFrame testID="approval-card">
       <Txt size={S["text-sm"]} weight="medium" color="warn">
@@ -95,32 +226,37 @@ export function ApprovalCard({
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {title}
       </Txt>
-      {callText}
-      {card.action?.reason && (
+      <FileNames files={card.plugin?.files} />
+      {webText && mono("approval-asked", webText)}
+      {command && <CommandStart text={commandStart(command)} />}
+      {reason && (
         <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
-          {redact(card.action.reason)}
+          {redact(reason)}
         </Txt>
       )}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-        {decisions.has("allow-once") && (
+      {/* What runs, as the agent asked for it, one step down. */}
+      {call && (
+        <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
           <Button
-            testID="approval-approve"
-            label="Approve"
-            style={{ minHeight: TOUCH.taskRow }}
-            variant="primary"
-            disabled={!enabled || busy !== null}
-            busy={busy === "allow-once"}
-            onPress={() => void decide("allow-once")}
+            testID="approval-details"
+            label={details ? "Hide details" : "Details"}
+            variant="quiet"
+            small
+            onPress={() => setDetails(!details)}
+            // Its words line up with the card's text above.
+            style={{ paddingHorizontal: 0 }}
           />
-        )}
-        <Button
-          testID="approval-deny"
-          label="Deny"
-          style={{ minHeight: TOUCH.taskRow }}
-          disabled={!enabled || busy !== null}
-          busy={busy === "deny"}
-          onPress={() => void decide("deny")}
-        />
+          {details && mono("approval-call", call)}
+        </View>
+      )}
+      {asks && !mayChange(connection) && <Txt color="text-muted">{redact(asks.notHere)}</Txt>}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+        {(!asks || mayChange(connection)) &&
+          decisions.has("allow-once") &&
+          answer("allow-once", allowLabel({ always }), "approval-approve", true)}
+        {always &&
+          answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
+        {answer("deny", "Don't allow", "approval-deny")}
       </View>
       {error && (
         <Txt accessibilityRole="alert" size={S["text-sm"]} color="danger">

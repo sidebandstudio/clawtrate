@@ -149,10 +149,10 @@ async function open(
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
-  await expect(settings.getByRole("heading", { name: "Machines" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Computers" })).toBeVisible();
   return settings;
 }
 
@@ -181,22 +181,48 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme);
         const here = settings.locator('[data-machine="here"]');
         await expect(here).toContainText("This MacYour bots");
-        await expect(here).toContainText("Bots here work while this Mac is on.");
-        await expect(settings.getByText("Over SSH, or with a setup code")).toBeVisible();
-        await expect(settings.getByText("Connect a phone to this Mac")).toBeVisible();
+        await expect(here).toContainText("This device");
+        await expect(settings.getByRole("button", { name: "Add computer" })).toBeVisible();
+        // The fixture's engine has an iPhone paired: the row names it.
+        await expect(settings.getByTestId("settings-your-phone")).toContainText("iPhonePaired");
         await picture(page, name("here"));
       });
 
-      test("an SSH machine where the bots live, and This Mac with Switch", async ({ page }) => {
+      test("#3725: get the iPhone beta without making a setup code", async ({ page }) => {
+        const settings = await open(page, theme);
+        const link = settings.getByRole("link", { name: "Get the iPhone app on TestFlight" });
+        await expect(link).toHaveAttribute("href", "https://testflight.apple.com/join/eHGeScRV");
+        await expect(link).toHaveAttribute("target", "_blank");
+        await link.click({ trial: true });
+        const button = settings.getByRole("button", { name: "Show QR code" });
+        await expect(button).toHaveAttribute("aria-expanded", "false");
+        await button.click();
+        const code = settings.getByRole("img", { name: "QR code for Clawtrate on TestFlight" });
+        await expect(code).toBeVisible();
+        await expect(page.getByRole("img", { name: "QR code of the setup code" })).toHaveCount(0);
+        await expect(settings.getByTestId("machine-page")).toHaveCount(0);
+        await code.scrollIntoViewIfNeeded();
+        await picture(page, name("iphone"));
+        await settings.getByRole("button", { name: "Hide QR code" }).click();
+        await expect(code).toHaveCount(0);
+        await expect(button).toHaveAttribute("aria-expanded", "false");
+      });
+
+      test("an SSH machine where the bots live, and This Mac with Switch on its page", async ({
+        page,
+      }) => {
         const settings = await open(page, theme, onBox());
         const box = settings.locator('[data-machine="ssh"]');
         await expect(box).toContainText("homelabYour bots");
-        await expect(box).toContainText("Over SSH");
+        await expect(box).toContainText("SSH · ");
         await expect(box).toContainText("Connected");
-        await expect(
-          settings.locator('[data-machine="here"]').getByRole("button", { name: "Switch" }),
-        ).toBeVisible();
+        const here = settings.locator('[data-machine="here"]');
+        await expect(here.getByRole("button", { name: "Switch" })).toHaveCount(0);
         await picture(page, name("ssh"));
+        await machinePage(page, settings, "here");
+        await expect(settings.getByTestId("machine-page").getByRole("button")).toHaveText([
+          "Switch",
+        ]);
       });
 
       test("the SSH machine's page, connected", async ({ page }) => {
@@ -312,6 +338,28 @@ for (const theme of ["dark", "light"] as const) {
         await expect(settings.getByText(/Can't reach/)).toHaveCount(0);
       });
 
+      test("#3744: the SSH machine's page while its engine restarts on its own update: said so, with nothing to press", async ({
+        page,
+      }) => {
+        const wait = { since: NOW.getTime() - 20_000, failed: 1 };
+        const settings = await open(page, theme, onBox({ status: "reconnecting", wait }));
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            }
+          ).clawtrateFixture;
+          fixture.setState((state) => ({ ...state, engineUpdate: { phase: "restarting" } }));
+        });
+        await machinePage(page, settings, "ssh");
+        const card = settings.getByTestId("other-waiting");
+        await expect(card.getByRole("status")).toHaveText("Engine restarting…");
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await picture(page, name("ssh-restarting"));
+      });
+
       test("F-150: the SSH machine's page once the host gave up: what to check, and Try again", async ({
         page,
       }) => {
@@ -324,7 +372,7 @@ for (const theme of ["dark", "light"] as const) {
         await machinePage(page, settings, "ssh");
         const card = settings.getByTestId("other-waiting");
         await expect(card.getByRole("status")).toHaveText(
-          "Can't reach homelab.Check that the machine is online.",
+          "Can't reach homelab.Check that the computer is online.",
         );
         await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
         await picture(page, name("ssh-unreachable"));
@@ -353,7 +401,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("remove"));
       });
 
-      for (const at of ["reach", "running"]) {
+      for (const at of ["reach", "running", "program"]) {
         test(`a removal that failed at ${at}`, async ({ page }) => {
           const settings = await open(page, theme, onBox(), { state: "remove-failed", at });
           await machinePage(page, settings, "ssh");
@@ -361,9 +409,13 @@ for (const theme of ["dark", "light"] as const) {
           await sheet.getByRole("button", { name: "Remove", exact: true }).click();
           await expect(
             sheet.getByText(
-              at === "reach"
-                ? "Couldn't reach homelab to remove Clawtrate."
-                : "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
+              {
+                reach: "Couldn't reach homelab to remove Clawtrate.",
+                running:
+                  "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
+                program:
+                  "Clawtrate was stopped on homelab but couldn't be deleted. Bots there aren't running.",
+              }[at]!,
             ),
           ).toBeVisible();
           await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
@@ -476,7 +528,8 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     }, status);
   const addHomelab = async (page: Page) => {
     const settings = await open(page, "dark");
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add computer/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const sheet = page.getByTestId("add-machine");
     await sheet.getByRole("textbox").fill("homelab");
     await sheet.getByRole("button", { name: "Add" }).click();
@@ -511,11 +564,11 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     await run.getByRole("button", { name: "Back" }).click();
     await expect(run).toHaveCount(0);
     await expect(page.getByTestId("add-machine")).toHaveCount(0);
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     await expect(run.getByText("Connecting over SSH…")).toBeVisible();
     await page.keyboard.press("Escape");
     await setRun(page, "stopped");
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
   });
 });

@@ -71,18 +71,8 @@
 :root[data-look-font] .conversation :is(.composer-input, .title-pill-name) {
   font-family: var(--chat-font);
 }
-:root:is([data-look-density="compact"], [data-look-density="airy"]) .conversation .turn + .turn {
-  margin-top: var(--chat-gap);
-}
-:root:is([data-look-density="compact"], [data-look-density="airy"])
-  .conversation
-  .turn[data-role="assistant"]
-  + .turn[data-role="assistant"],
-:root:is([data-look-density="compact"], [data-look-density="airy"])
-  .conversation
-  .turn[data-role="user"]
-  + .turn[data-role="user"] {
-  margin-top: 5px;
+:root:is([data-look-density="compact"], [data-look-density="airy"]) .conversation {
+  --chat-continuation-gap: 5px;
 }
 :root[data-look-font] .rail .bot-list :is(.bot, .task),
 .ap-sample-bot {
@@ -106,13 +96,15 @@
 .main-pane[data-settings] .conversation > .chat-landscape {
   display: none;
 }
-.chat-landscape canvas {
+.chat-landscape canvas,
+.wallpaper-hold[data-kind="scene"] > canvas {
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: 71% 52%;
 }
-.chat-landscape::after {
+.chat-landscape::after,
+.wallpaper-hold[data-kind="scene"]::after {
   content: "";
   position: absolute;
   inset: 0;

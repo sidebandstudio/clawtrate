@@ -7,7 +7,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts"
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ENGINE = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers&wifi=off`;
-const GATEWAY = ENGINE.replace("&wifi=off", "");
+const GATEWAY = `gateway=on&${ENGINE.replace("&wifi=off", "")}`;
 
 test.use(contextFor(WIDE, "dark"));
 
@@ -148,7 +148,7 @@ test("F-784 F-634: a task's PDF changed while it is open keeps the page it is th
   // The bot writes a new version while it is open: the Library's list, fetched again as the tab
   // shows again, says it changed, and the reader reads it again.
   await page.evaluate(() => ((globalThis as { ledgerChanged?: boolean }).ledgerChanged = true));
-  await page.getByRole("tab", { name: "Instructions" }).click();
+  await page.getByRole("tab", { name: "Details" }).click();
   await page.getByRole("tab", { name: "Library" }).click();
   await expect(reader(page).locator(".pdf-page").first()).toContainText("Ledger, revised", {
     timeout: 20_000,
@@ -179,7 +179,7 @@ test("F-784 F-634: a task's PDF read again unchanged keeps its viewer, its page 
     .locator(".pdf-viewer")
     .evaluate((viewer) => ((viewer as HTMLElement & { seen?: boolean }).seen = true));
   // The list fetched again as the tab shows again: the file has not changed.
-  await page.getByRole("tab", { name: "Instructions" }).click();
+  await page.getByRole("tab", { name: "Details" }).click();
   await page.getByRole("tab", { name: "Library" }).click();
   await expect(pageField(page)).toHaveValue("4");
   await expect(reader(page).getByRole("textbox", { name: "Find in this file" })).toHaveValue(

@@ -4,11 +4,14 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { LIVE_FOLD, openLiveFold } from "./folds.ts";
+import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
+import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
@@ -17,6 +20,7 @@ import {
   gatewayStamp,
   type ComputerUseChange,
   isTerminal,
+  refusedWeekLimit,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -30,27 +34,36 @@ import { shallowEqual, useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { CloseIcon, WarnIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import {
   botOfSession,
   endingOf,
   folderExplains,
   folderWords,
   replyCutOff,
+  restartNoteOf,
   steersMayRun,
   handoffLines,
   stoppedWithLines,
   type HandoffLine,
   turnErrorOf,
+  REASON_UNDER_DETAILS,
   type Resend,
 } from "./live.ts";
+import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
+import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
+import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { useMessageEnv } from "./Messages.tsx";
+import { MessageUnit, useMessageEnv, useMessageTranscript } from "./Messages.tsx";
+import { BriefReply } from "./brief/BriefReply.tsx";
+import { drawnBrief } from "./brief/words.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { transcriptInSync } from "./live-flags.ts";
+
+const NOT_SENT_AGAIN = "Couldn't send it again.";
 
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
@@ -69,13 +82,14 @@ export function OutgoingBubble({
     void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
+  const hasText = message.text.trim() !== "";
   let caption: ReactNode = null;
   switch (message.status) {
     case "sent":
       // Until the gateway's record shows it joined the run (docs/research/steer-stop.md); once it
       // did, it is the person's message like any other, with no caption.
       if (message.mode === "steer" && message.steer !== "joined")
-        caption = <span>Steer requested</span>;
+        caption = <span>Telling it now…</span>;
       break;
     case "awaiting-access":
     case "sending":
@@ -136,24 +150,27 @@ export function OutgoingBubble({
     >
       {/* Passages quoted with "Ask about this" stand above the words. */}
       {message.quotes && <SentReplyQuotes messageKey={message.id} quotes={message.quotes} />}
-      <PersonText
-        text={message.text}
-        bubble={(words) => (
-          <div
-            className="msg"
-            data-role="user"
-            data-pending={accepted ? undefined : "held"}
-            role="group"
-            aria-label="You"
-          >
-            <div className="bubble">{words}</div>
-          </div>
-        )}
-      />
-      {!message.text.trim() && (
+      {!hasText && (
         <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"} />
       )}
-      <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments} />
+      <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments}>
+        {hasText && (
+          <PersonText
+            text={message.text}
+            bubble={(words) => (
+              <div
+                className="msg"
+                data-role="user"
+                data-pending={accepted ? undefined : "held"}
+                role="group"
+                aria-label="You"
+              >
+                <div className="bubble">{words}</div>
+              </div>
+            )}
+          />
+        )}
+      </SentFiles>
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
@@ -166,16 +183,33 @@ export function OutgoingBubble({
 /**
  * A run's reply while the engine holds it: while it is written, three dots in its place, its words
  * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
- * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
+ * cut off keeps its text. A failure's is captioned "Couldn't finish", as its card says; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
   const botName = useMessageEnv()?.botName;
+  const transcript = useMessageTranscript();
   if (!run.text || echoesRunError(run.text, run)) return null;
   // Written until the gateway reports the reply complete or the run is over: pressing Stop does
   // not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
   const id = run.textItemId ?? `run:${run.id}`;
   if (streaming) return <ReplyWriting id={id} />;
+  // A brief its run published is drawn as the brief, from the reply's item.
+  const item = run.textItemId
+    ? transcript?.items.find((each) => each.id === run.textItemId)
+    : undefined;
+  // Whole, it can be answered and reacted to like every other message, while the run goes on (#4730).
+  const messageId = item?.messageId;
+  const message = messageId ? { messageId, role: "assistant" as const, text: run.text } : null;
+  const brief = item && drawnBrief(item);
+  if (item && brief)
+    return (
+      <WholeReply id={id}>
+        <MessageUnit message={message}>
+          <BriefReply brief={brief} sentAt={item.timestamp} />
+        </MessageUnit>
+      </WholeReply>
+    );
   // Cut off only if the reply was not complete when the run stopped or failed.
   const cut = replyCutOff(run);
   const gatewayCut = run.cut?.includes("text") ?? false;
@@ -188,14 +222,18 @@ export function RunReply({ run }: { run: Run }) {
   );
   return (
     <WholeReply id={id}>
-      {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
-          gateway cut short is drawn as text, as its saved row is. */}
-      {gatewayCut ? (
-        bubble(run.text)
-      ) : (
-        <WithDrafts text={run.text} messageId={null} bubble={bubble} />
-      )}
-      {gatewayCut && <LiveCutNotice />}
+      <MessageUnit message={gatewayCut ? null : message}>
+        <WithLinkSites>
+          {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+              gateway cut short is drawn as text, as its saved row is. */}
+          {gatewayCut ? (
+            bubble(run.text)
+          ) : (
+            <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+          )}
+          {gatewayCut && <LiveCutNotice />}
+        </WithLinkSites>
+      </MessageUnit>
       {cut && <IncompleteCaption />}
     </WholeReply>
   );
@@ -235,7 +273,7 @@ function WholeReply({ id, children }: { id: string; children: ReactNode }) {
 export function IncompleteCaption() {
   return (
     <div className="msg-caption" data-testid="incomplete">
-      <span>Incomplete</span>
+      <span>Couldn't finish</span>
     </div>
   );
 }
@@ -254,9 +292,9 @@ function HandoffList({ lines }: { lines: readonly HandoffLine[] }) {
       {lines.map((line) =>
         "stopped" in line ? (
           <li key="stopped">
-            Stopped with it:{" "}
+            Also stopped:{" "}
             {line.stopped.map((each, index) => (
-              <Fragment key={each.taskId}>
+              <Fragment key={each.botId}>
                 {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
                 <span data-testid="stop-handoff" data-bot-id={each.botId} data-outcome="stopped">
                   {each.text}
@@ -285,6 +323,52 @@ const nameOfBot =
   (bots: readonly Pick<Bot, "id" | "name">[]) =>
   (id: string): string | undefined =>
     bots.find((each) => each.id === id)?.name;
+
+/**
+ * Takes the person to where a run's work stood when the engine restarted (`target`), from its
+ * note's button (`from`): the action or the reply of this run, never another's with the same id,
+ * opening whatever folds it; nothing when it is not drawn. The run's own line holds it, or else the
+ * run's cards drawn by its note: the nearest before it, or after.
+ */
+function reviewWork(run: Run, from: HTMLElement): void {
+  const target = run.recovery?.target;
+  if (target === undefined) return;
+  const by = target.kind === "step" ? "data-call" : "data-item";
+  const drawn = [
+    ...document.querySelectorAll<HTMLElement>(`.transcript [${by}="${CSS.escape(target.id)}"]`),
+  ];
+  const lineOf = (element: HTMLElement) =>
+    element.closest<HTMLElement>(".run-line[data-run]")?.dataset.run;
+  const loose = drawn.filter((element) => lineOf(element) === undefined);
+  const before = (element: HTMLElement) =>
+    (element.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const found =
+    drawn.find((element) => lineOf(element) === run.id) ??
+    loose.filter(before).at(-1) ??
+    loose.find((element) => !before(element));
+  if (found === undefined) return;
+  const panel = found.closest<HTMLElement>(LIVE_FOLD);
+  if (panel) openLiveFold(panel);
+  // Every fold it is in, the run's line and a group of its actions alike.
+  for (let holder = found.parentElement; holder !== null; holder = holder.parentElement) {
+    if (holder instanceof HTMLDetailsElement && !holder.open) holder.open = true;
+  }
+  scrollToMessage(found, "center");
+  found.dataset.flash = "true";
+  found.addEventListener("animationend", () => delete found.dataset.flash, { once: true });
+}
+
+/** A run a restart put back, once its agent took it again: one quiet line, from the record. */
+export function ResumedNote({ run, bot }: { run: Run; bot: Pick<Bot, "name"> }) {
+  const note = restartNoteOf(run, bot.name);
+  if (note?.kind !== "resumed") return null;
+  return (
+    <div className="turn-note" data-testid="restart-note" data-run={run.id}>
+      <span aria-hidden="true" />
+      <p>{note.title}</p>
+    </div>
+  );
+}
 
 /**
  * How a run ended, and, on the engine, for one that completed or failed with the runs its messages
@@ -340,15 +424,51 @@ function RunEndingCard({
     }),
     shallowEqual,
   );
+  // The failed call the turn ended on stands above the card with its reason (#3339).
+  const reasonInView = useReasonInView(run.id);
+  // Review work goes only where there is something to go to (#3888): a step the conversation draws,
+  // which with Show commands off is only the failed call a run stays in view with, and a reply
+  // the conversation holds.
+  const [commandsShown] = useShowCommands();
+  const keptCall = useKeptCall(run.id);
+  const target = run.recovery?.target;
+  const reviewable =
+    target?.kind === "step"
+      ? commandsShown ||
+        (keptCall !== undefined &&
+          run.steps.some(
+            (step) =>
+              (step.id === target.id || step.toolCallId === target.id) &&
+              step.toolCallId === keptCall,
+          ))
+      : target?.kind === "reply" && transcript.items.some((item) => item.id === target.id);
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  /** Try again refused at the bot's weekly limit. */
+  const [atLimit, setAtLimit] = useState<AtWeekLimit | null>(null);
+  const beforeRetry = () => {
+    setRetryError(null);
+    setAtLimit(null);
+    setRetrying(true);
+  };
+  const retryRefused = (error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    const refused = refusedWeekLimit(error);
+    if (refused) setAtLimit({ refused, reason });
+    else setRetryError(reason);
+  };
   const [retrying, setRetrying] = useState(false);
   // A used-up card stands only until its reset: then the not-run card shows, with Try again. Its
-  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first.
+  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first,
+  // and as the week a weekly limit refused it in ends.
   const usageLimited = run.error?.kind === "usage-limit";
-  const now = useNowUntil(
-    usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : [],
-  );
+  const now = useNowUntil([
+    ...(usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : []),
+    atLimit?.refused.resetsAt,
+  ]);
+  // While the limit refuses it, Try again would only be refused again: the refusal's own buttons
+  // stand in its place.
+  const refusing = useStillRefused(atLimit?.refused, bots, now);
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
@@ -401,19 +521,24 @@ function RunEndingCard({
   const behind =
     connection?.engine === true &&
     (connection.status !== "connected" || !transcriptInSync(connection, transcript));
-  if (ending.kind === "stopped" && run.restarted) {
+  // What a restart did to the run, from the record; an earlier engine's restart stop says only
+  // `restarted`, and is drawn as it was.
+  const restart = restartNoteOf(run, bot.name);
+  // A run waiting on its question says nothing here: its card, which stays answerable, and the
+  // bar that says it asked, say it.
+  if (ending.kind === "stopped" && restart?.kind === "waiting") return null;
+  if (ending.kind === "stopped" && (run.restarted || restart) && restart?.kind !== "resumed") {
     // A run with no message of its own here (one a history window began inside) has nothing to send.
-    const messageId = run.anchorItemId;
+    // Only a run whose message never reached its agent offers to send it again.
+    const messageId = restart === undefined || restart.sendAgain ? run.anchorItemId : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
-    const sendAgain = () => {
+    const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
-      setRetryError(null);
-      setRetrying(true);
+      beforeRetry();
+      const past = pastWeek && { pastWeekLimit: true as const };
       void bridge
-        .invoke({ type: "sendAgain", key: taskKey, messageId })
-        .catch((error: unknown) =>
-          setRetryError(error instanceof Error ? error.message : String(error)),
-        )
+        .invoke({ type: "sendAgain", key: taskKey, messageId, ...past })
+        .catch(retryRefused)
         .finally(() => setRetrying(false));
     };
     return (
@@ -421,24 +546,55 @@ function RunEndingCard({
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <div>
           <p>
-            <b>{bot.name} stopped when Clawtrate restarted.</b>
-            {messageId && (
+            <b>{restart?.title ?? `${bot.name} stopped when Clawtrate restarted.`}</b>
+            {messageId && !refusing && (
               <>
                 {" "}
                 <button
+                  ref={retryRef}
                   type="button"
                   className="button"
                   data-size="sm"
                   disabled={retrying || behind}
-                  onClick={sendAgain}
+                  onClick={() => sendAgain()}
                 >
                   Try again
                 </button>
               </>
             )}
           </p>
+          {restart?.lines.map((line) => (
+            <p key={line} data-testid="restart-line">
+              {line}
+            </p>
+          ))}
+          {/* Review work only where it has somewhere to go. */}
+          {restart?.review && reviewable && (
+            <p>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={(event) => reviewWork(run, event.currentTarget)}
+              >
+                Review work
+              </button>
+            </p>
+          )}
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
           {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
+          {atLimit && (
+            <WeekLimitRefusal
+              at={atLimit}
+              title={NOT_SENT_AGAIN}
+              replaces
+              announce={announce}
+              fallbackFocus={retryRef}
+              disabled={retrying || behind}
+              onSend={() => sendAgain(true)}
+              onOver={() => setAtLimit(null)}
+            />
+          )}
         </div>
       </div>
     );
@@ -453,7 +609,7 @@ function RunEndingCard({
         <div>
           {ending.timeouts !== null ? (
             <p>
-              <b>Stopped after {ending.timeouts} tool calls in a row timed out.</b> The machine{" "}
+              <b>Stopped: {ending.timeouts} steps in a row got no answer.</b> The computer{" "}
               {bot.name} works on may not be responding. Completed actions are not undone.
             </p>
           ) : ending.followUp ? (
@@ -508,6 +664,16 @@ function RunEndingCard({
         <p>
           <b>Finished before Stop took effect.</b> The turn completed normally.
         </p>
+      </div>
+    );
+  }
+  // On the engine, a run its machine dropped before its end was known: the engine's own line, and
+  // nothing offered, since it never restarts by itself.
+  if (connection?.engine === true && run.error?.kind === "machine-away") {
+    return (
+      <div className="turn-note" data-testid="cut-off-note" data-run={run.id}>
+        <span aria-hidden="true" />
+        <p>{run.error.message}</p>
       </div>
     );
   }
@@ -566,22 +732,24 @@ function RunEndingCard({
   const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
-  const tryAgain = () => {
+  const tryAgain = (pastWeek = false) => {
     if (!resend || behind) return;
-    setRetryError(null);
-    setRetrying(true);
+    beforeRetry();
+    const past = pastWeek && { pastWeekLimit: true as const };
     const again = notRun
       ? bridge.invoke({
           type: "retryNotRun",
           key: taskKey,
           runId: run.id,
           stamp: gatewayStamp(connection),
+          ...past,
         })
       : resend.kind === "again"
         ? bridge.invoke({
             type: "sendAgain",
             key: taskKey,
             messageId: resend.messageId,
+            ...past,
           })
         : resend.kind === "retained"
           ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
@@ -593,12 +761,20 @@ function RunEndingCard({
               attachmentIds: [],
               ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
             });
-    void again
-      .catch((error: unknown) =>
-        setRetryError(error instanceof Error ? error.message : String(error)),
-      )
-      .finally(() => setRetrying(false));
+    void again.catch(retryRefused).finally(() => setRetrying(false));
   };
+  const refusedAtLimit = atLimit && (
+    <WeekLimitRefusal
+      at={atLimit}
+      title={NOT_SENT_AGAIN}
+      replaces
+      announce={announce}
+      fallbackFocus={retryRef}
+      disabled={retrying || behind}
+      onSend={() => tryAgain(true)}
+      onOver={() => setAtLimit(null)}
+    />
+  );
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
   // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
   // with Try again.
@@ -631,15 +807,17 @@ function RunEndingCard({
             {retryError}
           </p>
         )}
-        {(ready ? resend !== null : connection.canAdmin) && (
+        {ready && refusedAtLimit}
+        {(ready ? resend !== null && !refusing : connection.canManage) && (
           <div className="fr-acts">
             <button
+              ref={retryRef}
               type="button"
               className="button"
               data-size="sm"
               data-variant="primary"
               disabled={ready && (retrying || behind)}
-              onClick={ready ? tryAgain : () => requestAgentsPage(agent)}
+              onClick={ready ? () => tryAgain() : () => requestAgentsPage(agent)}
             >
               {ready ? "Try again" : missing ? FR.setUp : FR.signIn}
             </button>
@@ -660,15 +838,27 @@ function RunEndingCard({
         binding={binding}
         accounts={accounts}
         connection={connection}
-        retry={resend ? { send: tryAgain, busy: retrying, error: retryError, held: behind } : null}
+        retry={
+          resend
+            ? {
+                send: () => tryAgain(),
+                busy: retrying,
+                error: retryError,
+                atLimit: refusedAtLimit,
+                refusing,
+                button: retryRef,
+                held: behind,
+              }
+            : null
+        }
       />
     );
   }
   const computerUse = cause?.kind === "computer-use-timeout";
-  const canAdmin =
-    connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
-  const canAsk =
-    connection?.status === "connected" && !connection.fullPairing && !bridge.info?.readOnly;
+  const canManage = connection?.status === "connected" && connection.canManage;
+  // A rule its agent can't be held to stopped it: its Rules page, for whom the page lets change them.
+  const openRules = connection?.engine === true && connection.canManage && run.error?.rules;
+  const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
     !computerUseResult || computerUseResult === "unconfirmed"
@@ -724,7 +914,7 @@ function RunEndingCard({
   // Like the card's other ways, never on a card whose gateway has since been replaced.
   const connectAccount =
     !run.retryGatewayChanged &&
-    connection?.canAdmin &&
+    connection?.canManage &&
     connection.status === "connected" &&
     ending.kind === "not-run" &&
     (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
@@ -789,8 +979,7 @@ function RunEndingCard({
     if (!requestId) return;
     if ((await copyRequestId(requestId)) === "copied") announce("Copied request ID");
     else {
-      // The clipboard refused: the id is shown in Raw and selected for a manual copy.
-      showRaw(true);
+      // The clipboard refused: the id above the button is selected for a manual copy.
       requestAnimationFrame(() => {
         if (requestRef.current) selectContents(requestRef.current);
       });
@@ -844,8 +1033,10 @@ function RunEndingCard({
             {run.error.message}
           </button>
         </p>
-      ) : (
-        <p className="turn-error-reason">{limited ? RUNS_ON_WORDS.turnUsageLimit : reason}</p>
+      ) : limited ? (
+        <p className="turn-error-reason">{RUNS_ON_WORDS.turnUsageLimit}</p>
+      ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
+        <p className="turn-error-reason">{reason}</p>
       )}
       {limitResets !== null && (
         <p className="turn-error-reason">
@@ -862,7 +1053,7 @@ function RunEndingCard({
       )}
       {repair && (
         <p className="turn-error-reason">
-          {canAdmin
+          {canManage
             ? "This skips the Computer Use check at startup and automatic installation. Native tools set up separately can still work."
             : "Turning off Computer Use needs full control of the gateway."}
         </p>
@@ -872,7 +1063,7 @@ function RunEndingCard({
           The Computer Use startup check is off on this gateway.
         </p>
       )}
-      {turnBackOn && !canAdmin && (
+      {turnBackOn && !canManage && (
         <p className="turn-error-reason">
           A device with full control of the gateway can turn it back on.
         </p>
@@ -933,14 +1124,16 @@ function RunEndingCard({
         </p>
       )}
       {(resend ||
+        openRules ||
         showDetails ||
         helpable ||
         connectAccount ||
         ways.length > 0 ||
         repair ||
         undo ||
-        (turnBackOn && canAdmin)) && (
+        (turnBackOn && canManage)) && (
         <div className="turn-error-actions">
+          {refusedAtLimit}
           {connectAccount && (
             <button
               type="button"
@@ -951,7 +1144,7 @@ function RunEndingCard({
               Connect an account
             </button>
           )}
-          {repair && canAdmin && (
+          {repair && canManage && (
             <button
               ref={recoveryRef}
               type="button"
@@ -963,7 +1156,7 @@ function RunEndingCard({
               Turn off Computer Use on this gateway
             </button>
           )}
-          {repair && !canAdmin && canAsk && (
+          {repair && !canManage && canAsk && (
             <button
               type="button"
               className="button"
@@ -976,25 +1169,39 @@ function RunEndingCard({
             </button>
           )}
           {!tryFirst && (repeated ? ways.slice(0, 1) : ways).map(wayButton)}
-          {resend && (
+          {resend && !refusing && (
             <button
               ref={retryRef}
               type="button"
               className="button"
               data-size="sm"
+              // A way that leads (a refused model) stays the card's first choice.
+              data-variant={
+                error.retryLeads && (tryFirst || ways.length === 0) ? "primary" : undefined
+              }
               disabled={
                 changingComputerUse ||
                 retrying ||
                 behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
-              onClick={tryAgain}
+              onClick={() => tryAgain()}
             >
               Try again
             </button>
           )}
+          {openRules && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => requestBotSettings(bot.id, "rules")}
+            >
+              Open Rules
+            </button>
+          )}
           {(tryFirst ? ways : repeated ? ways.slice(1) : []).map(wayButton)}
-          {undo && canAdmin && (
+          {undo && canManage && (
             <button
               ref={undoRef}
               type="button"
@@ -1006,7 +1213,7 @@ function RunEndingCard({
               Put back
             </button>
           )}
-          {turnBackOn && canAdmin && (
+          {turnBackOn && canManage && (
             <button
               ref={turnOnRef}
               type="button"
@@ -1018,31 +1225,18 @@ function RunEndingCard({
               Turn it back on
             </button>
           )}
-          {requestId && helpButton}
           {(helpable || showDetails) && (
             <span className="turn-error-actions-group">
-              {requestId ? (
-                <button
-                  type="button"
-                  className="button"
-                  data-size="sm"
-                  data-variant="quiet"
-                  onClick={() => void copyRequest()}
-                >
-                  <CopyFace copied={requestCopied}>Copy request ID</CopyFace>
-                </button>
-              ) : (
-                helpButton
-              )}
+              {helpButton}
               {showDetails && (
                 <button
                   type="button"
-                  className="button"
-                  data-size="sm"
+                  className="unfold"
                   aria-expanded={rawOpen}
                   onClick={() => showRaw(!rawOpen)}
                 >
                   {details ? "Details" : "Raw"}
+                  <ChevronIcon className="unfold-chevron" />
                 </button>
               )}
             </span>
@@ -1057,6 +1251,14 @@ function RunEndingCard({
               <pre className="code-block" ref={requestRef} data-testid="request-id" tabIndex={0}>
                 {requestId}
               </pre>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => void copyRequest()}
+              >
+                <CopyFace copied={requestCopied}>Copy request ID</CopyFace>
+              </button>
             </>
           )}
           {details && <p className="code-block">{details}</p>}

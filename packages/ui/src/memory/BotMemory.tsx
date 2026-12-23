@@ -1,17 +1,18 @@
 import {
-  addMemoryItem,
-  changeMemoryItem,
   gatewayStamp,
-  memoryItems,
-  memoryItemSource,
   ROOT_MEMORY,
   type ConnectionState,
   type GatewayStamp,
-  type HostInfo,
   type MemoryDocument,
-  type MemoryItem,
   type MemoryList as MemoryNotesList,
 } from "@clawtrate/core";
+import {
+  addMemoryItem,
+  changeMemoryItem,
+  memoryItems,
+  memoryItemSource,
+  type MemoryItem,
+} from "@clawtrate/engine/memory-items";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
@@ -22,14 +23,28 @@ import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { PartArt } from "../work/art/PartArt.tsx";
 
-export function MemoryRow({ onOpen }: { onOpen: () => void }) {
+export function MemoryRow({
+  changed = null,
+  onOpen,
+}: {
+  /** Who last changed it. */
+  changed?: string | null;
+  onOpen: () => void;
+}) {
   return (
     <>
       {/* One row that carries the card's name: no label above it (rule 14). */}
       <dl className="facts b-solo">
         <div>
           <button type="button" className="b-open" data-bs="memory" onClick={onOpen}>
-            <span>Memory</span>
+            {changed === null ? (
+              <span>Memory</span>
+            ) : (
+              <span className="b-row-main">
+                <span>Memory</span>
+                <small>{changed}</small>
+              </span>
+            )}
             <ChevronIcon />
           </button>
         </div>
@@ -74,12 +89,37 @@ const sameItem = (a: Item | null | undefined, b: Item) =>
   a?.file.path === b.file.path && a.file.hash === b.file.hash && a.item.start === b.item.start;
 
 /** An item's text, its long end behind Show all. */
-export function MemoryText({ text }: { text: string }) {
+/** `placeholder`: text that stands in for what isn't known yet, set apart wherever it shows. */
+export function MemoryText({
+  text,
+  placeholder,
+}: {
+  text: string;
+  placeholder?: string | undefined;
+}) {
   const [all, setAll] = useState(false);
   const long = text.length > MEMORY_ITEM_CHARS;
+  // A cut never splits the placeholder: it falls before one the limit would cut through.
+  const at = placeholder ? text.lastIndexOf(placeholder, MEMORY_ITEM_CHARS - 1) : -1;
+  const cut =
+    placeholder && at !== -1 && at + placeholder.length > MEMORY_ITEM_CHARS
+      ? at
+      : MEMORY_ITEM_CHARS;
+  const shown = long && !all ? `${text.slice(0, cut).trimEnd()}…` : text;
   return (
     <>
-      <p>{long && !all ? `${text.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…` : text}</p>
+      <p>
+        {placeholder === undefined
+          ? shown
+          : shown.split(placeholder).flatMap((piece, index) => [
+              index > 0 && (
+                <span key={index} className="ctx-placeholder">
+                  {placeholder}
+                </span>
+              ),
+              piece,
+            ])}
+      </p>
       {long && (
         <button
           type="button"
@@ -112,6 +152,42 @@ export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?:
           {all ? "Show fewer" : `Show all ${rows.length}`}
         </button>
       )}
+    </>
+  );
+}
+
+/** The page's head: Back, its name and the "i" that says when a change takes effect. */
+export function MemoryHead({
+  name,
+  title,
+  busy,
+  onBack,
+}: {
+  name: string;
+  title?: Ref<HTMLHeadingElement> | undefined;
+  busy: boolean;
+  onBack: () => void;
+}) {
+  return (
+    <>
+      <div className="b-subhead">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Back to settings"
+          onClick={onBack}
+          disabled={busy}
+        >
+          <BackIcon />
+        </button>
+        <PartArt part="memory" size={33} />
+        <h3 ref={title} tabIndex={-1}>
+          {name}'s memory
+        </h3>
+        <InfoTip id="memory-info" about={`${name}'s memory`} />
+      </div>
+      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
     </>
   );
 }
@@ -308,24 +384,7 @@ export function MemoryView({
           {missingFolder.title} {missingFolder.reason}
         </p>
       )}
-      <div className="b-subhead">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Back to settings"
-          onClick={on.back}
-          disabled={busy}
-        >
-          <BackIcon />
-        </button>
-        <PartArt part="memory" size={33} />
-        <h3 ref={title} tabIndex={-1}>
-          {name}'s memory
-        </h3>
-        <InfoTip id="memory-info" about={`${name}'s memory`} />
-      </div>
-      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
+      <MemoryHead name={name} title={title} busy={busy} onBack={on.back} />
       {!online && <p className="b-hint">Connect to {where} to read memory.</p>}
       {online && !missingFolder && !data && <p role="status">Loading memory…</p>}
       {data && (
@@ -371,13 +430,11 @@ export function BotMemory({
   missingFolder,
   name,
   connection,
-  info,
   announce,
   onBack,
   visible,
 }: {
   connection: ConnectionState;
-  info: HostInfo;
   botId: string;
   missingFolder: FolderWords | undefined;
   visible: boolean;
@@ -397,7 +454,7 @@ export function BotMemory({
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const online = connection.status === "connected";
-  const canEdit = online && connection.canAdmin && !info.readOnly;
+  const canEdit = online && connection.canManage;
 
   useEffect(() => title.current?.focus(), []);
   const editing = draft !== null;

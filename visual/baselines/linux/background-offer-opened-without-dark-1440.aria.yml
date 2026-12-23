@@ -1,0 +1,41 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Clawtrate also runs in the background on this Mac You opened Clawtrate without it.
+  - button "Connect again"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
+  - text: Clawtrate also runs in the background on this Mac You opened Clawtrate without it.
+  - button "Connect again"
+  - heading "Where your bots live" [level=3]
+  - text: You can add more later.
+  - list:
+    - listitem:
+      - paragraph: This Mac
+      - paragraph: Ready now. Bots work while this Mac is on.
+      - button "Use this Mac"
+    - listitem:
+      - button "Another computer A server or another computer, over SSH or with a setup code"
+  - button "Skip for now"
+- status

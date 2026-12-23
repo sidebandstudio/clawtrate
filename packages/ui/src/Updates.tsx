@@ -1,12 +1,21 @@
-import type { DesktopUpdateSnapshot, UpdateInspectionFailure, UpdateTrack } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  repairFor,
+  sameStamp,
+  type DesktopUpdateSnapshot,
+  type GatewayStamp,
+  type UpdateInspectionFailure,
+  type UpdateTrack,
+} from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
-import { useBridge, useClawtrateState } from "./bridge.tsx";
-import { engineCard, engineCheckDue } from "./engine-update.ts";
+import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { engineCard, engineCheckDue, workingBots, type EngineCard } from "./engine-update.ts";
+import { EngineScene } from "./EngineScene.tsx";
 import {
   downloadBlocked,
   handoffLocked,
@@ -18,8 +27,9 @@ import {
   inspectionFailureLine,
   cleanupLine,
 } from "./update-restart.ts";
-import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
+import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
+import logoUrl from "./assets/logo-mark.png";
 import "./styles/updates.css";
 
 // In the composer's units (`file-limits.ts`), but nothing arrived reads 0.0 MB, never 1 KB. What
@@ -33,7 +43,7 @@ const capabilities = {
   "development-build": "A development build. It doesn't update itself.",
   "not-configured": "This copy can't check for updates: no update source is set up for it.",
   "no-updater": "This copy can't check for updates: no update source is set up for it.",
-  "invalid-version": "This build's version couldn't be read. It can't check for updates.",
+  "invalid-version": "This build can't check for updates.",
   "unsupported-system": "This build can't check for updates on this system.",
 };
 function capabilityLine(s: DesktopUpdateSnapshot) {
@@ -72,7 +82,7 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
   }
 }
 
-type UpdateAction = "Check for Updates" | "Try again" | "Download" | "Restart to Update";
+type UpdateAction = "Check for updates" | "Try again" | "Download" | "Restart to Update";
 
 /** The app's own update action as the card shows it: none without a track to act on. */
 export function shownUpdateAction(
@@ -110,7 +120,7 @@ function updateRow(
   if (pending) return { line: "Not checked yet." };
   switch (state.kind) {
     case "not-checked":
-      return { line: "Not checked yet.", action: "Check for Updates" };
+      return { line: "Not checked yet.", action: "Check for updates" };
     case "checking":
       return { line: `Checking ${source}…` };
     case "nothing-newer": {
@@ -128,13 +138,13 @@ function updateRow(
           s.selectedTrack !== s.runningTrack
             ? `No newer ${names[s.selectedTrack]} build was offered. Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)} is still running.`
             : "Up to date." + (time ? ` Checked at ${time}.` : ""),
-        action: "Check for Updates",
+        action: "Check for updates",
       };
     }
     case "offered":
       return {
         line: `Clawtrate ${offered(state.version)} is available.`,
-        action: downloadBlocked(s.install) ? "Check for Updates" : "Download",
+        action: downloadBlocked(s.install) ? "Check for updates" : "Download",
       };
     case "downloading":
       if (state.received >= state.expected)
@@ -157,11 +167,11 @@ function updateRow(
     case "handoff-failed":
       return {
         line: refusalLine(state.reason),
-        action: "Check for Updates",
+        action: "Check for updates",
       };
     case "verified":
       if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "artifact-changed")
-        return { line: refusalLine(s.install.reason), action: "Check for Updates" };
+        return { line: refusalLine(s.install.reason), action: "Check for updates" };
       if (restartCapability(s))
         return {
           line: `Clawtrate ${offered(state.version)} is downloaded and checked. Ready to install.`,
@@ -172,7 +182,7 @@ function updateRow(
       };
     case "failed":
       if (state.stage === "preferences")
-        return { line: "Couldn't read or save the update settings.", action: "Check for Updates" };
+        return { line: "Couldn't read or save the update settings.", action: "Check for updates" };
       if (state.stage === "download") {
         let line = "Couldn't download the update.";
         if (state.reason === "hash-mismatch" || state.reason === "size-mismatch")
@@ -180,12 +190,12 @@ function updateRow(
         else if (state.reason === "artifact-changed")
           line = "Couldn't verify the saved update again.";
         else if (state.reason === "write-failed") line = "Couldn't save the update on this device.";
-        return { line, action: "Check for Updates" };
+        return { line, action: "Check for updates" };
       }
       if (state.reason === "no-file-for-this-system")
         return {
           line: "The update source has no file for this system.",
-          action: "Check for Updates",
+          action: "Check for updates",
         };
       return { line: "Couldn't check for updates.", action: "Try again", checkFailed: true };
   }
@@ -299,9 +309,12 @@ function WhatsNew({
 function BuildDetails({
   build,
   facts,
+  value,
 }: {
   build: DesktopUpdateSnapshot["build"];
   facts: ReadonlyArray<{ id?: string; text: string }>;
+  /** At the row's right end: the device and the track this build runs on, those known. */
+  value: string;
 }) {
   if (!build && facts.length === 0) return null;
   return (
@@ -309,6 +322,7 @@ function BuildDetails({
       <summary>
         <ChevronIcon />
         Build details
+        {value && <span className="build-details-value">{value}</span>}
       </summary>
       {facts.map((fact) => (
         <p key={fact.text} id={fact.id} className="build-fact">
@@ -339,6 +353,31 @@ function BuildDetails({
   );
 }
 
+/** The rail consumes a confirmed update immediately. A surface that was open when it arrived
+ * keeps that same result until closed, another update starts, or we change machines. */
+export function useEngineResult(open: boolean) {
+  const current = useClawtrateSelector(
+    ({ engineUpdate, connection }) => ({ ...gatewayStamp(connection), update: engineUpdate }),
+    shallowEqual,
+  );
+  const { update } = current;
+  const [seen, setSeen] = useState<(GatewayStamp & { to: string }) | null>(null);
+  if (!open || (update && (update.phase !== "updated" || update.atNextStart))) {
+    if (seen) setSeen(null);
+    return null;
+  }
+  if (update?.phase === "updated") {
+    if (current.gatewayId !== null && (seen?.to !== update.to || !sameStamp(seen, current)))
+      setSeen({ ...gatewayStamp(current), to: update.to });
+    return update.to;
+  }
+  if (seen && !sameStamp(seen, current)) {
+    setSeen(null);
+    return null;
+  }
+  return seen?.to ?? null;
+}
+
 /**
  * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
  * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
@@ -346,31 +385,57 @@ function BuildDetails({
 export function EngineUpdate({
   engine,
   quiet = false,
+  visible = true,
+  result = null,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
+  visible?: boolean;
+  result?: string | null;
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
-  const card = engineCard(engine, state);
+  const card: EngineCard | null =
+    result !== null
+      ? { title: `Engine updated to ${result}.`, actions: [] }
+      : engineCard(engine, state);
+  const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
+  const row = useRef<HTMLDivElement>(null);
+  // When the illustration replaces the focused button in a short window, keep the
+  // status below it in view. Leave anyone reading another part of the panel alone.
+  useLayoutEffect(() => {
+    if (visible && scene && row.current?.matches(":focus"))
+      row.current.scrollIntoView({ block: "nearest" });
+  }, [visible, scene]);
+  const version =
+    result ??
+    (state.engineUpdate?.phase === "rolled-back"
+      ? state.engineUpdate.version
+      : state.connection.serverVersion);
   // The engine is asked first, and Update engine offered only once it answers.
-  const due = engineCheckDue(engine, state);
+  const due = result === null && engineCheckDue(engine, state);
   useEffect(() => {
     if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
   }, [due, bridge]);
   if (!card) return null;
   return (
     <div
+      ref={row}
       className="settings-card-row engine-update"
+      data-scene={visible && scene ? scene : undefined}
       aria-busy={card.busy}
       tabIndex={-1}
       role="group"
       aria-label="Engine update"
     >
       <div className="settings-card-text">
+        {visible && scene && <EngineScene phase={scene} version={version} />}
         {/* What it says changes as the update goes, with the buttons outside what is read out. */}
         <div className="settings-card-text" role="status">
-          <span className="settings-card-title">{card.title}</span>
+          <span className="settings-card-title">
+            {result !== null && <CheckIcon />}
+            {card.title}
+          </span>
           {typeof card.line === "string" && <small>{card.line}</small>}
           {typeof card.line === "object" && (
             <small>
@@ -392,8 +457,10 @@ export function EngineUpdate({
                 className="button"
                 data-variant={filled && !quiet ? "primary" : undefined}
                 onClick={(event) => {
-                  // In the panel: it closes first, so focus goes back to the title bar's button.
-                  (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
+                  // A deferred update may wait a long time. Leave the panel up for an
+                  // immediate update so the person can follow it through the restart.
+                  if (send === "dismiss" || (send === "update" && workingBots(state)))
+                    event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
                   void bridge
                     .invoke(
                       send === "dismiss"
@@ -447,7 +514,6 @@ export function EngineUpdatedNotice() {
 }
 
 export function Updates({
-  engine,
   snapshot: s,
   pending,
   message,
@@ -458,30 +524,42 @@ export function Updates({
   download,
   restart,
   setBackgroundDownload,
+  setIdleInstall,
   waitingMessages = "",
-  last = null,
+  version,
+  device,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages?: string;
-  /** The card's last row, after this build's notes: "Credits and licenses". */
-  last?: ReactNode;
+  /** This copy's version, said until a reading says it. */
+  version?: string | undefined;
+  /** What this device is, in a word: "Mac". Absent where the host doesn't say. */
+  device?: string | undefined;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const result = useRef<HTMLDivElement>(null);
   if (!s)
     return (
       <div className="updates-section">
-        {/* The card, its status row and its last row are keyed: they stay the same nodes when the
-            settings are read, so focus on any of them survives. */}
-        <div key="card" className="facts settings-card updates-card">
+        {/* The card and its status row are keyed: they stay the same nodes when the settings are
+            read, so focus on either survives. */}
+        <div key="card" className="sp-card updates-card">
           <div
             key="result"
-            className="update-result settings-card-row"
+            className="update-result sp-row"
             tabIndex={-1}
             role="group"
             aria-label="Update status"
           >
-            <span className="settings-card-text">
-              <small role="status">{message}</small>
+            <span className="sp-icon" data-tile="" aria-hidden="true">
+              <img className="update-app-mark" src={logoUrl} alt="" width={33} height={33} />
+            </span>
+            <span className="sp-words">
+              <span className="sp-title">Clawtrate</span>
+              <small className="sp-line update-status-line">
+                {version && <span data-testid="update-version">{`Version ${version}`}</span>}
+                {version && message && " · "}
+                <span role="status">{message}</span>
+              </small>
             </span>
             {message && (
               <button
@@ -495,12 +573,12 @@ export function Updates({
               </button>
             )}
           </div>
-          <Fragment key="last">{last}</Fragment>
         </div>
       </div>
     );
 
   const { line, action, checkFailed } = updateRow(s, pending);
+  const running = s.runningVersion ?? version;
   const source = sourceFor(s);
   const state = s.state;
   const downloading = !pending && state.kind === "downloading" && state.received < state.expected;
@@ -562,11 +640,7 @@ export function Updates({
   // Standing facts, one level down in Build details: what this copy is, where it looks, and that
   // a ready download matched the source.
   const runningTrackFact =
-    s.runningVersion &&
-    s.runningTrack &&
-    versionLabel(s.runningVersion, s.runningTrack) === s.runningVersion
-      ? `This copy is a ${names[s.runningTrack]} build.`
-      : null;
+    s.runningVersion && s.runningTrack ? `This copy is a ${names[s.runningTrack]} build.` : null;
   // Where it checks, in the states that said so on the first row: never beside a Download, whose
   // file comes from elsewhere, nor while a track is being chosen.
   const sourceFact =
@@ -588,7 +662,6 @@ export function Updates({
   const describedBy = sourceFact ? "update-source-fact" : undefined;
   return (
     <div className="updates-section">
-      {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
       {installNotice && !plainNotice && (
         <div className="b-note" data-tone="warn">
           <WarnIcon />
@@ -602,27 +675,35 @@ export function Updates({
           )}
         </div>
       )}
-      <div key="card" className="facts settings-card updates-card">
+      <div key="card" className="sp-card updates-card">
         {/* This build, where its updates stand, and the one thing to do about it. */}
         <div
           key="result"
           ref={result}
-          className="update-result settings-card-row"
+          className="update-result sp-row"
           tabIndex={-1}
           role="group"
           aria-label="Update status"
         >
-          <div className="settings-card-text">
-            <span className="settings-card-title" data-testid="update-version">
-              {s.runningVersion
-                ? `Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)}`
-                : "Clawtrate"}
-            </span>
-            <small className="update-status-line" data-testid="update-line">
-              {/* A check that failed: a small triangle before its sentence, never tinted, on a
-                  signed and an unsigned build alike. */}
-              {checkFailed && <WarnIcon className="update-failed-mark" aria-hidden="true" />}
-              {line}
+          <span className="sp-icon" data-tile="" aria-hidden="true">
+            <img className="update-app-mark" src={logoUrl} alt="" width={33} height={33} />
+          </span>
+          <div className="sp-words">
+            <span className="sp-title">Clawtrate</span>
+            {/* The version, then what the check says, on one quiet line. */}
+            <small className="sp-line update-status-line">
+              {running && (
+                <>
+                  <span data-testid="update-version">{`Version ${running}`}</span>
+                  {" · "}
+                </>
+              )}
+              <span data-testid="update-line">
+                {/* A check that failed: a small triangle before its sentence, never tinted, on a
+                    signed and an unsigned build alike. */}
+                {checkFailed && <WarnIcon className="update-failed-mark" aria-hidden="true" />}
+                {line}
+              </span>
             </small>
             {downloading && (
               <progress
@@ -632,10 +713,10 @@ export function Updates({
               />
             )}
             {!failureInNotice && failureDetails}
-            {cleanupLine(s) && <small>{cleanupLine(s)}</small>}
-            {notice && !pending && <small>{notice}</small>}
-            {attempt && <small>{attempt}</small>}
-            {message && <small>{message}</small>}
+            {cleanupLine(s) && <small className="sp-line">{cleanupLine(s)}</small>}
+            {notice && !pending && <small className="sp-line">{notice}</small>}
+            {attempt && <small className="sp-line">{attempt}</small>}
+            {message && <small className="sp-line">{message}</small>}
           </div>
           {shownAction && (
             <button
@@ -658,21 +739,24 @@ export function Updates({
             </button>
           )}
         </div>
-        <EngineUpdate engine={engine} quiet={filled} />
         {(tracks || saving || nextSource) && (
-          <div className="settings-card-row update-track">
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="update-track-title">
+          <div className="sp-row update-track">
+            <span className="sp-words">
+              <span className="sp-title" id="update-track-title">
                 Update track
               </span>
-              {saving && <small>{saving}</small>}
-              {nextSource && <small>{nextSource}</small>}
+              {saving && <small className="sp-line">{saving}</small>}
+              {nextSource && <small className="sp-line">{nextSource}</small>}
+              {tracks && !saving && !nextSource && (
+                <small className="sp-line">Use this track for the next check.</small>
+              )}
             </span>
             {tracks && (
               <fieldset
                 disabled={locked || !!confirm}
                 role="radiogroup"
                 aria-labelledby="update-track-title"
+                className="update-track-choices"
               >
                 {s.tracks.map(({ track }) => (
                   <label key={track}>
@@ -704,12 +788,12 @@ export function Updates({
         )}
         {/* Not where Download itself is withheld: nothing would install what it fetched. */}
         {backgroundSwitch && (
-          <div className="settings-card-row background-download">
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="background-download-label">
+          <div className="sp-row background-download">
+            <span className="sp-words">
+              <span className="sp-title" id="background-download-label">
                 Download updates in the background
               </span>
-              <small id="background-download-line">
+              <small className="sp-line" id="background-download-line">
                 Downloads each newer build as soon as it's found.
               </small>
             </span>
@@ -724,6 +808,29 @@ export function Updates({
             />
           </div>
         )}
+        {/* A Mac's alone, and only while it has updates to install. */}
+        {backgroundSwitch && s.backgroundDownload && s.idleInstall !== undefined && (
+          <div className="sp-row idle-install">
+            <span className="sp-words">
+              <span className="sp-title" id="idle-install-label">
+                Install while this Mac is idle
+              </span>
+              <small className="sp-line" id="idle-install-line">
+                Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
+                working or waiting for you.
+              </small>
+            </span>
+            <button
+              type="button"
+              className="b-switch"
+              role="switch"
+              aria-checked={s.idleInstall}
+              aria-labelledby="idle-install-label"
+              aria-describedby="idle-install-line"
+              onClick={() => void setIdleInstall(!s.idleInstall)}
+            />
+          </div>
+        )}
         {/* Notes from the site, not the app's own status: outside the status row, under their build. */}
         {s.whatsNew?.coming.map((build, index) => (
           <WhatsNew
@@ -733,12 +840,16 @@ export function Updates({
             open={index === 0}
           />
         ))}
-        <BuildDetails build={s.build} facts={facts} />
+        <BuildDetails
+          build={s.build}
+          facts={facts}
+          value={[device, s.runningTrack && names[s.runningTrack]].filter(Boolean).join(" · ")}
+        />
         {s.whatsNew?.running && (
           <WhatsNew title="What's new in this build" lines={s.whatsNew.running} />
         )}
-        <Fragment key="last">{last}</Fragment>
       </div>
+      {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
       {confirm && state.kind === "verified" && (
         <Confirm
           fallbackFocus={result}

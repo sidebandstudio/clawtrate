@@ -5,6 +5,7 @@
 import { ScriptedAgent } from "@clawtrate/agents";
 import type { ClawtrateState } from "@clawtrate/core";
 import { startEngine } from "@clawtrate/engine";
+import { askControlWithin } from "@clawtrate/engine/control";
 import {
   createEngineClient,
   createEngineSession,
@@ -30,7 +31,7 @@ import {
 } from "@clawtrate/machines";
 import { connect as dial, createServer, type Socket } from "node:net";
 import { join } from "node:path";
-import { onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
 
@@ -90,15 +91,154 @@ export async function socketInFront(port: number) {
   return { socketPath, close };
 }
 
-/** The engine on the box, its owner's client there, and the devices it lets in. */
-export async function engineBox() {
-  const engine = await startEngine({
-    home: join(tempDir("box-"), "home"),
-    ownerSecret: SECRET,
-    agents: agents(),
-    env: {},
-    computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
+/**
+ * The waits of each of `lengths`, which only the test ends: `pass` is one length's time going by,
+ * for each of its waits still held. Once a test.
+ */
+export function heldWaits(...lengths: number[]) {
+  const held = new Map<unknown, { ms: number; run: () => void }>();
+  const { setTimeout: set, clearTimeout: clear } = globalThis;
+  const spies = [
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      after?: number,
+      ...args: unknown[]
+    ) => {
+      if (after === undefined || !lengths.includes(after)) return set(run, after, ...(args as []));
+      const timer = set(() => {}, 0);
+      held.set(timer, { ms: after, run });
+      return timer;
+    }) as typeof setTimeout),
+    vi.spyOn(globalThis, "clearTimeout").mockImplementation(((timer?: NodeJS.Timeout) => {
+      held.delete(timer);
+      clear(timer);
+    }) as typeof clearTimeout),
+  ];
+  onTestFinished(() => spies.forEach((spy) => spy.mockRestore()));
+  return {
+    pass(length: number) {
+      for (const { ms, run } of [...held.values()]) if (ms === length) run();
+    },
+  };
+}
+
+/** `open`, and `told`: once an app on one of its sockets has read that it waits for a yes. */
+export function tellsOfWait<Given extends unknown[]>(open: (...given: Given) => EngineSocket) {
+  const told = Promise.withResolvers<void>();
+  return {
+    told: told.promise,
+    open(...given: Given) {
+      const socket = open(...given);
+      (socket as unknown as WebSocket).on("message", (data, isBinary) => {
+        // An engine showing its key speaks in bytes.
+        if (isBinary) return;
+        if ((JSON.parse(String(data)) as { t?: string }).t === "join.waiting") told.resolve();
+      });
+      return socket;
+    },
+  };
+}
+
+/**
+ * `open`, whose sockets, once an app on one waits for a yes, close only after `first`: what `first`
+ * does there crosses the app's own close. `stuck`: that close isn't answered, so the socket stays
+ * closing, and still reads, until it is let go of again.
+ */
+export function closesAfter<Given extends unknown[]>(
+  open: (...given: Given) => EngineSocket,
+  first: () => Promise<void>,
+  stuck = false,
+) {
+  return (...given: Given) => {
+    const socket = open(...given);
+    const close = socket.close.bind(socket);
+    let waits = false;
+    (socket as unknown as WebSocket).on("message", (data) => {
+      waits ||= (JSON.parse(String(data)) as { t?: string }).t === "join.waiting";
+    });
+    socket.close = () => {
+      if (!waits) return close();
+      waits = false;
+      if (stuck) Object.defineProperty(socket, "readyState", { get: () => WebSocket.CLOSING });
+      void first().finally(() => stuck || close());
+    };
+    return socket;
+  };
+}
+
+/** An engine's start on an account that is an administrator once `administrator.now` says so. */
+export function byAccount() {
+  const administrator = { now: false };
+  return {
+    administrator,
+    start: {
+      waitForYes: "always",
+      administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+      markAdministrator: async () => administrator.now,
+      control: { platform: process.platform },
+    } as const,
+  };
+}
+
+/** That engine had a device, which is gone: a device waits there, and nobody may say yes. */
+export async function hadDevice(owner: EngineClient, port: number) {
+  await answering(owner, port);
+  for (const { id } of (await owner.read("devices.list", {})) as { id: string }[])
+    await owner.call("device.revoke", { deviceId: id });
+}
+
+/** A device connected to `owner`'s engine at `port` that runs on another computer: it may say yes. */
+export async function answering(owner: EngineClient, port: number) {
+  const { code } = (await owner.call("device.code.create", { host: null })) as { code: string };
+  const device = createEngineClient({
+    pair: { code, name: "Tablet" },
+    onPaired() {},
+    here: false,
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
   });
+  onTestFinished(() => device.stop());
+  void device.connect({ url: `ws://127.0.0.1:${port}/ws` });
+  await until(device.store, (state) => state.connection.status === "connected");
+  return {
+    /** The answer to the one that waits there, once it does. */
+    async says(yes: boolean) {
+      const { id } = await until(
+        device.store,
+        (state) => state.joining?.letIn === true && state.joining.requests[0],
+      );
+      await device.call("device.join.answer", { requestId: id, yes });
+    },
+  };
+}
+
+/** The engine on the box, its owner's client there, and the devices it lets in. */
+export async function engineBox(
+  options: Pick<
+    Parameters<typeof startEngine>[0],
+    | "computer"
+    | "update"
+    | "waitForYes"
+    | "clock"
+    | "control"
+    | "administratorCommand"
+    | "markTerminal"
+    | "markAdministrator"
+    | "markProgram"
+  > = {},
+) {
+  // Short, for the control socket's path when there is one.
+  const home = join(tempDir("box-"), options.control ? "h" : "home");
+  const started = (port?: number) =>
+    startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
+      ...options,
+      ...(port === undefined ? {} : { port }),
+    });
+  let engine = await started();
   onTestFinished(() => engine.close());
   const owner = createEngineClient({
     credential: SECRET,
@@ -109,7 +249,26 @@ export async function engineBox() {
   await until(owner.store, (state) => state.connection.status === "connected");
   const devices = async () =>
     (await owner.read("devices.list", {})) as { id: string; name: string }[];
-  return { engine, owner, devices };
+  /**
+   * The engine goes and starts again on the same home and port, as its own update restarts it: the
+   * forward in front of it stays, and a dial meanwhile ends as one to a port nobody listens on.
+   * It is back once `away` settles.
+   */
+  const restart = async (away: Promise<unknown> = Promise.resolve()) => {
+    const { port } = engine;
+    await engine.close();
+    await away;
+    engine = await started(port);
+  };
+  return {
+    get engine() {
+      return engine;
+    },
+    home,
+    owner,
+    devices,
+    restart,
+  };
 }
 
 /** A bot on the box, with a task. */
@@ -163,14 +322,19 @@ export type Say = {
   stopped?: boolean;
   /** The removal script's lines. */
   remove?: Record<string, string>;
-  /** The box is off the network: every `ssh` fails as one that can't connect. */
-  down?: boolean;
+  /** The box is off the network: every `ssh` fails as one that can't connect, or in these words. */
+  down?: boolean | string;
   /**
    * `pair --tailscale --json`'s answer; by default a code for `PHONE_HOST`. `wait` holds it until an
-   * abort; `real` is a code the box's engine made, with its `codeId`, which a phone can redeem; a
-   * promise holds the default code until it settles.
+   * abort; `real` is a code the box's engine made, with its `codeId`, which a phone can redeem, and
+   * `door` one it made for its control socket, as `pair` there asks; a promise holds the default
+   * code until it settles.
    */
-  phone?: Partial<Answer> | "wait" | "real" | Promise<void>;
+  phone?: Partial<Answer> | "wait" | "real" | "door" | Promise<void>;
+  /** The code `pair` makes is one from the box's control socket: its device may wait for a yes. */
+  pair?: "door";
+  /** The port its engine says it is on, in place of its own: the test dials it by its own. */
+  port?: number;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
   hold?: Promise<void>;
   /**
@@ -180,6 +344,10 @@ export type Say = {
    */
   check?: { link: string; answered: Promise<"approved" | "expired">; at?: string };
 };
+
+/** A code the engine in `home` made for its control socket, as `pair` there asks. */
+export const doorCode = (home: string, host: string | null = null) =>
+  askControlWithin(home, { request: "code", host }, process.platform, 5_000);
 
 /** The box's Tailscale address for a phone, and the code its engine makes for one. */
 export const PHONE_HOST = ["box", "tail1234", "ts", "net"].join(".");
@@ -231,7 +399,13 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       calls.push(step);
       if (options.onCheck) onChecks.push(options.onCheck);
       if (say.down)
-        return answer({ code: 255, stderr: "ssh: connect to host box.example port 22: refused\n" });
+        return answer({
+          code: 255,
+          stderr:
+            typeof say.down === "string"
+              ? say.down
+              : "ssh: connect to host box.example port 22: refused\n",
+        });
       if (say.check && step === (say.check.at ?? "status")) {
         const { link, answered } = say.check;
         const signal = options.signal!;
@@ -259,6 +433,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
             }),
           });
         case "install":
+          uninstalled = false;
           return answer({ stdout: lines({ result: say.install ?? "installed" }) });
         case "service":
           return json(say.service ?? { installed: true, running: true, lingering: "on" });
@@ -270,13 +445,15 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               ? { running: false }
               : {
                   running: true,
-                  port: box.engine.port,
+                  port: say.port ?? box.engine.port,
                   engineId: box.engine.engineId,
                   version: "1.4.0",
                 },
           );
         case "pair": {
-          const made = (await box.owner.call("device.code.create", { host: null })) as {
+          const made = (await (say.pair === "door"
+            ? doorCode(box.home)
+            : box.owner.call("device.code.create", { host: null }))) as {
             code: string;
             expiresAt: number;
           };
@@ -284,7 +461,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
           return json({
             code: made.code,
             expiresAt: new Date(made.expiresAt).toISOString(),
-            port: box.engine.port,
+            port: say.port ?? box.engine.port,
             engineId: box.engine.engineId,
           });
         }
@@ -295,12 +472,12 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               signal.addEventListener("abort", () => reject(signal.reason), { once: true });
             });
           if (say.phone instanceof Promise) await say.phone;
-          else if (say.phone === "real") {
-            const made = (await box.owner.call("device.code.create", { host: null })) as {
-              code: string;
-              expiresAt: number;
-              codeId: string;
-            };
+          else if (say.phone === "real" || say.phone === "door") {
+            const made = (
+              say.phone === "door"
+                ? await doorCode(box.home)
+                : await box.owner.call("device.code.create", { host: null })
+            ) as { code: string; expiresAt: number; codeId: string };
             return json({
               code: made.code,
               host: PHONE_HOST,

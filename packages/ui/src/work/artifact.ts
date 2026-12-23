@@ -142,7 +142,7 @@ const WORD_TYPES = new Set([
 ]);
 
 /** A zip starts with its first entry's local header. */
-const looksLikeZip = (bytes: Uint8Array) =>
+export const looksLikeZip = (bytes: Uint8Array) =>
   bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 
 /** A PDF starts with `%PDF-` within its first kilobyte. */
@@ -207,7 +207,8 @@ const VIDEO_NAMES = new Set(["m4v", "mkv", "mov", "mp4", "ogv", "webm"]);
  */
 export function isPreviewedPicture(name: string, mimeType: string | null): boolean {
   const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
-  if (type === "image/svg+xml" || isShownPictureType(type)) return true;
+  // `kindOf`, as the pane draws it: the engine serves an `.svg` as `text/plain`.
+  if (kindOf(name, type) === "svg" || isShownPictureType(type)) return true;
   if (type !== null && !GENERIC_TYPES.has(type)) return false;
   return PREVIEWED_PICTURE_NAMES.has(extensionOf(name));
 }
@@ -536,9 +537,16 @@ export const ARTIFACT_WORDS = {
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
   pictureNotDrawn: "This picture couldn't be drawn.",
-  /** Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. */
-  tooLarge: (name: string, size: number | null) =>
-    `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`,
+  /**
+   * Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. `saves`:
+   * the host saves it by its ids, so Save is offered beside the line.
+   */
+  tooLarge: (name: string, size: number | null, saves = false) => {
+    const sized = `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}`;
+    return saves
+      ? `${sized}, too big to show here. Save it to open it in another app.`
+      : `${sized}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`;
+  },
   /** Behind a page's "i" in the pane: what is not done with it, and where its links are. */
   html: "Clawtrate draws this page without running its scripts, and its links don't open from here. Source shows their addresses.",
   /** A page whose styles spent the cleaning's work (`MAX_PAGE_CLEAN_WORK`): not drawn. */

@@ -95,36 +95,11 @@ const holdUpdateReads = () => {
         download: (id) => send("download " + id),
         chooseTrack: (track) => send("choose " + track),
         setBackgroundDownload: (on) => send("background " + on),
+        setIdleInstall: (on) => send("idle " + on),
       };
     },
   });
 };
-
-// The rows drawn both before and after the settings are read are the same nodes: focus on Credits
-// and licenses, the card's last row, stays there when the first read lands after a retry.
-test("F-231: Credits and licenses keeps focus when the settings finish loading after a retry", async ({
-  page,
-}) => {
-  await page.addInitScript(holdUpdateReads);
-  await openFixture(page, "scene=main", "light");
-  await expect.poll(() => page.evaluate(() => window.updateProbe.active)).toBe(1);
-  await page.keyboard.press("ControlOrMeta+,");
-  await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const retry = page.getByRole("button", { name: "Retry reading settings" });
-  await page.keyboard.press("Tab");
-  await expect(retry).toBeFocused();
-  await page.evaluate(() => {
-    window.updateProbe.readable = true;
-  });
-  await page.keyboard.press("Enter");
-  await expect(retry).toHaveAttribute("aria-disabled", "true");
-  const credits = page.getByTestId("credits-open");
-  await page.keyboard.press("Tab");
-  await expect(credits).toBeFocused();
-  await page.evaluate(() => window.updateProbe.emit(1, { kind: "not-checked" }));
-  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
-  await expect(credits).toBeFocused();
-});
 
 // Hold the initial read and command replies independently of subscription events.
 test("F-231 F-030: Settings and the sidebar keep the latest revision across reopen", async ({
@@ -146,7 +121,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   await expect(retry).toHaveAttribute("aria-disabled", "true");
   await page.evaluate(() => window.updateProbe.emit(1, { kind: "not-checked" }));
   await expect(page.getByRole("group", { name: "Update status" })).toBeFocused();
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   await page.evaluate(() => {
     window.updateProbe.emit(5, {
       kind: "offered",
@@ -218,7 +193,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   await expect(page.getByRole("radio", { name: "Beta" })).toBeChecked();
   await expect(status).toHaveText("Not checked yet.");
   await expect(page.locator(".updates-section")).not.toContainText("Saving");
-  const check = page.getByRole("button", { name: "Check for Updates" });
+  const check = page.getByRole("button", { name: "Check for updates" });
   await expect(check).toBeVisible();
   await expect(check).toHaveAccessibleDescription("Checks beta.example for a newer build.");
   await radio.click();
@@ -256,7 +231,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   await page.evaluate(() => window.updateProbe.emit(12, { kind: "not-checked" }));
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   await page.evaluate(() => window.updateProbe.emit(13, { kind: "checking" }));
   await page.keyboard.press("Escape");
   const entry = page.getByRole("button", { name: "Open Updates" });
@@ -328,7 +303,7 @@ for (const reason of [
       }, reason);
       await expect(download).toHaveCount(0);
       expect(await page.evaluate(() => (window as unknown as OfferProbe).updateCalls)).toEqual([]);
-      await page.getByRole("button", { name: "Check for Updates" }).click();
+      await page.getByRole("button", { name: "Check for updates" }).click();
       expect(await page.evaluate(() => (window as unknown as OfferProbe).updateCalls)).toEqual([
         "check stable 1",
       ]);
@@ -352,9 +327,9 @@ test("F-231: an unanswered check leaves the startup retry advice out", async ({ 
     return (await host.get()).revision;
   });
   expect(revision).toBe(0);
-  await page.getByRole("button", { name: "Check for Updates" }).click();
+  await page.getByRole("button", { name: "Check for updates" }).click();
   await expect(result).toContainText("Couldn't get a reply to the update check.");
-  await expect(page.getByTestId("update-version")).toContainText("Clawtrate 0.1.0");
+  await expect(page.getByTestId("update-version")).toContainText("Version 0.1.0");
   await expect(page.locator(".updates-section")).not.toContainText("not 0.2.0");
   await expect(page.locator(".updates-section")).not.toContainText(
     "Check for updates to try again.",

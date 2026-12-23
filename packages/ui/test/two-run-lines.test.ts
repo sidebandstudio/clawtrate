@@ -30,10 +30,11 @@ import { CardScope } from "../src/cards/TranscriptCards.tsx";
 import { buildLive } from "../src/Conversation.tsx";
 
 // "Show commands" and "Show thinking" read the device's storage, which a markup render has none
-// of: off, as by default.
+// of. Commands are shown: only then is there a run line to place (#3888). Thinking is off, as by
+// default.
 vi.mock("../src/preferences.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  useShowCommands: () => [false, () => {}],
+  useShowCommands: () => [true, () => {}],
   useShowThinking: () => [false, () => {}],
 }));
 
@@ -521,13 +522,9 @@ CASES["a task with one run, not run"] = () => oneRun("not run", 0);
 const BEFORE: Record<string, Drawing> = {
   "the latest run's calls, then a person's message no run answers": {
     pieces: [
-      ["foot", "feed-run-a", ""],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "end-run-a", ""],
-      [
-        "foot",
-        "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
+      ["foot", "line-run-a", "Worked · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -538,14 +535,10 @@ const BEFORE: Record<string, Drawing> = {
   "a page that starts inside yesterday's run, today's turn after it": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
+      ["foot", "feed-run-a", "Read a file 1 line"],
       ["foot", "end-run-a", ""],
-      ["foot", "line-run-a", "Worked · 1 action Read a file 1 line run-a"],
+      ["foot", "line-run-a", "Worked · 1 action Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -556,18 +549,10 @@ const BEFORE: Record<string, Drawing> = {
   "a page that starts with a compaction, then an earlier run's rows": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "end-run-a", ""],
-      [
-        "foot",
-        "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
+      ["foot", "line-run-a", "Worked · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -578,18 +563,14 @@ const BEFORE: Record<string, Drawing> = {
   "a steer it took and a compaction inside an earlier run": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
-      ["foot", "end-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
       [
         "foot",
-        "line-run-a",
-        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-a",
+        "feed-run-a",
+        "Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line",
       ],
+      ["foot", "end-run-a", ""],
+      ["foot", "line-run-a", "Worked · 3 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -600,22 +581,14 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier stopped run whose saved partial reply is a row of its own": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-a",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
+      ["foot", "line-run-a", "Stopped · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -626,14 +599,10 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier run's kept preamble, a later call of it on the page": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", "First the folder list."],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
+      ["foot", "feed-run-a", "Read a file 1 line First the folder list."],
       ["foot", "end-run-a", ""],
-      ["foot", "line-run-a", "Worked · 1 action Read a file 1 line run-a"],
+      ["foot", "line-run-a", "Worked · 1 action Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -644,18 +613,14 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier run's kept final reply, which history lacks": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", "Moved all three folders."],
-      ["foot", "end-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
       [
         "foot",
-        "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
+        "feed-run-a",
+        "Read 2 times a file Read a file 1 line Read a file 1 line Moved all three folders.",
       ],
+      ["foot", "end-run-a", ""],
+      ["foot", "line-run-a", "Worked · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -666,21 +631,13 @@ const BEFORE: Record<string, Drawing> = {
   "three runs with the same time, the middle one started by the bot": {
     pieces: [
       ["end", "end-run-c", ""],
-      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-c", "Worked · 1 action Copy run id"],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "end-run-a", ""],
-      [
-        "foot",
-        "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
-      ["foot", "feed-run-r", ""],
+      ["foot", "line-run-a", "Worked · 2 actions Copy run id"],
+      ["foot", "feed-run-r", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "end-run-r", ""],
-      [
-        "foot",
-        "line-run-r",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-r",
-      ],
+      ["foot", "line-run-r", "Worked · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -691,21 +648,17 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier stopped run ends at a call of a turn the bot started": {
     pieces: [
       ["end", "end-run-c", ""],
-      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-c", "Worked · 1 action Copy run id"],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-a",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
-      ["foot", "feed-run-r", ""],
+      ["foot", "line-run-a", "Stopped · 2 actions Copy run id"],
+      ["foot", "feed-run-r", "Read a file 1 line"],
       ["foot", "end-run-r", ""],
-      ["foot", "line-run-r", "Worked · 1 action Read a file 1 line run-r"],
+      ["foot", "line-run-r", "Worked · 1 action Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -716,21 +669,17 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier stopped run, a turn the bot started after it at the same time": {
     pieces: [
       ["end", "end-run-c", ""],
-      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
+      ["end", "line-run-c", "Worked · 1 action Copy run id"],
       ["foot", "feed-run-r", ""],
       ["foot", "end-run-r", ""],
       ["foot", "line-run-r", ""],
-      ["foot", "feed-run-a", ""],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-a",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
+      ["foot", "line-run-a", "Stopped · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -741,18 +690,14 @@ const BEFORE: Record<string, Drawing> = {
   "an earlier stopped run, a turn the bot started after it, both on the page": {
     pieces: [
       ["end", "end-run-c", ""],
-      ["end", "line-run-c", "Worked · 1 action Read a file 1 line run-c"],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-c", "Worked · 1 action Copy run id"],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-a",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
+      ["foot", "line-run-a", "Stopped · 2 actions Copy run id"],
       ["foot", "feed-run-r", ""],
       ["foot", "end-run-r", ""],
       ["foot", "line-run-r", ""],
@@ -766,18 +711,10 @@ const BEFORE: Record<string, Drawing> = {
   "a notice naming no run between an earlier run and the next message": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "end-run-a", ""],
-      [
-        "foot",
-        "line-run-a",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
+      ["foot", "line-run-a", "Worked · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -788,14 +725,10 @@ const BEFORE: Record<string, Drawing> = {
   "yesterday's run that a later page no longer holds": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
+      ["foot", "feed-run-a", "Read a file 1 line"],
       ["foot", "end-run-a", ""],
-      ["foot", "line-run-a", "Worked · 1 action Read a file 1 line run-a"],
+      ["foot", "line-run-a", "Worked · 1 action Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -806,18 +739,14 @@ const BEFORE: Record<string, Drawing> = {
   "a page that starts at yesterday's reply alone": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
-      ["foot", "end-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
       [
         "foot",
-        "line-run-a",
-        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-a",
+        "feed-run-a",
+        "Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line",
       ],
+      ["foot", "end-run-a", ""],
+      ["foot", "line-run-a", "Worked · 3 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -828,18 +757,14 @@ const BEFORE: Record<string, Drawing> = {
   "a page that starts at yesterday's reply alone, its run keeping a failed action": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
-      ["foot", "end-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
       [
         "foot",
-        "line-run-a",
-        "Worked · 3 actions · 1 failed Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line run-a",
+        "feed-run-a",
+        "Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line",
       ],
+      ["foot", "end-run-a", ""],
+      ["foot", "line-run-a", "Worked · 3 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -850,18 +775,14 @@ const BEFORE: Record<string, Drawing> = {
   "a page that starts at yesterday's reply alone, its failed action said by its details": {
     pieces: [
       ["end", "end-run-b", ""],
-      [
-        "end",
-        "line-run-b",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
-      ["foot", "feed-run-a", ""],
-      ["foot", "end-run-a", ""],
+      ["end", "line-run-b", "Worked · 2 actions Copy run id"],
       [
         "foot",
-        "line-run-a",
-        "Worked · 3 actions · 1 failed Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line run-a",
+        "feed-run-a",
+        "Read 2 times couldn&#x27;t read a file 1 failed Couldn&#x27;t read a file no such file Failed Read a file 1 line Read a file 1 line",
       ],
+      ["foot", "end-run-a", ""],
+      ["foot", "line-run-a", "Worked · 3 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -872,18 +793,18 @@ const BEFORE: Record<string, Drawing> = {
   "the latest run, its page starting at its stopped partial reply": {
     pieces: [
       ["end", "end-run-a", ""],
-      ["end", "line-run-a", "Worked · 3 actions · 0 shown run-a"],
-      ["foot", "feed-run-b", ""],
+      ["end", "line-run-a", "Worked · 3 actions · 0 shown Copy run id"],
+      [
+        "foot",
+        "feed-run-b",
+        "Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line",
+      ],
       [
         "foot",
         "end-run-b",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-b",
-        "Stopped · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-b",
-      ],
+      ["foot", "line-run-b", "Stopped · 3 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -894,14 +815,14 @@ const BEFORE: Record<string, Drawing> = {
   "the latest run, a later page starting at its reply": {
     pieces: [
       ["end", "end-run-a", ""],
-      ["end", "line-run-a", "Worked · 3 actions · 0 shown run-a"],
-      ["foot", "feed-run-b", ""],
-      ["foot", "end-run-b", ""],
+      ["end", "line-run-a", "Worked · 3 actions · 0 shown Copy run id"],
       [
         "foot",
-        "line-run-b",
-        "Worked · 3 actions Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line run-b",
+        "feed-run-b",
+        "Read 3 times a file Read a file 1 line Read a file 1 line Read a file 1 line",
       ],
+      ["foot", "end-run-b", ""],
+      ["foot", "line-run-b", "Worked · 3 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -912,18 +833,14 @@ const BEFORE: Record<string, Drawing> = {
   "the latest run started at an older time, its partial reply with none": {
     pieces: [
       ["end", "end-run-a", ""],
-      ["end", "line-run-a", "Worked · 2 actions · 0 shown run-a"],
-      ["foot", "feed-run-b", ""],
+      ["end", "line-run-a", "Worked · 2 actions · 0 shown Copy run id"],
+      ["foot", "feed-run-b", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-b",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-b",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-b",
-      ],
+      ["foot", "line-run-b", "Stopped · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -933,17 +850,13 @@ const BEFORE: Record<string, Drawing> = {
   },
   "the only run, with a steer, a compaction, another call and a stop": {
     pieces: [
-      ["foot", "feed-run-a", ""],
+      ["foot", "feed-run-a", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-a",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-a",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-a",
-      ],
+      ["foot", "line-run-a", "Stopped · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -972,7 +885,7 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, running, its message on the page": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
@@ -983,7 +896,7 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, running, the page starting inside it": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
@@ -994,7 +907,7 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, waiting, its message on the page": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
@@ -1005,7 +918,7 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, waiting, the page starting inside it": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "status-run-x", "Thinking · 2 actions"],
     ],
     incomplete: [],
@@ -1016,7 +929,7 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, stopping, its message on the page": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "status-run-x", "Stopping… · 2 actions"],
     ],
     incomplete: [],
@@ -1027,7 +940,7 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, stopping, the page starting inside it": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "status-run-x", "Stopping… · 2 actions"],
     ],
     incomplete: [],
@@ -1039,11 +952,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, completed, its message on the page": {
     pieces: [
       ["end", "end-run-x", ""],
-      [
-        "end",
-        "line-run-x",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
-      ],
+      ["end", "line-run-x", "Worked · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -1053,13 +962,9 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, completed, the page starting inside it": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       ["foot", "end-run-x", ""],
-      [
-        "foot",
-        "line-run-x",
-        "Worked · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
-      ],
+      ["foot", "line-run-x", "Worked · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -1074,11 +979,7 @@ const BEFORE: Record<string, Drawing> = {
         "end-run-x",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "end",
-        "line-run-x",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
-      ],
+      ["end", "line-run-x", "Stopped · 2 actions Copy run id"],
     ],
     // Its stop's note says the reply was cut off (#2430).
     incomplete: [],
@@ -1089,17 +990,13 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, stopped, the page starting inside it": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-x",
         "Stopped after 0s, with no local Stop confirmed. Completed actions are not undone.",
       ],
-      [
-        "foot",
-        "line-run-x",
-        "Stopped · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
-      ],
+      ["foot", "line-run-x", "Stopped · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: [],
@@ -1114,11 +1011,7 @@ const BEFORE: Record<string, Drawing> = {
         "end-run-x",
         "Otto couldn&#x27;t finish this turn The model&#x27;s provider refused the request. Try again Details",
       ],
-      [
-        "end",
-        "line-run-x",
-        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
-      ],
+      ["end", "line-run-x", "Couldn&#x27;t finish · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: ["e1:5"],
@@ -1128,17 +1021,13 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, failed, the page starting inside it": {
     pieces: [
-      ["foot", "feed-run-x", ""],
+      ["foot", "feed-run-x", "Read 2 times a file Read a file 1 line Read a file 1 line"],
       [
         "foot",
         "end-run-x",
         "Otto couldn&#x27;t finish an earlier turn The model&#x27;s provider refused the request. Details",
       ],
-      [
-        "foot",
-        "line-run-x",
-        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line run-x",
-      ],
+      ["foot", "line-run-x", "Couldn&#x27;t finish · 2 actions Copy run id"],
     ],
     incomplete: [],
     echoes: ["e1:4"],
@@ -1149,7 +1038,7 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, cancelled, its message on the page": {
     pieces: [
       ["end", "end-run-x", ""],
-      ["end", "line-run-x", "2 actions Read 2 times a file Read a file 1 line Read a file 1 line"],
+      ["end", "line-run-x", ""],
     ],
     incomplete: [],
     echoes: [],

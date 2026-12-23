@@ -19,6 +19,7 @@ import {
   ENGINE_SEND_LIMITS,
   RETRY_MAX_MS,
 } from "../src/index.ts";
+import { bigPicture } from "../../core/test/big-picture-fixture.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
@@ -436,3 +437,47 @@ describe("the engine host's attachment store", () => {
 });
 
 type Payload = Record<string, unknown>;
+
+describe("a picture you send over what a viewer is handed whole", () => {
+  it("#3358: is read back a piece at a time, each piece in turn, and the pieces are its own bytes", async () => {
+    const { session, store, key, me } = await task();
+    const hike = Buffer.from(bigPicture("large"));
+    const { messageId } = await send(session, key, "The view", [
+      hold(store, "hike.png", "image/png", hike),
+    ]);
+    await sentItem(me, key);
+    const parts: Buffer[] = [];
+    for (let offset = 0; ;) {
+      const read = await session.apply({
+        type: "readSentPicture",
+        key,
+        messageKey: messageId,
+        index: 0,
+        ...(offset === 0 ? {} : { offset }),
+      });
+      if (read.status !== "piece") throw new Error(`not a piece: ${read.status}`);
+      expect(read).toMatchObject({ mimeType: "image/png", bytes: hike.byteLength, offset });
+      parts.push(Buffer.from(read.data, "base64"));
+      offset += parts.at(-1)!.byteLength;
+      if (read.done) break;
+    }
+    expect(parts.length).toBeGreaterThan(1);
+    expect(Buffer.concat(parts)).toEqual(hike);
+    // The engine keeps the picture as sent: the bot is given these bytes, as before.
+    const file = persons(me, key).find((each) => each.id === messageId)!.files[0]!;
+    expect(file.size).toBe(hike.byteLength);
+    expect(await served(me, key, file.id)).toEqual(hike);
+  });
+
+  it("#3358: is no picture when its bytes aren't the picture it is named as", async () => {
+    const { session, store, key, me } = await task();
+    const named = Buffer.alloc(6 * MB, 7);
+    const { messageId } = await send(session, key, "Odd", [
+      hold(store, "odd.png", "image/png", named),
+    ]);
+    await sentItem(me, key);
+    expect(
+      await session.apply({ type: "readSentPicture", key, messageKey: messageId, index: 0 }),
+    ).toEqual({ status: "not-a-picture" });
+  });
+});

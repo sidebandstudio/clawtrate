@@ -63,6 +63,8 @@ function standIn(
     pages?: Model[][];
     refuse?: { code: number; message: string };
     failWith?: unknown;
+    /** Types of the items each turn reports, started and completed, before it ends. */
+    items?: string[];
     /** `model/list` is never answered. */
     slowModels?: boolean;
     /** What `account/read` answers; "exit" ends the program with an error instead. */
@@ -114,6 +116,12 @@ function standIn(
             result: { turn: { id: turn, items: [], status: "inProgress", error: null } },
           });
           emit({ method: "turn/started", params: { threadId: "thread-1", turn: { id: turn } } });
+          for (const type of options.items ?? []) {
+            const item = { type, id: `item-${type}` };
+            const params = { threadId: "thread-1", turnId: turn, item };
+            emit({ method: "item/started", params });
+            emit({ method: "item/completed", params });
+          }
           const ending =
             options.failWith === undefined
               ? { status: "completed", error: null }
@@ -240,6 +248,51 @@ describe("a turn's model, effort and speed, as Codex is sent them", () => {
     });
     await other.close();
   });
+});
+
+it("#4332: a turn Codex ends as too long for its model ends so marked, with Codex's own words", async () => {
+  const message = "Codex ran out of room in the model's context window.";
+  const codex = standIn({ failWith: { message, codexErrorInfo: "contextWindowExceeded" } });
+  const session = await codex.open();
+  expect(await turn(session, "t1")).toEqual({
+    type: "turn_ended",
+    turnId: "t1",
+    outcome: "failed",
+    failure: { kind: "other", tooLong: true, message },
+  });
+  await session.close();
+});
+
+/** The failure of a turn that reported items of these types, then no longer fit its model. */
+async function tooLongAfter(...items: string[]) {
+  const codexErrorInfo = "contextWindowExceeded";
+  const codex = standIn({ items, failWith: { message: "Out of room.", codexErrorInfo } });
+  const session = await codex.open();
+  const end = await turn(session, "t1");
+  await session.close();
+  return end.type === "turn_ended" && end.outcome === "failed" ? end.failure : undefined;
+}
+
+it.each(["collabAgentToolCall", "subAgentActivity", "imageGeneration", "aTypeNewerThanThisApp"])(
+  "#4332: a turn too long after Codex reported %s, which shows nothing, says it acted",
+  async (type) => {
+    expect(await tooLongAfter("userMessage", type)).toEqual({
+      kind: "other",
+      tooLong: true,
+      acted: true,
+      message: "Out of room.",
+    });
+  },
+);
+
+it("#4332: a turn too long after only its own input and Codex's shortening does not say it acted", async () => {
+  for (const items of [["contextCompaction"], ["userMessage", "hookPrompt", "contextCompaction"]]) {
+    expect(await tooLongAfter(...items)).toEqual({
+      kind: "other",
+      tooLong: true,
+      message: "Out of room.",
+    });
+  }
 });
 
 describe("Codex's models, as a look reports them", () => {

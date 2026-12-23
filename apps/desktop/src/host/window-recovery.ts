@@ -1,22 +1,25 @@
-// A desktop window's starts of bringing bots over whose answer never came belong to the document
-// it shows: a reload, or any other document its top frame commits, keeps the window's session but
-// not them, with any start still on its way. A navigation within the document keeps them.
+// A window's session and its unanswered import starts belong to the document. A reload keeps
+// the window's contents and id. A navigation within the document keeps the session too.
 import { createStartRecovery, type StartRecovery } from "@clawtrate/engine-client";
 
-/** What of a window's contents this needs: its top frame's commits, and its end. */
+type DocumentEnd = "did-navigate" | "render-process-gone" | "destroyed";
+
 export type WindowContents = {
-  on(event: "did-navigate", listener: () => void): unknown;
-  off(event: "did-navigate", listener: () => void): unknown;
-  once(event: "destroyed", listener: () => void): unknown;
+  on(event: DocumentEnd, listener: () => void): unknown;
+  off(event: DocumentEnd, listener: () => void): unknown;
 };
 
-export function windowRecovery(contents: WindowContents): StartRecovery {
+export function windowRecovery(contents: WindowContents, release: () => void): StartRecovery {
   const recovery = createStartRecovery();
-  const newDocument = () => recovery.newDocument();
-  contents.on("did-navigate", newDocument);
-  contents.once("destroyed", () => {
-    contents.off("did-navigate", newDocument);
+  const end = () => {
+    contents.off("did-navigate", end);
+    contents.off("render-process-gone", end);
+    contents.off("destroyed", end);
     recovery.newDocument();
-  });
+    release();
+  };
+  contents.on("did-navigate", end);
+  contents.on("render-process-gone", end);
+  contents.on("destroyed", end);
   return recovery;
 }

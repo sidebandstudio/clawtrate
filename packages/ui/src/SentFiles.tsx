@@ -1,24 +1,26 @@
-// The files a person sent, on their own message (#451), in the order sent. A
-// picture shows from this app's own copy while it holds one; otherwise the host
+// On a person's message, every file comes before their words, in the order sent.
+// A picture shows from this app's own copy while it holds one; otherwise the host
 // reads it back from the gateway (`readSentPicture`, #469), once the picture is
 // on screen. While it loads, a quiet placeholder keeps its place. A line shows
 // only when it truly can't be shown: this connection can't load it back, the
-// gateway no longer keeps it, or the read failed, with Try again. Any other
-// file, a picture of a type not drawn, one over 5 MB, or one whose bytes aren't
-// the picture it is named as, is its name and size.
+// gateway no longer keeps it, or the read failed, with Try again. A picture
+// over 5 MB is drawn from a copy this device makes (`drawPieces`). Any other
+// file, a picture of a type not drawn, one over `MAX_REDUCED_PICTURE_BYTES`, or
+// one whose bytes aren't the picture it is named as, is its name and size.
 
 import {
-  isShownPictureType,
-  MAX_PICTURE_BYTES,
+  isDrawnPictureSize,
+  isReducedPictureSize,
   toBase64,
   type SentAttachment,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { FileIcon } from "./icons.tsx";
 import { OpenablePicture } from "./PictureViewer.tsx";
-import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { drawPieces, keptPicture, pictureSource } from "./reduced-picture.ts";
+import { screenStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
 import { atStart } from "./format.ts";
 
@@ -83,7 +85,7 @@ export function SentPictureView({
         <span className="visually-hidden">{`Loading ${sentPictureAlt(file)}`}</span>
       </figure>
     );
-  // Named as a picture, but its bytes aren't one, or it's over 5 MB: a file, by its name and size.
+  // Named as a picture, but its bytes aren't one, or it's larger than drawn: a file, by its name and size.
   if (shown.status === "not-a-picture") return <SentFile file={file} />;
   return (
     <p className="sent-file" data-testid="sent-picture" data-state={shown.status}>
@@ -125,7 +127,7 @@ function SentPicture({
   const [onScreen, setOnScreen] = useState(false);
   const placeholder = useRef<HTMLElement>(null);
   // Where this conversation was drawn: a read back goes only to that gateway.
-  const drawnOn = useRef<ShownStamp | null>(null);
+  const drawnOn = useRef<ReturnType<typeof pictureSource> | null>(null);
   useEffect(() => {
     if (onScreen || shown.status !== "loading") return;
     const element = placeholder.current;
@@ -140,13 +142,43 @@ function SentPicture({
     if (!messageKey || !onScreen) return;
     let current = true;
     const set = (next: SentPictureShown) => current && setShown(next);
-    drawnOn.current ??= shownStamp(bridge.getState().connection);
-    screenStamp(bridge, drawnOn.current)
-      .then((stamp) =>
-        bridge.invoke({ type: "readSentPicture", key: taskKey, messageKey, index, stamp }),
-      )
+    // A copy this device already made of a picture over 5 MB: nothing is read or decoded again.
+    drawnOn.current ??= pictureSource(bridge.getState());
+    const keptKey = drawnOn.current.key(taskKey, messageKey, index);
+    const reduced = file.sizeBytes !== null && isReducedPictureSize(file.sizeBytes);
+    const known = reduced ? keptPicture(keptKey) : undefined;
+    if (known !== undefined) {
+      set({ status: "shown", url: known });
+      return () => {
+        current = false;
+      };
+    }
+    // Each piece of a picture read a piece at a time goes to where the first was read.
+    let readOn: Awaited<ReturnType<typeof screenStamp>> | undefined;
+    screenStamp(bridge, drawnOn.current.stamp)
+      .then((stamp) => {
+        readOn = stamp;
+        return bridge.invoke({ type: "readSentPicture", key: taskKey, messageKey, index, stamp });
+      })
       .then(
         async (read) => {
+          if (read.status === "piece") {
+            const drawn = await drawPieces(
+              keptKey,
+              read,
+              (offset) =>
+                bridge.invoke({
+                  type: "readSentPicture",
+                  key: taskKey,
+                  messageKey,
+                  index,
+                  offset,
+                  ...(readOn === undefined ? {} : { stamp: readOn }),
+                }),
+              () => current,
+            );
+            return set(drawn.status === "failed" ? { status: "failed" } : drawn);
+          }
           if (read.status !== "content")
             return set(read.status === "failed" ? { status: "failed" } : { status: read.status });
           const data = await collectBytes(bridge, read.transfer, read.bytes);
@@ -158,7 +190,7 @@ function SentPicture({
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, messageKey, index, onScreen, attempt]);
+  }, [bridge, taskKey, messageKey, index, onScreen, attempt, file.sizeBytes]);
 
   return (
     <SentPictureView
@@ -187,35 +219,43 @@ function SentFile({ file }: { file: SentAttachment }) {
 }
 
 /**
- * Every file of your message, in its order. `messageKey` names your message: the outgoing
- * message's id, or the key history stored the row under; null when there is none to ask for.
+ * Every file of your message, in the order sent, above your words. `messageKey` names your
+ * message: the outgoing message's id, or the key history stored the row under; null when there is
+ * none to ask for.
  */
 export function SentFiles({
   taskKey,
   messageKey,
   files,
+  children,
 }: {
   taskKey: string;
   messageKey: string | null;
   files: readonly SentAttachment[];
+  /** The person's words, when the message has them. */
+  children?: ReactNode;
 }) {
-  if (files.length === 0) return null;
   return (
-    <div className="sent-files" data-testid="sent-files">
-      {files.map((file, index) =>
-        isShownPictureType(file.mimeType) &&
-        (file.sizeBytes === null || file.sizeBytes <= MAX_PICTURE_BYTES) ? (
-          <SentPicture
-            key={index}
-            taskKey={taskKey}
-            messageKey={messageKey}
-            index={index}
-            file={file}
-          />
-        ) : (
-          <SentFile key={index} file={file} />
-        ),
+    <>
+      {files.length > 0 && (
+        // A new message's pictures start over rather than keep another message's states.
+        <div key={messageKey} className="sent-files" data-testid="sent-files">
+          {files.map((file, index) =>
+            isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
+              <SentPicture
+                key={index}
+                taskKey={taskKey}
+                messageKey={messageKey}
+                index={index}
+                file={file}
+              />
+            ) : (
+              <SentFile key={index} file={file} />
+            ),
+          )}
+        </div>
       )}
-    </div>
+      {children}
+    </>
   );
 }

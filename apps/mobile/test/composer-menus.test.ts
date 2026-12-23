@@ -12,14 +12,14 @@ import {
   THREAD_LINK_WORDS,
   withThreadLinks,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createElement, useSyncExternalStore } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, useSyncExternalStore } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { mount, waitForScreen as waitFor, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -89,7 +89,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -110,8 +119,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const BOT = {
   id: "otto",
   name: "Otto",
@@ -126,8 +133,7 @@ beforeEach(() => {
   native.announced = [];
   native.keyboard = 0;
   native.sheets = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
-  return () => vi.unstubAllGlobals();
+  stubAnimationFrames();
 });
 
 const input = { focus: vi.fn(), setSelection: vi.fn() };
@@ -153,10 +159,15 @@ type Drawn = {
   drafts: Drafts;
   runtime: Runtime;
   update: (screen: Screen) => Promise<void>;
+  /**
+   * Every command sent so far answered, and the screens done with the answers. The composer
+   * takes no Send while its last one waits for an answer, so a second Send waits for this.
+   */
+  answered: () => Promise<void>;
 };
 
 async function draw(
-  client: ClawtrateClient,
+  client: EngineChat["me"]["client"],
   screen: Screen,
   drafts: Drafts,
   /** The session that answers the screens' commands: the engine's. */
@@ -165,13 +176,16 @@ async function draw(
   attachments: AttachmentStore,
 ): Promise<Drawn> {
   const commands: BridgeCommand[] = [];
+  const answers: Promise<unknown>[] = [];
   let refuse = screen.refuse;
   const runtime = {
     ...(screen.engine && { engine: true }),
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
-      return refuse?.(command) ?? session.apply(command);
+      const answer = refuse?.(command) ?? session.apply(command);
+      answers.push(answer);
+      return answer;
     },
     redact: screen.redact ?? ((text: string) => text),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
@@ -208,12 +222,9 @@ async function draw(
       { value: runtime },
       createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live, each)),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree(screen), {
-      createNodeMock: (element) =>
-        element.type === "ScrollView" ? scroll : element.type === "TextInput" ? input : null,
-    });
+  const renderer = await mount(tree(screen), {
+    createNodeMock: (element) =>
+      element.type === "ScrollView" ? scroll : element.type === "TextInput" ? input : null,
   });
   return {
     renderer,
@@ -224,6 +235,7 @@ async function draw(
       refuse = next.refuse;
       return act(async () => renderer.update(tree(next)));
     },
+    answered: () => act(async () => void (await Promise.allSettled(answers))),
   };
 }
 
@@ -379,14 +391,6 @@ describe("a chip in the draft (F-073)", () => {
 // drawn over the engine's client as the app wraps it (`linkTasks` from `linkedOn`, src/engine.ts)
 // and its session.
 
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function waitFor(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
-}
-
 /** Otto's own skill (a skill of his folder's own `skills/`), his agent's skill, and a command. */
 const TIDY: AgentCommand = { name: "tidy", kind: "skill", description: "Tidy the desk." };
 const WEATHER_SKILL: AgentCommand = {
@@ -446,7 +450,7 @@ function gated() {
 const phoneClient = (chat: EngineChat) =>
   Object.create(chat.me.client, {
     linkTasks: { value: (keys: readonly string[]) => linkedOn(chat.me.client, keys) },
-  }) as ClawtrateClient;
+  }) as EngineChat["me"]["client"];
 
 type EngineOptions = {
   commands?: readonly AgentCommand[];
@@ -588,7 +592,7 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     const sheet = native.sheets.at(-1)!;
     await act(async () => sheet.choose(sheet.options.options.indexOf(choice)));
-    await flush();
+    await drawn.answered();
   };
   /** "@Back" chosen, and `words` typed after it. */
   const linkBackups = async (drawn: Drawn, words: string) => {
@@ -604,10 +608,11 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await focus(drawn);
     await typeAt(drawn, "Plain words");
     await press(one(drawn, "send"));
-    await waitFor(() => sent().length === 1);
+    await drawn.answered();
     await linkBackups(drawn, "Read this");
     await press(one(drawn, "send"));
-    await waitFor(() => sent().length === 2);
+    await drawn.answered();
+    expect(sent()).toHaveLength(2);
     expect(linkKeysOf(drawn, "sendMessage")).toEqual(["none", [backups]]);
     expect(sent().map((each) => each.links)).toEqual([undefined, [backups]]);
 
@@ -626,14 +631,14 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await focus(drawn);
     await typeAt(drawn, "Plain words");
     await press(one(drawn, "send"));
-    await flush();
+    await drawn.answered();
     await typeAt(drawn, "@Back");
     await waitFor(() => rows(drawn).includes(backupRow));
     await choose(drawn, backupRow);
     await typeAt(drawn, "Read this");
     await flush();
     await press(one(drawn, "send"));
-    await flush();
+    await drawn.answered();
     expect(linkKeysOf(drawn, "createTask")).toEqual(["none", [backups]]);
   });
 
@@ -794,11 +799,13 @@ describe('the "/" menu on iPhone, on the engine (F-071)', () => {
     const { chat, client, drawn: first } = await onEngine();
     // Juniper's task, whose agent has reported nothing: its "/" lists nothing.
     const juniper = chat.me.client.state.bots.find((each) => each.name === "Juniper")!;
-    const { key: hers } = await chat.session.apply({
-      type: "newTask",
-      botId: juniper.id,
-      label: "Rounds",
-    });
+    const { key: hers } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: juniper.id,
+        label: "Rounds",
+      }),
+    );
     await until(() => linkedOn(chat.me.client, [hers]).length === 1);
     const task = (key: string) =>
       Object.values(chat.me.client.state.tasksByBot)
@@ -830,7 +837,8 @@ describe('the "/" menu on iPhone, on the engine (F-071)', () => {
     await focus(drawn);
     await typeAt(drawn, "/");
     await waitFor(() => reads().length === 2);
-    await flush();
+    // Her read's answer comes from the engine: in its own time, not in a fixed one.
+    await waitFor(() => all(drawn, "composer-menu-empty").length === 1);
     expect(textOf(one(drawn, "composer-menu-empty"))).toBe("No matches");
     for (const each of chat.me.hold.frames.splice(0)) each.deliver();
     chat.me.hold.when = null;
@@ -878,8 +886,12 @@ describe("the list and the chip, on the phone, on the engine", () => {
     const { drawn } = await onEngine();
     await focus(drawn);
     await slash(drawn);
-    const avoiding = drawn.renderer.root.findByType(KeyboardPadding);
-    expect(avoiding.findAll((node) => node.props.testID === "composer-menu").length).toBe(1);
+    const [riding] = drawn.renderer.root.findAll(
+      (node) =>
+        (node.type as string) === "KeyboardStickyView" &&
+        node.findAll((inside) => inside === field(drawn)).length > 0,
+    );
+    expect(riding!.findAll((node) => node.props.testID === "composer-menu").length).toBe(1);
     expect(one(drawn, "composer-menu-list").props.style).toEqual({
       maxHeight: menuMaxHeight(844),
     });
@@ -1309,7 +1321,9 @@ describe("the menu closes, on the engine", () => {
     await focus(drawn);
     await typeAt(drawn, "@J");
     await waitFor(() => open(drawn));
-    await press(one(drawn, "attach"));
+    await act(async () =>
+      one(drawn, "attach").props.onChoose({ nativeEvent: { id: "attach:photos", offer: 0 } }),
+    );
     expect(open(drawn)).toBe(false);
     await typeAt(drawn, "@J");
     await waitFor(() => open(drawn));

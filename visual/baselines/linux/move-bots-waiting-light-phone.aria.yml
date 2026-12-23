@@ -1,0 +1,33 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - button "Move bots Waiting for office to allow it."
+  - dialog "Move bots":
+    - heading "Move bots" [level=2]
+    - button "Close"
+    - status: Allow it on office, in its Settings › Computers. The move goes on once it does.
+    - list:
+      - listitem:
+        - paragraph: Juniper
+        - text: Waiting
+      - listitem:
+        - paragraph: Otto
+        - text: Waiting
+      - listitem:
+        - paragraph: Pip
+        - text: Waiting
+    - paragraph: You can close this. The move goes on.
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Connected · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - status
+- status

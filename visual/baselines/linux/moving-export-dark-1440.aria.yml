@@ -1,0 +1,123 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Appearance":
+  - heading "Appearance" [level=3]
+  - radiogroup "Appearance":
+    - radio "System"
+    - radio "Light"
+    - radio "Dark" [checked]
+  - region "Studio":
+    - status: Current theme
+    - strong: My wallpaper
+    - button "View full artwork"
+    - button "Play animation"
+    - heading "Studio" [level=4]
+    - button "Undo new theme": Undo
+    - group "Theme action":
+      - button "Refine" [pressed]
+      - button "New"
+    - paragraph: Your wallpaper stays on this device. Attach an image to share a preview.
+    - textbox "Describe a theme":
+      - /placeholder: Refine My wallpaper…
+    - button "Attach image": Add reference
+    - 'button "Choose theme model: Claude Code, Sonnet"': Claude Code Sonnet
+    - text: Quality High
+    - button "Faster, set quality to Low": Faster
+    - slider "Quality": "2"
+    - button "More detail, set quality to Max": More detail
+    - button "Surprise me"
+    - button "Apply and save theme" [disabled]
+    - paragraph: Uses your plan, like any message. Higher effort can take longer and cost more.
+    - switch "Extended theme" [checked]
+    - text: Wallpaper, chat and sidebars
+    - button "Adjust"
+  - heading "Themes" [level=4]
+  - button "Saved themes": 1 saved
+  - button "Import theme"
+  - button "Add theme"
+  - list "Themes":
+    - listitem:
+      - button "Use My wallpaper" [pressed]:
+        - text: My wallpaper
+        - img "Saved theme"
+      - button "Options for My wallpaper"
+    - listitem:
+      - button "Use Clawtrate": Clawtrate
+      - button "Options for Clawtrate"
+    - listitem:
+      - button "Use Sundown": Sundown
+      - button "Options for Sundown"
+    - listitem:
+      - button "Use Iris": Iris
+      - button "Options for Iris"
+    - listitem:
+      - button "Use Ocean": Ocean
+      - button "Options for Ocean"
+    - listitem:
+      - button "Use Grove": Grove
+      - button "Options for Grove"
+    - listitem:
+      - button "Use Ember": Ember
+      - button "Options for Ember"
+    - listitem:
+      - button "Use Downtown": Downtown
+      - button "Options for Downtown"
+    - listitem:
+      - button "Use Blossom": Blossom
+      - button "Options for Blossom"
+    - listitem:
+      - button "Use Moonrise": Moonrise
+      - button "Options for Moonrise"
+    - listitem:
+      - button "Use Lagoon": Lagoon
+      - button "Options for Lagoon"
+    - listitem:
+      - button "Use Solstice": Solstice
+      - button "Options for Solstice"
+    - listitem:
+      - button "Use Graphite": Graphite
+      - button "Options for Graphite"
+    - listitem:
+      - button "Use Orchid": Orchid
+      - button "Options for Orchid"
+    - listitem:
+      - button "Use Afterglow": Afterglow
+      - button "Options for Afterglow"
+  - heading "Your messages" [level=4]
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - radio "Neutral"
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
+  - status: Downloaded my-wallpaper.json. Its wallpaper is saved as a still frame.
+  - status
+- status

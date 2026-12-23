@@ -22,15 +22,22 @@ on:
       # The assembler and every file it loads (apps/desktop/test/site-workflow.test.ts).
       - "apps/desktop/packaging/site-feed.ts"
       - "apps/desktop/packaging/beta-files.ts"
+      - "apps/desktop/packaging/computer-proof.ts"
       - "apps/desktop/packaging/engine-pins.ts"
       - "apps/desktop/packaging/feed.ts"
       - "apps/desktop/packaging/update-defines.ts"
+      - "apps/desktop/packaging/windows-feed.ts"
       - "apps/desktop/packaging/signing.ts"
       - "apps/desktop/src/main/identity.ts"
       - "apps/desktop/src/main/update/address.ts"
       - "apps/desktop/src/main/update/feed.ts"
       - "apps/desktop/src/main/update/version.ts"
       - "apps/desktop/src/main/update/whats-new.ts"
+      - "apps/desktop/src/main/update/windows-feed.ts"
+      - "packages/engine/scripts/computer-build.ts"
+      - "packages/engine/src/address.ts"
+      - "packages/engine/src/chat/service-config.ts"
+      - "packages/engine/src/desktop-transfer.ts"
       - "packages/engine/src/update-keys.ts"
       - "packages/engine/src/version.ts"
       - ".github/workflows/site.yml"
@@ -56,6 +63,7 @@ jobs:
       tag: ${{ steps.assemble.outputs.tag }}
       pinned: ${{ steps.assemble.outputs.pinned }}
       engine: ${{ steps.assemble.outputs.engine }}
+      windows: ${{ steps.assemble.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -91,16 +99,17 @@ jobs:
       # A beta may have been withdrawn since the build job assembled it: GitHub
       # answers 404 for a draft's tag, so a withdrawn beta fails here and the
       # last deployment stays. The withdrawal's own run then deploys what is left.
-      # Every feed is checked: the newest beta, the pinned one when there is one, and the one
-      # the engine feed comes from when there is one.
+      # Every feed is checked: the newest beta, the pinned one when there is one, and the ones
+      # the engine feed and the Windows feed come from when there are any.
       - name: Check the assembled beta is still published
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
           PINNED: ${{ needs.build.outputs.pinned }}
           ENGINE: ${{ needs.build.outputs.engine }}
+          WINDOWS: ${{ needs.build.outputs.windows }}
         run: |
-          for TAG in $TAG $PINNED $ENGINE; do
+          for TAG in $TAG $PINNED $ENGINE $WINDOWS; do
             state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '"\(.draft) \(.prerelease)"')
             if [ "$state" != "false true" ]; then
               echo "::error::$TAG is no longer a published beta, so nothing deploys."

@@ -7,6 +7,7 @@ import {
   crossedRefusal,
   newTaskMade,
   refusedActiveRun,
+  refusedFiles,
   unansweredSend,
   type BridgeCommand,
 } from "@clawtrate/core";
@@ -18,7 +19,7 @@ import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
 async function windowBridge(failures: Error[]) {
   const api = {
     hello: async () => ({
-      info: { kind: "desktop", version: "test", devGateway: null },
+      info: { kind: "desktop", version: "test" },
       state: {},
     }),
     onState: () => () => {},
@@ -101,6 +102,18 @@ describe("a refused command, through the desktop's IPC", () => {
     expect({ ...(working as object) }).toEqual({ kind: "active-run" });
     const words = await bridge.invoke(archive).catch((error: unknown) => error);
     expect(refusedActiveRun(words)).toBe(false);
+  });
+
+  it("#4791: reaches the window with the files the engine keeps and those that are gone", async () => {
+    const file = { id: "e-1", fileName: "beds.txt", mimeType: "text/plain", sizeBytes: 4 };
+    const files = {
+      kept: [{ id: "host-1", file }],
+      missing: [{ id: "host-2", why: "gone" }],
+    };
+    const bridge = await windowBridge([Object.assign(new Error("Not now."), { files })]);
+    const refused = await bridge.invoke(send).catch((error: unknown) => error);
+    expect((refused as Error).message).toBe("Not now.");
+    expect(refusedFiles(refused)).toEqual(files);
   });
 
   it("lets every other error cross as it is", async () => {

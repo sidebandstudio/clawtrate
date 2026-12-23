@@ -2,22 +2,25 @@
 // (fixtures/engine-chat.ts) whose bots are Otto and Pip: a held bot's Duplicate… and Share…, and
 // a chosen bot file's review before Add Bot. Every name and text is invented.
 
-import { readBotFile, writeBotFile, type BotFile } from "@clawtrate/core";
-import { createElement } from "react";
+import "./row-gestures.ts";
+import { readBotFile, writeBotFile, type Bot, type BotFile } from "@clawtrate/core";
+import { createElement, Fragment, useState, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
+import { heldMenu } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements } from "../src/arrangements.ts";
 import { DuplicateSheet, ImportSheet } from "../src/components/BotCopy.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import type { Pickers } from "../src/host/pickers.ts";
 import type { ShareFile, Viewer } from "../src/host/share.ts";
 import { homeWork } from "../src/lists.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
-import { sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -75,9 +78,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -91,8 +101,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
   native.sheets = [];
@@ -116,15 +124,28 @@ const one = (renderer: ReactTestRenderer, id: string) => {
 function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
 }
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
-}
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const type = (node: ReactTestInstance, text: string) =>
   act(async () => node.props.onChangeText(text));
+
+/** Home with the Duplicate sheet the app holds for it. */
+function Duplicating(props: ComponentProps<typeof Home>) {
+  const [copying, setCopying] = useState<Bot | null>(null);
+  return createElement(
+    Fragment,
+    null,
+    createElement(Home, { ...props, onDuplicate: setCopying }),
+    copying &&
+      createElement(DuplicateSheet, {
+        state: props.state,
+        bot: copying,
+        onClose: (copy) => {
+          setCopying(null);
+          if (copy !== null) props.onOpenBot(copy);
+        },
+      }),
+  );
+}
 
 /**
  * Otto and Pip on an engine, Home drawn over it; `extra` goes into the runtime, and `shown.active`
@@ -143,7 +164,7 @@ async function home(extra: object = {}, shown = { active: true }) {
   const renderer = await drawOver(
     chat,
     (state) =>
-      createElement(Home, {
+      createElement(Duplicating, {
         state,
         seen: {},
         selectedKey: null,
@@ -158,6 +179,8 @@ async function home(extra: object = {}, shown = { active: true }) {
         kept: null,
         active: shown.active,
         onOpenBot: (botId: string) => void opened.push(botId),
+        onOpenChat: () => {},
+        onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
         onNewTask: () => {},
@@ -174,15 +197,7 @@ const redraw = (chat: EngineChat) =>
 
 /** Hold Otto's row and choose `word` on the sheet it opens. */
 async function choose(renderer: ReactTestRenderer, word: string) {
-  await act(async () => {
-    const row = one(renderer, "bot-otto");
-    row.props.onPressIn({ nativeEvent: {} });
-    row.props.onLongPress({ nativeEvent: {} });
-  });
-  const sheet = native.sheets.at(-1)!;
-  const index = sheet.options.options.indexOf(word);
-  expect(sheet.options.options, word).toContain(word);
-  await act(async () => sheet.choose(index));
+  await heldMenu(one(renderer, "bot-otto"))!.choose(word);
 }
 
 const named = (chat: EngineChat, name: string) =>
@@ -285,6 +300,39 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
   });
 });
 
+it("#3321: a copy made after the Duo folds opens through the onClose of the sheet's latest draw", async () => {
+  const chat = await engineChat([]);
+  const base = chat.runtime();
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  const runtime = chat.runtime({
+    send: async (command) => {
+      if (command.type === "duplicateBot") await answered;
+      return base.send(command);
+    },
+  });
+  const opened: string[] = [];
+  let posture = "open";
+  const renderer = await drawOver(
+    chat,
+    (state) => {
+      const drawnIn = posture;
+      return createElement(DuplicateSheet, {
+        state,
+        bot: chat.bot(),
+        onClose: (copy) => void opened.push(`${drawnIn} ${copy}`),
+      });
+    },
+    { runtime },
+  );
+  await press(one(renderer, "duplicate-send"));
+  posture = "folded";
+  await redraw(chat);
+  await act(async () => answer());
+  await settle(() => opened.length > 0);
+  expect(opened).toEqual([`folded ${named(chat, "Otto copy")!.id}`]);
+});
+
 const WREN: BotFile = {
   writtenBy: "Clawtrate 1.0.0",
   name: "Wren",
@@ -313,7 +361,7 @@ function rowOf(node: ReactTestInstance): ReactTestInstance {
 it("F-048: on the folded Duo, Duplicate's title takes its own row under Cancel and Duplicate, whole, clear of the clock", async () => {
   const chat = await engineChat([]);
   // Folded, the clock and the connection mark take a column on the right.
-  const shape = {
+  const shape: WindowShape = {
     width: 466,
     height: 678,
     hasHinge: true,
@@ -322,7 +370,7 @@ it("F-048: on the folded Duo, Duplicate's title takes its own row under Cancel a
     nativeBar: true,
     safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
     regions: [],
-  } as const;
+  };
   const renderer = await drawOver(chat, (state) =>
     createElement(
       VerticalBarHost.Provider,
@@ -387,8 +435,8 @@ describe("a Clawtrate bot file added on iPhone", () => {
     await press(one(renderer, "import-settings-toggle"));
     expect(all(renderer, "import-settings-line").map(textOf)).toEqual([
       "Model: codex/gpt-z · Not available here, left out",
-      "Effort: high · Left out with the model",
-      expect.stringContaining("With its model left out, Wren uses"),
+      "How hard it thinks: high · Left out with the model",
+      expect.stringContaining("With its model left out, Codex picks Wren's model"),
     ]);
     await press(one(renderer, "import-never-toggle"));
     expect(all(renderer, "import-never-line").map(textOf)).toContain("Routines");

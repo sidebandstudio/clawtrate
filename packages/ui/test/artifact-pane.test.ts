@@ -32,13 +32,8 @@ import {
   type ArtifactRequest,
 } from "../src/work/ArtifactReader.tsx";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
-import {
-  colourLines,
-  highlightLines,
-  linesOf,
-  MAX_HIGHLIGHT_CHARS,
-  type Node,
-} from "../src/work/highlight.ts";
+import { linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/code-lines.ts";
+import { colourLines, highlightLines, type Node } from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import { PdfPageList } from "../src/work/PdfPages.tsx";
@@ -177,6 +172,18 @@ describe("F-307: the pane's words for each state", () => {
     );
     expect(large).not.toContain("Save reviews-draft.pdf");
     expect(large).not.toContain("pdf-pages");
+    // A host that saves it by its ids offers Save, and the line says to save it.
+    const saved = renderToStaticMarkup(
+      createElement(ArtifactView, {
+        ...viewProps({ status: "too-large", size: 9_437_184 }, { ...pdf, sizeBytes: 9_437_184 }),
+        savesByIds: true,
+      }),
+    );
+    expect(words(saved)).toContain(
+      "reviews-draft.pdf is 9 MB, too big to show here. Save it to open it in another app.",
+    );
+    expect(saved).not.toContain("so it can't be shown or saved here");
+    expect(saved).toContain('aria-label="Save reviews-draft.pdf"');
 
     const notGiven = view({ status: "not-handed-over" });
     expect(words(notGiven)).toContain(
@@ -359,6 +366,23 @@ describe("F-307: highlighting never changes the text", () => {
 });
 
 describe("F-115: the row opens the file in the pane", () => {
+  it("#4176: a row offers Preview only for a file the reader draws, and Details for an archive, which opens to its facts", () => {
+    const links = { openArtifact: () => {} } as unknown as WorkLinks;
+    const zip = file("Rack photos.zip", "application/zip");
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => ({ connection: SHOWN }) } as unknown as ClawtrateBridge,
+        children: createElement(WorkLinksContext.Provider, {
+          value: links,
+          children: createElement(BotFiles, { taskKey: KEY, files: [pdf, zip], sentAt: 5 }),
+        }),
+      }),
+    );
+    expect(
+      [...html.matchAll(/class="bot-file-view"[^>]*>([A-Za-z]+)</g)].map((match) => match[1]),
+    ).toEqual(["Preview", "Details"]);
+  });
+
   it("F-115: the row is one button, named with the file, its type and size, that asks the pane to open it", () => {
     expect(openName(pdf)).toBe("reviews-draft.pdf, PDF, 861 B. Open in the Work pane.");
     const opened: unknown[] = [];

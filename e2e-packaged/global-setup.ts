@@ -31,10 +31,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, win32 } from "node:path";
+import { takeConnections } from "../apps/desktop/packaging/connections.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
-import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
+import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
-import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { FORBIDDEN_PORTS } from "../e2e/global-setup.ts";
 import { askToClose, forceEnd, windowsProcesses } from "./windows.ts";
 import { exitOf, recordTeardownExit, type TeardownExit } from "./overlay-diagnostics.ts";
@@ -50,8 +50,12 @@ import {
 } from "../e2e/run-record.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const CLI = join(ROOT, "tools/dev-gateway/src/cli.ts");
-const RECORDS = join(ROOT, "tools/dev-gateway/.run/e2e");
+const RECORDS = join(ROOT, ".run/e2e");
+
+/** A launch check starts no instance, so a record naming one is kept for a person to look at. */
+const noInstance = (instance: string) => {
+  throw new Error(`${instance} is an instance, and a launch check starts none`);
+};
 
 /**
  * The packaged app to check: `CLAWTRATE_PACKAGED_APP` when it names one, such
@@ -60,6 +64,8 @@ const RECORDS = join(ROOT, "tools/dev-gateway/.run/e2e");
  * machine's architecture, made now in a temporary folder removed at exit.
  */
 export function packagedApp(): string {
+  // Only the app's packaging gets a release's Google sign-in settings, never the bundler or a check.
+  const given = takeConnections(process.env);
   if (process.env.CLAWTRATE_PACKAGED_APP) return process.env.CLAWTRATE_PACKAGED_APP;
   if (process.platform === "win32") return join(ROOT, "apps/desktop/dist/win-unpacked");
   const folder = process.arch === "arm64" ? "mac-arm64" : "mac";
@@ -69,6 +75,7 @@ export function packagedApp(): string {
   execFileSync("pnpm", ["run", "build"], { cwd, stdio: "inherit" });
   execFileSync(process.execPath, ["packaging/build.ts", "mac", "--check", output], {
     cwd,
+    env: given,
     stdio: "inherit",
   });
   return join(output, folder, "Clawtrate.app");
@@ -183,12 +190,6 @@ export function processesUsing(dir: string, timeout?: number): number[] {
     .filter((pid) => pid !== process.pid);
 }
 
-function cliEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.CLAWTRATE_DEV_INSTANCE;
-  return env;
-}
-
 /**
  * The environment and working folder of every packaged launch, the second
  * included: the app's own, with the run's temporary home and temporary
@@ -294,7 +295,7 @@ export function launchArgs(userData: string, sandbox: string, checkout: string):
   ];
 }
 
-/** This checkout, as the dev-gateway tool records it. */
+/** This checkout, as its run records name it. */
 export const CHECKOUT = realpathSync(ROOT);
 
 /**
@@ -329,13 +330,7 @@ async function macSetup(app: string, domain: string) {
   const name = `e2e-${run}`;
   process.env.CLAWTRATE_DEV_INSTANCE = name;
 
-  recoverDeadRuns(RECORDS, (instance, runId) => {
-    execFileSync(process.execPath, [CLI, "reset", "--run-id", runId, "--instance", instance], {
-      cwd: ROOT,
-      env: cliEnv(),
-      stdio: "inherit",
-    });
-  });
+  recoverDeadRuns(RECORDS, noInstance);
 
   const self = processIdentity(process.pid);
   if (self.state !== "alive") throw new Error("could not determine this process's start time");
@@ -347,20 +342,13 @@ async function macSetup(app: string, domain: string) {
     dirs: [],
   };
   saveRecord(RECORDS, record);
-  const reset = (instance: string, runId: string) => {
-    execFileSync(process.execPath, [CLI, "reset", "--run-id", runId, "--instance", instance], {
-      cwd: ROOT,
-      env: cliEnv(),
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-  };
   let cleaned: string[] | null = null;
   const cleanUpOnce = () => {
     if (cleaned) return cleaned;
     // A test may have recorded a newer build it started on the same data folder.
     const successor = successorAtCleanUp(recordPath(RECORDS, record.run), record.runner);
     if (successor) record.successor = successor;
-    return (cleaned = cleanUp(RECORDS, record, reset));
+    return (cleaned = cleanUp(RECORDS, record, noInstance));
   };
   // Forgotten after the app is gone, which cleanUp makes sure of.
   const finish = () => {

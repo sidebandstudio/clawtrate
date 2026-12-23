@@ -2,7 +2,8 @@
 // A moved target (`changed`) and another gateway at the same address (`gateway`) are both a
 // connection that changed since the screen was opened; only `admin` is about access.
 
-import type { RoutineWrite } from "@clawtrate/core";
+import type { RoutineRestore, RoutineWrite, WeekLimitRefused } from "@clawtrate/core";
+import { ROUTINE_SAID } from "./words.ts";
 
 export type NotSentReason = "admin" | "offline" | "gateway" | "changed";
 
@@ -45,7 +46,8 @@ export function switchNote(word: "pause" | "resume", result: RoutineWrite): stri
 export type RunNote =
   | { status: "starting" }
   | { status: "already" }
-  | { status: "failed"; error: string }
+  /** `week`: refused at its bot's weekly limit. */
+  | { status: "failed"; error: string; week?: WeekLimitRefused }
   /** Sent and never settled: whether a run started isn't known. */
   | { status: "unknown"; error: string };
 
@@ -59,5 +61,25 @@ export function runNoteWords(note: RunNote, paused: boolean): string {
       return `Couldn't start a run: ${note.error}`;
     case "unknown":
       return `Not confirmed. ${note.error}`;
+  }
+}
+
+/** Undo of a delete that didn't put it back, in the view's notice; null once it was put back. */
+export function restoreNote(name: string, result: RoutineRestore): string | null {
+  switch (result.status) {
+    case "restored":
+      return null;
+    case "unsupported":
+      return ROUTINE_SAID.cantRestore;
+    case "gone":
+      return ROUTINE_SAID.gone(name);
+    case "conflict":
+      return `Couldn't put back “${name}”: it changed meanwhile.`;
+    case "unknown":
+      return `Not confirmed. ${result.error}`;
+    case "refused":
+      return `Couldn't put back “${name}”: ${result.error}`;
+    case "not-sent":
+      return `Couldn't put back “${name}”: ${notSentNote(result.reason)}`;
   }
 }

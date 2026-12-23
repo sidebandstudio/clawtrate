@@ -13,7 +13,6 @@ import {
   setPasteboard,
   simctlOnce,
   simctlRead,
-  timedAppLog,
   withSetupCode,
   type SimctlResult,
   type SimctlRunner,
@@ -388,41 +387,12 @@ describe("a read with a time limit in all (#1048)", () => {
     expect(simctl.limits).toEqual([60_000, 39_000, 18_000]);
   });
 
-  it("notes how long a timed read of the app's log took, how many attempts it made and how much it gave", () => {
+  it("#3707: reads a log larger than a megabyte on the last attempt within the shared time limit", () => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
-    // A megabyte and a half: 16 bytes a line.
     const lines = "the app's lines\n".repeat(98_304);
     const simctl = clocked(20_000, [failure(TIMED_OUT), failure(TIMED_OUT), answer(lines)]);
-    const notes: string[] = [];
-    const log = timedAppLog(
-      45,
-      APP_LOG_TOTAL_MS,
-      (line) => notes.push(line),
-      simctl.run,
-      simctl.pause,
-      simctl.now,
-    );
-    expect(log).toBe(lines);
-    expect(notes).toEqual([
-      "The app's log was read in 62.0 s of its 300 s, in 3 attempts: 1.5 MB of its 64 MB.",
-    ]);
-  });
-
-  it("notes a timed read of the app's log that failed, too", () => {
-    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
-    const simctl = clocked(Infinity, [stopped()]);
-    const notes: string[] = [];
-    expect(() =>
-      timedAppLog(
-        45,
-        APP_LOG_TOTAL_MS,
-        (line) => notes.push(line),
-        simctl.run,
-        simctl.pause,
-        simctl.now,
-      ),
-    ).toThrow(/: ran out of its 300000 ms$/);
-    expect(notes).toEqual(["The app's log failed after 300.0 s of its 300 s, in 1 attempt."]);
+    expect(appLog(45, APP_LOG_TOTAL_MS, simctl.run, simctl.pause, simctl.now)).toBe(lines);
+    expect(simctl.limits).toEqual([300_000, 279_000, 258_000]);
   });
 
   it("gives the token checks' log read as long in all as one attempt, so one that hangs is not asked again", () => {
@@ -466,7 +436,9 @@ describe("a change to the device", () => {
     ["an install", ["install", "booted", "build/Clawtrate.app"], 5 * 60_000],
     ["an uninstall", ["uninstall", "booted", "com.example.app"], 5 * 60_000],
     ["a launch", ["launch", "booted", "com.example.app"], 2 * 60_000],
-    ["a setting", ["ui", "booted", "appearance", "dark"], 60_000],
+    ["a terminate", ["terminate", "booted", "com.example.app"], 4 * 60_000],
+    ["an appearance change", ["ui", "booted", "appearance", "dark"], 4 * 60_000],
+    ["a text size change", ["ui", "booted", "content_size", "large"], 4 * 60_000],
     ["a screenshot", ["io", "booted", "screenshot", "screen.png"], 60_000],
     [
       "a command in the device",
@@ -477,6 +449,29 @@ describe("a change to the device", () => {
     const simctl = standIn(answer(""));
     simctlOnce(args, simctl.run);
     expect(simctl.limits).toEqual([limit]);
+  });
+});
+
+describe("closing the app", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "com.example.app");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("#1479: has four minutes for an answer, as the first one after a cold boot can be slow", () => {
+    const simctl = standIn(answer(""));
+    quit(simctl.run);
+    expect(simctl.runs).toEqual([["terminate", "booted", "com.example.app"]]);
+    expect(simctl.limits).toEqual([4 * 60_000]);
+  });
+
+  it("#1479: still fails when the app won't close, after one try", () => {
+    const simctl = standIn("hang", answer(""));
+    expect(() => quit(simctl.run)).toThrow(
+      new Error("simctl terminate booted com.example.app: stopped after 240 s with no answer\n"),
+    );
+    expect(simctl.runs).toHaveLength(1);
   });
 });
 

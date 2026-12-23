@@ -21,8 +21,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): { root: Node };
   act(work: () => void): void;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const css = readFileSync(new URL("../src/actions/actions.css", import.meta.url), "utf8");
 const narrow = css.slice(css.indexOf("@container cards (max-width: 560px)"));
 
@@ -53,6 +51,12 @@ const call = (id: string, name: string, args: Record<string, unknown>): ActionCa
   startedAt: 1_000,
   endedAt: 1_600,
   fromHistory: true,
+});
+
+/** A call the engine's record says its handler took: `engineTool` alone makes it the engine's. */
+const own = (id: string, tool: string, name = `mcp__clawtrate__${tool}`): ActionCall => ({
+  ...call(id, name, {}),
+  engineTool: tool,
 });
 
 const drawn = (c: ActionCall, context = env) => {
@@ -130,48 +134,86 @@ describe("the engine's own tool rows", () => {
     ["start_task", "start a task", "Starting a task", "Started a task"],
     ["message_bot", "message a bot", "Messaging a bot", "Messaged a bot"],
     ["read_task", "read a task", "Reading a task", "Read a task"],
+    ["list_tasks", "list tasks", "Listing tasks", "Listed tasks"],
+    ["message_task", "message a task", "Messaging a task", "Messaged a task"],
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],
+    [
+      "list_subscriptions",
+      "list the subscriptions",
+      "Listing the subscriptions",
+      "Listed the subscriptions",
+    ],
+    ["set_bot_model", "change a bot's model", "Changing a bot's model", "Changed a bot's model"],
+    [
+      "refresh_models",
+      "read the models again",
+      "Reading the models again",
+      "Read the models again",
+    ],
+    ["add_subscription", "add a subscription", "Adding a subscription", "Added a subscription"],
+    ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
+    ["list_computers", "list your computers", "Listing your computers", "Listed your computers"],
+    [
+      "connect_computer_again",
+      "connect a computer again",
+      "Connecting a computer again",
+      "Connected a computer again",
+    ],
+    ["save_gmail_draft", "save a draft", "Saving a draft", "Saved a draft"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
-  it.each(tools)("names %s from its code in each state", (name, base, running, done) => {
-    for (const [prefix, status, isError, label] of [
-      ["clawtrate: ", "running", false, running],
-      ["mcp__clawtrate__", "returned", false, done],
-      ["clawtrate: ", "returned", true, `Failed to ${base}`],
-      [
-        "mcp__clawtrate__",
-        "stopped",
-        false,
-        `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`,
-      ],
-    ] as const) {
-      const row = drawn(
-        {
-          ...call(name, prefix + name, {}),
-          status,
-          isError,
-          text: "Creating a different bot",
-          startedAt: null,
-        },
-        engine,
-      );
-      expect(marks(row)).toHaveLength(1);
-      expect(classed(row, "action-object")[0]!.children).toEqual([label]);
-      expect(row.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toContain(
-        `${label} · Clawtrate`,
-      );
-    }
-  });
+  it.each(tools)(
+    "#3190: names %s from its recorded code in each state",
+    (name, base, running, done) => {
+      // Whatever spelling the program gave the tool's name, the record names the tool.
+      for (const [prefix, status, isError, label] of [
+        ["clawtrate: ", "running", false, running],
+        ["mcp__clawtrate__", "returned", false, done],
+        ["clawtrate_", "returned", true, `Couldn't ${base}`],
+        [
+          "@clawtrate/",
+          "stopped",
+          false,
+          `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`,
+        ],
+      ] as const) {
+        const row = drawn(
+          {
+            ...own(name, name, prefix + name),
+            status,
+            isError,
+            text: "Creating a different bot",
+            startedAt: null,
+          },
+          engine,
+        );
+        expect(marks(row)).toHaveLength(1);
+        expect(classed(row, "action-object")[0]!.children).toEqual([label]);
+        // Its name is its status alone; what it acted on and its state are its description (#3376).
+        const summary = row.findAll((node) => node.type === "summary")[0]!;
+        expect(summary.props["aria-label"]).toBe(`${label} · Clawtrate`);
+        expect(summary.props["aria-description"]).toBe(
+          isError
+            ? "Creating a different bot"
+            : status === "stopped"
+              ? undefined
+              : status === "running"
+                ? "running"
+                : "done",
+        );
+      }
+    },
+  );
 
   it.each(["failed", "stopped"] as const)(
     "only an ordinary tool repeats %s in a badge",
     (state) => {
-      const row = (name: string) =>
+      const row = (c: ActionCall) =>
         drawn(
           {
-            ...call("step", name, {}),
+            ...c,
             status: state === "failed" ? "returned" : "stopped",
             isError: state === "failed",
             text: "Task not found.",
@@ -179,17 +221,26 @@ describe("the engine's own tool rows", () => {
           },
           engine,
         );
-      const own = row("clawtrate: read_task");
-      const other = row("other: read_task");
+      const mine = row(own("step", "read_task"));
+      const other = row(call("step", "other: read_task", {}));
       expect(classed(other, "glyph")[0]!.props["data-state"]).toBe(state);
-      expect(classed(own, "glyph")).toHaveLength(0);
-      const label = state === "failed" ? "Failed to read a task" : "Stopped reading a task";
-      const reason = state === "failed" ? ", Task not found." : "";
-      expect(own.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toBe(
-        `${label} · Clawtrate${reason}`,
+      expect(classed(mine, "glyph")).toHaveLength(0);
+      const label = state === "failed" ? "Couldn't read a task" : "Stopped reading a task";
+      // The reason a call failed is said after the name, as its description (#3376).
+      const summary = mine.findAll((node) => node.type === "summary")[0]!;
+      expect(summary.props["aria-label"]).toBe(`${label} · Clawtrate`);
+      expect(summary.props["aria-description"]).toBe(
+        state === "failed" ? "Task not found." : undefined,
       );
     },
   );
+
+  it("#3376: a row with no label of its own is named the same way, its words then Clawtrate", () => {
+    const row = drawn({ ...own("read", "read_task"), details: { status: "blocked" } }, engine);
+    const summary = row.findAll((node) => node.type === "summary")[0]!;
+    expect(summary.props["aria-label"]).toBe("Blocked by policy · Clawtrate");
+    expect(summary.props["aria-description"]).toBe("not run");
+  });
 
   it.each([
     ["waiting", null, "Waiting to read a task"],
@@ -197,48 +248,109 @@ describe("the engine's own tool rows", () => {
     ["returned", { status: "forbidden" }, "Declined to read a task"],
     ["returned", { code: "confirmation_required" }, "Declined to read a task"],
   ] as const)("uses the row's code for %s with %j", (status, details, label) => {
-    const row = drawn({ ...call("read", "clawtrate: read_task", {}), status, details }, engine);
+    const row = drawn({ ...own("read", "read_task"), status, details }, engine);
     expect(classed(row, "action-object")[0]!.children).toEqual([label]);
   });
 
-  it("a tool with no row of its own says the title its own arguments or result name", () => {
-    const label = (name: string, change: Partial<ActionCall>, args: Record<string, unknown> = {}) =>
-      classed(
-        drawn({ ...call("t", `mcp__clawtrate__${name}`, args), ...change }, engine),
-        "action-object",
-      )[0]!.children;
-    const title = { title: "Tide tables" };
-    expect(label("render_page", { status: "running", text: null }, title)).toEqual([
+  it("#3190: a tool with no row of its own says the title the engine's record kept for the call", () => {
+    const label = (name: string, change: Partial<ActionCall>) =>
+      classed(drawn({ ...own("t", name), ...change }, engine), "action-object")[0]!.children;
+    const titled = { engineTitle: "Tide tables" };
+    expect(label("render_page", { status: "running", text: null, ...titled })).toEqual([
       "Rendering “Tide tables”",
     ]);
-    expect(label("render_page", {}, title)).toEqual(["Rendered “Tide tables”"]);
-    expect(label("render_page", { isError: true }, title)).toEqual([
-      "Failed to render an HTML page",
+    expect(label("render_page", titled)).toEqual(["Rendered “Tide tables”"]);
+    expect(label("render_page", { isError: true, ...titled })).toEqual([
+      "Couldn't render an HTML page",
     ]);
+    expect(label("read_task", { engineTitle: "Harbour notes" })).toEqual([
+      "Read task “Harbour notes”",
+    ]);
+    // Never from the call itself: its arguments, its result's JSON or words, a page preview, or a
+    // tool with its own row.
     const result = JSON.stringify({ id: "t-1", title: "Harbour notes", status: "idle" });
-    expect(label("read_task", { text: result })).toEqual(["Read task “Harbour notes”"]);
-    // Never from words: the result's text, a page preview's argument, or a tool with its own row.
+    expect(label("read_task", { text: result })).toEqual(["Read a task"]);
+    expect(label("render_page", { args: { title: "Tide tables" } })).toEqual([
+      "Rendered an HTML page",
+    ]);
     expect(label("render_page", { text: "Rendered “Tide tables”" })).toEqual([
       "Rendered an HTML page",
     ]);
-    expect(label("preview_page", {}, title)).toEqual(["Previewed a page"]);
-    expect(label("start_task", {}, title)).toEqual(["Started a task"]);
+    expect(label("preview_page", titled)).toEqual(["Previewed a page"]);
+    expect(label("start_task", titled)).toEqual(["Started a task"]);
+  });
+
+  it("#4127: a sign-in's row names the agent in every state, and says the reason when it didn't finish", () => {
+    const row = (change: Partial<ActionCall>) =>
+      drawn({ ...own("t", "sign_in_agent"), engineTitle: "Codex", ...change }, engine);
+    const label = (change: Partial<ActionCall>) =>
+      classed(row(change), "action-object")[0]!.children;
+    expect(label({ status: "running", text: null })).toEqual([
+      "Waiting for you to sign in to Codex",
+    ]);
+    expect(label({})).toEqual(["Signed in to Codex"]);
+    expect(label({ status: "stopped" })).toEqual(["Stopped waiting for you to sign in to Codex"]);
+    const failed = { isError: true, text: "The Codex sign-in ran out of time." };
+    expect(label(failed)).toEqual(["Couldn't sign in to Codex"]);
+    const summary = row(failed).findAll((node) => node.type === "summary")[0]!;
+    expect(summary.props["aria-description"]).toBe("The Codex sign-in ran out of time.");
+    // The name is the engine's, never the call's own word for it.
+    const unnamed = { ...own("t", "sign_in_agent"), args: { agent: "someone@example.com" } };
+    const said = classed(drawn(unnamed, engine), "action-object")[0]!.children;
+    expect(said).toEqual(["Signed in to an agent"]);
+  });
+
+  it("#4471: a saved draft's row says who the engine recorded it is to, never whom the call named", () => {
+    const label = (change: Partial<ActionCall>) =>
+      classed(drawn({ ...own("t", "save_gmail_draft"), ...change }, engine), "action-object")[0]!
+        .children;
+    expect(label({ engineTitle: "ferry@example.com" })).toEqual([
+      "Saved a draft to ferry@example.com",
+    ]);
+    expect(label({ engineTitle: "ferry@example.com and 2 others" })).toEqual([
+      "Saved a draft to ferry@example.com and 2 others",
+    ]);
+    const args = { to: ["ferry@example.com"] };
+    expect(label({ args })).toEqual(["Saved a draft"]);
+    expect(label({ args, isError: true })).toEqual(["Couldn't save a draft"]);
+  });
+
+  it("#4471: a draft whose answer was lost says the bot tried to save it, with the reason, and one Gmail refused that it couldn't", () => {
+    const said = (change: Partial<ActionCall>) => {
+      const row = drawn({ ...own("t", "save_gmail_draft"), isError: true, ...change }, engine);
+      const summary = row.findAll((node) => node.type === "summary")[0]!;
+      return [
+        classed(row, "action-object")[0]!.children[0],
+        summary.props["aria-description"] as unknown,
+      ];
+    };
+    const reason = "Gmail didn't say whether it saved the draft, so check Drafts in Gmail.";
+    const text = `${reason}\nDon't save it again unless the person asks.`;
+    expect(said({ engineTitle: "ferry@example.com and 2 others", text })).toEqual([
+      "Tried to save a draft to ferry@example.com and 2 others",
+      reason,
+    ]);
+    const no = "Google refused the request on desk@example.com.";
+    expect(said({ text: no })).toEqual(["Couldn't save a draft", no]);
   });
 
   it("a failed call's words alone never mean a refusal", () => {
     const row = drawn(
       {
-        ...call("read", "clawtrate: read_task", {}),
+        ...own("read", "read_task"),
         isError: true,
         text: '{"status":"forbidden"}',
       },
       engine,
     );
-    expect(classed(row, "action-object")[0]!.children).toEqual(["Failed to read a task"]);
+    expect(classed(row, "action-object")[0]!.children).toEqual(["Couldn't read a task"]);
   });
 
-  it("leaves other servers, ordinary calls, prose and app commands alone", () => {
+  it("#3190: leaves calls outside the engine's record alone, whatever they are called", () => {
     for (const name of [
+      // The engine's own spellings, from an import or another server under its name.
+      "mcp__clawtrate__make_bot",
+      "clawtrate: make_bot",
       "make_bot",
       "mcp__other__make_bot",
       "mcp__clawtrate_extra__make_bot",
@@ -266,7 +378,8 @@ describe("the engine's own tool rows", () => {
       );
       expect(marks(row), name).toHaveLength(0);
     }
-    const gateway = drawn(call("other", "clawtrate: make_bot", {}));
+    // Even a recorded call is not marked on a connection that is not an engine's.
+    const gateway = drawn(own("other", "make_bot"));
     expect(marks(gateway)).toHaveLength(0);
   });
 });

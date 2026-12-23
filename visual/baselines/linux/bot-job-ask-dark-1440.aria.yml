@@ -70,18 +70,36 @@
     - button "Marlow. Rename": Marlow
   - button "Change Marlow's label, editing": editing
   - region "Bot settings":
-    - heading "About" [level=3]
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
-    - heading "Model" [level=3]
-    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Codex's default
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Keeps my reading list and tells me what to read next. Change"': Keeps my reading list and tells me what to read next.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+      - button "Rules None"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, Codex. Open.": Runs on Codex
+      - 'button "Model: Codex picks"': Codex picks
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
+    - text: Messages from other bots Any of your other bots can message Marlow.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

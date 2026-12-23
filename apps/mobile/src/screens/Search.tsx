@@ -1,16 +1,22 @@
 // Search on iPhone (docs/design/search.md, section 11): a full screen pushed over Home from its
-// round search button. At the top the field as a pill, with the keyboard up, and Cancel; under
-// it the scope bar (All, Messages, Bots); then only what matched, in groups. Bots, task titles
-// and links are filtered at once from what the phone holds, and messages are asked of the gateway
-// when typing pauses (`search.ts`). A result pushes its place over Search, which stays in the
-// stack with its query, scope, results and scroll; Cancel clears it all and returns Home. A
-// message opens its chat at that message once its task's history holds it; otherwise its row says
-// why, in the desktop's words. Once nothing in view is pending, VoiceOver hears how many results
-// there are and of which kinds.
+// round search button. At the top the system search field in the navigation bar, with the keyboard
+// up, and Cancel; beside the list on the open Duo, which has no bar, its own field as a pill. Under
+// it the scopes (All, Messages, Bots) as a segmented control; then only what matched, in groups.
+// Bots, task titles and links are filtered at once from what the phone holds, and messages are
+// asked of the gateway when typing pauses (`search.ts`). A result pushes its place over Search,
+// which stays in the stack with its query, scope, results and scroll; Cancel clears it all and
+// returns Home. A message opens its chat at that message once its task's history holds it;
+// otherwise its row says why, in the desktop's words. Once nothing in view is pending, VoiceOver
+// hears how many results there are and of which kinds.
 
 import { MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
+import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
+import { pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
+import * as Haptics from "expo-haptics";
 import {
+  useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -25,8 +31,10 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
+import { NavBarScreen } from "../components/NavBar.tsx";
+import type { SearchBarCommands } from "react-native-screens";
 import {
   openingOutcome,
   reason,
@@ -55,7 +63,7 @@ import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 export type SearchTarget =
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
-  | { kind: "message"; botId: string; key: string; messageId: string; said: string };
+  | { kind: "message"; botId: string; key: string; messageId: string; said: string; query: string };
 
 export function Search({
   state,
@@ -76,6 +84,7 @@ export function Search({
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
+  const indicators = useSidePaneIndicators(besideChat, true);
   const { send, redact, redactExcerpt, handOver, client, drafts } = useRuntime();
   const { c, scheme } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
@@ -88,6 +97,10 @@ export function Search({
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const bar = useContext(NavBarScreen);
+  const systemField = useRef<SearchBarCommands>(null);
+  const cancel = useRef(onCancel);
+  cancel.current = onCancel;
   // "Show all" and the result being opened belong to one generation.
   const [shown, setShown] = useState<ReadonlySet<GroupId>>(() => new Set());
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -159,9 +172,53 @@ export function Search({
   // A place pushed over Search takes the keyboard away with it; Back lets go of the task it read
   // for that place, unless its chat took the hold.
   useEffect(() => {
-    if (covered) field.current?.blur();
-    else letGo();
+    if (covered) {
+      field.current?.blur();
+      systemField.current?.blur();
+    } else letGo();
   }, [covered]);
+
+  useLayoutEffect(() => {
+    bar?.setOptions({
+      title: W.search,
+      headerTransparent: false,
+      headerBackTitle: "",
+      headerSearchBarOptions: {
+        ref: systemField,
+        placeholder: W.search,
+        placement: "stacked",
+        hideWhenScrolling: false,
+        autoCapitalize: "none",
+        tintColor: c.accent,
+        textColor: c.text,
+        onChangeText: ({ nativeEvent: { text } }) => {
+          // The system field has no length limit of its own.
+          if (text.length > MAX_SEARCH_QUERY_CHARS)
+            systemField.current?.setText(text.slice(0, MAX_SEARCH_QUERY_CHARS));
+          search.type(text.slice(0, MAX_SEARCH_QUERY_CHARS));
+        },
+        // The search key hides the keyboard and opens nothing: the engine was asked on the pause.
+        onSearchButtonPress: () => systemField.current?.blur(),
+        onCancelButtonPress: () => cancel.current(),
+      },
+    });
+  }, [bar, search, c]);
+  // The bar's field takes focus only once the push has drawn it, and its first push only, so Back
+  // from a result leaves the keyboard down. Folding the Duo gives it the query typed beside the
+  // list.
+  const ready = useEffectEvent(() => {
+    systemField.current?.setText(search.get().text);
+    if (!covered) systemField.current?.focus();
+  });
+  useEffect(() => {
+    if (!bar) return;
+    requestAnimationFrame(ready);
+    const stop = bar.onShown?.(() => {
+      stop?.();
+      ready();
+    });
+    return stop;
+  }, [bar]);
 
   const view = searchView({
     ...(state.connection.engine && { drafts: drafts.list(state.connection.gatewayId) }),
@@ -228,6 +285,7 @@ export function Search({
       key: open.hit.key,
       messageId: open.hit.messageId,
       said: open.said,
+      query,
     });
   };
   // While its history loads, each change to what the phone holds is checked, and what it holds
@@ -359,103 +417,93 @@ export function Search({
   return (
     <ScreenFrame
       pane={besideChat ? "list" : undefined}
+      top={!bar}
       bottom={false}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <ClockRow
-        testID="search-controls"
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: S["space-2"],
-          paddingHorizontal: S["space-3"],
-          paddingTop: S["space-2"],
-        }}
-      >
-        <View
+      {!bar && (
+        <ClockRow
+          testID="search-controls"
           style={{
-            flex: 1,
-            minHeight: TOUCH.searchField,
             flexDirection: "row",
             alignItems: "center",
             gap: S["space-2"],
             paddingHorizontal: S["space-3"],
-            borderRadius: 999,
-            backgroundColor: c["bg-bubble"],
+            paddingTop: S["space-2"],
           }}
         >
-          <SearchIcon color={c["text-faint"]} />
-          <TextInput
-            ref={field}
-            testID="search-field"
-            accessibilityLabel={W.search}
-            placeholder={W.search}
-            placeholderTextColor={c["text-faint"]}
-            value={now_.text}
-            onChangeText={search.type}
-            autoFocus
-            maxLength={MAX_SEARCH_QUERY_CHARS}
-            // The return key hides the keyboard and opens nothing: the gateway was asked on the pause.
-            returnKeyType="search"
-            // Nothing the keyboard could learn and offer again.
-            autoCorrect={false}
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="none"
-            textContentType="none"
-            clearButtonMode="while-editing"
-            keyboardAppearance={scheme}
+          <View
             style={{
               flex: 1,
               minHeight: TOUCH.searchField,
-              fontFamily: FONTS.regular,
-              fontSize: TOUCH.bodyText,
-              color: c.text,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: S["space-2"],
+              paddingHorizontal: S["space-3"],
+              borderRadius: 999,
+              backgroundColor: c["bg-bubble"],
             }}
-          />
-        </View>
-        <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
-      </ClockRow>
-      <ClockRow accessibilityRole="tablist" style={{ paddingVertical: S["space-2"] }}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ gap: S["space-2"], paddingHorizontal: S["space-3"] }}
-        >
-          {SCOPES.map((scope) => {
-            const chosen = scope.id === now_.scope;
-            return (
-              <Pressable
-                key={scope.id}
-                testID={`search-scope-${scope.id}`}
-                accessibilityRole="tab"
-                accessibilityLabel={scope.label}
-                accessibilityState={{ selected: chosen }}
-                onPress={() => search.choose(scope.id)}
-                style={({ pressed }) => ({
-                  minHeight: S["tap-min"],
-                  paddingHorizontal: S["space-4"],
-                  borderRadius: 999,
-                  justifyContent: "center",
-                  backgroundColor: chosen
-                    ? c["bg-inverse"]
-                    : pressed
-                      ? c["bg-selected"]
-                      : c["bg-bubble"],
-                })}
-              >
-                <Txt weight="medium" color={chosen ? "text-inverse" : "text"}>
-                  {scope.label}
-                </Txt>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+          >
+            <SearchIcon color={c["text-faint"]} />
+            <TextInput
+              ref={field}
+              testID="search-field"
+              accessibilityLabel={W.search}
+              placeholder={W.search}
+              placeholderTextColor={c["text-faint"]}
+              value={now_.text}
+              onChangeText={search.type}
+              autoFocus
+              maxLength={MAX_SEARCH_QUERY_CHARS}
+              // The return key hides the keyboard and opens nothing: the engine was asked on the
+              // pause.
+              returnKeyType="search"
+              // Nothing the keyboard could learn and offer again.
+              autoCorrect={false}
+              spellCheck={false}
+              autoComplete="off"
+              autoCapitalize="none"
+              textContentType="none"
+              clearButtonMode="while-editing"
+              keyboardAppearance={scheme}
+              style={{
+                flex: 1,
+                minHeight: TOUCH.searchField,
+                fontFamily: FONTS.regular,
+                fontSize: TOUCH.bodyText,
+                color: c.text,
+              }}
+            />
+          </View>
+          <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
+        </ClockRow>
+      )}
+      <ClockRow
+        testID="search-scope-row"
+        style={{ paddingHorizontal: S["space-3"], paddingVertical: S["space-2"] }}
+      >
+        <Host matchContents={{ vertical: true }} colorScheme={scheme}>
+          <Picker
+            testID="search-scopes"
+            selection={now_.scope}
+            onSelectionChange={(scope) => {
+              if (scope !== now_.scope) void Haptics.selectionAsync().catch(() => {});
+              search.choose(scope);
+            }}
+            modifiers={[pickerStyle("segmented"), tint(c.accent)]}
+          >
+            {SCOPES.map((scope) => (
+              <UIText key={scope.id} modifiers={[tag(scope.id)]}>
+                {scope.label}
+              </UIText>
+            ))}
+          </Picker>
+        </Host>
       </ClockRow>
       <KeyboardPadding style={{ flex: 1 }}>
         <ScrollView
           testID="search-results"
+          {...indicators}
           accessibilityLabel={scopeLabel}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"

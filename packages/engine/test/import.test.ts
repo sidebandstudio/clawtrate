@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   linkSync,
@@ -26,6 +26,8 @@ import type * as Import from "@clawtrate/import";
 import { readOpenClawHome, summarize } from "@clawtrate/import";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { GUIDES_SECTION, withSection } from "../../core/src/guides.ts";
+import { PUBLISHED_SECTIONS } from "../../core/test/guides-published.ts";
 import {
   DECOY,
   makeHome,
@@ -65,11 +67,14 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
-import { LEFT_ITEMS_MAX, unescapedSpaces } from "../src/import/work.ts";
+import { LEFT_ITEMS_MAX, retireGatewayGuides, unescapedSpaces } from "../src/import/work.ts";
+import { createBot, turnText } from "../src/bots/index.ts";
+import { remember, replace, revert } from "../src/memory/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
+import { openTestRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 // A caller without the scopes in `drop`, for the tests that need one.
@@ -146,8 +151,7 @@ async function engine(
   home = tempDir("engine-"),
   script: Partial<ScriptedAgentOptions> = {},
 ) {
-  const record = openRecord(join(home, "record.sqlite"), { newId: randomUUID });
-  onTestFinished(() => record.close());
+  const record = openTestRecord(join(home, "record.sqlite"), { newId: randomUUID });
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot, { recursive: true });
   const opened: string[] = [];
@@ -164,7 +168,9 @@ async function engine(
     ["codex", watched],
     ["claude", watched],
   ]);
-  const resolveBot = createBotResolver({ record, botsRoot, rules: "" });
+  // The person's profile, which each bot uses unless the person turns it off.
+  const profile = join(home, "profile");
+  const resolveBot = createBotResolver({ record, botsRoot, rules: "", profile });
   const clock = {
     now: Date.now,
     after(ms: number, fn: () => void) {
@@ -186,7 +192,7 @@ async function engine(
   const handlers = {
     ...runner.handlers,
     ...Object.fromEntries(held),
-    ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home }),
+    ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home, profile }),
   };
   const worker = record.startWorker({ handlers });
   // A person's files go up with the `file.put` calls, as the engine's own socket takes them.
@@ -203,7 +209,8 @@ async function engine(
     readers: importReaders({ record, importFrom: from, engineHome: home, botsRoot }),
     callers: uploads.callers,
   });
-  return { home, record, botsRoot, worker, opened, agent, peer: await owner(server.port) };
+  const peer = await owner(server.port);
+  return { home, profile, record, botsRoot, worker, opened, agent, peer };
 }
 
 type Engine = Awaited<ReturnType<typeof engine>>;
@@ -311,6 +318,102 @@ function expectNoDecoy(e: Engine): void {
 }
 
 describe("bringing bots over", () => {
+  it("F-751: leaves the gateway guide behind and counts only changes to the person's instructions", async () => {
+    const made = makeHome();
+    const from = join(made.mainWorkspace, "AGENTS.md");
+    const mine = "\uFEFF# My instructions\r\nKeep the notes here.\r\n";
+    write(from, withSection(mine));
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const first = await importAll(e);
+    const botId = first.bots[0]!.botId!;
+    const here = join(e.botsRoot, botId, "AGENTS.md");
+    expect(readFileSync(here, "utf8")).toBe(mine);
+    expect(treeHash(made.root)).toEqual(before);
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const preview = await ask(e.peer, "read", "import.preview", { home: homes[0]!.id });
+    expect(preview).toMatchObject({ bots: [{ new: { files: 0 } }, { new: { files: 0 } }] });
+    expect((await importAll(e)).bots[0]!.came.filesUpdated).toBeUndefined();
+    write(from, withSection(mine + "New rule.\n"));
+    expect((await importAll(e)).bots[0]!.came.filesUpdated).toBe(1);
+    expect(readFileSync(here, "utf8")).toBe(mine + "New rule.\n");
+  });
+
+  it("F-751: a startup without an import source removes the old guide only from a tracked copy", async () => {
+    const home = tempDir("engine-guides-");
+    const botsRoot = join(home, "bots");
+    mkdirSync(botsRoot);
+    const mine = "# Keep these instructions.\n";
+    const instructions = withSection(mine);
+    const name = "AGENTS.md";
+    const file = (bot: string) => join(botsRoot, bot, name);
+    for (const id of ["imported", "local", "linked"]) {
+      createBot(botsRoot, { id, name: id, agent: "codex", instructions });
+    }
+    const path = join(home, "record.sqlite");
+    const record = openRecord(path);
+    try {
+      checkBots({ record, botsRoot });
+      const hash = createHash("sha256").update(instructions).digest("hex");
+      for (const botId of ["imported", "linked"]) {
+        expect(
+          record.commit({
+            id: randomUUID(),
+            kind: "import.files",
+            at: T0,
+            payload: { botId, files: { [name]: hash } },
+          }).receipt.error,
+        ).toBeNull();
+      }
+    } finally {
+      record.close();
+    }
+    rmSync(file("linked"));
+    symlinkSync(file("local"), file("linked"));
+    const started = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: {} });
+    try {
+      expect(readFileSync(file("imported"), "utf8")).toBe(mine);
+      expect(readFileSync(file("local"), "utf8")).toBe(instructions);
+      expect(readFileSync(file("linked"), "utf8")).toBe(instructions);
+    } finally {
+      await started.close();
+    }
+  });
+
+  it("F-751: retires earlier imported guides once and keeps local edits protected on reimport", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    const old = row.bots.map((bot, index) => {
+      const botId = bot.botId!;
+      const path = join(e.botsRoot, botId, "AGENTS.md");
+      const guide = index ? PUBLISHED_SECTIONS[0]!.section : GUIDES_SECTION;
+      const original = "# Original\n";
+      const copy = guide + "\n" + original;
+      const hash = createHash("sha256").update(copy).digest("hex");
+      e.record.commit({
+        id: randomUUID(),
+        kind: "import.files",
+        at: T0,
+        payload: { botId, files: { "AGENTS.md": hash } },
+      });
+      const local = index ? "Someone edited this here.\n" : "";
+      write(path, copy + local);
+      return { path, expected: original + local };
+    });
+    retireGatewayGuides(e.record, e.botsRoot, T0);
+    for (const { path, expected } of old) expect(readFileSync(path, "utf8")).toBe(expected);
+    const after = e.record.shell().sequence;
+    retireGatewayGuides(e.record, e.botsRoot, T0);
+    expect(e.record.shell().sequence).toBe(after);
+    const again = await importAll(e);
+    expect(again.bots[0]!.came.filesUpdated).toBe(1);
+    expect(again.bots[1]!.left.filesKept).toBe(1);
+    expect(readFileSync(old[1]!.path, "utf8")).toBe(old[1]!.expected);
+  });
+
   it("F-751: records one start for two agents and gives the same run on replay", async () => {
     const made = makeHome();
     const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
@@ -377,9 +480,10 @@ describe("bringing bots over", () => {
     const source = readOpenClawHome(made.dir);
     const counts = summarize(source).each;
     const bots = e.record.shell().bots;
-    expect(bots.map((bot) => [bot.name, bot.agent, bot.picture])).toEqual([
-      ["Pebble", "codex", "picture.png"],
-      ["Scout", "codex", null],
+    // #3747: a bot brought over works as it did, without asking first.
+    expect(bots.map((bot) => [bot.name, bot.agent, bot.picture, bot.permissions])).toEqual([
+      ["Pebble", "codex", "picture.png", "full"],
+      ["Scout", "codex", null, "full"],
     ]);
     for (const [index, bot] of source.bots.entries()) {
       const id = bots[index]?.id as string;
@@ -548,6 +652,322 @@ describe("bringing bots over", () => {
     expect(long).toHaveLength(251);
     expect(long?.at(-1)).toBe("person: line 250");
     expect(e.record.shell().bots).toHaveLength(3);
+  });
+
+  it("#3736: an import of an older line leaves a correction in force, in the file and in the next turn", async () => {
+    const made = makeHermesHome();
+    const e = await engine({ home: made.root, env: {} });
+    await importAll(e);
+    const atlas = e.record.shell().bots[0]?.id as string;
+    expect(readFileSync(join(e.botsRoot, atlas, "MEMORY.md"), "utf8")).toBe("Likes tea.\n");
+    const place = { record: e.record, botsRoot: e.botsRoot };
+    const taskId = e.record.shell().tasks.find((task) => task.botId === atlas)?.id as string;
+    const source = { by: "bot" as const, botId: atlas, taskId, turnId: null };
+    replace(place, atlas, taskId, "bot", "Likes tea.", "Likes green tea.", source, T0);
+
+    // The source still holds the older line, with something new beside it.
+    write(join(made.dir, "memories/MEMORY.md"), "Likes tea.\n\nWalks at dawn.\n");
+    const again = await importAll(e);
+    expect(again.bots[0]?.left).toMatchObject({ filesKept: 1 });
+    expect(readFileSync(join(e.botsRoot, atlas, "MEMORY.md"), "utf8")).toBe("Likes green tea.\n");
+    const text = turnText(e.botsRoot, atlas, {});
+    expect(text).toContain("Likes green tea.");
+    expect(text).not.toContain("Likes tea.");
+    // Nor can the bot save the older line again beside it.
+    expect(() => remember(place, atlas, taskId, "bot", "Likes tea.", source, T0 + 1)).toThrow(
+      "that was corrected, and “Likes green tea.” is what stands now",
+    );
+  });
+
+  describe("#3736: an import into a file of the bot's own, after a correction elsewhere", () => {
+    const PERSON = { by: "person" as const };
+    const NOTED: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
+
+    /** Atlas brought over, with its memory place and the task of one of its chats. */
+    async function broughtOver() {
+      const made = makeHermesHome();
+      const e = await engine({ home: made.root, env: {} }, undefined, { turns: [NOTED] });
+      await importAll(e);
+      const atlas = e.record.shell().bots[0]?.id as string;
+      const place = { record: e.record, botsRoot: e.botsRoot, profile: e.profile };
+      const taskId = e.record.shell().tasks.find((task) => task.botId === atlas)?.id as string;
+      const memory = (name: string) => readFileSync(join(e.botsRoot, atlas, name), "utf8");
+      /** What the bot's next turn opens with, in a new task. */
+      const nextTurn = async () => {
+        const [task] = (await ask(e.peer, "command", "task.create", {
+          botId: atlas,
+          title: "Plans",
+        })) as string[];
+        await ask(e.peer, "command", "message.send", { taskId: task, text: "Hello" });
+        await e.worker.drain();
+        expect(e.agent.opened).toHaveLength(1);
+        return JSON.stringify(e.agent.opened[0]);
+      };
+      return { made, e, atlas, place, taskId, memory, nextTurn };
+    }
+
+    for (const undo of [false, true]) {
+      it(
+        "#3736: a correction that restores the originally imported bytes stays put when the source sends back the superseded words (Undo " +
+          undo +
+          ")",
+        async () => {
+          const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+          const turn = { by: "bot" as const, botId: atlas, taskId, turnId: "turn-tea" };
+          replace(place, atlas, taskId, "bot", "Likes tea.", "Likes coffee.", turn, T0);
+          if (undo) revert(place, atlas, { turnId: "turn-tea", title: "Likes coffee." }, T0 + 1);
+          else replace(place, atlas, taskId, "bot", "Likes coffee.", "Likes tea.", PERSON, T0 + 1);
+          expect(memory("MEMORY.md")).toBe("Likes tea.\n");
+          const f = join(made.dir, "memories/MEMORY.md");
+          write(f, "Likes coffee.\n\nWalks at dawn.\n");
+          await importAll(e);
+          const now = memory("MEMORY.md"),
+            given = await nextTurn();
+          expect.soft(now).toContain("Likes tea.");
+          expect.soft(now).not.toContain("Likes coffee.");
+          expect.soft(given).toContain("Likes tea.");
+          expect.soft(given).not.toContain("Likes coffee.");
+        },
+      );
+    }
+
+    it("#3736: repeated same-name corrections keep both superseded links out but allow a genuinely different one", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const link = (k: string) => "[Route](https://example.com/" + k + ")";
+      remember(place, atlas, taskId, "personal", link("one"), PERSON, T0);
+      replace(place, atlas, taskId, "personal", "Route", link("two"), PERSON, T0 + 1);
+      replace(place, atlas, taskId, "personal", "Route", link("three"), PERSON, T0 + 2);
+      write(
+        join(made.dir, "memories/MEMORY.md"),
+        "Likes tea.\n\n" + [link("one"), link("two"), link("separate")].join("\n\n") + "\n",
+      );
+      await importAll(e);
+      const now = memory("MEMORY.md"),
+        given = await nextTurn();
+      expect.soft(now).toContain("example.com/separate");
+      expect.soft(now).not.toContain("example.com/one");
+      expect.soft(now).not.toContain("example.com/two");
+      expect.soft(given).toContain("example.com/three");
+      expect.soft(given).not.toContain("example.com/one");
+      expect.soft(given).not.toContain("example.com/two");
+    });
+    it("#3736: Undoing a same-label correction leaves the restored source standing against a later import", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const first = "[Route](https://example.com/one)";
+      const second = "[Route](https://example.com/two)";
+      const turn = { by: "bot" as const, botId: atlas, taskId, turnId: "turn-route-undo" };
+      remember(place, atlas, taskId, "personal", first, PERSON, T0);
+      replace(place, atlas, taskId, "personal", "Route", second, turn, T0 + 1);
+      revert(place, atlas, { turnId: "turn-route-undo", title: "Route" }, T0 + 2);
+      write(join(made.dir, "memories/MEMORY.md"), "Likes tea.\n\n" + second + "\n");
+      await importAll(e);
+      const now = memory("MEMORY.md"),
+        given = await nextTurn();
+      expect.soft(given).toContain("example.com/one");
+      expect.soft(now).not.toContain("example.com/two");
+      expect.soft(given).not.toContain("example.com/two");
+    });
+
+    it("leaves out an older line a correction of the profile replaced, and nothing else", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Takes the bus to work.", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Takes the bus to work.",
+        "Cycles to work.",
+        PERSON,
+        T0 + 1,
+      );
+
+      write(
+        join(made.dir, "memories/MEMORY.md"),
+        "Likes tea.\n\nTakes the bus to work.\n\nWalks at dawn.\n",
+      );
+      const again = await importAll(e);
+      expect(again.bots[0]?.came).toMatchObject({ filesUpdated: 1 });
+      expect(again.bots[0]?.left).toMatchObject({ memoryCorrected: 1 });
+      expect(again.bots[0]?.items).toContainEqual({
+        code: "memoryCorrected",
+        where: "memories/MEMORY.md",
+      });
+      const kept = memory("MEMORY.md");
+      expect(kept).toContain("Likes tea.");
+      expect(kept).toContain("Walks at dawn.");
+      expect(kept).not.toContain("Takes the bus");
+
+      // Run again as it is, nothing is written, and the line is left out again.
+      const third = await importAll(e);
+      expect(third.bots[0]?.came.filesUpdated).toBeUndefined();
+      expect(third.bots[0]?.left).toMatchObject({ memoryCorrected: 1 });
+      expect(memory("MEMORY.md")).toBe(kept);
+
+      const given = await nextTurn();
+      expect(given).toContain("Cycles to work.");
+      expect(given).toContain("Walks at dawn.");
+      expect(given).not.toContain("Takes the bus");
+    });
+
+    it("keeps the older line for a bot that doesn't use the profile", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Takes the bus to work.", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Takes the bus to work.",
+        "Cycles to work.",
+        PERSON,
+        T0 + 1,
+      );
+      await ask(e.peer, "command", "bot.update", { botId: atlas, usesProfile: false });
+
+      write(join(made.dir, "memories/MEMORY.md"), "Likes tea.\n\nTakes the bus to work.\n");
+      const again = await importAll(e);
+      expect(again.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("MEMORY.md")).toBe("Likes tea.\n\nTakes the bus to work.\n");
+    });
+
+    it("leaves out of USER.md an older line a correction in MEMORY.md replaced", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const source = { by: "bot" as const, botId: atlas, taskId, turnId: null };
+      replace(place, atlas, taskId, "bot", "Likes tea.", "Likes green tea.", source, T0);
+
+      write(
+        join(made.dir, "memories/USER.md"),
+        "Lives by the sea.\n\nLikes tea.\n\nReads at night.\n",
+      );
+      const again = await importAll(e);
+      expect(again.bots[0]?.left).toMatchObject({ filesKept: 1, memoryCorrected: 1 });
+      expect(again.bots[0]?.items).toContainEqual({
+        code: "memoryCorrected",
+        where: "memories/USER.md",
+      });
+      const user = memory("USER.md");
+      expect(user).toContain("Lives by the sea.");
+      expect(user).toContain("Reads at night.");
+      expect(user).not.toContain("Likes tea.");
+      expect(memory("MEMORY.md")).toBe("Likes green tea.\n");
+
+      const given = await nextTurn();
+      expect(given).toContain("Likes green tea.");
+      expect(given).toContain("Reads at night.");
+      expect(given).not.toContain("Likes tea.");
+    });
+
+    it("brings an unrelated line in as before", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Takes the bus to work.", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Takes the bus to work.",
+        "Cycles to work.",
+        PERSON,
+        T0 + 1,
+      );
+
+      write(
+        join(made.dir, "memories/USER.md"),
+        "Lives by the sea.\n\nTakes the train on Sundays.\n",
+      );
+      const again = await importAll(e);
+      expect(again.bots[0]?.came).toMatchObject({ filesUpdated: 1 });
+      expect(again.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("USER.md")).toBe("Lives by the sea.\n\nTakes the train on Sundays.\n");
+    });
+
+    it("#3736: review an equal intermediate copy cannot make a correction disposable", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const source = { by: "bot" as const, botId: atlas, taskId, turnId: null };
+      replace(place, atlas, taskId, "bot", "Likes tea.", "Likes green tea.", source, T0);
+      expect(memory("MEMORY.md")).toBe("Likes green tea.\n");
+      const file = join(made.dir, "memories/MEMORY.md");
+      write(file, "Likes green tea.\n");
+      await importAll(e);
+      expect(memory("MEMORY.md")).toBe("Likes green tea.\n");
+      write(file, "Likes tea.\n\nWalks at dawn.\n");
+      await importAll(e);
+      const now = memory("MEMORY.md");
+      const given = await nextTurn();
+      expect.soft(now).toContain("Likes green tea.");
+      expect.soft(now).not.toContain("Likes tea.");
+      expect.soft(given).toContain("Likes green tea.");
+      expect.soft(given).not.toContain("Likes tea.");
+    });
+
+    it("#3736: review a link-only correction stays in force across files", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "[Route](https://example.com/one)", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Route",
+        "[Route](https://example.com/two)",
+        PERSON,
+        T0 + 1,
+      );
+      write(
+        join(made.dir, "memories/MEMORY.md"),
+        "Likes tea.\n\n[Route](https://example.com/one)\n",
+      );
+      await importAll(e);
+      expect.soft(memory("MEMORY.md")).not.toContain("example.com/one");
+      const given = await nextTurn();
+      expect.soft(given).toContain("example.com/two");
+      expect.soft(given).not.toContain("example.com/one");
+    });
+
+    it("#3736: review ordinary repeated lines stay in the file after correction undo", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Apple trees.", PERSON, T0);
+      replace(place, atlas, taskId, "personal", "Apple trees.", "Pear trees.", PERSON, T0 + 1);
+      replace(place, atlas, taskId, "personal", "Pear trees.", "Apple trees.", PERSON, T0 + 2);
+      write(
+        join(made.dir, "memories/USER.md"),
+        "Lives by the sea.\n\nApple trees.\n\nPear trees.\n",
+      );
+      await importAll(e);
+      expect(memory("USER.md")).toContain("Apple trees.");
+      expect(memory("USER.md")).not.toContain("Pear trees.");
+    });
+
+    it("keeps a line that only shares a corrected link's label, and the older link once undone", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      const turn = { by: "bot" as const, botId: atlas, taskId, turnId: "turn-route" };
+      remember(place, atlas, taskId, "personal", "[Route](https://example.com/one)", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Route",
+        "[Route](https://example.com/two)",
+        turn,
+        T0 + 1,
+      );
+      const file = join(made.dir, "memories/MEMORY.md");
+      write(file, "Likes tea.\n\n[Route](https://example.com/three)\n\nRoute\n");
+      const again = await importAll(e);
+      expect(again.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("MEMORY.md")).toBe(
+        "Likes tea.\n\n[Route](https://example.com/three)\n\nRoute\n",
+      );
+
+      // Undone, the correction no longer keeps the older link out.
+      revert(place, atlas, { turnId: "turn-route", title: "Route" }, T0 + 2);
+      write(file, "Likes tea.\n\n[Route](https://example.com/one)\n");
+      const third = await importAll(e);
+      expect(third.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("MEMORY.md")).toBe("Likes tea.\n\n[Route](https://example.com/one)\n");
+    });
   });
 
   it("keeps what came over before a stop or a restart, and a second run finishes it once", async () => {
@@ -1263,7 +1683,8 @@ describe("schedules brought over", () => {
       const byName = new Map((await listed()).map((each) => [each.name, each.id]));
       const inbox = byName.get("Inbox") as string;
       const brief = byName.get("Brief") as string;
-      expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toEqual([]);
+      // Its answer names the change it made, for an Undo of it.
+      expect(await ask(e.peer, "command", "checkin.enable", { checkInId: inbox })).toHaveLength(1);
       await ask(e.peer, "command", "checkin.update", { checkInId: brief, name: "Weekdays" });
       await ask(e.peer, "command", "checkin.remove", { checkInId: byName.get("Presents") });
       byName.delete("Presents");
@@ -1903,7 +2324,7 @@ describe("Undo of the chats a run added to a bot already here", () => {
       refused: expect.any(String),
     });
     expect(e.record.view((state) => state.task(added[0] as string))).toBeUndefined();
-    expect(e.record.view((state) => state.unsentFiles(Date.now() + 1))).toEqual([]);
+    expect(e.record.view((state) => state.unsentFiles(Date.now() + 1, Date.now() + 1))).toEqual([]);
   });
 });
 

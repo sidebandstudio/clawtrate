@@ -27,14 +27,34 @@ import {
   type ReleaseAssets,
 } from "./address.ts";
 import { FILE_EXTENSION, fileKeyFor, parseFeed, type FeedFile, type FileKey } from "./feed.ts";
-import { FetchRefused, open, readAll, Transfer, type FetchCause } from "./fetch.ts";
+import {
+  FetchRefused,
+  open,
+  readAll,
+  Transfer,
+  type FetchCause,
+  type Trust,
+  MAX_FEED_BYTES,
+  FEED_TIMEOUT_MS,
+  MAX_DOWNLOAD_BYTES,
+  DOWNLOAD_TIMEOUT_MS,
+  IDLE_TIMEOUT_MS,
+} from "@clawtrate/engine/desktop-transfer";
 import { formatVersion, isNewer, parseVersion, type Version } from "./version.ts";
+import {
+  MAX_SIGNATURE_BYTES,
+  namesWindowsFields,
+  readWindowsFeed,
+  signatureAddress,
+} from "./windows-feed.ts";
 
-export const MAX_FEED_BYTES = 64 * 1024;
-export const FEED_TIMEOUT_MS = 15_000;
-export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
-export const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
-export const IDLE_TIMEOUT_MS = 60_000;
+export {
+  MAX_FEED_BYTES,
+  FEED_TIMEOUT_MS,
+  MAX_DOWNLOAD_BYTES,
+  DOWNLOAD_TIMEOUT_MS,
+  IDLE_TIMEOUT_MS,
+};
 /** A downloading state is reported at most once per this many bytes, and at the end. */
 const PROGRESS_STEP_BYTES = 1024 * 1024;
 
@@ -43,6 +63,7 @@ export type UpdateFailureCause =
   | FetchCause
   | "wrong-track"
   | "malformed-feed"
+  | "feed-signature-refused"
   | "no-file-for-this-system"
   | "size-mismatch"
   | "hash-mismatch"
@@ -130,6 +151,13 @@ export interface UpdateEngineOptions {
   readonly downloadDir: string;
   readonly platform: string;
   readonly arch: string;
+  /**
+   * The keys a signed Windows feed is checked against (windows-feed.ts). When given, a check
+   * also reads the feed's signature and takes the feed only when one of them signed its exact
+   * bytes and it names this product, this platform and that one file. On Windows its requests
+   * then trust the system's certificate store as well (`trust`).
+   */
+  readonly signedFeedKeys?: readonly string[];
   readonly onState?: (state: UpdateState) => void;
   /** Tests only: allow `http://127.0.0.1:<port>`. */
   readonly loopbackHttpForTests?: LoopbackHttpForTests;
@@ -267,6 +295,15 @@ export class UpdateEngine {
     return `Clawtrate/${formatVersion(this.running)}`;
   }
 
+  /**
+   * On Windows the feed is signed and names the file's SHA-512, so TLS only carries bytes that
+   * are checked anyway: the feed, its signature and the file also trust the system's store.
+   * Everywhere else, the Mac included, the feed relies on TLS and Node's bundled list alone.
+   */
+  private get trust(): Trust {
+    return this.options.platform === "win32" && this.options.signedFeedKeys ? "system" : "bundled";
+  }
+
   private async runCheck(): Promise<UpdateState> {
     // A new check forgets the last one's offer first, so a check that fails
     // leaves no newer version behind to report, require or download.
@@ -287,14 +324,53 @@ export class UpdateEngine {
       feedTimeoutMs,
       Math.min(idleTimeoutMs, feedTimeoutMs),
     ));
-    let text: string;
+    let body: Buffer;
     try {
-      const response = await open(address.url, transfer, maxFeedBytes, this.userAgent);
-      text = (await readAll(response, transfer, maxFeedBytes)).toString("utf8");
+      const response = await open(
+        address.url,
+        transfer,
+        maxFeedBytes,
+        this.userAgent,
+        undefined,
+        this.trust,
+      );
+      body = await readAll(response, transfer, maxFeedBytes);
     } catch (error) {
       return this.report(failure("check", error));
     } finally {
       transfer.done();
+    }
+    let text = body.toString("utf8");
+    const keys = this.options.signedFeedKeys;
+    if (keys) {
+      // The signature is read before anything in the feed is believed.
+      const signed = (this.transfer = new Transfer(
+        feedTimeoutMs,
+        Math.min(idleTimeoutMs, feedTimeoutMs),
+      ));
+      let signature: Buffer;
+      try {
+        const url = signatureAddress(address.url);
+        const response = await open(
+          url,
+          signed,
+          MAX_SIGNATURE_BYTES,
+          this.userAgent,
+          undefined,
+          this.trust,
+        );
+        signature = await readAll(response, signed, MAX_SIGNATURE_BYTES);
+      } catch (error) {
+        return this.report(failure("check", error));
+      } finally {
+        signed.done();
+      }
+      const windows = readWindowsFeed(body, signature, keys);
+      if (!windows.ok) return this.report({ kind: "failed", stage: "check", cause: windows.cause });
+      text = windows.text;
+    } else if (namesWindowsFields(text)) {
+      // A Windows feed is never one to compare versions with here, whatever version it names.
+      return this.report({ kind: "failed", stage: "check", cause: "malformed-feed" });
     }
     this.options.onFeedRead?.();
     const read = parseFeed(
@@ -371,6 +447,7 @@ export class UpdateEngine {
             this.releases,
             this.options.loopbackHttpForTests,
           ),
+        this.trust,
       );
       response.once("close", () => {
         if (!response.complete) transfer.recordCause("unreachable");

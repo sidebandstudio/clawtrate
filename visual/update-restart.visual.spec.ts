@@ -1,5 +1,8 @@
 import type { ClawtrateState } from "../packages/core/src/types.ts";
-import { MAX_OUTBOX_PER_TASK, MAX_TRACKED_TASKS } from "../packages/core/src/client.ts";
+import {
+  MAX_OUTBOX as MAX_OUTBOX_PER_TASK,
+  MAX_TRACKED_TASKS,
+} from "../packages/core/src/state-bounds.ts";
 import { MAX_NAME_CHARS } from "../packages/core/src/state-bounds.ts";
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import { test } from "@playwright/test";
@@ -115,7 +118,7 @@ for (const [scene, warning] of [
   ],
 ] as const) {
   test(`F-231: confirmation describes the outbox in ${scene}`, async ({ page }) => {
-    await openFixture(page, `scene=${scene}&${OTTO_DISK}&updates=ready`, "light");
+    await openFixture(page, `gateway=on&scene=${scene}&${OTTO_DISK}&updates=ready`, "light");
     // Restart in the title bar's panel asks first while a message waits.
     await page.getByRole("button", { name: /^Restart to Update/ }).click();
     await page
@@ -196,7 +199,11 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
       test("F-231: a full outbox keeps the restart terms and both buttons in view", async ({
         page,
       }) => {
-        await openFixture(page, `scene=stopped-not-sent&${OTTO_DISK}&updates=ready`, "light");
+        await openFixture(
+          page,
+          `gateway=on&scene=stopped-not-sent&${OTTO_DISK}&updates=ready`,
+          "light",
+        );
         await showList(page);
         await page.evaluate(
           ({ tasks, messages }) => {
