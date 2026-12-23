@@ -9,7 +9,7 @@ import {
   type GoogleSendActivity,
   type HelloStamp,
 } from "@clawtrate/core";
-import type { ConnectionAccess, ConnectionCapability } from "@clawtrate/engine/wire";
+import type { ConnectionAccess, ConnectionCapability, UnknownAccess } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { monotonic } from "../clock.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -26,11 +26,16 @@ const MAX_PAGES = 10;
  */
 export const ACCOUNT_GONE = "Nothing changed. That account isn't shown here anymore.";
 
-function ownAccount(client: EngineClient, stamp: HelloStamp, connectionId: string) {
+/** The owner's accounts, on the connection the window drew. */
+function ownAccounts(client: EngineClient, stamp: HelloStamp) {
   heldToHello(client, stamp);
   const { connections } = client.state;
   if (!client.state.connection.scopes.includes("owner") || !connections) throw new NotAvailable();
-  const account = connections.accounts.find((each) => each.id === connectionId);
+  return connections.accounts;
+}
+
+function ownAccount(client: EngineClient, stamp: HelloStamp, connectionId: string) {
+  const account = ownAccounts(client, stamp).find((each) => each.id === connectionId);
   if (!account) throw new Error(ACCOUNT_GONE);
   return account;
 }
@@ -84,22 +89,29 @@ async function pressed<T>(
   }
 }
 
-/** The account's attempts since `since` on what `takes` accepts, newest first. */
+/**
+ * The account's attempts since `since` on what `takes` accepts, newest first. With no account, those
+ * on one that isn't connected.
+ */
 async function attempts<A extends string>(
-  { stamp, connectionId, since }: { stamp: HelloStamp; connectionId: string; since: number },
+  { stamp, connectionId, since }: { stamp: HelloStamp; connectionId: string | null; since: number },
   { client, signal }: Viewer,
   takes: (capability: string) => capability is A,
 ) {
+  // An engine from before refuses the read: it isn't asked.
+  if (connectionId === null && !client.state.connection.unknownAccounts) throw new NotAvailable();
   const found: (Omit<GoogleActivity, "ability"> & { ability: A })[] = [];
+  const held = () =>
+    connectionId === null ? ownAccounts(client, stamp) : ownAccount(client, stamp, connectionId);
   let before: number | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
-    ownAccount(client, stamp, connectionId);
+    held();
     const answer = (await client.read("connection.log", {
-      connectionId,
+      ...(connectionId !== null && { connectionId }),
       ...(before !== undefined && { before }),
-    })) as { entries: ConnectionAccess[]; before?: number };
+    })) as { entries: (ConnectionAccess | UnknownAccess)[]; before?: number };
     if (signal.aborted) break;
-    ownAccount(client, stamp, connectionId);
+    held();
     for (const { id, at, botId, botSequence, capability, outcome } of answer.entries) {
       if (at < since || !takes(capability)) continue;
       // A name only for the bot that tried: a later bot can take its id.

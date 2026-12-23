@@ -196,6 +196,11 @@ export type ConnectionState = {
    */
   google?: GoogleOffer;
   /**
+   * The engine lists bots' tries on an account that isn't connected to its owner (its welcome's
+   * `unknownAccounts`). False on an engine from before, which is never asked for them.
+   */
+  unknownAccounts?: boolean;
+  /**
    * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
    * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
    * marked on a page would come back as a separate page: marking isn't offered there.
@@ -2259,6 +2264,8 @@ export interface GoogleAccount {
    * so it can be removed: no bot can use the account until the owner removes it or signs in again.
    */
   revokePending?: true;
+  /** A read on it asks each time, whatever its switch says: several people use the engine. */
+  readsAsk?: true;
   /**
    * Each ability its sign-in doesn't hold, as the engine recorded why: `removed` from the account,
    * or asked for and `not-granted`. Absent when there is none, and from an engine that sends none.

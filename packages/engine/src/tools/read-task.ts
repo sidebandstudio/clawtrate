@@ -116,7 +116,13 @@ export const readTask = defineTool({
       ? { messages: [one], earlier: false }
       : context.record.givenMessages(id, READ_TASK_MESSAGES, before);
     if (read === undefined) return refuse(NOT_A_MARK);
-    context.turnReads?.read(context, [id]);
+    // With each check-in's name, as `whose` gives it.
+    const routines = context.record.view((state) =>
+      read.messages.flatMap(({ checkInId, fromBot }) =>
+        checkInId !== null && fromBot === task.botId && state.checkIn(checkInId) ? [checkInId] : [],
+      ),
+    );
+    context.turnReads?.read(context, { chats: [id], routines });
     const { earlier } = read;
     const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {

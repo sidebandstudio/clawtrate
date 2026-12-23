@@ -7,7 +7,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BRIEF_READS, type CheckIn } from "../checkins/state.ts";
 import { usableTimeZone } from "../situation.ts";
-import { chatsOf, holdsService, usedAccount } from "../turns/speaker.ts";
+import { chatsOf, holdsService, notAllOwners, routinesOf, usedAccount } from "../turns/speaker.ts";
 import type { Decider, Message, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
@@ -445,7 +445,9 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
     if (sources === undefined || typeof read !== "object" || read === null) {
       return { refused: "Bad hand-off." };
     }
-    const service = chatsOf(state, sources).some((id) => id !== taskId && holdsService(state, id));
+    const chats = chatsOf(state, sources).filter((id) => id !== taskId);
+    const given = { chats, routines: routinesOf(sources) };
+    const service = chats.some((id) => holdsService(state, id));
     if (service && usedAccount(state, turnId)) return NOTHING;
     const payload = {
       turnId,
@@ -454,6 +456,7 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
       sources,
       read,
       ...(service && { readService: true }),
+      ...(notAllOwners(state, given) && { readUnproven: true }),
     };
     return { events: [{ kind: "brief.handed", taskId, payload }], effects: [] };
   },

@@ -184,7 +184,7 @@ test("#4249: setting up a task turns on what it listed for one bot on one accoun
     await owner.command("bot.update", { botId: wren, agent: "claude" });
     await begin("Check availability", "Wren");
     await expect(row("calendar-read")).toContainText(
-      "Turned off when Wren's setup changed. Turn it on to allow it again.",
+      "Turned off when Wren's setup changed. Once it's on, Wren reads without asking each time.",
     );
     // The bot's settings are written after the change; until then the engine takes no new Allow.
     await expect(async () => {

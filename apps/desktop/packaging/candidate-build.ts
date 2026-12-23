@@ -21,6 +21,7 @@ import { artifactName, sha512Base64 } from "./feed.ts";
 import { releaseDate } from "./update-defines.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 import { buildTrack, compiledAddresses } from "./candidate-addresses.ts";
+import { takeConnections } from "./connections.ts";
 import { packageOutput } from "./output.ts";
 import { freshReservation } from "./reservation.ts";
 
@@ -38,6 +39,8 @@ export function macReadback(log: string, key: FileKey, label = "dist") {
 }
 
 function build(dir: string, version: string) {
+  // Only packaging for the Mac gets the sign-in settings: nothing compiles them on Windows.
+  const packaging = takeConnections(process.env);
   const parsed = parseVersion(version);
   if (!parsed || !process.env.SOURCE_DATE_EPOCH)
     throw new Error("Expected candidate version and epoch.");
@@ -70,7 +73,10 @@ function build(dir: string, version: string) {
     const result = spawnSync(
       win ? "cmd.exe" : "pnpm",
       win ? ["/d", "/c", "pnpm package:win"] : ["package:mac"],
-      { stdio: ["ignore", fd, process.env.GITHUB_ACTIONS === "true" ? "inherit" : fd] },
+      {
+        env: win ? process.env : packaging,
+        stdio: ["ignore", fd, process.env.GITHUB_ACTIONS === "true" ? "inherit" : fd],
+      },
     );
     if (result.status !== 0) {
       keepLog = true;

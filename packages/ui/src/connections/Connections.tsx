@@ -717,7 +717,14 @@ export function useConnectionsSection({
       back: crumb,
       backTo: ACCESS_WORDS.section,
       actions: <ActivityFilter bots={bots} value={of} onChange={setFilter} />,
-      body: <ActivityPage bots={bots} accounts={accounts} filter={of} shown={shown} />,
+      body: (
+        <ActivityPage
+          bots={bots}
+          accounts={state.connections?.accounts}
+          filter={of}
+          shown={shown}
+        />
+      ),
       foot: null,
     };
   }
@@ -854,6 +861,11 @@ export function useConnectionsSection({
 
   // Only once the engine has said there are none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0;
+  // Other services can be linked, and no Google account can.
+  const notHere =
+    offersServices && accounts.length === 0 && !connects
+      ? (state.connection.computer ?? "this computer")
+      : undefined;
   const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
     <GetStarted onOpen={() => setOver("task")} />
   );
@@ -862,8 +874,8 @@ export function useConnectionsSection({
     back,
     actions: (
       <>
-        {/* Activity is the accounts': with services alone it has nothing to read. */}
-        {!(offersServices && accounts.length === 0) && (
+        {/* Activity is Google's: with services alone it has nothing to read. */}
+        {notHere === undefined && (
           <button
             type="button"
             className="button cx-activity-button"
@@ -892,7 +904,7 @@ export function useConnectionsSection({
     body: (
       <>
         {none ? (
-          <NoConnections onAdd={() => setOver("add-app")} />
+          <NoConnections notHere={notHere} onAdd={() => setOver("add-app")} />
         ) : (
           <div className="cx-by">
             <ByChoice by={by} onChoose={setBy} />
@@ -913,6 +925,7 @@ export function useConnectionsSection({
                 offer={offer}
                 onOpen={(id) => go({ page: "account", provider: "google", id })}
                 rows={services.rows}
+                notHere={notHere}
               >
                 {starts}
               </ConnectionsList>

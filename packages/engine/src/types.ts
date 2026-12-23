@@ -221,6 +221,8 @@ export interface StateView
   ownerPerson(): string | null;
   /** Whether this engine has a team: it does from the first person added, also once they are gone. */
   team(): boolean;
+  /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
+  severalPeople(): boolean;
   /**
    * Each person whose words the task holds, once: of its messages, of the replies and
    * results that came back to it, and of the replies its waiting calls were given. With a team, null
@@ -229,6 +231,17 @@ export interface StateView
    * An answer that only chose one of a question's options isn't among them.
    */
   peopleIn(taskId: string): (string | null)[];
+  /**
+   * Whether every word the task holds, and all its runs were given of other chats, is known to be
+   * from `person`: with no person, or carried from where others spoke, it isn't. Stricter than
+   * `peopleIn`: an answer that only chose an option counts, and so do words from before a team.
+   */
+  allFrom(taskId: string, person: string): boolean;
+  /**
+   * Whether the task's name is known to be `person`'s: they gave it, or the engine made it of the
+   * task's words, all theirs. One a person typed before that was kept is nobody's known.
+   */
+  namedFrom(taskId: string, person: string): boolean;
   /** Someone of the team besides the original owner, also once they are gone. */
   person(id: string): { name: string } | undefined;
   /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */

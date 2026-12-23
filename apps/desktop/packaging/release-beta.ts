@@ -82,6 +82,7 @@ import {
   connectionsProblem,
   connectionVariableProblem,
   RELEASE_CONNECTION_VARIABLES,
+  withoutConnections,
   releaseConnections,
 } from "./connections.ts";
 import {
@@ -140,7 +141,8 @@ export type Run = (
 export const run: Run = (command, args, options = {}) => {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? ROOT,
-    env: options.env ?? process.env,
+    // The sign-in settings go only to a tool given them.
+    env: options.env ?? withoutConnections(process.env),
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: options.timeout,
@@ -1354,7 +1356,8 @@ async function prepareLocked(
       folder: temp,
       // Both signal handlers must leave the release in charge of waiting for notarytool.
       stopping: new Stopping(interrupted),
-      submit: (args, timeout) => runBuild(XCRUN, args, { env: process.env, timeout }),
+      submit: (args, timeout) =>
+        runBuild(XCRUN, args, { env: withoutConnections(process.env), timeout }),
     });
     // Interrupted while packaging: the handler exits once the folder is removed.
     if (interrupting) await new Promise(() => undefined);

@@ -983,8 +983,9 @@ describe("migration 13", () => {
       Object.fromEntries(
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
       );
-    // A record from before the client's mark has none: the column comes back at its default.
-    db.exec("UPDATE messages SET by_client = 0, command_id = NULL");
+    // A record from before the client's mark has none: the column comes back at its default. Nor
+    // was it kept then whether carried words are known to be one person's.
+    db.exec("UPDATE messages SET by_client = 0, command_id = NULL, unproven = NULL");
     const before = read(db);
     // The later migrations' columns of the devices' table go with it.
     db.exec(`${BEFORE_MESSAGE_FILES} DROP TABLE devices;`);

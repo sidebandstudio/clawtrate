@@ -3022,6 +3022,8 @@ export interface ShellConnection {
    * be deleted. The owner can retry or remove the sign-in here. No bot can use it.
    */
   revokePending?: true;
+  /** A read on it asks each time, whatever its switch says: several people use this engine. */
+  readsAsk?: true;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }
@@ -3041,6 +3043,15 @@ export interface ConnectionAccess {
   count: number;
   itemIds: readonly string[];
 }
+
+/** A bot's try on an account that isn't connected: refused, and never what the bot called it. */
+export type UnknownAccess = Pick<
+  ConnectionAccess,
+  "id" | "at" | "botId" | "botSequence" | "agent"
+> & {
+  capability: ConnectionCapability;
+  outcome: "blocked";
+};
 
 /**
  * A machine bots work on, as the shell carries it to a connection with `manage`: as
@@ -3420,6 +3431,11 @@ export type ServerFrame =
       t: "welcome";
       /** This owner can see account grants and change them with grant.set. */
       connections?: true;
+      /**
+       * `connection.log` with no account gives that owner bots' tries on one that isn't connected
+       * (`UnknownAccess`): an engine without it refuses the read, and an app doesn't ask.
+       */
+      unknownAccounts?: true;
       /**
        * Only to the owner on the engine's own computer, even with no account: the groups a new
        * sign-in may ask for (none when sign-in is off) and whether a saved account can be

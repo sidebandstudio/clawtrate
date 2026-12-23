@@ -504,7 +504,7 @@ function world(options: WorldOptions = {}) {
     return NODES.get(target)!;
   };
   const deps: Deps = {
-    buildConnections: (file) => writeFileSync(file, "native\n", { mode: 0o755 }),
+    buildConnections: async (file) => writeFileSync(file, "native\n", { mode: 0o755 }),
     runner,
     buildLink: vi.fn((file: string, target: EngineTarget, team: string | null, digest: string) => {
       const binary = machO(12, 0, `${target} ${team} ${digest}\n`);
@@ -1560,11 +1560,15 @@ describe("a signed package", () => {
     const w = world();
     let engineEnv: NodeJS.ProcessEnv | undefined;
     w.deps.env = { ...w.deps.env, ...settings };
-    w.deps.buildConnections = (file, env) => {
+    w.deps.buildConnections = async (file, env) => {
       engineEnv = env;
       writeFileSync(file, "native\n", { mode: 0o755 });
     };
     await packageEngine(parseOptions(["--version", VERSION], w.root), w.deps);
+    // The engine's bundler gets none of them.
+    const bundler = w.calls.find((call) => call.args[0] === "engine:build");
+    expect(bundler?.env).toBeDefined();
+    expect(Object.keys(bundler!.env!).filter((name) => name in settings)).toEqual([]);
     const engine = releaseConnections(engineEnv!);
     expect(JSON.parse(engine)).toEqual({
       clientId: "test-desktop-client",

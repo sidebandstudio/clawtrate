@@ -730,7 +730,7 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
 
   it.skipIf(process.platform !== "darwin")(
     "finds the settings in both slices of a real build",
-    () => {
+    async () => {
       const file = join(tempDir("clawtrate-connections-"), "connections.node");
       const earlyFile = join(tempDir("clawtrate-connections-"), "connections.node");
       const early = {
@@ -738,18 +738,19 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
         CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET: "made-up-early",
         CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar",
       };
-      // clang leaves an empty folder in TMPDIR for each architecture: here, the test's own.
-      vi.stubEnv("TMPDIR", tempDir("clawtrate-connections-tmp-"));
+      const temp = tempDir("clawtrate-connections-tmp-");
+      vi.stubEnv("TMPDIR", temp);
       try {
-        buildConnections(file, {
+        await buildConnections(file, {
           CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
           CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
           CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
         });
-        buildConnections(earlyFile, early);
+        await buildConnections(earlyFile, early);
       } finally {
         vi.unstubAllEnvs();
       }
+      expect(realFs.readdirSync(temp)).toEqual([]);
       const withEarly = realFs.readFileSync(earlyFile);
       expect(connectionsProblem(withEarly, releaseConnections(early))).toBeNull();
       expect(connectionsProblem(withEarly, off)).not.toBeNull();
@@ -767,13 +768,15 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
 
 it.skipIf(process.platform !== "darwin")(
   "#4249: a failed compile names neither the settings nor the compiler's arguments",
-  () => {
-    vi.stubEnv("TMPDIR", tempDir("clawtrate-connections-tmp-"));
+  async () => {
+    const temp = tempDir("clawtrate-connections-tmp-");
+    const out = tempDir("clawtrate-connections-");
+    vi.stubEnv("TMPDIR", temp);
     let failure: unknown;
     try {
-      // A folder that isn't there: the compiler can't write its output.
-      buildConnections(join(tempDir("clawtrate-connections-"), "missing", "connections.node"), {
-        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      // A trigraph: the compiler refuses the line that holds it, and quotes that line.
+      await buildConnections(join(out, "connections.node"), {
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client??/",
         CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
         CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail",
       });
@@ -787,6 +790,7 @@ it.skipIf(process.platform !== "darwin")(
     const printed = inspect(failure, { depth: null });
     expect(printed).toContain("connections.node could not be compiled (exit 1).");
     expect(printed).not.toMatch(/made-up-secret|test-desktop-client|CLAWTRATE_CONNECTIONS/);
+    expect([...realFs.readdirSync(temp), ...realFs.readdirSync(out)]).toEqual([]);
   },
 );
 

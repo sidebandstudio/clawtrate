@@ -40,7 +40,7 @@ import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
-import { buildConnections, connectionVariableProblem } from "./connections.ts";
+import { buildConnections, connectionVariableProblem, withoutConnections } from "./connections.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
 import {
   MAC_TARGETS,
@@ -582,7 +582,7 @@ export function parseOptions(argv: string[], root = ROOT): Options {
 
 /** What a run reaches outside itself; the tests pass stand-ins. */
 export interface Deps {
-  buildConnections(file: string, env: NodeJS.ProcessEnv): void;
+  buildConnections(file: string, env: NodeJS.ProcessEnv): Promise<void>;
   runner: Run;
   buildLink: typeof buildEngineLink;
   fetch: Fetch;
@@ -641,7 +641,7 @@ function sourceEpoch(deps: Deps): number {
  * both: the team, or null exactly for an unsigned build.
  */
 function ordinaryBundle(deps: Deps, version: string, team: string | null): string {
-  const env: NodeJS.ProcessEnv = { ...deps.env, CLAWTRATE_ENGINE_VERSION: version };
+  const env = withoutConnections({ ...deps.env, CLAWTRATE_ENGINE_VERSION: version });
   delete env.CLAWTRATE_ENGINE_TEAM_ID;
   if (team) env.CLAWTRATE_ENGINE_TEAM_ID = team;
   // Its own output reaches the terminal, so a failure says why above this one's sentence.
@@ -907,7 +907,7 @@ async function writePackage(
     const firstMac = linkTargets[0];
     if (team && firstMac) {
       const file = join(work, "connections.node");
-      deps.buildConnections(file, deps.env);
+      await deps.buildConnections(file, deps.env);
       connections = macProgram(firstMac, "connections.node", file);
       programs.push(connections);
       await stopping.checkpoint();

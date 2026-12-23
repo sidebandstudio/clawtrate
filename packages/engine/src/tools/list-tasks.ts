@@ -72,6 +72,7 @@ export const listTasks = defineTool({
         earlier: more > 0 && last !== undefined ? `${last.at}.${last.row}` : null,
       };
     });
+    context.turnReads?.given(context, { names: listed.tasks.map(({ id }) => id) });
     return JSON.stringify(listed);
   },
 });

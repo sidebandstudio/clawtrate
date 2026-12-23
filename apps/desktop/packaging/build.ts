@@ -36,6 +36,7 @@ import {
   type ComputerProof,
 } from "./computer-proof.ts";
 import { bundleTrial, checkDesktopArtifact, trialOutput } from "./computer-desktop.ts";
+import { takeConnections } from "./connections.ts";
 import { checkHaptics, checkNotices } from "./haptics.ts";
 import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
@@ -72,7 +73,7 @@ export async function packageComputerDesktop(env: NodeJS.ProcessEnv) {
   checkDesktopTrial(proof, env);
 }
 
-async function packageDesktop(target: "mac" | "win", proof?: ComputerProof) {
+export async function packageDesktop(target: "mac" | "win", proof?: ComputerProof) {
   if (target === "mac" && process.platform !== "darwin") {
     console.error("The macOS app is packaged on macOS.");
     process.exit(1);
@@ -120,7 +121,9 @@ async function packageDesktop(target: "mac" | "win", proof?: ComputerProof) {
       process.exit(2);
     }
   }
-  const env = check ? { ...process.env, [OUTPUT_VARIABLE]: process.argv[4] } : process.env;
+  // Only the step that compiles the sign-in settings gets them, and no tool started here.
+  const given = takeConnections(process.env);
+  const env = check ? { ...given, [OUTPUT_VARIABLE]: process.argv[4] } : given;
   if (
     target === "win" &&
     winFastCompressionRequested(env) &&

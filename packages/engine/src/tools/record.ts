@@ -1069,8 +1069,8 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     };
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, file_json, created_at, ordinal,
-         from_task, person_id, allowed)
-       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?)`,
+         from_task, person_id, allowed, unproven)
+       VALUES (?, ?, 'bot', ?, 'whole', ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       messageId,
       event.taskId,

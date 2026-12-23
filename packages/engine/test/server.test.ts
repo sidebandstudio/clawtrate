@@ -17,7 +17,11 @@ describe("the engine's server", () => {
     const told = await serve(testRecord(), { computer });
     const peer = await connect(told.port);
     peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
-    expect(await peer.next()).toMatchObject({ t: "welcome", computer, connections: true });
+    expect(await peer.next()).toMatchObject({
+      ...{ t: "welcome", computer, connections: true },
+      // #4249: tries on an account that isn't connected can be asked for.
+      unknownAccounts: true,
+    });
 
     const untold = await serve(testRecord());
     const other = await connect(untold.port);

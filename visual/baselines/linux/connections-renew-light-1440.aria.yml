@@ -43,13 +43,13 @@
       - tab "Pip"
       - tab "Quartermaster of the Family Calendar and Errands"
     - tabpanel "Otto":
-      - text: Read Gmail Find and read messages.
+      - text: Read Gmail Reads messages without asking each time.
       - switch "Read Gmail"
       - text: Save drafts
       - button "About Save drafts"
       - text: Write drafts in Gmail without sending them.
       - switch "Save drafts"
-      - text: Read calendar Turned off when Otto's setup changed. Turn it on to allow it again.
+      - text: Read calendar Turned off when Otto's setup changed. Once it's on, Otto reads without asking each time.
       - switch "Read calendar"
       - text: Send email Not available yet. Off
       - button "Remove Otto's access"

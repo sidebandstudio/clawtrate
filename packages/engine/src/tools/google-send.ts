@@ -30,6 +30,7 @@ import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
 import type { StateView } from "../types.ts";
 import {
   type AgentRequest,
+  type ConnectionCapability,
   MAX_MESSAGE_FILES,
   type MailSend,
   type MailState,
@@ -52,6 +53,9 @@ import {
 /** What the bot is told when its rules refuse an email once its card was answered. */
 export const RULED_OUT = "Not sent. A rule set while this waited doesn't allow it.";
 
+/** Where the owner chooses what each bot may do with an account. */
+export const WHERE = "Settings › Connections";
+
 /** What the bot is told in place of the account's address, when the words may not use it. */
 const THE_ACCOUNT = "the account";
 
@@ -59,10 +63,11 @@ const THE_ACCOUNT = "the account";
 const leading = (address: string): string => (address === THE_ACCOUNT ? "The account" : address);
 
 /** Why the bot may not ask to send from an account now. */
-function refusal(why: Exclude<GrantUse, "ask" | "allow"> | "changed", address: string): string {
+function refusal(
+  why: Exclude<GrantUse, "ask" | "allow" | "off"> | "changed",
+  address: string,
+): string {
   switch (why) {
-    case "off":
-      return `You may not send Gmail from ${address}. Only the owner can set it to ask first.`;
     case "stale":
       return `Your permission to send Gmail from ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can set it again.`;
     case "unconfirmed":
@@ -88,20 +93,53 @@ export function wordsMay(context: ToolContext, connectionId: string): boolean {
   });
 }
 
+/** Whether the bot has access to the account for this, whatever became of that access since. */
+export const hasAccess = (
+  { record, botId }: ToolContext,
+  connectionId: string,
+  capability: ConnectionCapability,
+): boolean => record.view((state) => state.grantSince(connectionId, botId, capability)) !== null;
+
 /**
- * The accounts this bot may ask to send from, for a call that named none it knows: none these words
- * may not use.
+ * The one answer for an account the bot can't use for this here: one it has no access to, one the
+ * engine doesn't know, or one these words may not use. It goes by the bot's own access alone and
+ * never by the address, so it tells nothing of any other account. `where` are the addresses it may
+ * use, and `what` it may do on none.
  */
-function askable(context: ToolContext): string {
+export function elsewhere(
+  context: ToolContext,
+  capability: ConnectionCapability,
+  what: string,
+  where: (addresses: string) => string,
+  none: string,
+): string {
   const { botId, record } = context;
-  const addresses = (record.shell().connections ?? [])
-    .filter((account) => record.view((s) => s.grantUse(account.id, botId, "send")) === "ask")
-    .filter((account) => wordsMay(context, account.id))
-    .map((account) => account.address);
-  return addresses.length
-    ? `Name the Google account by its address. You may ask to send Gmail from: ${addresses.join(", ")}.`
-    : "No Google account lets you send Gmail. Only the owner can set it to ask first.";
+  const allows = capability === "send" ? "ask" : "allow";
+  const held = (record.shell().connections ?? []).filter(({ id }) =>
+    hasAccess(context, id, capability),
+  );
+  const theirs = held.filter(({ id }) => wordsMay(context, id));
+  const usable = theirs.filter(
+    ({ id }) => record.view((state) => state.grantUse(id, botId, capability)) === allows,
+  );
+  if (usable.length > 0) return where(usable.map(({ address }) => address).join(", "));
+  return theirs.length < held.length ? notTheirs(what) : none;
 }
+
+/** What the bot is told where the words may not use an account it has access to. */
+export const notTheirs = (what: string): string =>
+  `Not everything said in this task is known to be from the person who connected the Google accounts you have access to, so you may not ${what} here.`;
+
+/** `elsewhere` for sending. */
+const askable = (context: ToolContext): string =>
+  elsewhere(
+    context,
+    "send",
+    "send Gmail",
+    (addresses) =>
+      `Name the Google account by its address. You may ask to send Gmail from: ${addresses}.`,
+    `No Google account lets you send Gmail. Only the owner can set it to ask first, in ${WHERE}.`,
+  );
 
 interface Input {
   to: string[];
@@ -295,10 +333,6 @@ export function sendGmail(use: GoogleUse) {
     async run({ account, ...input }, context) {
       const { botId, taskId, record, signal } = context;
       const found = record.view((state) => state.connectionFor(account.trim()));
-      if (!found) return refuse(askable(context));
-      const connectionId = found.id;
-      const from = record.view((state) => state.connection(connectionId))!.address;
-      const email = written(from, input);
       const paths = input.files ?? [];
       // The files as the bot's folder has them now, with their bytes; or why one can't go, which a
       // retry still answers with an email of the same words and names that went.
@@ -313,6 +347,22 @@ export function sendGmail(use: GoogleUse) {
         if (!(error instanceof ToolRefusal)) throw error;
         unread = error;
       }
+      const withFiles = (email: Written) =>
+        mailMessageWithFiles(
+          email,
+          files.map(({ name, type }, at) => ({ name, type, bytes: bytes[at]! })),
+        );
+      if (!found) {
+        record.logUnknownAccount(botId, "send");
+        // What is wrong with the email or its files is said first for every address, as below.
+        if (unread) throw unread;
+        const email = written(account, input);
+        compose(email, files.length === 0 ? mailMessage(email) : await withFiles(email));
+        return refuse(askable(context));
+      }
+      const connectionId = found.id;
+      const from = record.view((state) => state.connection(connectionId))!.address;
+      const email = written(from, input);
       const names = JSON.stringify(paths.map((path) => outgoingName(context, path)));
       /** Whether a card's email is this one: the same words and files, or names for one unread. */
       const same = (mail: MailSend) =>
@@ -383,12 +433,17 @@ export function sendGmail(use: GoogleUse) {
       const log = (outcome: AccessReport["outcome"], count = 0) => {
         if (logged) return;
         logged = true;
-        settle(() => finish({ outcome, count, itemIds: [] }));
+        // Refused before it had a card, so nothing of it was put to anyone.
+        const atOnce = outcome === "blocked" && requestId === undefined;
+        settle(() => finish({ outcome, count, itemIds: [], ...(atOnce && { atOnce }) }));
       };
       const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
+        // `since`: the grant this call began under. One with none hears nothing of the account.
+        const began = since !== undefined;
+        if (!began && (context.noAccess || !hasAccess(context, connectionId, "send"))) return "off";
         // A confirmed disconnect under way stops the account here, as its record does.
         if (use.stopping(connectionId)) return "disconnected";
-        const why = record.view((state) => state.grantUse(connectionId, botId, "send"));
+        const why = record.view((state) => state.grantUse(connectionId, botId, "send", began));
         // Send is never Allow; a record that said so is read as Off.
         if (why === "allow") return "off";
         const now = record.view((state) => state.grantSince(connectionId, botId, "send"));
@@ -447,21 +502,13 @@ export function sendGmail(use: GoogleUse) {
         // An email without files is made at once, so its card opens with nothing waited for.
         const { mail, raw } = compose(
           email,
-          files.length === 0
-            ? mailMessage(email)
-            : await mailMessageWithFiles(
-                email,
-                files.map(({ name, type }, at) => ({ name, type, bytes: bytes[at]! })),
-              ),
+          files.length === 0 ? mailMessage(email) : await withFiles(email),
         );
         // Every word in the turn when the bot asks; words that join while the card waits are not
-        // judged again, as the person who connected the account decides on the card. Never names
-        // the account, as the words may be someone else's.
-        if (!wordsMay(context, connectionId))
-          return refuse(
-            "Not everything said in this task is known to be from the person who connected this account, so you may not send Gmail from it here.",
-          );
+        // judged again, as the person who connected the account decides on the card.
+        if (!wordsMay(context, connectionId)) return refuse(askable(context));
         const why = grantNow();
+        if (why === "off") return refuse(askable(context));
         if (why !== "ask") return refuse(refusal(why, from));
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
         turnId = runningTurn(context);

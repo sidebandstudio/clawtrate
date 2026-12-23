@@ -44,7 +44,7 @@ import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
-import { googleTools, ruledOutAccess } from "./google.ts";
+import { googleTools, refusedAccess } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
@@ -581,7 +581,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (rule === undefined) return;
     const what = deniedWords(rule);
     commit("turn.notice", { taskId, blocked: what, rule: denyRule(rule) });
-    if (input !== undefined) ruledOutAccess(record, botId, tool, input);
+    if (input !== undefined) refusedAccess(record, botId, tool, input);
     throw new ToolRefusal(refusalText(what));
   };
 
@@ -674,7 +674,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
-          if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
+          if (!grant.started?.handedOff) return;
+          refusedAccess(record, grant.botId, tool.name, input);
+          throw new ToolRefusal("This turn handed off its work.");
         };
         try {
           // Between acceptance and the program reporting the completed call, a parallel
@@ -715,6 +717,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWords(tool, turnId);
           let approved: ToolContext["approved"];
+          let unasked = false;
           if (grant.asks) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =
@@ -730,13 +733,15 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 heldToRules(grant, tool.name, input);
                 heldToWords(tool, turnId);
               };
-              approved = await askPerson(tool, input, call, held);
+              unasked = tool.allowed?.(input, call) === true;
+              if (!unasked) approved = await askPerson(tool, input, call, held);
             }
           }
-          const result: ToolResult = await tool.run(
-            input as never,
-            approved === undefined ? call : { ...call, approved },
-          );
+          const result: ToolResult = await tool.run(input as never, {
+            ...call,
+            ...(approved !== undefined && { approved }),
+            ...(unasked && { unasked }),
+          });
           ({ text, startedTaskId, png, title, existed, placed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
