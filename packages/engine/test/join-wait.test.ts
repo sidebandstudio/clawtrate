@@ -12,7 +12,7 @@ import {
   type EngineRecord,
   type WaitForYes,
 } from "../src/index.ts";
-import { HELLO_DEADLINE_MS } from "../src/server.ts";
+import { HELLO_DEADLINE_MS, WAIT_TOLD_MS } from "../src/server.ts";
 import { migrateTo, MIGRATIONS } from "../src/schema.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -31,9 +31,13 @@ async function ask(peer: Peer, kind: string, payload: Frame = {}, t: "call" | "r
 }
 
 /** An engine whose start says when a device waits, with its clock. */
-async function engine(waitForYes: WaitForYes, record: EngineRecord = testRecord()) {
+async function engine(
+  waitForYes: WaitForYes,
+  record: EngineRecord = testRecord(),
+  more: Partial<Parameters<typeof serve>[1]> = {},
+) {
   const clock = manualClock();
-  const server = await serve(record, { clock, waitForYes });
+  const server = await serve(record, { clock, waitForYes, ...more });
   /** A code from the control socket, as `clawtrate-engine pair` asks for one. */
   const doorCode = async () => {
     const answered = await server.owner.call(
@@ -316,6 +320,55 @@ describe("#4124: who answers", () => {
     expect((await joining(peer, 1))?.letIn).toBe(true);
     expect(await answer(peer, request!.id, true)).toEqual({ value: null });
     expect(await waits.peer.next()).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4124: one answered while the engine still asks the system about its command is let in, and hears no more of the wait", async () => {
+    let known!: (administrator: boolean) => void;
+    const { port, doorCode } = await engine("always", testRecord(), {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: () => new Promise((resolve) => (known = resolve)),
+    });
+    const { peer } = await device(port, (await doorCode()).code, false);
+    const { code } = await doorCode();
+    const waits = await connect(port);
+    waits.send({
+      ...{ t: "hello", protocol: ENGINE_PROTOCOL, waits: true, here: false },
+      pair: { code, name: "Studio" },
+    });
+    const [request] = (await joining(peer, 1))!.requests;
+    expect(await answer(peer, request!.id, true)).toEqual({ value: null });
+    expect(await waits.next()).toMatchObject({ t: "welcome" });
+    known(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    waits.send({ t: "follow", stream: "shell" });
+    expect(await waits.next()).toMatchObject({ t: "shell" });
+  });
+
+  it("#4124: while the system doesn't say who may type the command, a wait that ends is told as a wait, and one that goes on is told within two seconds", async () => {
+    const { port, doorCode, clock } = await engine("always", testRecord(), {
+      administratorCommand: "sudo made-up pair",
+      markAdministrator: () => new Promise(() => {}),
+    });
+    const { peer } = await device(port, (await doorCode()).code, false);
+    const waits = async () => {
+      const { code } = await doorCode();
+      const each = await connect(port);
+      each.send({
+        ...{ t: "hello", protocol: ENGINE_PROTOCOL, waits: true, here: false },
+        pair: { code, name: "Studio" },
+      });
+      return { each, request: (await joining(peer, 1))!.requests[0]! };
+    };
+    const waiting = { t: "join.waiting", expiresAt: expect.any(Number) };
+    const first = await waits();
+    expect(await answer(peer, first.request.id, false)).toEqual({ value: null });
+    expect(await first.each.next()).toEqual(waiting);
+    expect(await first.each.next()).toEqual({ t: "join.ended", end: "declined" });
+    await joining(peer, 0);
+
+    const { each } = await waits();
+    clock.advance(WAIT_TOLD_MS);
+    expect(await each.next()).toEqual({ ...waiting, command: "sudo made-up pair" });
   });
 
   it("#4124: a device that hasn't said where it runs can't say yes", async () => {
