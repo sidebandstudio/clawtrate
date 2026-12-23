@@ -127,6 +127,19 @@ for (const size of [WIDE, PHONE]) {
         await expect(idle).toHaveAccessibleName(/, Not counted yet\. Open its usage\.$/);
         await usage.getByTestId("usage-bots").scrollIntoViewIfNeeded();
         await shot(page, "not-counted");
+        // One made since then has used nothing, and that is known.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          const createdAt = Date.now() - 24 * 60 * 60 * 1000;
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) =>
+              bot.id === "quartermaster" ? { ...bot, createdAt } : bot,
+            ),
+          }));
+        });
+        await expect(idle.locator(".u-bot-total")).toHaveText("0");
+        await expect(idle).toHaveAccessibleName(/, 0\. Open its usage\.$/);
       });
 
       test(`#4832: a limit changed since the dialog opened is said once, and the next Save goes through (${theme}, ${size.name})`, async ({

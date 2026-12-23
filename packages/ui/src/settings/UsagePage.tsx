@@ -1163,7 +1163,7 @@ function ByBot({
   weeks: ReadonlyMap<string, BotWeek>;
   onLimit: (botId: string) => void;
   history: UsageHistory;
-  /** Whether all the time shown was counted: without it, no use is not known, never 0. */
+  /** Whether all the time shown was counted: if not, what a bot from before that used isn't known. */
   known: boolean;
   figure: UsageFigureKind;
   accounts: readonly string[] | null;
@@ -1182,7 +1182,8 @@ function ByBot({
       <WeekLimitButton bot={bot} week={weeks.get(bot.id) ?? null} row onOpen={onLimit} />
     );
   const may = canChangeBots(connection);
-  const none = valueText(figure, known ? 0 : null);
+  // Since when all was counted: a bot made later has used nothing, which is known.
+  const since = Math.max(history.countedFrom ?? 0, history.cut ?? 0);
   return (
     <SettingsGroup
       heading="By bot"
@@ -1233,6 +1234,8 @@ function ByBot({
         })}
         {idle.map(({ bot, account }) => {
           const where = account === null ? null : names.account(account);
+          const counted = known || (bot.createdAt ?? 0) >= since;
+          const none = valueText(figure, counted ? 0 : null);
           return (
             <div key={bot.id} className="u-bot-row">
               <button
@@ -1240,7 +1243,7 @@ function ByBot({
                 className="u-bot"
                 data-bot={bot.id}
                 data-testid="usage-bot"
-                aria-label={`${[bot.name, where, known ? none : MISSING_WORDS.uncounted].filter(Boolean).join(", ")}. Open its usage.`}
+                aria-label={`${[bot.name, where, counted ? none : MISSING_WORDS.uncounted].filter(Boolean).join(", ")}. Open its usage.`}
                 onClick={() => onOpen(bot.id)}
               >
                 <Face bot={bot} className="u-bot-face" />
@@ -1256,8 +1259,8 @@ function ByBot({
                 </span>
                 <b
                   className="u-bot-total"
-                  data-none={known ? undefined : "uncounted"}
-                  title={known ? undefined : MISSING_WORDS.uncounted}
+                  data-none={counted ? undefined : "uncounted"}
+                  title={counted ? undefined : MISSING_WORDS.uncounted}
                 >
                   {none}
                 </b>
