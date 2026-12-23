@@ -22,10 +22,15 @@ describe("the skills bots share, through the bridge", () => {
     const { address } = await engine([]);
     const me = await peer(address);
     await connected(me.client);
-    expect(me.client.state.connection.library).toBe(true);
-    const older = await peer(address, { reshape: (frame) => void delete frame.library });
+    expect(me.client.state.connection).toMatchObject({ library: true, libraryOwn: true });
+    const older = await peer(address, {
+      reshape: (frame) => {
+        delete frame.library;
+        delete frame.libraryOwn;
+      },
+    });
     await connected(older.client);
-    expect(older.client.state.connection.library).toBe(false);
+    expect(older.client.state.connection).toMatchObject({ library: false, libraryOwn: false });
   });
 
   it("#4321: a bot's own skill is shared, read, changed and turned off, and the list says how each bot stands with it", async () => {
@@ -88,6 +93,72 @@ describe("the skills bots share, through the bridge", () => {
     } = await list();
     expect(tide!.bots.map((each) => each.botId)).toEqual([ada]);
     expect(own).toMatchObject([{ botId: otto, name: "tide" }]);
+  });
+
+  it("#4321: a bot's own skill gives way once a person says so, in a share and in a switch, and Undo gives it back", async () => {
+    const { me, ada, otto, add, list, now } = await twoBots();
+    await add(ada, "tide", "Ask which harbor.\n");
+    await add(otto, "tide", "Mine.\n");
+    const before = await list();
+    const share = { type: "shareSkill" as const, name: "tide", from: { botId: ada } };
+    const agreed = { archiveOwn: true as const, stamp: now() };
+    const { skillId } = await me.apply({ ...share, botIds: [otto], ...agreed });
+    expect(await list()).toMatchObject({
+      shared: [{ bots: [{ botId: ada }, { botId: otto, on: true, changed: false }] }],
+      own: [],
+    });
+    await me.apply({ type: "undoSharedSkill", skillId, what: "share", stamp: now() });
+    expect(await list()).toEqual(before);
+
+    const again = await me.apply({ ...share, botIds: [], stamp: now() });
+    const on = {
+      type: "switchSharedSkill" as const,
+      skillId: again.skillId,
+      botId: otto,
+      on: true,
+    };
+    await me.apply({ ...on, ...agreed });
+    expect((await list()).own).toEqual([]);
+    const what = { botId: otto };
+    await me.apply({ type: "undoSharedSkill", skillId: again.skillId, what, stamp: now() });
+    const left = await list();
+    expect(left.shared[0]!.bots.map((each) => each.botId)).toEqual([ada]);
+    expect(left.own).toMatchObject([{ botId: otto, name: "tide" }]);
+  });
+
+  it("#4321: what a bot changed for itself is read beside the shared one, made the shared one as it was read, and undone", async () => {
+    const { me, ada, otto, add, list, now } = await twoBots();
+    await add(ada, "tide", "Ask which harbor.\n");
+    const from = { name: "tide", from: { botId: ada }, botIds: [otto] };
+    const { skillId, versionId } = await me.apply({ type: "shareSkill", ...from, stamp: now() });
+    const { hash } = await me.apply({ type: "readBotSkill", botId: ada, name: "tide" });
+    const mine = { description: "Reads the tide.", text: "Ask which day.\n" };
+    await me.apply({
+      type: "saveBotSkill",
+      ...{ botId: ada, name: "tide", hash, ...mine, stamp: now() },
+    });
+    expect((await list()).shared[0]!.bots[0]).toMatchObject({ botId: ada, changed: true });
+
+    const its = await me.apply({ type: "readSkillFiles", of: { skillId, botId: ada } });
+    const head = '---\nname: tide\ndescription: "Reads the tide."\n---\n\n';
+    expect(its).toMatchObject({ main: { ...mine, rest: "name: tide", head }, files: [] });
+    const shared = await me.apply({ type: "readSkillFiles", of: { skillId, versionId } });
+    expect(shared.main).toMatchObject({ text: "Ask which harbor.\n" });
+    expect(shared.hash).not.toBe(its.hash);
+
+    const change = { type: "shareBotsChange" as const, skillId, versionId, botId: ada };
+    await expect(
+      me.apply({ ...change, hash: "0".repeat(64), stamp: now() }),
+      "not the copy that was read",
+    ).rejects.toThrow();
+    const made = await me.apply({ ...change, hash: its.hash!, stamp: now() });
+    expect(await me.apply({ type: "readSharedSkill", skillId })).toMatchObject(mine);
+    const what = { versionId: made.versionId };
+    await me.apply({ type: "undoSharedSkill", skillId, what, stamp: now() });
+    expect(await me.apply({ type: "readSharedSkill", skillId })).toMatchObject({
+      text: "Ask which harbor.\n",
+    });
+    expect((await list()).shared[0]!.bots[0]).toMatchObject({ botId: ada, changed: true });
   });
 
   it("#4321: a press read on another engine's screen changes nothing", async () => {

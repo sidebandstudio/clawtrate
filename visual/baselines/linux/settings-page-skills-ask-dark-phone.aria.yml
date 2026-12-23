@@ -1,0 +1,54 @@
+- status
+- region "trip-costs":
+  - button "Back to Skills": Skills
+  - heading "trip-costs" [level=3]
+  - dialog "Which trip-costs should Pip use?":
+    - heading "Which trip-costs should Pip use?" [level=2]
+    - paragraph:
+      - text: Pip has its own, and a bot has one skill of each name. If it uses the shared one, its own goes to its archive.
+      - button "See what's different"
+    - button "Keep Pip's own"
+    - button "Use the shared one"
+  - text: Marlow changed this for itself
+  - 'button "See what''s different: Marlow"': See what's different
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper
+    - switch "Juniper" [checked]
+    - text: Marlow Follows its own changes.
+    - switch "Marlow" [checked]
+    - text: Otto
+    - switch "Otto"
+    - text: Pip Has its own trip-costs.
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands"
+    - paragraph: A change here reaches Juniper.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - button "Edit trip-costs": Edit
+    - paragraph: Adds up what a trip cost, from its receipts
+    - heading "Trip costs" [level=1]
+    - list:
+      - listitem: Read every receipt in the trip's folder.
+      - listitem: Put each cost in the table below, in the currency it was paid in.
+      - listitem:
+        - text: Run
+        - code: scripts/convert.py
+        - text: for the totals.
+    - table:
+      - rowgroup:
+        - row "Kind Goes under":
+          - columnheader "Kind"
+          - columnheader "Goes under"
+      - rowgroup:
+        - row "Train, bus, ferry Getting there":
+          - cell "Train, bus, ferry"
+          - cell "Getting there"
+        - row "Room Staying":
+          - cell "Room"
+          - cell "Staying"
+    - paragraph: Say what you left out, and why.
+    - paragraph: scripts/convert.py, a script it can run
+  - status
+- status

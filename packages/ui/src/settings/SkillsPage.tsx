@@ -10,12 +10,14 @@ import {
   type OwnSkill,
   type SharedSkill,
   type SkillLibrary,
+  type SkillPlace,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Avatar } from "../Avatar.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { SKILL_DRAFT } from "../bots/BotSkills.tsx";
+import { Dialog } from "../bots/Dialog.tsx";
 import { movePageDraft, usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -32,6 +34,8 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "./parts.tsx";
+import { SkillDiffView } from "./SkillDiff.tsx";
+import { skillDiff, type Sides, type SkillDiff } from "./skills-diff.ts";
 import {
   botsNamed,
   changedIds,
@@ -66,16 +70,37 @@ export const skillsShown = (connection: ConnectionState): boolean =>
 export const skillsGone = (connection: ConnectionState): boolean =>
   connection.status === "connected" && !skillsShown(connection);
 
-type At = { page: "list" } | { page: "new" } | { page: "skill"; row: SkillRow };
+type At =
+  | { page: "list" }
+  | { page: "new" }
+  /** With `diff`, What's different: between the skill and that bot's own. */
+  | { page: "skill"; row: SkillRow; diff?: string | undefined };
 const pageKey = (at: At) => (at.page === "skill" ? at.row.key : at.page);
 /** A skill's text as read, with what a save of it names: a version, or a bot's file's hash. */
 type Read = { revision: string; description: string; text: string };
 /** What a person typed over a skill's text, and that text as it was when they began. */
 type Edit = { base: Read; description: string; text: string };
 /** Where on which page something is said: `of` is the page, with its engine. */
-type Place = { of: string; at: "list" | "bots" | "text" };
-/** What a press just did, until the next press on that page. */
-type Told = Place & { text: string; undo?: () => Promise<void> };
+type Place = { of: string; at: "list" | "top" | "bots" | "text" | "ask" | "diff" };
+/** What a press just did, until the next press on that page. `undo` answers the page it leaves. */
+type Told = Place & {
+  text: string;
+  undo?: (() => Promise<string | void>) | undefined;
+  while?: While;
+};
+/** What Undo needs: the bot it gives something back to, and the skill as the press left it. */
+type While = { botId: string; skillId?: string; versionId?: string };
+/** A skill and a bot's own of that name, read whole: `versionId` is the shared one's. */
+type Compared = {
+  of: string;
+  /** The skill as it was listed when both were read. */
+  row: SkillRow;
+  versionId: string;
+  /** The bot's own, in every file. */
+  hash: string | null;
+  sides: Sides;
+  diff: SkillDiff;
+};
 type Refused = Place & { text: string; own?: Bot | undefined };
 
 const message = (failure: unknown) =>
@@ -274,6 +299,10 @@ export function useSkillsSection({
   const [order, setOrder] = useState<readonly string[] | null>(null);
   /** The texts read, by the page of each skill. */
   const [texts, setTexts] = useState<Readonly<Record<string, Read>>>({});
+  const [compared, setCompared] = useState<Compared | null>(null);
+  const [uncompared, setUncompared] = useState<{ of: string; text: string } | null>(null);
+  /** The bots asked about, one after another: each has its own skill of the name turned on for it. */
+  const [asked, setAsked] = useState<readonly { of: string; bot: Bot }[]>([]);
   const [textUnread, setTextUnread] = useState<{ of: string; text: string } | null>(null);
   /** The presses still on their way, one after another. */
   const [busy, setBusy] = useState<readonly string[]>([]);
@@ -291,6 +320,7 @@ export function useSkillsSection({
     setQuery("");
     setOrder(null);
     setTexts({});
+    setAsked([]);
   }
   const placeOf = useCallback((page: string) => `${engineId ?? ""} ${page}`, [engineId]);
   const place = placeOf(pageKey(at));
@@ -303,7 +333,6 @@ export function useSkillsSection({
     inUse.current = engineId;
   }, [place, engineId]);
   const error = refused?.of === place ? refused : null;
-  const told = said?.of === place ? said : null;
 
   // ---------- Reading ----------
   const latest = useRef<Promise<SkillLibrary | null>>(undefined);
@@ -364,6 +393,13 @@ export function useSkillsSection({
 
   const listed = library?.of === engineId ? library : null;
   const ownSkills = listed?.own ?? [];
+  const holds = ({ botId, skillId, versionId }: While) =>
+    bots.some((bot) => bot.id === botId) &&
+    (skillId === undefined ||
+      listed?.shared.some((skill) => skill.id === skillId && skill.versionId === versionId));
+  const saidHere = said?.of === place ? said : null;
+  const told =
+    saidHere?.while && !holds(saidHere.while) ? { ...saidHere, undo: undefined } : saidHere;
   const rows = useMemo(() => (listed ? skillRows(listed, bots) : null), [listed, bots]);
   const all: SkillRow[] = rows ? [...rows.shared, ...rows.own] : [];
   const single = bots.length === 1 && bots[0]!.worksOn === undefined ? bots[0]! : null;
@@ -382,6 +418,24 @@ export function useSkillsSection({
   // The open skill as it is now. One that isn't there any more stays only while a change is typed.
   const now = all.find((each) => each.key === key);
   const row = at.page === "skill" ? (now ?? at.row) : null;
+  // The bot whose own is read beside it: one that changed the skill, or has another of that name.
+  const beside = at.page === "skill" ? bots.find((bot) => bot.id === at.diff) : undefined;
+  const standing =
+    now?.kind === "shared" && beside
+      ? now.skill.bots.find((each) => each.on && each.botId === beside.id)
+      : undefined;
+  const changedIt = standing !== undefined;
+  const differs =
+    beside !== undefined &&
+    now !== undefined &&
+    (standing
+      ? standing.changed !== false
+      : ownSkills.some((each) => each.botId === beside.id && sameName(each, now.skill)));
+  useEffect(() => {
+    // Settled elsewhere meanwhile: the skill's page says how it is now.
+    if (at.page === "skill" && at.diff !== undefined && now && !differs && busy.length === 0)
+      setAt({ page: "skill", row: now });
+  }, [at, now, differs, busy]);
   useEffect(() => {
     if (at.page !== "skill" || !rows || now || busy.length > 0) return;
     const { row: was } = at;
@@ -392,7 +446,7 @@ export function useSkillsSection({
         ({ skill }) => sameName(skill, was.skill) && onIds(skill).includes(was.skill.botId),
       );
     if (as) {
-      const next: At = { page: "skill", row: as };
+      const next: At = { ...at, row: as };
       movePageDraft(EDIT_DRAFT, connection, editOf(at), editOf(next));
       setAt(next);
     } else if (!EDIT_DRAFT.typed(typed)) {
@@ -438,6 +492,47 @@ export function useSkillsSection({
     if (shown && now) showText(now);
   }, [shown, now, showText]);
   const read = texts[place] ?? null;
+  const comparing = beside && differs ? `${place} ${beside.id}` : null;
+  const besideId = comparing === null ? undefined : beside!.id;
+  const leftName = now?.kind === "own" ? W.whose(botsNamed(bots, [now.skill.botId])) : W.theShared;
+  const rightName = beside ? W.whose(beside.name) : "";
+  const [lookAgain, setLookAgain] = useState(0);
+  useEffect(() => {
+    if (!shown || !now || comparing === null || besideId === undefined) return;
+    let open = true;
+    const filesOf = (of: SkillPlace) => bridge.invoke({ type: "readSkillFiles", of });
+    const { skill } = now;
+    const [base, its]: [SkillPlace, SkillPlace] =
+      now.kind === "shared"
+        ? [
+            { skillId: now.skill.id, versionId: now.skill.versionId },
+            changedIt
+              ? { skillId: now.skill.id, botId: besideId }
+              : { botId: besideId, name: skill.name },
+          ]
+        : [
+            { botId: now.skill.botId, name: skill.name },
+            { botId: besideId, name: skill.name },
+          ];
+    Promise.all([filesOf(base), filesOf(its)]).then(
+      ([left, right]) => {
+        if (!open) return;
+        const versionId = now.kind === "shared" ? now.skill.versionId : "";
+        const sides = { left: leftName, right: rightName };
+        const diff = skillDiff(left, right, sides);
+        setCompared({ of: comparing, row: now, versionId, hash: right.hash, sides, diff });
+        setUncompared(null);
+      },
+      (failure: unknown) => {
+        if (!open) return;
+        setCompared(null);
+        setUncompared({ of: comparing, text: message(failure) });
+      },
+    );
+    return () => {
+      open = false;
+    };
+  }, [shown, now, comparing, besideId, changedIt, bridge, lookAgain, leftName, rightName]);
   // Over a text with nothing typed yet the fields have what it says now.
   const edit: Edit | null =
     typed && read && !EDIT_DRAFT.typed(typed) ? { base: read, ...pick(read) } : typed;
@@ -493,9 +588,14 @@ export function useSkillsSection({
    */
   const became = (was: string, answer: SkillLibrary | null, rowKey: string) => {
     const next = rowIn(answer, rowKey);
+    if (next)
+      setAsked((asks) =>
+        asks.map((ask) => (ask.of === placeOf(was) ? { ...ask, of: placeOf(rowKey) } : ask)),
+      );
     setAt((open) => {
       if (![was, rowKey].includes(pageKey(open))) return open;
-      return next ? { page: "skill", row: next } : was === "new" ? { page: "list" } : open;
+      if (!next) return was === "new" ? { page: "list" } : open;
+      return { ...(open.page === "skill" && open), page: "skill", row: next };
     });
   };
 
@@ -519,7 +619,14 @@ export function useSkillsSection({
         await work();
       } catch (failure) {
         const own = refusedOwnSkill(failure) ? over : undefined;
-        setRefused({ of: place, at: where, text: message(failure), own });
+        // A bot's own that was shared since its press is said on the page it is now.
+        const skillId = key === null ? undefined : sharedAs.current.get(key);
+        const of = skillId === undefined ? place : placeOf(sharedKey(skillId));
+        if (own && connection.libraryOwn && here.current === of) {
+          setAsked((was) => [...was, { of, bot: own }]);
+          return;
+        }
+        setRefused({ of, at: where, text: message(failure), own });
         announce(message(failure));
       } finally {
         waiting.current.delete(what);
@@ -539,9 +646,9 @@ export function useSkillsSection({
     if (!told?.undo) return;
     const { undo: put, at: where } = told;
     press(`${place} undo`, where, async () => {
-      await put();
+      const now = (await put()) ?? place;
       announce(W.undone);
-      if (here.current === place) focusOn("#b-section-title");
+      if (here.current === now) focusOn("#b-section-title");
     });
   };
 
@@ -562,6 +669,120 @@ export function useSkillsSection({
     };
     press(switchOf(of, bot.id), "bots", work, bot);
   };
+  /** What a bot would use in place of its own: "the shared one", "Wren's". */
+  const otherOf = (of: SkillRow) =>
+    of.kind === "shared" ? W.theShared : W.others(botsNamed(bots, [of.skill.botId]));
+  /** Where What's different is still open on that bot, back to the skill's page. */
+  const leaveDiff = (botId: string, focus: string) => {
+    let left = false;
+    flushSync(() =>
+      setAt((open) => {
+        left = open.page === "skill" && open.diff === botId;
+        return left ? { ...open, diff: undefined } : open;
+      }),
+    );
+    if (left) focusOn(focus);
+  };
+  const switchFor = (bot: Bot) => `[data-testid="skill-bot-${CSS.escape(bot.id)}"]`;
+  /** The question about that bot goes, and the keyboard is back on its switch. */
+  const answered = (bot: Bot) => {
+    const asking = asked.some((each) => each.bot.id === bot.id);
+    flushSync(() => setAsked((was) => was.filter((each) => each.bot.id !== bot.id)));
+    if (asking) focusOn(switchFor(bot));
+  };
+  /** The bot uses this skill from its next run, and its own goes to its archive. */
+  const takeOther = (of: SkillRow, bot: Bot, where: "ask" | "diff") =>
+    press(switchOf(of, bot.id), where, async () => {
+      const archive = { archiveOwn: true as const, stamp: await stamp() };
+      const known = of.kind === "shared" ? of.skill.id : sharedAs.current.get(of.key);
+      let skillId: string;
+      let its: While = { botId: bot.id };
+      if (known !== undefined) {
+        skillId = known;
+        const to = { skillId, botId: bot.id, on: true, ...archive };
+        await bridge.invoke({ type: "switchSharedSkill", ...to });
+      } else {
+        const from = { botId: (of.skill as OwnSkill).botId };
+        const to = { name: of.skill.name, from, botIds: [bot.id], ...archive };
+        const made = await bridge.invoke({ type: "shareSkill", ...to });
+        ({ skillId } = made);
+        its = { ...from, ...made };
+        sharedAs.current.set(of.key, skillId);
+      }
+      const answer = await load();
+      flushSync(() => became(of.key, answer, sharedKey(skillId)));
+      if (where === "ask") answered(bot);
+      leaveDiff(bot.id, switchFor(bot));
+      tell({
+        of: placeOf(sharedKey(skillId)),
+        at: "bots",
+        text: W.uses(bot.name, otherOf(of)),
+        while: its,
+        undo: async () => {
+          const what = known === undefined ? ("share" as const) : { botId: bot.id };
+          await bridge.invoke({ type: "undoSharedSkill", skillId, what, stamp: await stamp() });
+          const left = await load();
+          if (known !== undefined) return;
+          // It is that bot's own again, and so is the page.
+          sharedAs.current.delete(of.key);
+          flushSync(() => became(sharedKey(skillId), left, of.key));
+          return placeOf(of.key);
+        },
+      });
+    });
+  const keepOwn = (of: SkillRow, bot: Bot) => {
+    answered(bot);
+    leaveDiff(bot.id, switchFor(bot));
+    announce(W.kept(bot.name, of.skill.name));
+  };
+  /** A bot that changed the skill for itself follows the shared one again. */
+  const followAgain = ({ skill }: SkillRow & { kind: "shared" }, bot: Bot) =>
+    press(`${place} settle`, "diff", async () => {
+      const to = { skillId: skill.id, botId: bot.id };
+      const on = { on: true, archiveOwn: true as const, stamp: await stamp() };
+      await bridge.invoke({ type: "switchSharedSkill", ...to, ...on });
+      await load();
+      leaveDiff(bot.id, "#b-section-title");
+      tell({
+        of: place,
+        at: "top",
+        text: W.followsAgain(bot.name),
+        while: { botId: bot.id },
+        undo: async () => {
+          const what = { botId: bot.id };
+          const back = { skillId: skill.id, what, stamp: await stamp() };
+          await bridge.invoke({ type: "undoSharedSkill", ...back });
+          await load();
+        },
+      });
+    });
+  /** What a bot changed for itself is the shared skill, as it was read beside it. */
+  const shareChange = ({ skill }: SkillRow & { kind: "shared" }, bot: Bot, seen: Compared) =>
+    press(`${place} settle`, "diff", async () => {
+      const to = { skillId: skill.id, versionId: seen.versionId, botId: bot.id };
+      const as = { hash: seen.hash!, stamp: await stamp() };
+      const { versionId } = await bridge
+        .invoke({ type: "shareBotsChange", ...to, ...as })
+        .catch((failure: unknown) => {
+          // It changed since it was read: the page shows how it is now.
+          void load();
+          throw failure;
+        });
+      await load();
+      const ids = followerIds(skill, ownSkills);
+      leaveDiff(bot.id, "#b-section-title");
+      tell({
+        of: place,
+        at: "top",
+        text: W.usesNow(botsNamed(bots, ids), ids.length, bot.name),
+        while: { botId: bot.id, skillId: skill.id, versionId },
+        undo: async () => {
+          const back = { skillId: skill.id, what: { versionId }, stamp: await stamp() };
+          await bridge.invoke({ type: "undoSharedSkill", ...back });
+          await load();
+        },
+      });
+    });
   const turnOff = (of: SkillRow & { kind: "shared" }, bot: Bot) =>
     press(switchOf(of, bot.id), "bots", async () => {
       const { skill } = of;
@@ -659,18 +880,19 @@ export function useSkillsSection({
       <SettingsPage>{body}</SettingsPage>
     </div>
   );
+  const upButton = (to: string, onClick: () => void) => (
+    <button
+      type="button"
+      className="icon-button b-back"
+      data-variant="quiet"
+      aria-label={`Back to ${to}`}
+      onClick={onClick}
+    >
+      <BackIcon />
+    </button>
+  );
   const upTo: Omit<SectionView, "title" | "body"> = {
-    back: (
-      <button
-        type="button"
-        className="icon-button b-back"
-        data-variant="quiet"
-        aria-label={`Back to ${SKILLS_TITLE}`}
-        onClick={back}
-      >
-        <BackIcon />
-      </button>
-    ),
+    back: upButton(SKILLS_TITLE, back),
     backTo: SKILLS_TITLE,
     foot: null,
   };
@@ -751,8 +973,111 @@ export function useSkillsSection({
     };
   }
 
+  if (row && beside) {
+    const seen = compared?.of === comparing ? compared : null;
+    /** The skill that bot changed, or null where it has another of the name. */
+    const its = changedIt && row.kind === "shared" ? row : null;
+    const waits = busy.length > 0;
+    /** Listed anew since it was read: what is on the screen may not be what would be taken. */
+    const again = seen !== null && seen.row !== now;
+    const button = (label: string, onClick: () => void, primary = false, off = again || waits) => (
+      <button
+        type="button"
+        className="button"
+        data-variant={primary ? "primary" : undefined}
+        aria-disabled={off || undefined}
+        onClick={() => !off && onClick()}
+      >
+        {label}
+      </button>
+    );
+    let foot: ReactNode = null;
+    if (seen && canManage) {
+      const script = seen.diff.runs === "script";
+      const followers = its ? followerIds(its.skill, ownSkills) : [];
+      const keepers = its ? changedIds(its.skill).filter((id) => id !== beside.id) : [];
+      const alone = its !== null && onIds(its.skill).length === 1;
+      foot = (
+        <div className="sk-foot" data-testid="skill-diff-foot">
+          {errorAt("diff")}
+          <p>
+            {again
+              ? W.comparing
+              : !its
+                ? W.clashFoot(beside.name, otherOf(row))
+                : [
+                    ...(followers.length > 0
+                      ? [
+                          W.everyFoot(
+                            botsNamed(bots, followers),
+                            followers.length,
+                            beside.name,
+                            script,
+                          ),
+                        ]
+                      : alone
+                        ? [W.noOther]
+                        : []),
+                    ...(keepers.length > 0
+                      ? [W.keepOwn(botsNamed(bots, keepers), keepers.length)]
+                      : []),
+                  ].join(" ")}
+          </p>
+          <div className="b-actions">
+            {its ? (
+              <>
+                {button(W.takeOf(W.theShared), () => followAgain(its, beside))}
+                {seen.hash !== null &&
+                  // More than text to read changed: neither answer is the likely one.
+                  button(W.useEvery, () => shareChange(its, beside, seen), seen.diff.runs === null)}
+              </>
+            ) : (
+              <>
+                {button(W.keep(beside.name), () => keepOwn(row, beside), false, waits)}
+                {button(W.takeOf(otherOf(row)), () => takeOther(row, beside, "diff"), true)}
+              </>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return {
+      ...upTo,
+      title: W.different,
+      back: upButton(row.skill.name, () =>
+        go(
+          { page: "skill", row },
+          its ? `[data-diff="${CSS.escape(beside.id)}"]` : switchFor(beside),
+        ),
+      ),
+      backTo: row.skill.name,
+      foot,
+      body: frame(
+        <>
+          {seen && <SkillDiffView diff={seen.diff} sides={seen.sides} />}
+          {!seen && uncompared?.of !== comparing && <p role="status">{W.comparing}</p>}
+          {uncompared?.of === comparing && (
+            <p className="b-field-error" role="alert">
+              {uncompared.text}{" "}
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => setLookAgain((n) => n + 1)}
+              >
+                {W.again}
+              </button>
+            </p>
+          )}
+        </>,
+      ),
+    };
+  }
+
   if (row) {
     const { skill } = row;
+    const ask = asked.find((each) => each.of === place)?.bot;
+    const waits = busy.length > 0 || undefined;
     const sharedNow = row.kind === "shared" ? row.skill : null;
     const own = row.kind === "own" ? row.skill : null;
     const editable = canManage && (own === null || own.editable);
@@ -765,6 +1090,85 @@ export function useSkillsSection({
       title: skill.name,
       body: frame(
         <>
+          {ask && (
+            <Dialog
+              key={ask.id}
+              kind="confirm"
+              labelledBy="skill-ask-title"
+              describedBy="skill-ask-text"
+              onClose={() => !waits && keepOwn(row, ask)}
+              testId="skill-ask"
+            >
+              <div className="b-confirm">
+                <h2 id="skill-ask-title">{W.which(skill.name, ask.name)}</h2>
+                <p id="skill-ask-text">
+                  {W.whichText(ask.name, otherOf(row))}{" "}
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-disabled={waits}
+                    onClick={() => {
+                      if (waits) return;
+                      setAsked((was) => was.filter((each) => each.bot.id !== ask.id));
+                      go({ page: "skill", row, diff: ask.id });
+                    }}
+                  >
+                    {W.see}
+                  </button>
+                </p>
+                {errorAt("ask")}
+                <div className="b-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    data-b-focus=""
+                    aria-disabled={waits}
+                    onClick={() => !waits && keepOwn(row, ask)}
+                  >
+                    {W.keep(ask.name)}
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="primary"
+                    aria-disabled={waits}
+                    onClick={() => !waits && takeOther(row, ask, "ask")}
+                  >
+                    {W.takeOf(otherOf(row))}
+                  </button>
+                </div>
+              </div>
+            </Dialog>
+          )}
+          {toldAt("top")}
+          {errorAt("diff")}
+          {connection.libraryOwn && changed.length > 0 && (
+            <div className="sk-changed">
+              <SettingsCard testId="skill-changed">
+                {bots
+                  .filter((bot) => changed.includes(bot.id))
+                  .map((bot) => (
+                    <SettingsRow
+                      key={bot.id}
+                      icon={<Avatar bot={bot} />}
+                      title={W.changedItself(bot.name)}
+                    >
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        data-variant="primary"
+                        data-diff={bot.id}
+                        aria-label={`${W.see}: ${bot.name}`}
+                        onClick={() => go({ page: "skill", row, diff: bot.id })}
+                      >
+                        {W.see}
+                      </button>
+                    </SettingsRow>
+                  ))}
+              </SettingsCard>
+            </div>
+          )}
           {!single && (
             <SettingsGroup
               heading={W.onBots}

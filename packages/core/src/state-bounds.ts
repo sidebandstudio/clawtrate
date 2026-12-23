@@ -1483,6 +1483,7 @@ const connection = object<ConnectionState>()({
   queueSends: FLAG,
   handTo: FLAG,
   library: FLAG,
+  libraryOwn: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,

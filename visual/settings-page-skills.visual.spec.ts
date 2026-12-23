@@ -1,6 +1,6 @@
 // Settings › Skills on the engine (#4321): the skills bots share and each bot's own, one skill's
-// page with its bots and its text, what a bot that has its own of that name is told, and a new
-// skill. The skills are made up (apps/desktop/src/fixture/skills.ts); the fixture shares, turns on
+// page with its bots and its text, the question about a bot that has its own of that name, what a
+// bot changed for itself, and a new skill. The skills are made up (apps/desktop/src/fixture/skills.ts); the fixture shares, turns on
 // and refuses as the engine does.
 import { test, type Locator, type Page } from "@playwright/test";
 import {
@@ -23,18 +23,28 @@ type Shown = {
   };
 };
 
-async function openSkills(page: Page, theme: Theme, skills = "shared", bots = BOTS) {
+async function openSkills(
+  page: Page,
+  theme: Theme,
+  skills = "shared",
+  { bots = BOTS, older = false } = {},
+) {
   await openFixture(
     page,
     `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on&skills=${skills}`,
     theme,
   );
-  await page.evaluate((ids) => {
-    (window as unknown as Shown).clawtrateFixture.setState((state) => ({
-      ...state,
-      bots: state.bots.filter((bot) => ids.includes(bot.id)),
-    }));
-  }, bots);
+  await page.evaluate(
+    ([ids, before]) => {
+      (window as unknown as Shown).clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.filter((bot) => ids.includes(bot.id)),
+        // An engine from before a bot's own skill could give way.
+        ...(before && { connection: { ...state.connection, libraryOwn: false } }),
+      }));
+    },
+    [bots, older] as const,
+  );
   await page.keyboard.press("ControlOrMeta+,");
   await settingsPage(page).getByRole("button", { name: "Skills", exact: true }).click();
   const skillsPage = page.getByTestId("skills-page");
@@ -179,10 +189,73 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         await expect(page.getByTestId("skill-says")).toContainText("local time");
       });
 
-      test("#4321: a bot with its own skill of the name keeps it: the page says so, and opens its skills", async ({
+      test("#4321: a bot with its own skill of the name is asked about, with what's different beside it, and Undo gives it back", async ({
         page,
       }) => {
         const skills = await openSkills(page, theme);
+        await skills
+          .getByRole("button", { name: /^trip-costs/u })
+          .first()
+          .click();
+        const pip = skills.getByRole("switch", { name: "Pip" });
+        await pip.click();
+        const ask = page.getByRole("dialog", { name: "Which trip-costs should Pip use?" });
+        await expect(ask.getByRole("button", { name: "Keep Pip's own" })).toBeFocused();
+        await picture(page, name("ask"));
+        await page.keyboard.press("Escape");
+        await expect(ask).toHaveCount(0);
+        await expect(pip).toBeFocused();
+        await expect(pip).toHaveAttribute("aria-checked", "false");
+
+        await pip.click();
+        await ask.getByRole("button", { name: "See what's different" }).click();
+        await expect(heading(page)).toHaveText("What's different");
+        await expect(heading(page)).toBeFocused();
+        await expect(page.getByTestId("skill-diff")).toContainText("round to whole euros");
+        await picture(page, name("ask-different"));
+        await page.getByRole("button", { name: "Use the shared one" }).click();
+        await expect(pip).toBeFocused();
+        await expect(pip).toHaveAttribute("aria-checked", "true");
+        await expect(skills).toContainText("Pip uses the shared one from its next run.");
+        await skills.getByRole("button", { name: "Undo" }).click();
+        await expect(heading(page)).toBeFocused();
+        await expect(pip).toHaveAttribute("aria-checked", "false");
+        await expect(botRow(page, "Pip")).toContainText("Has its own trip-costs.");
+      });
+
+      test("#4321: what a bot changed for itself is shown line by line, used for every bot and undone", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme);
+        await skills
+          .getByRole("button", { name: /^trip-costs/u })
+          .first()
+          .click();
+        const see = skills.getByRole("button", { name: "See what's different: Marlow" });
+        await see.click();
+        const diff = page.getByTestId("skill-diff");
+        await expect(diff).toContainText("Never guess.");
+        await expect(diff).toContainText("scripts/convert.py, a script it can run");
+        await picture(page, name("different"));
+        await page.getByRole("button", { name: "Back to trip-costs" }).click();
+        await expect(see).toBeFocused();
+
+        await see.click();
+        await page.getByRole("button", { name: "Use for every bot" }).click();
+        await expect(heading(page)).toHaveText("trip-costs");
+        await expect(heading(page)).toBeFocused();
+        await expect(see).toHaveCount(0);
+        await expect(page.getByTestId("skill-says")).toContainText("Never guess.");
+        await picture(page, name("used"));
+        await skills.getByRole("button", { name: "Undo" }).click();
+        await expect(see).toBeVisible();
+        await expect(page.getByTestId("skill-says")).not.toContainText("Never guess.");
+      });
+
+      test("#4321: in an engine from before, a bot with its own skill of the name keeps it: the page says so, and opens its skills", async ({
+        page,
+      }) => {
+        const skills = await openSkills(page, theme, "shared", { older: true });
         await skills
           .getByRole("button", { name: /^trip-costs/u })
           .first()
@@ -243,7 +316,7 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
       test("#4321: with one bot there is one plain list, and no bots to choose", async ({
         page,
       }) => {
-        const skills = await openSkills(page, theme, "own", ["marlow"]);
+        const skills = await openSkills(page, theme, "own", { bots: ["marlow"] });
         await expect(skills.getByRole("group")).toHaveCount(0);
         await picture(page, name("one-bot"));
         await skills.getByRole("button", { name: /^proofread/u }).click();

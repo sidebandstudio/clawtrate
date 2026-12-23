@@ -1,6 +1,6 @@
 // The skills bots share (`library.*`), for Settings' Skills page. The engine keeps each skill's
 // `SKILL.md` whole; a screen reads and saves its description and its instructions apart.
-import type { OwnSkill, SharedSkill } from "@clawtrate/core";
+import type { OwnSkill, SharedSkill, SkillFiles } from "@clawtrate/core";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
@@ -12,6 +12,13 @@ const mainOf = async (client: EngineClient, skillId: string, versionId?: string)
     skillId,
     ...(versionId !== undefined && { versionId }),
   })) as { name: string; versionId: string; text: string | null };
+
+/** The front matter's lines beside its description. */
+const restOf = (text: string) =>
+  joinSkill(text, "", { description: "", body: "" })
+    .split("\n")
+    .filter((line) => line !== "" && line !== "---")
+    .join("\n");
 
 export const SKILL_COMMANDS = {
   async listSharedSkills(_command, { client }) {
@@ -26,13 +33,29 @@ export const SKILL_COMMANDS = {
     const { description, body } = splitSkill(text ?? "");
     return { versionId, description, text: body };
   },
+  async readSkillFiles({ of }, { client }) {
+    const { hash, files } = (await client.read("library.files", of)) as {
+      hash: string | null;
+      files: SkillFiles["files"];
+    };
+    const written = files.find((file) => file.path === "SKILL.md");
+    let main: SkillFiles["main"] = null;
+    if (written && written.text !== null) {
+      const { text: whole, executable } = written;
+      const { description, body: text } = splitSkill(whole);
+      const head = whole.slice(0, whole.length - text.length);
+      main = { description, text, rest: restOf(whole), head, executable };
+    }
+    return { hash, main, files: files.filter((file) => file.path !== "SKILL.md") };
+  },
   async shareSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { name, from, botIds } = command;
+    const { name, from, botIds, archiveOwn } = command;
     return (await client.call("library.share", {
       name,
       ...from,
       botIds,
+      ...(archiveOwn && { archiveOwn }),
     })) as { skillId: string; versionId: string };
   },
   async saveSharedSkill(command, { client }) {
@@ -47,7 +70,22 @@ export const SKILL_COMMANDS = {
   },
   async switchSharedSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { skillId, botId, on } = command;
-    await client.call("library.switch", { skillId, botId, on });
+    const { skillId, botId, on, archiveOwn } = command;
+    await client.call("library.switch", {
+      ...{ skillId, botId, on },
+      ...(archiveOwn && { archiveOwn }),
+    });
+  },
+  async shareBotsChange(command, { client }) {
+    heldTo(client, command.stamp);
+    const { skillId, versionId, botId, hash } = command;
+    return (await client.call("library.edit", { skillId, versionId, botId, hash })) as {
+      versionId: string;
+    };
+  },
+  async undoSharedSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { skillId, what } = command;
+    await client.call("library.undo", { skillId, ...(what !== "share" && what) });
   },
 } satisfies Handlers;
