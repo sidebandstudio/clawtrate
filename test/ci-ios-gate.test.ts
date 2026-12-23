@@ -258,7 +258,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
       "if: github.event_name != 'pull_request' && !needs.resolve.outputs.check",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo-1", "duo-2"]')) }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "engine-14", "engine-15", "duo-1", "duo-2"]')) }}`,
       "EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}",
       "if: startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       "if: needs.resolve.outputs.check",
