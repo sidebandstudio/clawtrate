@@ -579,7 +579,7 @@ describe("a helper's run that didn't finish", () => {
     expect(e.atWork()).toEqual([]);
   });
 
-  it("#4741: one that failed as the call's wait ended, before it heard, is told the lead once", () => {
+  it("#4741: one that failed as the call's wait ended, before it heard, is told to the lead once", () => {
     const e = homes();
     const waited = asked(e, { replyBack: false });
     e.ends(waited.june, "failed", BROKE);
