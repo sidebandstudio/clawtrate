@@ -430,6 +430,8 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
+  /** On the engine, the person's connected accounts were closed for its chat while it was open. */
+  accountsClosed?: true;
   /**
    * On the engine, only its owner may allow it, by their own app or a device they marked as theirs;
    * `you` says whether this connection may.

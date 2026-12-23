@@ -267,6 +267,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     },
     ...(request.action === undefined ? {} : { action: shownAction(request, request.action) }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
+    ...(request.accountsClosed === true && { accountsClosed: true }),
     ...(request.byOwner === true && { byOwner: true }),
     ...(request.ruleAsked === true && { ruleAsked: true }),
     ...(declineLabel !== undefined && { declineLabel }),

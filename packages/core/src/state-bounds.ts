@@ -975,6 +975,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
+  accountsClosed: FLAG,
   byOwner: FLAG,
   ruleAsked: FLAG,
   declineLabel: NAME,

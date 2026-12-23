@@ -2068,6 +2068,11 @@ export interface AgentRequest {
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
   /**
+   * While it was open, the person's connected accounts were closed for its chat: a yes to it closes
+   * none (`closesAccounts` is gone), and the card that asked for one of them is closed.
+   */
+  accountsClosed?: true;
+  /**
    * On the engine's card for a computer to add: where `ssh` goes for it. Never sent as this field:
    * the owner's own devices have it as the last line of `prompt`, and no other connection is sent it.
    */
