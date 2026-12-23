@@ -20,6 +20,7 @@ import { connect as dial, createServer } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
+import { isAdministratorCommand } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { administratorTerminals, openCodeSocket } from "../src/administrator.ts";
@@ -33,7 +34,7 @@ import { answerControl, askControl, type ControlEngine } from "../src/control.ts
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN } from "../src/lan/key.ts";
 import { Refusal } from "../src/refusal.ts";
-import { runPair, SERVE_FILE, servedCommand } from "../src/serve.ts";
+import { runPair, SERVE_FILE, servedCommand, servedProgram } from "../src/serve.ts";
 import { startEngine } from "../src/start.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 
@@ -717,6 +718,18 @@ describe("#4124: pair by the administrator", () => {
     rmSync(launcherFile(person));
     symlinkSync(join(root, "current", "bin", "clawtrate-engine"), launcherFile(person));
     expect(servedCommand(root, home, person)).toBe(TYPED);
+    // Every form of it is one the app shows.
+    const homes = [".clawtrate-engine", "my engine", "o'neil", "'", "bots/été 2", "a'; b #'"];
+    const roots = [root, join(person, "my programs", "it's")];
+    for (const each of homes)
+      for (const at of roots)
+        expect([servedCommand(at, join(person, each), person)]).toSatisfy(([command]) =>
+          isAdministratorCommand(command!),
+        );
+    // `pair --mine` is given no folder: only the default one's engine names its program.
+    expect(servedProgram(root, home, person)).toBe(launcherFile(person));
+    expect(servedProgram(root, `${home}/`, person)).toBe(launcherFile(person));
+    expect(servedProgram(root, join(person, "my engine"), person)).toBeUndefined();
     // Not packaged, or outside the person's home: no command.
     expect(servedCommand(undefined, home, person)).toBeUndefined();
     expect(servedCommand(root, "/srv/engine", person)).toBeUndefined();

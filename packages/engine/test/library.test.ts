@@ -104,17 +104,36 @@ function setUp(wrap: (store: FileStore) => FileStore = (store) => store) {
   onTestFinished(() => library.close());
   const call = (kind: string, payload: Record<string, unknown>, caller: Caller = OWNER) =>
     library.callers[kind]!(payload, undefined, caller);
-  const read = (kind: "library.skill" | "library.history", payload: Record<string, unknown>) =>
-    library.readers[kind](payload);
+  const read = (
+    kind: "library.skill" | "library.files" | "library.history",
+    payload: Record<string, unknown>,
+    caller: Caller = OWNER,
+  ) => library.readers[kind](payload, undefined, caller);
   /** The list, shared or deleted. */
+  const listed = (payload: Record<string, unknown> = {}, caller: Caller = OWNER) =>
+    library.readers["library.skills"](payload, undefined, caller);
   const list = async (payload: Record<string, unknown> = {}) =>
-    valueOf<{ skills: Record<string, unknown>[] }>(await library.readers["library.skills"](payload))
-      .skills;
+    valueOf<{ skills: Record<string, unknown>[] }>(await listed(payload)).skills;
   const share = (name: string, botIds: string[] = ["bot-1"], text = "Do it.\n") =>
     valueOf<{ skillId: string; versionId: string }>(
       call("library.share", { name, description: `About ${name}.`, text, botIds }),
     );
-  return { home, path, db, record, botsRoot, folder, put, clock, library, call, read, list, share };
+  return {
+    home,
+    path,
+    db,
+    record,
+    botsRoot,
+    folder,
+    put,
+    clock,
+    library,
+    call,
+    read,
+    listed,
+    list,
+    share,
+  };
 }
 
 describe("shared skills", () => {
@@ -513,6 +532,44 @@ describe("shared skills", () => {
     });
     expect(await list()).toEqual([]);
     expect(existsSync(join(home, "library"))).toBe(false);
+  });
+
+  it("#3617: a deleted skill, its text and its history are for whoever may bring it back, one still there for whoever may read it", async () => {
+    const { share, call, read, listed } = setUp();
+    const { skillId } = share("notes");
+    const manager: Caller = { ...OWNER, from: { allowed: "manage", owner: false } };
+    const operates: Caller = { ...OWNER, from: { allowed: "operate", owner: false } };
+    const reads: Caller = { deviceId: "device-1", host: "" };
+    const changes = (caller: Caller) =>
+      valueOf<{ entries: { change: string }[] }>(
+        read("library.history", { skillId }, caller),
+      ).entries.map(({ change }) => change);
+    const asked = [
+      ["library.history", { skillId }],
+      ["library.skill", { skillId }],
+      ["library.files", { skillId }],
+    ] as const;
+    for (const caller of [operates, reads]) {
+      expect(changes(caller)).toContain("made");
+      expect(read("library.skill", { skillId }, caller)).toHaveProperty("value.name", "notes");
+      expect(await listed({}, caller)).toHaveProperty("value.skills.length", 1);
+    }
+
+    valueOf(call("library.delete", { skillId }));
+    for (const [kind, payload] of asked) {
+      for (const caller of [operates, reads])
+        expect(read(kind, payload, caller), kind).toEqual({ refused: "not allowed" });
+      for (const caller of [manager, OWNER])
+        expect(read(kind, payload, caller), kind).toHaveProperty("value");
+    }
+    for (const caller of [operates, reads])
+      expect(await listed({ deleted: true }, caller)).toEqual({ value: { skills: [] } });
+    for (const caller of [manager, OWNER])
+      expect(await listed({ deleted: true }, caller)).toHaveProperty("value.skills.length", 1);
+    expect(await listed({}, operates)).toEqual({ value: { skills: [] } });
+
+    valueOf(call("library.restore", { skillId }));
+    expect(changes(operates)).toContain("deleted");
   });
 
   it("#4321: the library's calls need what changing a bot's own skill needs, and its reads what reading one needs", async () => {

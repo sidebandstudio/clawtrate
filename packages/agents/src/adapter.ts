@@ -30,6 +30,11 @@ export interface AgentCapabilities {
    */
   readonly engineReceipts?: boolean;
   /**
+   * This agent's calls of the engine's tools carry the ticket made for each
+   * (`ToolServer.ticket`). Not given: they don't.
+   */
+  readonly engineTickets?: boolean;
+  /**
    * A session can be held to answer from what it is given alone (`OpenSessionInput.answersOnly`),
    * by a program recent enough. Not given: it can't.
    */
@@ -136,6 +141,11 @@ export interface OpenSessionInput {
    * sent.
    */
   readonly beforeActing?: () => void;
+  /**
+   * Ends the opening: an adapter that hears it closes what it started, and `openSession` fails. It
+   * says nothing of a session that has opened.
+   */
+  readonly signal?: AbortSignal;
   /**
    * With `toolServer`: the engine's own words for a card about a call of one of its tools, from
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
@@ -690,6 +700,8 @@ export interface ToolsEvent {
   readonly tools: readonly string[];
   /** There, even if empty, from an agent whose program can hold a rule for some servers only. */
   readonly unheld?: readonly string[];
+  /** Tools of its servers no rule can take away alone, each in `serverForm`; left out for none. */
+  readonly unheldTools?: readonly string[];
 }
 
 export type TurnFailure =

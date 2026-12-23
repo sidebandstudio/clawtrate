@@ -357,6 +357,7 @@ describe("an engine from before attempts", () => {
           files: true,
           progress: true,
           mailFiles: true,
+          t3Code: true,
         }),
       );
     // This app: it couldn't continue, with the action to review; never Try again.

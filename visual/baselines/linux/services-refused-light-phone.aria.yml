@@ -11,7 +11,7 @@
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
     - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
-    - paragraph: Access is separate for every bot and account. A new bot starts with everything off.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - dialog "Let Otto answer you in Slack?":
     - heading "Let Otto answer you in Slack?" [level=2]
     - text: Otto

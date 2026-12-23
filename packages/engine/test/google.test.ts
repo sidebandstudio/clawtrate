@@ -19,7 +19,7 @@ import { googleAccounts, offeredGroups, type GoogleOptions } from "../src/connec
 import { ConnectionPerson, grantSet } from "../src/connections/record.ts";
 import { ENGINE_PROTOCOL, googleScopes, scopeUrl, type GoogleGroup } from "../src/wire/frames.ts";
 import { openTestRecord, recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 import { googleServer } from "./google-server.ts";
 import { EARLY_BUILD, googleFrom } from "./google-module.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -979,7 +979,7 @@ it("#3683: only the local owner is told the offered groups and Disconnect, even 
   expect(paired).toMatchObject({ t: "welcome" });
   expect(paired).not.toHaveProperty("google");
   const deviceId = s.record.deviceRows().all()[0]!.id;
-  await s.engine.call("device.owner.set", { deviceId, ownerDevice: true });
+  await markOwn(s.me, phone, deviceId);
   await expect(
     s.calls(phone).call("connection.disconnect.ask", { connectionId: "x", reviewed: 0 }),
   ).rejects.toThrow("not allowed");
@@ -1251,7 +1251,7 @@ it("#3683: only the local owner can grant access and a marked phone cannot chang
   phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
   expect(await phone.next()).toMatchObject({ t: "welcome" });
   const deviceId = s.record.deviceRows().all()[0]!.id;
-  await s.engine.call("device.owner.set", { deviceId, ownerDevice: true });
+  await markOwn(s.me, phone, deviceId);
 
   for (const peer of [forwarded, everywhere, phone]) {
     for (const [capability, mode] of [

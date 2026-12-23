@@ -345,6 +345,13 @@ export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 export const MAX_TITLE_CHARS = 256;
 /** Each of a step's arguments, output and result as displayed; the raw table holds them whole. */
 export const MAX_STEP_BODY_CHARS = 2_048;
+/**
+ * The start of what a bot sent to T3 Code, on its step. The engine keeps up to 20,000 characters;
+ * the open card reads the whole of a longer one with its call (`readStepRaw`).
+ */
+export const MAX_T3_SENT_CHARS = 2_000;
+/** What became of a call to T3 Code, in the engine's words, which are at most 1,000 characters. */
+export const MAX_T3_REASON_CHARS = 1_024;
 /** How much of a long step text's end a step keeps (`StepText.tail`): where tools write notices. */
 export const MAX_TEXT_TAIL = 400;
 /** An error message, on a step, a run or a card. */
@@ -677,6 +684,16 @@ export const STEP: Bound = flagged<Step>()({
     replied: FLAG,
   }),
   startedTask: ID,
+  t3: object<NonNullable<Step["t3"]>>()({
+    tool: ENUM,
+    title: text(MAX_TITLE_CHARS),
+    // An id or a path: a cut one would name another project.
+    project: ID,
+    computer: NAME,
+    sent: text(MAX_T3_SENT_CHARS),
+    outcome: ENUM,
+    reason: text(MAX_T3_REASON_CHARS),
+  }),
   // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
   // letters and digits (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client
   // drops a longer one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at
@@ -953,6 +970,9 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
+  byOwner: FLAG,
+  declineLabel: NAME,
+  t3Code: ENUM,
   stopAsking: ENUM,
   you: json(MAX_RECORD_CHARS),
   canAnswer: json(MAX_RECORD_CHARS),
@@ -1525,6 +1545,12 @@ const upgrade = object<ScopeUpgradeState>()({
   error: text(MAX_MESSAGE_LINE_CHARS),
   stopped: FLAG,
 });
+const joinWait = object<JoinWait>()({
+  expiresAt: NUMBER,
+  command: text(MAX_JOIN_COMMAND_CHARS),
+  ended: ENUM,
+  way: ENUM,
+});
 const connection = object<ConnectionState>()({
   status: ENUM,
   gatewayUrl: text(MAX_GATEWAY_URL_CHARS),
@@ -1572,6 +1598,7 @@ const connection = object<ConnectionState>()({
   retryAt: NUMBER,
   connectedAt: NUMBER,
   hello: NUMBER,
+  marksTold: NUMBER,
   clientId: ID,
   restart: ENUM,
   target: NUMBER,
@@ -1616,7 +1643,7 @@ const connection = object<ConnectionState>()({
       again: FLAG,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
-    setup: object<{ by?: string; removal?: true }>()({ by: ID, removal: FLAG }),
+    setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,
@@ -1626,12 +1653,9 @@ const connection = object<ConnectionState>()({
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   tunnel: object<NonNullable<ConnectionState["tunnel"]>>()({ on: FLAG, available: FLAG }),
+  ownersDevice: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
-  join: object<JoinWait>()({
-    expiresAt: NUMBER,
-    command: text(MAX_JOIN_COMMAND_CHARS),
-    ended: ENUM,
-  }),
+  join: joinWait,
   wait: object<MachineWait>()({
     since: NUMBER,
     failed: NUMBER,
@@ -1655,6 +1679,7 @@ const connection = object<ConnectionState>()({
     launcher: FLAG,
     offer: ENUM,
     app: ENUM,
+    join: joinWait,
   }),
 });
 const discovery = object<DiscoveryState>()({
@@ -1692,6 +1717,7 @@ const bot = flagged<Bot>()({
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   runsADay: NUMBER,
   weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
+  usedAt: NUMBER,
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
@@ -1837,6 +1863,7 @@ const task = flagged<Task>()({
       tool: text(MAX_ASKING_CALL_CHARS),
     }),
     ownerOnly: FLAG,
+    byOwner: FLAG,
     live: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
@@ -1866,6 +1893,7 @@ const task = flagged<Task>()({
   startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
+  noMessages: FLAG,
   cutOff: FLAG,
   waitsFor: ID,
   activityAt: NUMBER,
@@ -2583,6 +2611,12 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
+    id: ID,
+    name: NAME,
+    computer: NAME,
+    app: FLAG,
+  }),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),
@@ -2609,6 +2643,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  t3Code: FLAG,
   // One row for each agent kind the engine knows, with room for the ones still to come.
   engineAgents: list(
     8,
@@ -2816,7 +2851,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       asked: FLAG,
     }),
     waiting: object<Extract<EngineUpdateState, { phase: "waiting" }>>()({ phase: ENUM }),
-    updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({ phase: ENUM }),
+    updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({
+      phase: ENUM,
+      waitsForBots: FLAG,
+    }),
     restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
       phase: ENUM,

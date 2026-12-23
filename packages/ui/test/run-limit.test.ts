@@ -305,4 +305,20 @@ describe("a routine skipped for its bot's limit", () => {
     } as Routine;
     expect(rowLabel(daily, "Otto", MIDNIGHT)).not.toContain("skipped");
   });
+
+  it("#4808: a one-time one the engine marks as not run says which limit it came at", () => {
+    const once = {
+      name: "Remind me",
+      enabled: false,
+      schedule: { kind: "at", at: "2026-12-08T15:00:00Z", expr: null, tz: null, everyMs: null },
+      runningAt: null,
+      nextRunAt: null,
+      lastStatus: "skipped",
+      lastSkip: "run-limit",
+      notRun: "run-limit",
+    } as unknown as Routine;
+    expect(rowLabel(once, "Otto", MIDNIGHT)).toMatch(/, didn't run at its bot's daily run limit$/u);
+    const week = { ...once, lastSkip: "week-limit", notRun: "week-limit" } as Routine;
+    expect(rowLabel(week, "Otto", MIDNIGHT)).toMatch(/, didn't run at its bot's weekly limit$/u);
+  });
 });

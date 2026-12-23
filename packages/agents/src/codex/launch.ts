@@ -107,12 +107,14 @@ export function codexProgramLaunch(
  * (`isAboutServer`), by that server's own name, when it is one of `listed` (the person's enabled
  * servers, as `codex mcp list` gave them) or the engine's own. Codex takes that setting for no other
  * server, and nothing else is held on Codex (`RULES_ENFORCED`): the adapter refuses a session given
- * more.
+ * more. `toolsOff` has, for a server of `listed`, every tool of it to turn off: Codex takes one list,
+ * so the person's own are in it too.
  */
 export function codexRuleArgs(
   rules: BotRules | undefined,
   listed: readonly string[],
   engineServer: boolean,
+  toolsOff: ToolsOff = new Map(),
 ): string[] {
   if (rules === undefined) return [];
   const known = [...listed, ...(engineServer ? [TOOL_SERVER_NAME] : [])];
@@ -132,8 +134,13 @@ export function codexRuleArgs(
       .filter((name) => isAboutServer(pattern, name) && canTurnOff(name, known))
       .map((name) => `mcp_servers.${name}.enabled=false`);
   });
+  for (const [name, tools] of toolsOff)
+    settings.push(`mcp_servers.${name}.disabled_tools=${JSON.stringify(tools)}`);
   return settings.flatMap((setting) => ["-c", setting]);
 }
+
+/** The tools to turn off, by the tool server they are on. */
+export type ToolsOff = ReadonlyMap<string, readonly string[]>;
 
 /**
  * For a bot with rules (`ownSettingsOnly`), the settings that keep Codex to the person's own, hooks
@@ -159,6 +166,7 @@ export function codexLaunch(
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
   listed: readonly string[] = [],
+  toolsOff?: ToolsOff,
 ): CodexLaunch {
   const args = ["app-server"];
   const env = codexEnv(input.env, input.home);
@@ -185,7 +193,7 @@ export function codexLaunch(
     if (input.permissionMode === "ask") args.push("-c", "features.tool_call_mcp_elicitation=true");
   }
   // After the engine's server, so a rule can turn it off too.
-  args.push(...codexRuleArgs(input.rules, listed, input.toolServer !== undefined));
+  args.push(...codexRuleArgs(input.rules, listed, input.toolServer !== undefined, toolsOff));
   args.push(...codexFolderArgs(input));
   const command = codexPath ?? "codex";
   if (host.platform !== "win32") return { command, args, cwd: input.cwd, env };
@@ -275,6 +283,25 @@ export function codexToolServerList(
 ): ProgramCall {
   const args = [...(every ? [] : NO_PLUGINS), ...codexFolderArgs(input), "mcp", "list", "--json"];
   return codexCall(args, input, "", codexPath, host);
+}
+
+/** `codex mcp get --json`: the person's settings of their tool server `name`. */
+export function codexToolServerSettings(
+  input: CallPlace,
+  name: string,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): ProgramCall {
+  const args = [...NO_PLUGINS, ...codexFolderArgs(input), "mcp", "get", name, "--json"];
+  return codexCall(args, input, "", codexPath, host);
+}
+
+/** The tools those settings turn off; throws when they don't say, as a Codex that can't would not. */
+export function disabledTools(stdout: string): string[] {
+  const { disabled_tools: tools } = JSON.parse(stdout) as { disabled_tools?: unknown };
+  if (tools === null) return [];
+  if (Array.isArray(tools) && tools.every((each) => typeof each === "string")) return tools;
+  throw new Error("Could not read the tools turned off");
 }
 
 /** Whether `stdout` is that list, each server with its name and whether it is enabled. */

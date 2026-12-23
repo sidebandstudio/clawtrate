@@ -11,6 +11,7 @@ import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
+import type { Role } from "./devices/roles.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { T3View } from "./t3code/record.ts";
@@ -230,6 +231,8 @@ export interface StateView
   team(): boolean;
   /** Whether anyone beside the original owner uses it now: they joined, and weren't removed. */
   severalPeople(): boolean;
+  /** A person of the team besides the original owner, as they are now; one removed stays known. */
+  person(id: string): { name: string; role: Role; removed: boolean } | undefined;
   /**
    * Each person whose words the task holds, once: of its messages, of the replies and
    * results that came back to it, and of the replies its waiting calls were given. With a team, null
@@ -250,8 +253,6 @@ export interface StateView
    * task's words, all theirs. One a person typed before that was kept is nobody's known.
    */
   namedFrom(taskId: string, person: string): boolean;
-  /** Someone of the team besides the original owner, also once they are gone. */
-  person(id: string): { name: string } | undefined;
   /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
   heardService(): boolean;
   /** The service a message in the task came through, if any did. */
@@ -331,8 +332,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hash of the bot's instructions as the task's saved conversation was last given them, where
-   * the engine gives them for its program (`givenInstructions`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
+   * (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**
@@ -418,6 +419,8 @@ export interface StateView
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
    */
   unansweredMail(): AgentRequest[];
+  /** The tasks with an open card only the owner may allow (`AgentRequest.byOwner`). */
+  ownersCards(): string[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */

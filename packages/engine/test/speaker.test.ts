@@ -14,7 +14,7 @@ import {
   type Speaker,
 } from "../src/turns/speaker.ts";
 import { BEFORE_SPEAKERS, recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const OWNERS: From = { allowed: "owner", owner: true };
 const PHONES: From = { allowed: "manage", owner: false };
@@ -126,11 +126,7 @@ describe("#3617: who a message is from", () => {
       allowed: "manage",
     });
     // Marked as the owner's, it is theirs, and still never holds `owner`.
-    const marked = await send(me, "call", "device.owner.set", {
-      deviceId: phone.id,
-      ownerDevice: true,
-    });
-    expect(marked).toMatchObject({ ok: true });
+    await markOwn(me, phone.peer, phone.id);
     expect(await sent(phone.peer, "From the owner's phone")).toEqual({
       person: localPerson(e.path),
       allowed: "manage",

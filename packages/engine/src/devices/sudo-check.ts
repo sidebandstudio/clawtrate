@@ -2,7 +2,7 @@
 // for a password. It is asked without ever asking for one: `-n` never prompts, `-k` takes no
 // password remembered from before, standard input is closed at once, and the wait is short.
 import { execFile } from "node:child_process";
-import type { TerminalWay } from "./mark.ts";
+import type { TerminalWay, ToldWay } from "./mark.ts";
 
 /** How long `sudo` has to say whether it needs a password. */
 export const SUDO_CHECK_MS = 5000;
@@ -41,16 +41,48 @@ export function sudoTerminal(run: RunFile = realRun): () => Promise<TerminalWay>
     });
 }
 
+/** What `dseditgroup` ends with for a user it found, who isn't in the group. */
+const NOT_A_MEMBER = 67;
+
+/**
+ * Whether `user` is one of this Mac's administrators, by their group: `false` only where the system
+ * says it isn't, and `undefined` where it can't tell.
+ */
+export function administratorsGroup(
+  user: string,
+  run: RunFile = realRun,
+): () => Promise<boolean | undefined> {
+  return () =>
+    new Promise((resolve) => {
+      const args = ["-o", "checkmember", "-m", user, "admin"];
+      const child = run("/usr/sbin/dseditgroup", args, (error) =>
+        resolve(error === null ? true : error.code === NOT_A_MEMBER ? false : undefined),
+      );
+      child.stdin?.end();
+    });
+}
+
+/** What a device that asks is told: `terminal`'s answer, and whether the account is known not to be an administrator. */
+export const toldWay =
+  (
+    terminal: () => Promise<TerminalWay>,
+    administrator: () => Promise<boolean | undefined>,
+  ): (() => Promise<ToldWay>) =>
+  async () => {
+    const way = await terminal();
+    return way === "yes" && (await administrator()) === false ? "not-administrator" : way;
+  };
+
 /**
  * `check` for all the devices that ask: one runs at a time, whoever asks meanwhile is given its
  * answer, and so is who asks within `SUDO_KEEP_MS` of it. One that failed isn't kept.
  */
 export function sharedCheck(
-  check: () => Promise<TerminalWay>,
+  check: () => Promise<ToldWay>,
   now: () => number,
-): () => Promise<TerminalWay> {
-  let running: Promise<TerminalWay> | undefined;
-  let kept: { way: TerminalWay; until: number } | undefined;
+): () => Promise<ToldWay> {
+  let running: Promise<ToldWay> | undefined;
+  let kept: { way: ToldWay; until: number } | undefined;
   return () => {
     if (kept !== undefined && now() < kept.until) return Promise.resolve(kept.way);
     running ??= check()

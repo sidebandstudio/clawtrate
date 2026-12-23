@@ -432,9 +432,10 @@ it("#3617: a run that makes changes without asking can't read a chat with a Memb
   expect(await mine.calendar()).toMatchObject(OK);
   const other = await e.mine();
   expect(await other.read(e.wrote(KITS))).toMatchObject(OK);
-  // Its own chat is what it was given already.
+  // Its own chat is what it was given already, and a Member's own turn asks.
   const theirs = await e.mine(SAMS);
   expect(await theirs.read()).toMatchObject(OK);
+  expect(await theirs.read(sams)).toMatchObject(OK);
   // Its program goes on as it was opened: refused stays refused, and the next message can.
   e.setAsks(true);
   for (const run of [mine, other])
@@ -1075,6 +1076,7 @@ for (const team of [false, true]) {
       mail: true,
       files: true,
       mailFiles: true,
+      t3Code: true,
     };
     expect(handed!.payload.readService).toBe(true);
     expect(viewEvent(handed!, { ...view, progress: true }).payload).not.toHaveProperty(

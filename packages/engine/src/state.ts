@@ -17,6 +17,7 @@ import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, type Outside } from "./chat/tables.ts";
+import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
@@ -35,7 +36,7 @@ import {
   turnView,
 } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
-import { runLimitView } from "./turns/run-limit.ts";
+import { ROUTINE_SKIPPED_LINE, runLimitView } from "./turns/run-limit.ts";
 import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
 import {
   SEVERAL,
@@ -252,7 +253,10 @@ function keptLine(
         | Message["weekLine"]
         | Message["chatStopped"]
       >
-    | (ChatGiven & ChatNote);
+    | (ChatGiven & ChatNote)
+    | { kind: typeof ROUTINE_SKIPPED_LINE };
+  // The engine's own, to tell a one-time routine's line from the day's: an app has `runsUsed`.
+  if (line.kind === ROUTINE_SKIPPED_LINE) return { line: null };
   if (line.kind === "team-chat-given") {
     const { kind, messages, left, more } = line;
     return { line: null, chatGiven: { kind, messages, left, ...(more && { more }) } };
@@ -421,6 +425,7 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
 const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
+const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
 // For real work a message from a service counts as its sender's also where it only got an answer, as
 // one they sent from elsewhere does: someone else's words in it are told of by `outside`.
 const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN messages.person_id
@@ -575,6 +580,11 @@ export function stateView(
     },
     team: () => stmt(db, SQL_TEAM).get() !== undefined,
     severalPeople: () => stmt(db, SQL_SEVERAL).get() !== undefined,
+    person(id) {
+      const row = stmt(db, SQL_PERSON).get(id);
+      if (row === undefined) return undefined;
+      return { name: String(row.name), role: row.role as Role, removed: row.removed_at !== null };
+    },
     peopleIn: (taskId, forWork = false) =>
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId, forWork ? 1 : 0)
@@ -585,10 +595,6 @@ export function stateView(
       if (row?.title_person != null) return row.title_person === person;
       const words = stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined;
       return row !== undefined && row.title_source !== "person" && words;
-    },
-    person(id) {
-      const row = stmt(db, "SELECT name FROM people WHERE id = ?").get(id);
-      return row && { name: String(row.name) };
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
     chatService(taskId) {
@@ -658,6 +664,14 @@ export function stateView(
         )
         .all()
         .map(toRequest),
+    ownersCards: () =>
+      db
+        .prepare(
+          `SELECT DISTINCT task_id FROM requests WHERE status = 'open'
+             AND json_extract(action_json, '$.byOwner') = 1`,
+        )
+        .all()
+        .map((row) => String(row.task_id)),
     ...retryView(db),
     ...runLimitView(db),
     ...weekLimitView(db),
@@ -762,6 +776,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.weekLowered ??
       event.payload.unfinished ??
       event.payload.chatStopped ??
+      event.payload.routineSkipped ??
       weekLine ??
       (chatGiven == null ? undefined : { ...(chatGiven as Payload), ...(chatNote as Payload) });
     const handed = keptHandedTo(event.payload.handedTo);

@@ -398,7 +398,7 @@ export async function startAccountsEngine(
       /**
        * An app on another computer, with an engine of its own there, paired with this one by a
        * setup code its owner made, as Connect does with a pasted code. Every frame it sends this
-       * engine is kept.
+       * engine is kept. `call` asks this engine something as that app's own device.
        */
       async openPaired(page: Page) {
         const frames: string[] = [];
@@ -430,7 +430,8 @@ export async function startAccountsEngine(
         const joined = await computers.connect(engineLink(`127.0.0.1:${engine.port}`, code));
         if (joined.kind !== "connected") throw new Error(`pairing ended ${joined.kind}`);
         await serve(page, computers);
-        return { frames };
+        const call = (kind: string) => computers.devicesOn()!.client.call(kind, {});
+        return { frames, call };
       },
 
       close,

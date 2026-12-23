@@ -653,6 +653,27 @@ describe("a bot's question card in a chat on the engine", () => {
     );
   });
 
+  it("#4811: a device that may work with bots but not manage them is offered Allow and Don't allow, no Always allow", async () => {
+    const command = "git status";
+    const { renderer, chat } = await asked([
+      {
+        ...approval("accept")[0]!,
+        prompt: command,
+        action: { kind: "command", command, exact: true },
+      } as ScriptStep,
+    ]);
+    expect(all(renderer, "approval-always")).toHaveLength(1);
+    await act(async () => {
+      chat.me.client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+    });
+    expect(all(renderer, "approval-always")).toHaveLength(0);
+    expect(textOf(one(renderer, "approval-approve"))).toBe("Allow");
+    expect(textOf(one(renderer, "approval-deny"))).toBe("Don't allow");
+  });
+
   it("F-113: in a long turn each card goes where it came, an open one at the end, and an answer is your message where you gave it", async () => {
     const { renderer, transcript, chat } = await asked([
       { type: "say", pieces: ["Checking the shed first."] },

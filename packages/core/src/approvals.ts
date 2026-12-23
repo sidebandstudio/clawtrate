@@ -345,13 +345,23 @@ export type ApprovalCard = {
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
   /**
+   * On the engine, only its owner may allow it, by their own app or a device they marked as theirs;
+   * `you` says whether this connection may.
+   */
+  byOwner?: true;
+  /** On such a card, what its no is called: "Not now", "Don't allow". */
+  declineLabel?: string;
+  /** On the card of a message to T3 Code: whether a yes sends it or starts a thread with it. */
+  t3Code?: "send" | "start";
+  /**
    * On the engine, the bot asks to turn its own Ask before changes off: only a connection that may
    * change bots may allow it. `changed` once a change to that setting made elsewhere closed it.
    */
   stopAsking?: "asked" | "changed";
   /**
-   * On the engine, whether it takes a yes and a no from this connection, on an open email always
-   * and on another request with a team. None from an engine that doesn't say.
+   * On the engine, whether it takes a yes and a no from this connection, on an open email and an
+   * open card for the owner alone always, and on another request with a team. None from an engine
+   * that doesn't say.
    */
   you?: { answer: boolean; decline: boolean };
   /**

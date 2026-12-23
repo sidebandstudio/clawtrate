@@ -2,6 +2,8 @@
 
 import { createHash } from "node:crypto";
 import { ownSettingsOnly } from "@clawtrate/agents";
+import type { ChangedText, GivenKind } from "../situation.ts";
+import type { ContextPart, MemoryScope } from "../wire/frames.ts";
 import type { BotSetup } from "./runner.ts";
 
 /**
@@ -11,30 +13,156 @@ import type { BotSetup } from "./runner.ts";
 export const madeOn = (subscription: string, machine: string | undefined): string =>
   machine === undefined ? subscription : `${subscription}@${machine}`;
 
+/** In the order the start text has them. */
+const KINDS: readonly GivenKind[] = ["instructions", "job", "memory"];
+
+/** Each part of the bot's memory hashed apart, named as a line names one that could not be read. */
+const MEMORY: Readonly<Record<string, string>> = {
+  personal: "the person's profile",
+  "USER.md": "USER.md",
+  "MEMORY.md": "MEMORY.md",
+  task: "this task's notes",
+};
+
+/** The parts of the bot's own text hashed apart, in the order their hashes are kept. */
+const PARTS = ["instructions", "job", ...Object.keys(MEMORY)];
+
+/** Which of `MEMORY` a memory file is, by its name and scope. */
+export const memoryPart = (file: string, scope: MemoryScope): string =>
+  scope === "bot" ? file : scope;
+
+/** Stands first in the hashes of a conversation whose program loads the bot's `AGENTS.md` itself. */
+const LOADS = "loads";
+
+const hashOf = (text: string): string =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/** The bot's own text as a conversation on Codex has it (`givenText`). */
+export interface GivenText {
+  /** Each of `PARTS`, "" for none; undefined for one not known now, which could not be read. */
+  readonly parts: Readonly<Record<string, string | undefined>>;
+  /** What it is told of each kind that changed, and of its memory without the person's profile. */
+  readonly texts: Readonly<Record<GivenKind, string>>;
+  readonly shared: string;
+  /** The engine gives the bot's `AGENTS.md` in the start text, rather than its program loading it. */
+  readonly gives: boolean;
+  /** The hashes of `parts` as a new conversation has them, from a start text without those not known. */
+  readonly hash: string;
+}
+
+const kept = (gives: boolean, hashes: readonly string[]): string =>
+  (gives ? hashes : [LOADS, ...hashes]).join(".");
+
+/** The hash of each part a conversation has by `given`, in `PARTS`' order; "" for one not known. */
+const hashesOf = (given: string | undefined): string[] =>
+  // Kept before a job and memory were (#4728), it is the hash of the instructions alone.
+  (given?.split(".") ?? []).filter((hash) => hash !== LOADS);
+
 /**
- * The bot's `AGENTS.md` where the engine gives it because its program runs with the person's own
- * settings alone (`ownSettingsOnly`), "" when it has none; undefined for every other conversation
- * made here, whose program loads the file itself. Neither kind goes on as the other, so each has
- * the text once. The program takes start text only as a conversation begins, so a changed one goes
- * with the next turn's note.
+ * The bot's instructions, job and memory as a conversation on Codex has them; undefined for every
+ * other program, which takes the start text again each time its session opens. Codex takes it only
+ * as a conversation begins, its own load of the bot's `AGENTS.md` too, so what changed since goes
+ * with the next turn's note (`changedText`). The engine gives the `AGENTS.md` on another machine,
+ * and here where its program runs with the person's own settings alone (`ownSettingsOnly`);
+ * neither kind of conversation goes on as the other.
  */
-export function givenInstructions(
-  bot: BotSetup,
-  machine: string | undefined,
-): { text: string; hash: string } | undefined {
-  if (machine !== undefined || !ownSettingsOnly(bot.agent, bot.botRules)) return undefined;
-  const text = (
-    bot.parts === undefined
-      ? bot.instructions
-      : (bot.parts.find((part) => part.kind === "instructions")?.text ?? "")
-  ).trim();
-  return { text, hash: createHash("sha256").update(text).digest("hex").slice(0, 16) };
+export function givenText(bot: BotSetup, machine: string | undefined): GivenText | undefined {
+  if (bot.agent !== "codex") return undefined;
+  const own: readonly ContextPart[] = bot.parts ?? [
+    { kind: "instructions", text: bot.instructions },
+  ];
+  const unread = new Set(bot.unread);
+  // The line that says what was left out to fit can name the person's profile, so goes with it.
+  const partOf = ({ kind, scope, file }: ContextPart): string =>
+    kind === "left-out"
+      ? "personal"
+      : scope === undefined || file === undefined
+        ? kind
+        : memoryPart(file, scope);
+  const joined = (keep: (name: string) => boolean) =>
+    own
+      .filter((part) => keep(partOf(part)))
+      .map((part) => part.text)
+      .join("")
+      .trim();
+  const parts = Object.fromEntries(
+    PARTS.map((name) => [
+      name,
+      unread.has(name)
+        ? undefined
+        : name === "instructions" && bot.loadedInstructions !== undefined
+          ? bot.loadedInstructions
+          : joined((part) => part === name),
+    ]),
+  );
+  // One that could not be read is said to stand, not taken for removed.
+  const memory = (keep: (name: string) => boolean) => {
+    const names = Object.keys(MEMORY).filter(keep);
+    const stands = names.filter((name) => unread.has(name)).map((name) => MEMORY[name]);
+    const text = joined((name) => names.includes(name));
+    return stands.length === 0
+      ? text
+      : `${text}\n\n[Not read this time, so as you had it: ${stands.join("; ")}.]`.trim();
+  };
+  const texts = {
+    instructions: parts.instructions ?? "",
+    job: parts.job ?? "",
+    memory: memory(() => true),
+  };
+  const shared = memory((name) => name !== "personal");
+  const gives = machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules);
+  const hashes = PARTS.map((name) => hashOf(parts[name] ?? ""));
+  return { parts, texts, shared, gives, hash: kept(gives, hashes) };
+}
+
+/** Whether the conversation kept with `given` was given the bot's `AGENTS.md` by the engine. */
+export const engineGave = (given: string | null): boolean =>
+  given !== null && !given.startsWith(`${LOADS}.`);
+
+/** The hashes a conversation that had `given` has once told what changed (`changedText`). */
+export function givenAfter(given: string | undefined, now: GivenText): string {
+  const had = hashesOf(given);
+  return kept(
+    now.gives,
+    PARTS.map((name, at) => {
+      const text = now.parts[name];
+      return text === undefined ? (had[at] ?? "") : hashOf(text);
+    }),
+  );
+}
+
+/**
+ * What changed of the bot's own text since its conversation was given what `given` hashes: each
+ * kind as it is now. A part it has no hash of counts as changed unless it is "" now; one not known
+ * now is told nothing, and its hash is kept. Undefined when there is nothing to tell or keep.
+ * `profile` false: as one who may not see the person's profile is shown it, its memory decided
+ * and told without the profile.
+ */
+export function changedText(
+  given: string | undefined,
+  now: GivenText | undefined,
+  profile = true,
+): ChangedText | undefined {
+  if (now === undefined || given === givenAfter(given, now)) return undefined;
+  const had = hashesOf(given);
+  const differs = (name: string) => {
+    const text = now.parts[name];
+    const hash = had[PARTS.indexOf(name)];
+    return text === undefined ? false : hash ? hash !== hashOf(text) : text !== "";
+  };
+  const told = {
+    instructions: differs("instructions"),
+    job: differs("job"),
+    memory: Object.keys(MEMORY).some((name) => (profile || name !== "personal") && differs(name)),
+  };
+  const text = (kind: GivenKind) => (kind === "memory" && !profile ? now.shared : now.texts[kind]);
+  return Object.fromEntries(KINDS.filter((kind) => told[kind]).map((kind) => [kind, text(kind)]));
 }
 
 /** Stands in the task's row between the subscription and the hash; no subscription's id holds a `#`. */
 const GIVEN = "#given:";
 
-/** The task's row of a conversation: its subscription, with the hash of the instructions it was given. */
+/** The task's row of a conversation: its subscription, with the hashes of the text it was given. */
 export const keptMadeOn = (subscription: string, given: string | undefined): string =>
   given === undefined ? subscription : subscription + GIVEN + given;
 

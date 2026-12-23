@@ -10,7 +10,7 @@ import {
   type EngineRecord,
   type Payload,
 } from "../src/index.ts";
-import { ConnectionItem, type AccessReport } from "../src/connections/log.ts";
+import { ConnectionItem, MAX_ENTRIES, type AccessReport } from "../src/connections/log.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
 import { MAIL_HISTORY_MIGRATION, UNKNOWN_ACCOUNT_MIGRATION } from "../src/schema.ts";
@@ -355,9 +355,11 @@ it("#4249: one bot refused the same thing again and again is one entry with its 
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
     VALUES ('bot-2', 'Other', 'null', 'codex', 'ask', 0, 'ready')`);
   const minute = 60_000;
+  // Looked up once: reading the shell for it at each try took about half the time.
+  const access = accessFor(record);
   const attempt = (at: number, fields: Payload = {}, target: Payload = {}) => {
     now.mockReturnValue(at);
-    const finish = record.beginConnectionAccess({ ...accessFor(record), ...target });
+    const finish = record.beginConnectionAccess({ ...access, ...target });
     const refused = { outcome: "blocked", count: 0, itemIds: [], atOnce: true };
     finish({ ...refused, ...fields } as AccessReport);
   };
@@ -369,7 +371,8 @@ it("#4249: one bot refused the same thing again and again is one entry with its 
     );
   };
   attempt(0, { outcome: "ok", count: 1, atOnce: undefined });
-  for (let at = 1; at <= 2000; at++) attempt(at * minute);
+  // One more than the log keeps: as entries of their own, they would push the first out.
+  for (let at = 2000 - MAX_ENTRIES; at <= 2000; at++) attempt(at * minute);
   expect(entries()).toEqual(["2000 bot-1 read blocked", "0 bot-1 read ok"]);
   // Another kind of access, another bot, and one that was under way are each their own.
   attempt(2001 * minute, {}, { capability: "draft" });

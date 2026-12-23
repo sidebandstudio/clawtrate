@@ -10,7 +10,11 @@ import { pageRuntime } from "../../../packages/engine/pages/build.ts";
 const sha = (script: string) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
 
 // The only script of the top document. It hands the page to the frame and passes back what the
-// frame reports, by shape only. Sizes, never text, leave the WebView.
+// frame reports, by shape only, each with the version it was opened as, so the app never credits a
+// version with what the one it replaced said last. Sizes, never text, leave the WebView. What the
+// person set on the page stays here: a version opened in place of another begins with it, and
+// when that one never started, with what it began with (packages/ui/src/work/page-values.ts).
+// Restart lets it go.
 const host = (frame: string, worker: string) => `(() => {
   const frameDocument = ${JSON.stringify(frame)};
   const runtime = ${JSON.stringify(worker)};
@@ -18,9 +22,14 @@ const host = (frame: string, worker: string) => `(() => {
   let view = null;
   let page = null;
   let listening = false;
-  function mount() {
+  let begun = [];
+  let kept = [];
+  let up = false;
+  function mount(values) {
     view?.remove();
     listening = false;
+    up = false;
+    begun = kept = values;
     view = document.createElement("iframe");
     view.sandbox = "allow-scripts";
     view.referrerPolicy = "no-referrer";
@@ -34,25 +43,31 @@ const host = (frame: string, worker: string) => `(() => {
     if (data.listening) {
       listening = true;
       view.contentWindow.postMessage(
-        { openPage: true, source: page.source, runtime, dark: page.dark, theme: page.theme },
+        { openPage: true, source: page.source, runtime, dark: page.dark, theme: page.theme, kept },
         "*",
       );
-    } else if (data.error) tell({ error: true });
+    } else if (data.error) tell({ error: true, version: page.version });
     else if (data.escape) tell({ escape: true });
-    else if (Number.isFinite(data.height)) {
+    else if (Array.isArray(data.kept)) kept = data.kept;
+    else if (data.started) {
+      up = true;
+      tell({ started: true, version: page.version });
+    } else if (Number.isFinite(data.height)) {
       const height = Math.min(16000, Math.max(80, Math.ceil(data.height)));
       view.style.height = height + "px";
-      tell({ height });
+      tell({ height, version: page.version });
     }
   });
   window.page = {
     open(input) {
       const bytes = Uint8Array.from(atob(input.source), (char) => char.charCodeAt(0));
-      page = { ...input, source: new TextDecoder().decode(bytes) };
-      mount();
+      const values = page ? (up ? kept : begun) : [];
+      // A version in place of another keeps the page's colours.
+      page = { ...page, ...input, source: new TextDecoder().decode(bytes) };
+      mount(values);
     },
     restart() {
-      if (page) mount();
+      if (page) mount([]);
     },
     look(dark, theme) {
       if (!page) return;

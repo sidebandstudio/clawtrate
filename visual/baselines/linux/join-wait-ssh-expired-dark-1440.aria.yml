@@ -1,0 +1,34 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Couldn't connect this Mac to studio.":
+  - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
+  - heading "Where your bots live" [level=3]
+  - list:
+    - listitem:
+      - heading "Couldn't connect this Mac to studio." [level=2]
+      - paragraph: No one answered in time.
+      - button "Try again"
+- status

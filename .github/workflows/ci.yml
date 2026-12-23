@@ -205,8 +205,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 183 || ran.numPassedTests !== 183) {
-              console.error("Expected 183 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 186 || ran.numPassedTests !== 186) {
+              console.error("Expected 186 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -604,9 +604,10 @@ jobs:
         run: |
           $run = Start-Process (Join-Path $env:DIR 'Uninstall Clawtrate.exe') -ArgumentList '/S' -Wait -PassThru
           if ($run.ExitCode -ne 0) { throw "the uninstaller exited with $($run.ExitCode)" }
-          # Everything the installer made: the app's folder, the copy of itself, its shortcuts and its two keys.
+          # Everything the installer made: the app's folder, the copy of itself, its shortcuts and its three keys.
           $owned = @(
             $env:DIR, $env:CACHE, $env:START_MENU, $env:DESKTOP,
+            "HKCU:\Software\Classes\clawtrate",
             "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$env:GUID",
             "HKCU:\Software\$env:GUID"
           )

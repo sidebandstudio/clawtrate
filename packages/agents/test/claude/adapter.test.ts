@@ -367,26 +367,33 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(await e.adapter.asksEveryTimeNow({ ...e.input, env })).toBe(false);
   });
 
-  it("#3617: two folders asked at once are each answered by the version there", async () => {
-    const program = fakeClaudeFolder();
-    onTestFinished(() => program.remove());
-    const asked: string[] = [];
-    let both = () => {};
-    const bothAsked = new Promise<void>((resolve) => (both = resolve));
-    const adapter = new ClaudeAdapter({
-      startProgram: (call) => {
-        asked.push(call.cwd!);
-        if (asked.length === 2) both();
-        const { ended, stop } = saysVersion(() => (call.cwd === "/new" ? "2.1.337" : "2.1.331"))(
-          call,
-        );
-        return { ended: bothAsked.then(() => ended), stop };
-      },
-    });
-    const ask = (cwd: string) => adapter.asksEveryTimeNow({ env: { PATH: program.dir }, cwd });
-    expect(await Promise.all(["/old", "/new"].map(ask))).toEqual([false, true]);
-    expect(asked.toSorted()).toEqual(["/new", "/old"]);
-  });
+  it.each([
+    ["/old", "/new"],
+    ["/new", "/old"],
+  ])(
+    "#3617: two folders asked at once are each answered by the version there, %s answering first",
+    async (...order) => {
+      const program = fakeClaudeFolder();
+      onTestFinished(() => program.remove());
+      const answers = new Map<string, () => void>();
+      const adapter = new ClaudeAdapter({
+        startProgram: (call) => {
+          const version = call.cwd === "/new" ? "2.1.337" : "2.1.331";
+          const { ended, stop } = saysVersion(() => version)(call);
+          return {
+            ended: new Promise((resolve) => {
+              answers.set(call.cwd!, () => resolve(ended));
+              // Both are asked by now, and answer in this order with nothing in between.
+              if (answers.size === 2) for (const cwd of order) answers.get(cwd)!();
+            }),
+            stop,
+          };
+        },
+      });
+      const ask = (cwd: string) => adapter.asksEveryTimeNow({ env: { PATH: program.dir }, cwd });
+      expect(await Promise.all(["/old", "/new"].map(ask))).toEqual([false, true]);
+    },
+  );
 
   it("#3617: a session that asks every time isn't opened on an older Claude Code, whatever its last look said, and an ordinary one is", async () => {
     const e = versioned("2.1.337");

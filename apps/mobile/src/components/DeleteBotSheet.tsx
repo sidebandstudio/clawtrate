@@ -31,6 +31,7 @@ import {
   folderLabel,
   folderOption,
   keepsHeading,
+  leadLine,
   removesHeading,
   resultView,
   STOPS_WORK,
@@ -271,6 +272,13 @@ export function DeleteBotSheet({
                 "bot-delete-read-failed",
               )}
             {read && <Txt testID="bot-delete-lead">Deleting {name} can&apos;t be undone.</Txt>}
+            {read?.listed && !!read.leads?.length && (
+              <View testID="bot-delete-teams" style={{ gap: S["space-3"] }}>
+                {read.leads.map((each) => (
+                  <Txt key={each.team}>{leadLine(name, each)}</Txt>
+                ))}
+              </View>
+            )}
             {phase.at === "confirm" &&
               phase.note &&
               note(phase.note, phase.tone, "bot-delete-note")}

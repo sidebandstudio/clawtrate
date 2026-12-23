@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
@@ -205,6 +205,8 @@ export interface RunServeOptions {
   euid?: number;
   /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
   markTerminal?: () => Promise<TerminalWay>;
+  /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
+  markAdministrator?: () => Promise<boolean | undefined>;
 }
 
 export interface Serving {
@@ -246,7 +248,8 @@ export function servedCommand(
 
 /**
  * The program `pair --mine` is run as, by its absolute path, as `servedCommand` names it: the
- * person's launcher when it leads to this program, else the program. Undefined where that gives none.
+ * person's launcher when it leads to this program, else the program. Undefined where that gives none,
+ * and for a home other than the default, the only one it looks in with no `--home`.
  */
 export function servedProgram(
   programRoot: string | undefined,
@@ -254,6 +257,7 @@ export function servedProgram(
   personHome: string,
 ): string | undefined {
   if (servedCommand(programRoot, home, personHome) === undefined) return undefined;
+  if (resolve(home) !== defaultServeHome(personHome)) return undefined;
   const program = join(programRoot!, CURRENT_LINK, "bin", "clawtrate-engine");
   const launcher = launcherFile(personHome);
   try {
@@ -291,6 +295,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     waitForYes: "never",
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
+    ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
     ...(program !== undefined && { markProgram: program }),
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
