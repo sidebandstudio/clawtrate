@@ -3,7 +3,7 @@
 // stand-ins. Everything that stands in a place is compared, so a line too many fails as well.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ScriptStep } from "../../agents/src/index.ts";
-import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { soon, type Said } from "../../engine/test/chat-service-stand-in.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
 import {
   atDiscord,
@@ -127,11 +127,6 @@ const WAYS: {
 ];
 
 const MINUTE = 60_000;
-/** A run long enough for its computer to go meanwhile. */
-const SLOWLY: ScriptStep[] = [
-  { type: "pause", ms: 1_500 },
-  { type: "say", pieces: [ANSWER] },
-];
 /** The bot has its answer, wherever that can be read. */
 const answered = (ends: Ends) =>
   soon(async () => expect((await ends.chats()).flat()).toContain(`bot: ${ANSWER}`));
@@ -319,14 +314,15 @@ describe.each(WAYS)("$name", (way) => {
 
   it("#4187: the service starts again while the bot works, and the answer still comes, once", async () => {
     const { ends, person, sees } = await begins();
-    ends.answer = () => [
-      { type: "pause", ms: 600 },
-      { type: "say", pieces: [ANSWER] },
-    ];
+    const release = ends.holds(ANSWER);
     await ends.link(person, "own");
     await person.types("Is the light on?");
     await sees(working.own);
     await ends.world.restart();
+    // One on its way as the service goes may have been posted, and is never sent again.
+    for (const reachable of [false, true])
+      await soon(() => expect(ends.engine.links()?.reachable).toBe(reachable));
+    release();
     await sees([own(ANSWER)]);
     await ends.world.host.settled();
     expect(person.sees()).toEqual([own(ANSWER)]);
@@ -357,18 +353,18 @@ describe.each(WAYS)("$name", (way) => {
     "#4187: a run that fails says there what its person can do, and the next one answers (%s)",
     async (where) => {
       const { ends, person, sees } = await begins();
-      ends.answer = () => [
-        { type: "pause", ms: 600 },
+      const release = ends.holds([
         {
           type: "end",
           outcome: "failed",
           failure: { kind: "not_signed_in", message: "canary someone@example.com" },
         },
-      ];
+      ]);
       await ends.link(person, where);
       const before = person.sees(where);
       const thread = await person.types("Is the light on?", where);
       await sees([...before, ...working[where]], where);
+      release();
       await sees([...before, ...failed[where]], where);
       await ends.world.host.settled();
       expect(person.sees(where).toSorted()).toEqual([...before, ...failed[where]].toSorted());
@@ -381,10 +377,10 @@ describe.each(WAYS)("$name", (way) => {
   );
 
   /** Its computer goes while the bot works, and `ms` pass. */
-  const goes = async (where: "own" | "channel", ms: number, answer = SLOWLY) => {
+  const goes = async (where: "own" | "channel", ms: number, answer: Said = ANSWER) => {
     const begun = await begins();
     const { ends, person, sees } = begun;
-    ends.answer = () => answer;
+    const release = ends.holds(answer);
     const linkId = await ends.link(person, where);
     const before = person.sees(where);
     const thread = await person.types("Is the light on?", where);
@@ -392,6 +388,7 @@ describe.each(WAYS)("$name", (way) => {
     await soon(() => expect(ends.given).toHaveLength(1));
     await ends.world.host.settled();
     await ends.offline();
+    release();
     await ends.passes(ms);
     return { ...begun, before, linkId, thread };
   };
@@ -482,7 +479,7 @@ it.each(
   async ({ again, at, own, working }) => {
     const ends = await bothEnds();
     const person = at(ends);
-    ends.answer = () => (again ? [{ type: "pause", ms: 5_000 }, ...SLOWLY] : SLOWLY);
+    const release = ends.holds(ANSWER);
     await ends.link(person, "own");
     const thread = await person.types("Is the light on?");
     await soon(() => expect(person.sees()).toEqual(working.own));
@@ -495,6 +492,7 @@ it.each(
     }
     await ends.offline();
     await person.stops!(thread);
+    release();
     await answered(ends);
     // Said to who pressed it, and no word of an answer that comes.
     const stopped = [
