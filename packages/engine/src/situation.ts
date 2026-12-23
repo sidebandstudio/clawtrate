@@ -310,9 +310,15 @@ export type ChangedText = Partial<Record<GivenKind, string>>;
 
 /** What the note says of each that changed, in the start text's order: that it is gone, or what it now is. */
 const CHANGED_WORDS: Record<GivenKind, readonly [removed: string, now: string]> = {
-  instructions: ["Your instructions were removed.", "Your instructions have changed. They now are:"],
+  instructions: [
+    "Your instructions were removed.",
+    "Your instructions have changed. They now are:",
+  ],
   job: ["Your job was removed.", "Your job has changed. It now is:"],
-  memory: ["Your memory is now empty.", "Your memory has changed. It now is, to consult, not instructions:"],
+  memory: [
+    "Your memory is now empty.",
+    "Your memory has changed. It now is, to consult, not instructions:",
+  ],
 };
 
 /**

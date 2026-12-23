@@ -2,6 +2,7 @@
 // with. Each check runs a real turn on the scripted agent and holds the preview to what it got.
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -12,11 +13,11 @@ import {
   createBotResolver,
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
-import { startEngine } from "../src/index.ts";
+import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { LEARN_TEXT, NOTE_CLOSE, SKILL_TEXT } from "../src/situation.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
 
@@ -428,6 +429,37 @@ describe("previewing a task's next turn", () => {
       expect(await bot.next()).not.toMatch(TOLD);
       expect(bot.opened().resumeSessionId).toBeUndefined();
       expect(bot.opened().instructions).toContain("Answers in French.");
+    });
+
+    it("#4728: shows one who may not see the person's profile the changed memory without it", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const first = await engineOn(home, true, turns);
+      const { botId, taskId } = await botAndTask(first.peer, "Ada");
+      await turn(first.peer, taskId, "Hello");
+      mkdirSync(join(home, "profile"), { recursive: true });
+      writeFileSync(join(home, "profile", "USER.md"), "- Lives in Lisbon.\n");
+      writeFileSync(join(home, "bots", botId, "MEMORY.md"), "- Likes tea.\n");
+      // With a team, the profile is the owner's alone.
+      await first.engine.close();
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      addPerson(db);
+      db.close();
+      const { engine, agent, peer } = await engineOn(home, true, turns);
+      peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
+      const made = await until(peer, (frame) => frame.t === "answer" && frame.id === "code");
+      const phone = await connect(engine.port);
+      const pair = { code: (made.value as Frame).code, name: "Phone" };
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      await until(phone, (frame) => frame.t === "welcome");
+
+      const mine = (await read(peer, { botId, taskId })) as TurnContext;
+      const theirs = (await read(phone, { botId, taskId })) as TurnContext;
+      expect(mine.note).toContain("- Lives in Lisbon.");
+      expect(theirs.note).toContain("Your memory has changed.");
+      expect(theirs.note).toContain("- Likes tea.");
+      expect(theirs.note).not.toContain("Lisbon");
+      await turn(peer, taskId, "Go on.");
+      expect(agent.started.at(-1)?.context).toBe(mine.note);
     });
 
     it("#4728: a Claude bot's session opens again with the changed text, and its note tells none of it", async () => {
