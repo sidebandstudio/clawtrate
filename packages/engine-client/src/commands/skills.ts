@@ -1,6 +1,6 @@
 // The skills bots share (`library.*`), for Settings' Skills page. The engine keeps each skill's
 // `SKILL.md` whole; a screen reads and saves its description and its instructions apart.
-import type { OwnSkill, SharedSkill, SkillFiles } from "@clawtrate/core";
+import type { DeletedSkill, OwnSkill, SharedSkill, SkillFiles } from "@clawtrate/core";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
@@ -22,11 +22,18 @@ const restOf = (text: string) =>
 
 export const SKILL_COMMANDS = {
   async listSharedSkills(_command, { client }) {
-    const [{ skills: shared }, { skills: own }] = (await Promise.all([
+    const [{ skills: shared }, { skills: own }, { skills: gone }] = (await Promise.all([
       client.read("library.skills", {}),
       client.read("library.own", {}),
-    ])) as [{ skills: SharedSkill[] }, { skills: OwnSkill[] }];
-    return { shared, own };
+      client.read("library.skills", { deleted: true }),
+    ])) as [
+      { skills: SharedSkill[] },
+      { skills: OwnSkill[] },
+      { skills: (DeletedSkill & { files: unknown[] })[] },
+    ];
+    // Listed for good, but without its files once they are no longer kept: it can't come back.
+    const deleted = gone.filter(({ files }) => files.length > 0);
+    return { shared, own, deleted };
   },
   async readSharedSkill({ skillId }, { client }) {
     const { versionId, text } = await mainOf(client, skillId);
@@ -82,6 +89,14 @@ export const SKILL_COMMANDS = {
     return (await client.call("library.edit", { skillId, versionId, botId, hash })) as {
       versionId: string;
     };
+  },
+  async deleteSharedSkill({ skillId, stamp }, { client }) {
+    heldTo(client, stamp);
+    await client.call("library.delete", { skillId });
+  },
+  async restoreSharedSkill({ skillId, stamp }, { client }) {
+    heldTo(client, stamp);
+    await client.call("library.restore", { skillId });
   },
   async undoSharedSkill(command, { client }) {
     heldTo(client, command.stamp);

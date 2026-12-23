@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { bot, connected, engine, peer, stamp } from "./engine.ts";
 
 async function twoBots() {
-  const { address } = await engine([]);
+  const { address, clock } = await engine([]);
   const me = await peer(address);
   const [ada, otto] = [await bot(me), await bot(me, "Otto")];
   const add = (botId: string, name: string, text: string) =>
@@ -14,7 +14,7 @@ async function twoBots() {
       ...{ botId, name, description: "Reads the tide.", text, stamp: stamp(me.client) },
     });
   const list = (): Promise<SkillLibrary> => me.apply({ type: "listSharedSkills" });
-  return { me, address, ada, otto, add, list, now: () => stamp(me.client) };
+  return { me, address, clock, ada, otto, add, list, now: () => stamp(me.client) };
 }
 
 describe("the skills bots share, through the bridge", () => {
@@ -159,6 +159,47 @@ describe("the skills bots share, through the bridge", () => {
       text: "Ask which harbor.\n",
     });
     expect((await list()).shared[0]!.bots[0]).toMatchObject({ botId: ada, changed: true });
+  });
+
+  it("#4321: a deleted skill leaves every bot for a list of its own, and comes back on for them; the same one on two bots is joined without a question", async () => {
+    const { me, ada, otto, add, list, now } = await twoBots();
+    await add(ada, "tide", "Ask which harbor.\n");
+    await add(otto, "tide", "Ask which harbor.\n");
+    const join = { name: "tide", from: { botId: ada }, botIds: [otto] };
+    const { skillId } = await me.apply({ type: "shareSkill", ...join, stamp: now() });
+    expect(await list()).toMatchObject({ shared: [{ id: skillId }], own: [], deleted: [] });
+
+    await me.apply({ type: "deleteSharedSkill", skillId, stamp: now() });
+    const left = await list();
+    expect(left.shared).toEqual([]);
+    expect(left.deleted).toMatchObject([{ id: skillId, name: "tide" }]);
+    expect(left.deleted[0]!.wasOn.toSorted()).toEqual([ada, otto].toSorted());
+    await me.apply({ type: "restoreSharedSkill", skillId, stamp: now() });
+    const back = await list();
+    expect(back.deleted).toEqual([]);
+    expect(back.shared[0]!.bots.map((each) => [each.botId, each.on])).toEqual([
+      [ada, true],
+      [otto, true],
+    ]);
+  });
+
+  it("#4321: a deleted skill is listed only while its files are kept, so it can always be brought back", async () => {
+    const { me, clock, ada, add, list, now } = await twoBots();
+    const share = async (name: string) => {
+      await add(ada, name, "Ask which harbor.\n");
+      const to = { name, from: { botId: ada }, botIds: [] };
+      return me.apply({ type: "shareSkill", ...to, stamp: now() });
+    };
+    const { skillId } = await share("tide");
+    await me.apply({ type: "deleteSharedSkill", skillId, stamp: now() });
+    expect((await list()).deleted).toMatchObject([{ id: skillId }]);
+    clock.step(31 * 24 * 60 * 60 * 1000);
+    // Any change of the library is when old files go.
+    await share("moon");
+    expect((await list()).deleted).toEqual([]);
+    await expect(me.apply({ type: "restoreSharedSkill", skillId, stamp: now() })).rejects.toThrow(
+      "no longer kept",
+    );
   });
 
   it("#4321: a press read on another engine's screen changes nothing", async () => {

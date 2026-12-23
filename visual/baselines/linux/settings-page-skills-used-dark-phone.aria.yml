@@ -45,5 +45,6 @@
           - cell "Staying"
     - paragraph: Say what you left out, and why, in one line each.
     - paragraph: scripts/convert.py, a script it can run
+  - button "Delete skill"
   - status: Juniper follows Marlow's from its next run.
 - status

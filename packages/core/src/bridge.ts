@@ -1423,6 +1423,9 @@ export type BridgeCommand =
       what: { botId: string } | { versionId: string } | "share";
       stamp: GatewayStamp;
     }
+  /** Takes a shared skill off every bot; `restoreSharedSkill` brings it back on for them. */
+  | { type: "deleteSharedSkill"; skillId: string; stamp: GatewayStamp }
+  | { type: "restoreSharedSkill"; skillId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
@@ -2185,6 +2188,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   switchSharedSkill: void;
   shareBotsChange: { versionId: string };
   undoSharedSkill: void;
+  deleteSharedSkill: void;
+  restoreSharedSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -3067,7 +3072,10 @@ export type OwnSkill = {
   hash: string | null;
 };
 
-export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[] };
+/** A shared skill deleted while its text is still kept, and the bots it was on for. */
+export type DeletedSkill = { id: string; name: string; wasOn: string[] };
+
+export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[]; deleted: DeletedSkill[] };
 
 /** A shared skill's description and instructions apart, and the version a save names. */
 export type SharedSkillRead = { versionId: string; description: string; text: string };
@@ -4567,6 +4575,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         versionId: id(command.versionId, "version"),
         botId: botId(command.botId),
         hash: command.hash,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "deleteSharedSkill":
+    case "restoreSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoSharedSkill":
