@@ -4,6 +4,7 @@
 // a whole engine on a manual clock and a stand-in for Google: the test calls the tools as the
 // agent's program would, the run stops on
 // a usage limit when the test says, and the person has it tried again.
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -137,7 +138,7 @@ async function engine({ permissions = "full", steps = [] as ScriptStep[] } = {})
     });
     close = () => running.close();
     me = await owner(running.port);
-    await asked("call", "connection.understands", { mail: true });
+    await asked("call", "connection.understands", { mail: true, mailFiles: true });
   };
   onTestFinished(() => close());
 
@@ -307,6 +308,11 @@ async function engine({ permissions = "full", steps = [] as ScriptStep[] } = {})
   return {
     fake: remote.fake,
     home,
+    /** Writes `text` at `name` in Ada's folder; without it, removes the file. */
+    write: (name: string, text?: string) =>
+      text === undefined
+        ? rmSync(join(home, "bots", botId, name))
+        : writeFileSync(join(home, "bots", botId, name), text),
     clock,
     run,
     limit: stopOnLimit,
@@ -793,6 +799,52 @@ describe("an email that was answered before a retry (#4233)", () => {
     await e.retry();
     await tells(e, went, other);
     expect(e.fake.sent).toHaveLength(2);
+  });
+});
+
+describe("an email's files and a retry (#4176)", () => {
+  const WITH_FILES = { ...EMAIL, files: ["report.csv"] };
+
+  it("#4176: the same words and files that went tell the retry so, and the same name with other bytes asks afresh", async () => {
+    const e = await engine();
+    e.write("report.csv", "rack,used\nA,61%\n");
+    await e.run();
+    const card = await e.sends(WITH_FILES);
+    expect(card.mail.files).toMatchObject([{ name: "report.csv" }]);
+    await e.limit();
+    await e.retry();
+    await tells(e, SENT, WITH_FILES);
+    // The same words with no files are another email.
+    const bare = await e.asks(EMAIL);
+    expect(bare.card.mail.files).toBeUndefined();
+    expect(await e.answer(bare.card, "decline")).toMatchObject({ ok: true });
+    expect(await bare.told).toEqual(DECLINED);
+    e.write("report.csv", "rack,used\nA,62%\n");
+    await asksAgain(e, WITH_FILES);
+    expect(e.fake.sent).toHaveLength(2);
+  });
+
+  it("#4176: a file gone since an email with the same words and names went tells the retry it went; one turned down is told the file is gone", async () => {
+    const e = await engine();
+    const declined = { ...EMAIL, subject: "Tides", files: ["notes.txt"] };
+    e.write("report.csv", "rack,used\nA,61%\n");
+    e.write("notes.txt", "High water at six.\n");
+    await e.run();
+    await e.sends(WITH_FILES);
+    const { card, told } = await e.asks(declined);
+    expect(await e.answer(card, "decline")).toMatchObject({ ok: true });
+    expect(await told).toEqual(DECLINED);
+    e.write("report.csv");
+    e.write("notes.txt");
+    await e.limit();
+    await e.retry();
+    await tells(e, SENT, WITH_FILES);
+    await tells(
+      e,
+      { text: "notes.txt isn't in your folder. Nothing was sent.", error: true },
+      declined,
+    );
+    expect(e.fake.sent).toHaveLength(1);
   });
 });
 

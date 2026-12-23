@@ -1573,6 +1573,18 @@ export interface MailSend {
   subject: string;
   /** Its plain text, whole. */
   body: string;
+  /**
+   * The files that go with it, each the engine's own copy, which `task.file` reads by its id while
+   * the email waits or is on its way, and once it was sent or may have been (`unconfirmed`). When
+   * it ends in any other way the copies are gone, and the names and sizes stay. None on an email
+   * with no files. An app that doesn't say it understands `mailFiles` (`connection.understands`)
+   * is sent such an email as one that doesn't read emails is.
+   */
+  files?: (AskedFile &
+    Pick<TaskFile, "id" | "size" | "type"> & {
+      /** The SHA-256 of its bytes, in hex: another email with a file of the same name is another. */
+      hash: string;
+    })[];
   /** The SHA-256 of the whole message as it would go, in hex. An approval names it. */
   digest: string;
   state: MailState;

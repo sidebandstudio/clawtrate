@@ -1,7 +1,7 @@
 // A person's files, put with the `file.put` calls before a message carries them. These kinds are
 // not in the scope table: the engine commits them for the calls that take the bytes in.
 import type { DatabaseSync } from "node:sqlite";
-import type { Decider, Projector, StateView, StoredEvent, TaskFile } from "../types.ts";
+import type { Decider, NewEvent, Projector, StateView, StoredEvent, TaskFile } from "../types.ts";
 import {
   MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_FILES,
@@ -9,16 +9,21 @@ import {
   MAX_TASK_FILE_BYTES,
   TOO_MUCH_WAITING,
 } from "../wire/frames.ts";
+import type { OutgoingFile } from "./outgoing.ts";
 /** The files put and not sent with a message add up to at most this many bytes, across the engine. */
 export const MAX_UNSENT_FILE_BYTES = 512 * 1024 * 1024;
 /** A file put and not sent with a message is removed after this long. */
 export const PUT_FILE_KEEP_MINUTES = 60;
+/** The files of one email add up to at most this many bytes. */
+export const MAX_MAIL_FILE_BYTES = 25 * 1024 * 1024;
 
 /** A file of a task, a person's put or sent, or a bot's handed over. */
 export interface StoredFile extends TaskFile {
   taskId: string;
-  /** The message that carries it; null while it is put and not sent. */
+  /** The message that carries it; null while it is put and not sent, and for an email card's. */
   messageId: string | null;
+  /** The email card it is kept for: no message carries it, and it is no upload. */
+  requestId: string | null;
   createdAt: number;
 }
 
@@ -42,23 +47,41 @@ export const toStored = (row: Record<string, unknown>): StoredFile => ({
   id: String(row.id),
   taskId: String(row.task_id),
   messageId: row.message_id == null ? null : String(row.message_id),
+  requestId: row.request_id == null ? null : String(row.request_id),
   name: String(row.name),
   type: String(row.type),
   size: Number(row.size),
   createdAt: Number(row.created_at),
 });
 
+/** A file put and sent with no message: never one kept for an email's card. */
+const UNSENT = "message_id IS NULL AND request_id IS NULL";
+
 export function putView(
   db: DatabaseSync,
-): Pick<StateView, "storedFile" | "fileHash" | "unsentFiles" | "unsentFileBytes"> {
+): Pick<
+  StateView,
+  "storedFile" | "fileHash" | "unsentFiles" | "unsentFileBytes" | "waitingCardBytes"
+> {
   return {
+    waitingCardBytes(taskId) {
+      const row = db
+        .prepare(
+          `SELECT COALESCE(SUM(files.size), 0) AS bytes FROM files JOIN requests
+             ON requests.task_id = files.task_id AND requests.id = files.request_id
+           WHERE files.task_id = ? AND requests.status = 'open'
+             AND json_extract(requests.action_json, '$.mail.state') = 'waiting'`,
+        )
+        .get(taskId);
+      return Number(row?.bytes ?? 0);
+    },
     fileHash(id) {
       const row = db.prepare("SELECT hash FROM files WHERE id = ?").get(id);
       return row === undefined ? undefined : String(row.hash);
     },
     unsentFileBytes() {
       const row = db
-        .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE message_id IS NULL")
+        .prepare(`SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE ${UNSENT}`)
         .get();
       return Number(row?.bytes ?? 0);
     },
@@ -68,7 +91,7 @@ export function putView(
     },
     unsentFiles(before) {
       return db
-        .prepare("SELECT * FROM files WHERE message_id IS NULL AND created_at < ? ORDER BY rowid")
+        .prepare(`SELECT * FROM files WHERE ${UNSENT} AND created_at < ? ORDER BY rowid`)
         .all(before)
         .map(toStored);
     },
@@ -114,7 +137,8 @@ export function messageFiles(
   let copied = 0;
   for (const id of ids as string[]) {
     const stored = state.storedFile(id);
-    const put = stored?.taskId === taskId && stored.messageId === null ? stored : undefined;
+    const unsent = stored?.messageId === null && stored.requestId === null;
+    const put = unsent && stored.taskId === taskId ? stored : undefined;
     const held = put === undefined && holds ? state.heldFile(taskId, id) : undefined;
     const found = put ?? held;
     if (found === undefined) return { refused: FILE_NOT_HERE };
@@ -150,6 +174,95 @@ export function ownFiles(
   return copies.length === 0 ? { files } : { files, copies };
 }
 
+/**
+ * Files already kept in the engine's store, each to be put under a new id; `Bad files.` when they
+ * aren't whole, or are none, too many or over `maxBytes` together.
+ */
+export function newFiles(
+  given: unknown,
+  maxBytes: number,
+  newId: () => string,
+): { puts: { file: TaskFile; hash: string }[] } | { refused: string } {
+  const list = Array.isArray(given) ? (given as Partial<OutgoingFile>[]) : [];
+  const total = list.reduce((sum, { size }) => sum + Number(size), 0);
+  const whole = list.every(
+    ({ name, type, size, hash }) =>
+      nameRefusal(name) === undefined &&
+      typeof type === "string" &&
+      Number.isSafeInteger(size) &&
+      size! >= 0 &&
+      size! <= MAX_SENT_FILE_BYTES &&
+      HASH.test(String(hash)),
+  );
+  if (!whole || list.length === 0 || list.length > MAX_MESSAGE_FILES || total > maxBytes) {
+    return { refused: "Bad files." };
+  }
+  return {
+    puts: (list as OutgoingFile[]).map(({ hash, name, type, size }) => ({
+      file: { id: newId(), name, type, size },
+      hash,
+    })),
+  };
+}
+
+/**
+ * The files of an email's card, as `turn.request` opens it: the engine's own copies, whose bytes
+ * are in its store before the command, each a new file of the task tied to this card alone.
+ */
+export function mailFiles(
+  state: StateView,
+  taskId: string,
+  requestId: string,
+  given: unknown,
+  newId: () => string,
+): { files: (TaskFile & { hash: string })[]; events: NewEvent[] } | { refused: string } {
+  const made = newFiles(given, MAX_MAIL_FILE_BYTES, newId);
+  if ("refused" in made) return made;
+  const files = made.puts.map(({ file, hash }) => ({ ...file, hash }));
+  const bytes = files.reduce((sum, { size }) => sum + size, 0);
+  // A newer email voids the task's one still waiting (`send_gmail`): its files make no room short.
+  const kept = state.taskFileBytes(taskId) - state.waitingCardBytes(taskId);
+  if (kept + bytes > MAX_TASK_FILE_BYTES) return { refused: NO_ROOM };
+  const events = made.puts.map((put) => ({
+    kind: "file.put",
+    taskId,
+    payload: { ...put, requestId },
+  }));
+  return { files, events };
+}
+
+/** The events that can end an email's card, or say what became of its email. */
+const CARD_ENDS = new Set(["request.changed", "request.closed", "request.skipped", "turn.ended"]);
+
+/**
+ * The files whose email card no longer needs them once `events` are in the record, each to be
+ * dropped in the same commit. A card keeps its files while it waits and while its email is on its
+ * way, and for good once the email was sent or may have been. One rule for every way a card ends:
+ * declined, skipped, closed with its turn, its task or a restart, voided, refused or not sent.
+ */
+export function endedCardFiles(db: DatabaseSync, events: readonly StoredEvent[]): NewEvent[] {
+  const ended = events.flatMap(({ kind, taskId }) =>
+    CARD_ENDS.has(kind) && taskId !== null ? [taskId] : [],
+  );
+  return [...new Set(ended)].flatMap((taskId) =>
+    db
+      .prepare(
+        `SELECT id, request_id FROM files WHERE task_id = ? AND request_id IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM requests
+           WHERE requests.task_id = files.task_id AND requests.id = files.request_id
+             AND (json_extract(action_json, '$.mail.state') IN ('sending', 'sent', 'unconfirmed')
+               OR (json_extract(action_json, '$.mail.state') = 'waiting' AND status = 'open')))
+         ORDER BY rowid`,
+      )
+      .all(taskId)
+      .map(({ id, request_id: requestId }) => ({
+        kind: "file.dropped",
+        taskId,
+        payload: { fileId: String(id), requestId: String(requestId) },
+      })),
+  );
+}
+
 export const PUT_DECIDERS: Record<string, Decider> = {
   /** A file the `file.put` calls have stored, in its task and sent with no message yet. */
   "file.put"(state, command, newId) {
@@ -181,7 +294,9 @@ export const PUT_DECIDERS: Record<string, Decider> = {
   "file.drop"(state, command) {
     const { fileId } = command.payload;
     const found = typeof fileId === "string" ? state.storedFile(fileId) : undefined;
-    if (found === undefined) return { refused: "That file does not exist." };
+    // An email card's file is the engine's own: only the card's end drops it.
+    if (found === undefined || found.requestId !== null)
+      return { refused: "That file does not exist." };
     if (found.messageId !== null) return { refused: "That file was sent with a message." };
     const event = { kind: "file.dropped", taskId: found.taskId, payload: { fileId: found.id } };
     return { events: [event], effects: [] };
@@ -200,11 +315,24 @@ export const PUT_DECIDERS: Record<string, Decider> = {
 
 export const PUT_PROJECTORS: Record<string, Projector> = {
   "file.put"(db, event) {
-    const { file, hash } = event.payload as { file: TaskFile; hash: string };
+    const { file, hash, requestId } = event.payload as {
+      file: TaskFile;
+      hash: string;
+      requestId?: string;
+    };
     db.prepare(
-      `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`,
-    ).run(file.id, event.taskId, file.name, file.type, file.size, hash, event.occurredAt);
+      `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at, request_id)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      file.id,
+      event.taskId,
+      file.name,
+      file.type,
+      file.size,
+      hash,
+      event.occurredAt,
+      requestId ?? null,
+    );
   },
   /** A taken-back message's files, put and not sent again under the same ids, kept from now. */
   "files.returned"(db, event) {

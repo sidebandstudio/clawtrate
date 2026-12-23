@@ -1962,6 +1962,11 @@ button.draft-head {
   text-wrap: balance;
 }
 
+/* The files that go with the email, under its text. */
+.card .mail-letter .mail-files {
+  margin-top: 10px;
+}
+
 .card .mail-body {
   max-height: 24em;
   margin: 0;

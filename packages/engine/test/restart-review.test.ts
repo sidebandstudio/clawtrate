@@ -356,6 +356,7 @@ describe("an engine from before attempts", () => {
           mail: true,
           files: true,
           progress: true,
+          mailFiles: true,
         }),
       );
     // This app: it couldn't continue, with the action to review; never Try again.

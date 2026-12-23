@@ -1068,7 +1068,14 @@ for (const team of [false, true]) {
       [handed] = e.commit("brief.hand", given).events;
     });
     // It is the engine's own to know: no app is sent it.
-    const view = { retries: true, recovery: true, quotes: true, mail: true, files: true };
+    const view = {
+      retries: true,
+      recovery: true,
+      quotes: true,
+      mail: true,
+      files: true,
+      mailFiles: true,
+    };
     expect(handed!.payload.readService).toBe(true);
     expect(viewEvent(handed!, { ...view, progress: true }).payload).not.toHaveProperty(
       "readService",

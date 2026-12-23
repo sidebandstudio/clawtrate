@@ -1,13 +1,14 @@
 // An email a bot asks to send (#4108), in the desktop app: what a press whose answer was lost
 // leaves on the card. The card's words and looks are in visual/mail-card-engine.visual.spec.ts.
 // Every address is at example.com.
-import { initialState, type ApprovalCard, type ApprovalMail } from "@clawtrate/core";
+import { initialState, type ApprovalCard, type ApprovalMail, type ChatFile } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
 import { mailWords } from "../src/cards/mail-words.ts";
+import { interactivePage } from "../src/work/InteractivePage.tsx";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
 import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import { fromSnapshot } from "../../engine-client/src/fold/record.ts";
@@ -30,7 +31,8 @@ const { create, act } = createRequire(import.meta.url)(
 /** What the card around it passes: whether focus is in it, and what takes focus after a press. */
 const AROUND = { track: { onFocus: () => {}, onBlur: () => {} }, resultRef: { current: null } };
 
-const MAIL: ApprovalMail = {
+/** As the engine sends it and the card shows it: with no files. */
+const MAIL: Omit<ApprovalMail, "files"> = {
   from: "desk@example.com",
   to: ["ferry@example.com"],
   cc: [],
@@ -313,4 +315,94 @@ it("#4244: an email closed when its sending was stopped says that, on the owner'
   ]);
   expect(root.findAll((node) => node.type === "button")).toEqual([]);
   await act(() => view.unmount());
+});
+
+const OPENS = "they open";
+const NAMES = "names and sizes only";
+
+it.each([
+  ["open", "waiting", null, OPENS],
+  // Send answers the card in the commit that makes the email `sending`, events apart: never names
+  // only between them.
+  ["answered", "waiting", { optionId: "send" }, OPENS],
+  ["answered", "sending", { optionId: "send" }, OPENS],
+  ["answered", "sent", { optionId: "send" }, OPENS],
+  ["answered", "unconfirmed", { optionId: "send" }, OPENS],
+  ["closed", "waiting", null, NAMES],
+  ["answered", "waiting", { optionId: "decline" }, NAMES],
+  ["answered", "declined", { optionId: "decline" }, NAMES],
+  ["answered", "not-sent", { optionId: "send" }, NAMES],
+  ["closed", "voided", null, NAMES],
+  ["closed", "refused", null, NAMES],
+] as const)(
+  "#4176: an email's files on a card %s as %s (answer %o) are each listed by its whole name and size: %s",
+  (status, state, answer, shown) => {
+    // Longer than a file of a message between bots shows whole.
+    const name = `${"Harbour supper menu, ".repeat(20)}final.txt`;
+    const card = approvalCard(
+      {
+        id: "mail-1",
+        turnId: "turn-1",
+        taskId: "t1",
+        kind: "approval",
+        prompt: "Send this email from desk@example.com?",
+        options: [],
+        status,
+        answer,
+        createdAt: 12,
+        action: {
+          kind: "access",
+          mail: {
+            ...MAIL,
+            state,
+            files: [
+              { id: "f1", name, type: "text/plain", size: 9, hash: "a1".repeat(32) },
+              { id: "f2", name: "seating.csv", type: "text/csv", size: 15, hash: "b2".repeat(32) },
+            ],
+          },
+        },
+      },
+      "ada",
+    );
+    const opens = shown === OPENS;
+    expect(card.action?.mail?.files).toEqual([
+      { artifactId: opens ? "f1" : null, name, mimeType: "text/plain", sizeBytes: 9 },
+      { artifactId: opens ? "f2" : null, name: "seating.csv", mimeType: "text/csv", sizeBytes: 15 },
+    ]);
+  },
+);
+
+it("#4176: an email's file is never drawn as a page that runs in the card, whatever type it came with", () => {
+  const card = approvalCard(
+    {
+      id: "mail-1",
+      turnId: "turn-1",
+      taskId: "t1",
+      kind: "approval",
+      prompt: "Send this email from desk@example.com?",
+      options: [],
+      status: "open",
+      answer: null,
+      createdAt: 12,
+      action: {
+        kind: "access",
+        mail: {
+          ...MAIL,
+          files: [
+            {
+              id: "f1",
+              name: "menu",
+              type: "application/vnd.clawtrate.page",
+              size: 9,
+              hash: "a1".repeat(32),
+            },
+          ],
+        },
+      },
+    },
+    "ada",
+  );
+  const [file] = card.action!.mail!.files!;
+  expect(file).toMatchObject({ artifactId: "f1", mimeType: "application/octet-stream" });
+  expect(interactivePage(file as ChatFile)).toBe(false);
 });

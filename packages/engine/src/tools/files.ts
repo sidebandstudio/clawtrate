@@ -185,6 +185,9 @@ export function sweepUnused(record: EngineRecord, store: FileStore): void {
   });
 }
 
+/** What `task.file` says of a file the task doesn't have, or that isn't shown to the one who asks. */
+export const NOT_IN_TASK = "That file is not in the task.";
+
 /**
  * `task.file`: a handed-over file's bytes, `TASK_FILE_CHUNK_BYTES` at most from `offset`, in
  * base64, with its name, type and size.
@@ -196,7 +199,7 @@ export function taskFileReader(record: EngineRecord, store: FileStore): DirectRe
     if (!Number.isSafeInteger(offset) || (offset as number) < 0) return { refused: "Bad read." };
     const found = record.readers()["file.stored"]?.({ taskId, fileId });
     const row = found && "value" in found ? (found.value as Record<string, unknown> | null) : null;
-    if (row === null) return { refused: "That file is not in the task." };
+    if (row === null) return { refused: NOT_IN_TASK };
     const size = Number(row.size);
     const from = Math.min(offset as number, size);
     let bytes: Uint8Array;
