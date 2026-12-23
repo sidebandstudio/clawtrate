@@ -1,0 +1,20 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - button "Add computer"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Running
+    - button "MacBook Pro Connected"
+    - button "MacBook Air Juniper and Otto work here · Last seen today 4:29 PM"
+  - group "Paired with This Mac":
+    - heading "Paired with This Mac" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

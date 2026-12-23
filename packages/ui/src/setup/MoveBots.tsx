@@ -67,13 +67,15 @@ function Sheet({
 
 /**
  * On this computer, `here` as Settings › Computers names it, while its engine keeps the link to an
- * engine it joined.
+ * engine it joined and says bots can work on another computer. A move that runs, or that stopped
+ * part way, shows whatever it says, and so does an open sheet, until the person closes it.
  */
 export function MoveBotsRow({ here }: { here: string }) {
-  const { connection, engineWork } = useClawtrateState();
+  const { connection, engineWork, botsElsewhere } = useClawtrateState();
   const [open, setOpen] = useState(false);
   const move = engineWork?.move;
-  if (!connection.canManage || !(engineWork?.joined || move?.state === "moving")) return null;
+  const offered = engineWork?.joined && (botsElsewhere || move?.state === "stopped");
+  if (!connection.canManage || !(offered || open || move?.state === "moving")) return null;
   const to = joinedTo(here, engineWork?.computer);
   const line =
     move?.state === "moving"
@@ -279,11 +281,11 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   );
 }
 
-/** On the engine the bots go to, once a computer has joined it to run bots. */
+/** On the engine the bots go to, once a computer has joined it, while it runs bots on one. */
 export function AllowMovesRow({ here }: { here: string }) {
-  const { connection, workMachines } = useClawtrateState();
+  const { connection, workMachines, botsElsewhere } = useClawtrateState();
   const [open, setOpen] = useState(false);
-  if (!connection.canManage || !workMachines?.length) return null;
+  if (!connection.canManage || !botsElsewhere || !workMachines?.length) return null;
   return (
     <>
       <OpenRow title={W.allowTitle} line={W.allowRow(here)} onOpen={() => setOpen(true)} />

@@ -829,6 +829,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // With remote turns off too: a bot on one can still be brought back here.
         ...(managing && {
           machines: shellMachines(connection.kinds),
+          ...(machines && { botsElsewhere: true as const }),
           membersCanChat: bots.some((bot) => bot.status !== "removed" && !cant(bot)),
         }),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),

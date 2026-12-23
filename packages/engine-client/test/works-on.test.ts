@@ -154,6 +154,18 @@ describe("where a bot works", () => {
     ]);
   });
 
+  it("#2535: bots can work elsewhere in the state only while the engine says so: one that says no, or nothing, counts as no", () => {
+    const yes = foldShell(initialState, shell({ machines: [], botsElsewhere: true }), read);
+    expect(yes.botsElsewhere).toBe(true);
+    expect(foldShell(yes, shell({ machines: [], botsElsewhere: true }), read)).toBe(yes);
+    for (const says of [{}, { botsElsewhere: false as never }]) {
+      const no = shell({ machines: [], ...says });
+      expect(foldShell(initialState, no, read)).not.toHaveProperty("botsElsewhere");
+      // Another engine's word, or this one's from before a restart, never stays.
+      expect(foldShell(yes, no, read)).not.toHaveProperty("botsElsewhere");
+    }
+  });
+
   it("F-046: a run its machine took back to waiting no longer shows as running, and its message waits for that machine", () => {
     const begun = applyEvents(empty(), [
       event("message.sent", {

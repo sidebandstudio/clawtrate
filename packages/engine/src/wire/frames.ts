@@ -3662,6 +3662,12 @@ export interface Shell {
    */
   machines?: ShellMachine[];
   /**
+   * Bots here can work on such a machine: with remote turns on, to a connection with `manage`. An app
+   * offers another computer for them only after this; absent from an engine that runs none there, and
+   * from one before it.
+   */
+  botsElsewhere?: true;
+  /**
    * Whether a Member could chat with any bot here, to a connection with `manage`, with a team or
    * without; absent from an engine before it. A Member's own bots go by `cantChat`.
    */

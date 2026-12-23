@@ -2164,6 +2164,8 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, to a connection that manages it: the machines bots work on. */
   workMachines?: WorkMachine[];
+  /** On such an engine, only once it says its bots can work on one: nothing offers that before. */
+  botsElsewhere?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */

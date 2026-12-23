@@ -1522,12 +1522,16 @@ export function useEngineMachines({
   }, [active, bridge, keptNames]);
   const platform = bridge.info.setup?.platform;
   // The computers that run the bots of the one where they live now, from its engine's shell.
-  const { botHomes, workMachines: work = [] } = useClawtrateState();
+  const { botHomes, workMachines: work = [], botsElsewhere } = useClawtrateState();
   const here = hereIn(connection, platform, botHomes);
   const machines = machinesOf(connection, found, platform, botHomes);
-  // Only an engine that can be managed from here makes a work code.
+  // A work code is offered only by an engine that runs its bots on the computer that joins with it,
+  // and that can be managed from here.
   const canWork =
-    connection.engine === true && connection.canManage && connection.status === "connected";
+    connection.engine === true &&
+    connection.canManage &&
+    connection.status === "connected" &&
+    botsElsewhere === true;
   const [removingWork, setRemovingWork] = useState(false);
   const [phoneAsked, setPhoneAsked] = useState(phoneAsk);
   if (phoneAsked !== phoneAsk) {
@@ -1572,8 +1576,10 @@ export function useEngineMachines({
     setAt({ page: "machine", kind: at.kind, homeId: at.homeId });
   }
   const working = at.page === "work" ? work.find((each) => each.id === at.machineId) : undefined;
-  // A machine no longer listed (removed, or forgotten) takes the page back to the list.
-  const page = shown || working || at.page === "add" ? at : ({ page: "list" } as const);
+  // A machine no longer listed (removed, or forgotten) takes the page back to the list, and so does
+  // Add a computer on an engine that runs no bots elsewhere.
+  const adds = at.page === "add" && botsElsewhere === true;
+  const page = shown || working || adds ? at : ({ page: "list" } as const);
   const living = machines.find((each) => each.current)!;
   const home = living.kind === "here" ? sentence(here) : living.name;
   // A computer connected with a setup code is the one in use now: Add is done, so the list shows it.

@@ -307,6 +307,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
     });
 
+    test("#2535: where the engine runs no bots elsewhere, Works on is only on a bot set to work there, for the way back", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, { worksOn: "m-air" });
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState(
+          ({ botsElsewhere: _was, ...state }) => state,
+        ),
+      );
+      const tab = page.getByTestId("bot-settings");
+      await tab.getByTestId("works-on").click();
+      await expect(page.getByRole("menuitemradio")).toHaveCount(2);
+      await page.getByRole("menuitemradio", { name: /^This Mac/ }).click();
+      const sheet = page.getByTestId("move-bot");
+      await sheet.getByRole("button", { name: "Move to this Mac" }).click();
+      await expect(sheet).toHaveCount(0);
+      // Back here, nothing offers another computer; the keyboard stays on the page.
+      await expect(tab.getByTestId("works-on")).toHaveCount(0);
+      await expect(tab.getByRole("button", { name: /^Runs on/ })).toBeVisible();
+      await expect(tab.getByRole("heading", { name: "Model", exact: true })).toBeFocused();
+    });
+
     test("F-046: a bot with no subscription confirmed here says so in its chats, with Choose…, and sending stays off", async ({
       page,
     }) => {
