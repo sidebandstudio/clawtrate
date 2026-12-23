@@ -1779,7 +1779,7 @@ async function startInterface(): Promise<void> {
     },
   });
   // A question a bot on another computer brings up, while no window is in use to open it in.
-  followAsks(asking, notifications, openWindow);
+  void followAsks(asking, notifications, openWindow);
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
   followEngine(notifications, client);

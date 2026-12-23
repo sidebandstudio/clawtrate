@@ -2515,6 +2515,8 @@ export function Shell({
       <ThemePanelNotice />
     </>
   );
+  /** Why a change to the computers didn't happen: in the rail, or in the pane that hides it. */
+  const computerNotice = <ComputerNotice />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -2607,7 +2609,7 @@ export function Shell({
               {!(cover && onePane) && (
                 <>
                   <JoinNotice />
-                  <ComputerNotice />
+                  {!railHidden && computerNotice}
                 </>
               )}
             </>
@@ -2640,7 +2642,12 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
-        {noticeSlot && studioNotice}
+        {noticeSlot && (
+          <div className="shell-notices">
+            {studioNotice}
+            {computerNotice}
+          </div>
+        )}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (
@@ -2696,7 +2703,14 @@ export function Shell({
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
                         onCalling={onCalling}
-                        aboveComposer={aboveComposer && studioNotice}
+                        aboveComposer={
+                          aboveComposer && (
+                            <>
+                              {studioNotice}
+                              {computerNotice}
+                            </>
+                          )
+                        }
                         confirmations={confirmations}
                         machine={lastVerified}
                         revealing={reveal !== null && reveal.key === taskKey}

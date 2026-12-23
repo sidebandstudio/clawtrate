@@ -5836,7 +5836,7 @@ button.settings-card-open:hover {
 }
 
 /* Only the transcript gives up space for a notice. The field stays under the person's thumb. */
-.conversation > .rail-notice[data-studio] {
+.conversation > .rail-notice {
   flex: none;
 }
 
@@ -5845,13 +5845,17 @@ button.settings-card-open:hover {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-/* The first row collapses to zero when Studio has nothing to show. */
+/* The first row collapses to zero when there is nothing to say. */
 .shell[data-notice-slot] > .main-pane {
   grid-row: 2;
 }
 
-.shell > .rail-notice[data-studio] {
+.shell-notices {
   grid-column: 1;
   grid-row: 1;
+  min-width: 0;
+}
+
+.shell-notices > .rail-notice {
   margin-top: var(--space-3);
 }
