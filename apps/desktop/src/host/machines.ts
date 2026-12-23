@@ -1060,6 +1060,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     policy: BridgePolicy;
     recovery: StartRecovery;
     reading: string | null;
+    /** The window is put away: the session it is given next is told too (#4760). */
+    away: boolean;
   };
   const sessions = new Set<WindowView>();
   const sessionOf = (policy: BridgePolicy, recovery: StartRecovery): BridgeSession => {
@@ -1085,6 +1087,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!reopen) held.reading = null;
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
+      if (held.away) held.inner.away?.(true);
       // Only the task the window shows is its own; the rest stay previews, read by no one (#4268).
       for (const key of open) {
         const preview = key !== held.reading && { preview: true as const };
@@ -2220,6 +2223,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         policy,
         recovery,
         reading: null,
+        away: false,
       };
       sessions.add(held);
       return {
@@ -2256,6 +2260,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         },
         openTasks: () => held.inner.openTasks(),
         computerViewer: () => null,
+        away(on) {
+          held.away = on;
+          held.inner.away?.(on);
+        },
         dispose() {
           sessions.delete(held);
           held.inner.dispose();

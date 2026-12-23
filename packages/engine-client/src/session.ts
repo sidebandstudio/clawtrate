@@ -155,6 +155,8 @@ export function createEngineSession(
   let creating = 0;
   let inFlight = 0;
   let disposed = false;
+  /** The window is put away: what it holds open is followed unseen (#4760). */
+  let away = false;
   const gone = new AbortController();
 
   const checkRoom = () => {
@@ -178,16 +180,16 @@ export function createEngineSession(
         checkRoom();
         opened.add(key);
         if (preview) previews.add(key);
-        client.follow(key, preview);
+        client.follow(key, preview || away);
       } else if (!preview && previews.delete(key)) {
         // The preview's follow becomes the viewer's own: it reads the task from now on.
-        client.follow(key);
+        client.follow(key, away);
         client.unfollow(key, true);
       } else if (preview && spare && !previews.has(key)) {
         // Left, and kept only for the way back: no one reads it from now on.
         previews.add(key);
         client.follow(key, true);
-        client.unfollow(key);
+        client.unfollow(key, away);
       }
       if (spare) spares.add(key);
       else spares.delete(key);
@@ -197,7 +199,7 @@ export function createEngineSession(
       if (!opened.delete(key)) return;
       if (viewer.call?.key === key) viewer.call.leave();
       if (viewer.mac?.key === key) viewer.mac.leave();
-      client.unfollow(key, previews.delete(key));
+      client.unfollow(key, previews.delete(key) || away);
     },
     async created(make) {
       checkRoom();
@@ -210,7 +212,7 @@ export function createEngineSession(
       }
       if (!disposed && !opened.has(key)) {
         opened.add(key);
-        client.follow(key);
+        client.follow(key, away);
       }
       return { key };
     },
@@ -239,12 +241,22 @@ export function createEngineSession(
     },
     openTasks: () => new Set(opened),
     computerViewer: () => null,
+    away(on) {
+      if (disposed || on === away) return;
+      away = on;
+      // Each task it reads is followed the other way first, so the engine never sees it unfollowed.
+      for (const key of opened) {
+        if (previews.has(key)) continue;
+        client.follow(key, on);
+        client.unfollow(key, !on);
+      }
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
       viewer.call?.leave();
       viewer.mac?.leave();
-      for (const key of opened) client.unfollow(key, previews.has(key));
+      for (const key of opened) client.unfollow(key, previews.has(key) || away);
       opened.clear();
       previews.clear();
       spares.clear();
