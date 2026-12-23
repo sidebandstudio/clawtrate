@@ -94,7 +94,7 @@ export const failedLine = (
 export const PAGES = {
   back: {
     title: "Go back to Clawtrate",
-    text: "Clawtrate finishes the rest.",
+    text: "Go back to Clawtrate to finish linking.",
     button: "Go back to Clawtrate",
   },
   admin: {

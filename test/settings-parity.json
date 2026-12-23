@@ -131,6 +131,7 @@
     "googleRemovalAsk",
     "googleSignIn",
     "googleSignInCancel",
+    "linkServiceChannel",
     "machineUse",
     "openBotTeamChat",
     "otherComputerUse",

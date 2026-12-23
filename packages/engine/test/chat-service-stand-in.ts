@@ -159,6 +159,8 @@ export async function chatService() {
     /** Every connection tried, and the engine ids that signed in, in order. */
     tried: 0,
     signedIn: [] as string[],
+    /** The app's id at Slack, as a sign-in there gives it; undefined from a service that doesn't. */
+    appId: "A0CLAWTRATE" as string | undefined,
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
@@ -372,7 +374,12 @@ export async function chatService() {
         // The person's own conversation alone, and no name of any place. Discord names the person.
         return void say(
           request.service === "slack"
-            ? { workspace: "Harbour", person: "", places: [{ place: DIRECT, name: "" }] }
+            ? {
+                workspace: "Harbour",
+                person: "",
+                ...(s.appId !== undefined && { appId: s.appId }),
+                places: [{ place: DIRECT, name: "" }],
+              }
             : { workspace: "", person: "Ana", places: [{ place: DISCORD_DIRECT, name: "" }] },
         );
       }

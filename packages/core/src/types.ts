@@ -2514,6 +2514,13 @@ export interface ServiceLinkPlace {
   audience: "private" | "shared";
 }
 
+/**
+ * What a person may change of a link beyond its bot. `use`: whether the bot may use there what it
+ * can use in Clawtrate. `read`: whether it may read the linked channel. `place`: which channel is
+ * linked, chosen from the list that `read` gives.
+ */
+export type ServiceLinkOffer = "use" | "read" | "place";
+
 /** One bot linked to one place at a service, by one person. */
 export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   id: string;
@@ -2523,6 +2530,8 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   /** Who linked it: null for the person this device is, else the name of another Owner. */
   by: string | null;
   linkedAt: number;
+  /** What the engine lets its person change here. Absent from one that says nothing: none of it. */
+  offers?: ServiceLinkOffer[];
   /**
    * Whether the bot may use there what it can use in Clawtrate, asking on the person's own device:
    * `off` until they turn it on. `codex`: off, and its agent can't be held to asking. Null outside
@@ -2561,7 +2570,7 @@ export type ServiceLinkChannel = { placeId: string; place: string };
 export type ServiceLinking =
   /** At the service in the browser, until the person allows the app or cancels. */
   | { step: "browser"; service: ChatServiceName }
-  /** Discord: allowed, and waiting for `/clawtrate link` in the place the person chooses. */
+  /** Waiting for `/clawtrate link` in Discord, or a mention in Slack, in the place they choose. */
   | { step: "command"; service: ChatServiceName; person: string | null }
   /** The place the service verified, for the person to choose a bot and link. */
   | ({
@@ -2574,8 +2583,8 @@ export type ServiceLinking =
     } & ServiceLinkPlace)
   /** Confirmed: the engine is making the link. */
   | { step: "linking"; service: ChatServiceName; botId: string }
-  /** Made. */
-  | { step: "linked"; service: ChatServiceName; linkId: string }
+  /** Made. `appId`: the app's own id at the service, for the way to the person's conversation. */
+  | { step: "linked"; service: ChatServiceName; linkId: string; appId?: string }
   /**
    * Ended with no link and nothing changed. `admin`: the workspace's admin has to approve the app
    * first. `expired`: it took too long. `refused`: the service or the engine refused it.

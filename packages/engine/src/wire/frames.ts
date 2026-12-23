@@ -270,6 +270,8 @@ export interface ServiceLink extends Omit<ServiceLinkPlace, "placeId"> {
   /** Null when it is this connection's person's, else the name of who linked it. */
   by: string | null;
   linkedAt: number;
+  /** What its person may change here beyond the bot: `use`, `read` or the channel itself. None yet. */
+  offers: ("use" | "read" | "place")[];
   /** Whether the bot may use there what it can in Clawtrate: never yet. Null in a shared place. */
   use: "off" | null;
   /** Whether the bot may read the channel: no engine offers it yet. */
@@ -305,7 +307,8 @@ export type ServiceLinking =
       laterIgnored: boolean;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
-  | { step: "linked"; service: ChatService; linkId: string }
+  /** `appId`: the app's own id at Slack, when the person signed in there for this link. */
+  | { step: "linked"; service: ChatService; linkId: string; appId?: string }
   | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */

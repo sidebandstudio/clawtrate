@@ -756,6 +756,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
   const PAGES: Array<[SettingsSection, string]> = [
     ["accounts", "Providers"],
     ["usage", "Usage"],
+    ["access", "Connections"],
     ["teams", "Bot teams"],
     ["gateway", "Computers"],
     ["general", "General"],
@@ -769,8 +770,24 @@ describe("#4654: every way into Settings still lands on its page", () => {
 
   it.each(PAGES)("#4654: opening Settings at %s shows %s", (section, title) => {
     // Voice is a page only on a host that has it, as is what leads there; Bot teams only on an
-    // engine that keeps them.
-    const html = draw(section, true, [CODEX], info, undefined, macWith(), { botTeams: true });
+    // engine that keeps them; Connections only where there is something to connect, here Slack.
+    const slack = {
+      ...macWith(),
+      getState: () => ({
+        ...initialState,
+        connection: { ...connectionOf(true), botTeams: true },
+        accounts: { ...ready, accounts: [CODEX] },
+        serviceLinks: {
+          reviewed: 0,
+          offered: ["slack" as const],
+          reachable: true,
+          links: [],
+          cannotLink: [],
+          linking: null,
+        },
+      }),
+    };
+    const html = draw(section, true, [CODEX], info, undefined, slack, { botTeams: true });
     expect(html).toContain(`<h3 id="b-section-title" tabindex="-1">${title}`);
   });
 
@@ -790,6 +807,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
     walk(new URL("../src/", import.meta.url));
     walk(new URL("../../../apps/desktop/src/", import.meta.url));
     expect([...opened].sort()).toEqual([
+      "access",
       "accounts",
       "appearance",
       "gateway",
