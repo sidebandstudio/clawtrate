@@ -40,6 +40,15 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     const commands: BridgeCommand[] = [
       { type: "startServiceLink", service: "slack", stamp },
       { type: "cancelServiceLink", stamp },
+      {
+        type: "confirmServiceLink",
+        request: "r",
+        placeId: "D1",
+        botId: "b",
+        replaces: null,
+        reviewed: 1,
+        stamp,
+      },
       { type: "changeServiceLinkBot", linkId: "l", botId: "b", reviewed: 1, stamp },
       { type: "setServiceLinkUse", linkId: "l", on: true, reviewed: 1, stamp },
       { type: "setServiceLinkRead", linkId: "l", on: true, reviewed: 1, stamp },
