@@ -40,6 +40,8 @@ export interface Link {
   channelId?: string;
   /** Someone of another company was seen there: nothing said there is private any more. */
   outside?: boolean;
+  /** Its person lets the bot read this channel, and Slack was asked. A new link starts without. */
+  reads?: true;
   face: ChatFace;
   at: number;
 }
@@ -141,6 +143,13 @@ export abstract class InstallationRoom implements InstallationPort {
     return null;
   }
   async removed(_: number): Promise<void> {}
+  async readOn(..._: Parameters<InstallationPort["readOn"]>): Promise<string | false | null> {
+    return null;
+  }
+  async readOff(..._: Parameters<InstallationPort["readOff"]>): Promise<void> {}
+  async read(..._: Parameters<InstallationPort["read"]>): ReturnType<InstallationPort["read"]> {
+    return { messages: null, why: "off" };
+  }
 
   // --- Links ---------------------------------------------------------------------------------
 
