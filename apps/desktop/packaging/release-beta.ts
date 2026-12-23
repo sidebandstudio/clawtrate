@@ -76,6 +76,7 @@ import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
 import {
   connectionsProblem,
+  connectionVariableProblem,
   RELEASE_CONNECTION_VARIABLES,
   releaseConnections,
 } from "./connections.ts";
@@ -486,7 +487,8 @@ export function searchListForBuild(
  * The build's environment: the ordinary variables of `base` and its public
  * sign-in settings, and nothing else, plus the release keychain, the identity's
  * hash, the notary profile's name, the Beta feed and the build date. None of
- * them is a secret.
+ * them is a secret: what Google calls a desktop client's secret is in every
+ * copy of the app.
  */
 export function buildEnvironment(
   base: NodeJS.ProcessEnv,
@@ -1203,6 +1205,8 @@ async function prepareLocked(
   const { staging, appDir } = places;
   // First, so a retry after any refusal clears what a killed run left.
   clearLeftovers(runner, places.state);
+  const problem = connectionVariableProblem(process.env);
+  if (problem) stop(`${problem} Nothing was built.`);
   const read = readSecrets(runner);
   if (!read.ok) {
     stop(
