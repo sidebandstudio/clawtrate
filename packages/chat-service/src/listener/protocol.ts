@@ -51,16 +51,29 @@ export interface Heard {
   forwarded?: true;
 }
 
-export type Button = {
-  press: "stop" | "see" | "new-chat";
-  /** The thread for Stop, the card for the others. */
-  id: string;
-};
+export type Button =
+  | {
+      press: "stop" | "see" | "new-chat";
+      /** The thread for Stop, the card for the others. */
+      id: string;
+    }
+  /** To the service's page that opens Clawtrate. The listener makes its address, from its own. */
+  | { press: "open" };
 /** Everything the service may ask of Discord through the bot login. */
 export type ListenerCall =
   | { call: "thread"; channel: string; message: string; name: string }
-  /** `hourly`: a line for this person, who gets one an hour. Only the listener remembers it. */
-  | { call: "post"; channel: string; content: string; button?: Button; hourly?: string }
+  /**
+   * `hourly`: a line for this person, who gets one an hour. Only the listener remembers it.
+   * `nonce`: the same one again within a few minutes gives the message it made, and makes none.
+   */
+  | {
+      call: "post";
+      channel: string;
+      content: string;
+      button?: Button;
+      hourly?: string;
+      nonce?: string;
+    }
   | { call: "edit"; channel: string; message: string; content: string; button?: Button }
   | { call: "remove"; channel: string; message: string }
   /** The file follows in binary frames, each a `pieceOf` this call. */
@@ -158,19 +171,19 @@ export function heardOf(value: unknown): Heard | null {
 
 /** A call on the list, with nothing else in it, or null. */
 export function callOf(value: unknown): ListenerCall | null {
-  const { call, channel, message, name, content, button, size, hourly } = record(value) ?? {};
+  const given = record(value) ?? {};
+  const { call, channel, message, name, content, button, size, hourly, nonce } = given;
   if (!snowflake(channel)) return null;
   if (call === "post" || call === "edit") {
     if (!text(content, CONTENT_MAX) || content.trim() === "") return null;
     const shown = button === undefined ? undefined : buttonOf(button);
     if (shown === null) return null;
     const what = { channel, content, ...(shown && { button: shown }) };
-    if (call === "post")
-      return hourly === undefined
-        ? { call, ...what }
-        : snowflake(hourly)
-          ? { call, ...what, hourly }
-          : null;
+    if (call === "post") {
+      if (hourly !== undefined && !snowflake(hourly)) return null;
+      if (nonce !== undefined && !isNonce(nonce)) return null;
+      return { call, ...what, ...(hourly && { hourly }), ...(nonce && { nonce }) };
+    }
     return snowflake(message) ? { call, message, ...what } : null;
   }
   if (call === "file")
@@ -187,8 +200,12 @@ export function callOf(value: unknown): ListenerCall | null {
     ? { call, channel, message, name }
     : null;
 }
+/** Discord takes 25 characters. */
+const isNonce = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,25}$/.test(value);
 function buttonOf(value: unknown): Button | null {
   const { press, id } = record(value) ?? {};
+  if (press === "open") return { press };
   return (press === "stop" || press === "see" || press === "new-chat") &&
     typeof id === "string" &&
     /^[A-Za-z0-9_-]{1,64}$/.test(id)

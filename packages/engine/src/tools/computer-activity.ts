@@ -59,6 +59,8 @@ export function computerActivity(host: ComputerHost | null, stop: () => void) {
 
   return {
     active: () => current !== null,
+    /** What the Mac's own Stop does. */
+    stop: () => current?.stop(),
     /** `waiting`: while the person uses the Mac. */
     bot(name: string | undefined, waiting = false) {
       bot = name === undefined ? undefined : { name, ...(waiting && { waiting }) };

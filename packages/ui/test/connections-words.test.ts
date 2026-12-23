@@ -1,9 +1,16 @@
 // Settings › Connections' words: what an account needs, who has access on it, what a bot holds,
 // the question before Remove, an attempt's outcome, and which attempts are today's.
-import { HostReplyLost, type Bot, type GoogleAccount, type GoogleActivity } from "@clawtrate/core";
+import {
+  HostReplyLost,
+  type Bot,
+  type GoogleAccount,
+  type GoogleActivity,
+  type GoogleSendActivity,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { mailWords } from "../src/cards/mail-words.ts";
 import { AbilityRows } from "../src/connections/AccountPage.tsx";
 import { ConnectionsList } from "../src/connections/ConnectionsList.tsx";
 import {
@@ -14,6 +21,7 @@ import {
   accountState,
   allowedFor,
   attemptName,
+  attemptWords,
   changeFailed,
   googleOff,
   googleOffWords,
@@ -230,6 +238,39 @@ describe("Connections words", () => {
       expect(outcomeWord(outcome)).toEqual({ word: "Refused", tone: "off" });
     expect(outcomeWord("failed").word).toBe("Failed");
     expect(outcomeWord("pending").word).toBe("Trying");
+  });
+
+  it("#4177: an email Gmail never confirmed reads as its card, and one that failed as failed", () => {
+    const email = { id: 1, at: 1, botId: "pip", botName: "Pip", ability: "send" as const };
+    const lost = attemptWords({ ...email, outcome: "failed", unconfirmed: true });
+    expect(lost).toEqual({
+      title: "Pip · Send email",
+      outcome: { word: "Not confirmed", tone: "warn" },
+      advice: "Gmail didn't say whether it went, so check Sent in Gmail before sending it again.",
+    });
+    const card = mailWords("unconfirmed", { from: "desk@example.com" }, "Pip", true);
+    expect([lost.outcome.word, lost.advice]).toEqual([card.title, card.line]);
+    expect(attemptWords({ ...email, outcome: "failed" })).toEqual({
+      title: "Pip · Send email",
+      outcome: { word: "Failed", tone: "danger" },
+    });
+  });
+
+  it("#4177: a refused press on Send is its device's or yours, never the bot's try", () => {
+    const press = (more: Pick<GoogleSendActivity, "botName" | "pressedBy">) =>
+      attemptWords({ id: 1, at: 1, botId: "pip", ability: "send", outcome: "blocked", ...more });
+    const refused = { word: "Refused", tone: "off" };
+    expect(press({ botName: "Pip", pressedBy: { device: "Kitchen iPad" } })).toEqual({
+      title: "Kitchen iPad · Send Pip's email",
+      outcome: refused,
+    });
+    expect(press({ botName: "Pip", pressedBy: { device: null } }).title).toBe(
+      "A removed device · Send Pip's email",
+    );
+    expect(press({ botName: null, pressedBy: "owner" }).title).toBe(
+      "You · Send a removed bot's email",
+    );
+    expect(press({ botName: "Pip" })).toEqual({ title: "Pip · Send email", outcome: refused });
   });
 
   it("keeps today's attempts, newest first", () => {

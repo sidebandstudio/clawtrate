@@ -19,6 +19,8 @@ export const botTeamsOf = (shell: Shell): BotTeam[] | undefined =>
     leadBotId: team.leadBotId,
     example: team.example,
     revision: team.revision,
+    // An engine from before the choice says none: its bots talk through the lead.
+    route: team.route ?? "lead",
     chatKey: team.chatId,
     members: team.members.map(({ botId, role, removedName, unreachable }): BotTeamMember => ({
       ...{ botId, role },

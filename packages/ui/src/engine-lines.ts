@@ -152,6 +152,17 @@ export function settingLineWords(line: SettingChanged, bot: string, working = fa
   return `${bot} changed its ${what}.`;
 }
 
+/** A bot's own change to View only of its Mac, as `settingLineWords` says its other settings'. */
+export function macViewOnlyLineWords(
+  line: Extract<EngineLine, { kind: "mac-view-only" }>,
+  bot: string,
+  working = false,
+): string {
+  if (line.undone) return `${bot} is back to View and control in Computer use.`;
+  if (working) return `Putting back View and control for ${bot}…`;
+  return `${bot} changed itself to View only in Computer use.`;
+}
+
 /** The job a job line shows under its words, in quotes, with "…" when it was cut. */
 export const settingJobWords = (line: SettingChanged): string | null =>
   line.setting === "job" && line.job !== undefined
@@ -339,6 +350,8 @@ export function engineLineWords(
       return plain(subscriptionLineWords(line, bot));
     case "bot-setting-changed":
       return plain(settingLineWords(line, bot, working));
+    case "mac-view-only":
+      return plain(macViewOnlyLineWords(line, bot, working));
     case "asking-turned-off":
       return plain(askingTurnedOffWords(line, bot, false));
     case "run-setting-changed":

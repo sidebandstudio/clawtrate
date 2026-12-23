@@ -146,6 +146,7 @@ import { callCommands } from "./calls.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesBack, servicesCommand } from "./service-links.ts";
+import { waitsCommand } from "./service-waits.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
@@ -1253,6 +1254,11 @@ export function createFixtureBridge(
       sent.push(command);
       return linked;
     }
+    const waited = waitsCommand(command, () => state, set);
+    if (waited) {
+      sent.push(command);
+      return waited;
+    }
     const teamed = botTeamsCommand(command, () => state, set);
     if (teamed) {
       sent.push(command);
@@ -1560,6 +1566,8 @@ export function createFixtureBridge(
     }
     // The samples are no engine's record: a check that shows an exchange answers it itself.
     if (command.type === "readExchange") return { status: "unsupported" };
+    if (command.type === "readTeamEntries" || command.type === "readTeamAsked")
+      return { status: "unsupported" };
     if (command.type === "listHandedFiles") {
       // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
       // carry that it handed over, newest message first, in the gateway's own shapes.

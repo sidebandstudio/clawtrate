@@ -1,6 +1,12 @@
 // The gateway's arrangement: pinned bots, the list, sections and hidden bots.
 
-import { activityOf, type Bot, type SidebarPrefs, type Task } from "@clawtrate/core";
+import {
+  activityOf,
+  waitsForPerson,
+  type Bot,
+  type SidebarPrefs,
+  type Task,
+} from "@clawtrate/core";
 
 export type SortOrder = "recent" | "name" | "manual";
 
@@ -72,9 +78,7 @@ export function arrange(
     return index === -1 ? prefs.manual.length + gateway.get(id)! : index;
   };
   const waits = new Set(
-    prefs.sort === "manual"
-      ? []
-      : rest.filter((bot) => tasksByBot[bot.id]?.some((task) => task.status === "waiting")),
+    prefs.sort === "manual" ? [] : rest.filter((bot) => tasksByBot[bot.id]?.some(waitsForPerson)),
   );
   const compare = {
     recent: (a: Bot, b: Bot) =>

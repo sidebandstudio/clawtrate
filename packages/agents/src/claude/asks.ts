@@ -95,7 +95,7 @@ export const SKILL_COMMAND_ASKS =
  * own notes, or start an agent or a skill, whose calls come through the hook themselves. A tool
  * not here asks, so one Claude Code gets later does until it is named.
  */
-const QUIET_TOOLS = new Set([
+export const QUIET_TOOLS: ReadonlySet<string> = new Set([
   ...READING_TOOLS,
   "LSP",
   "ToolSearch",
@@ -113,7 +113,7 @@ const QUIET_TOOLS = new Set([
   "ReportFindings",
 ]);
 /** Those of them that go online: a session kept to the bot's folder puts them to the person too. */
-const WEB_TOOLS = new Set(["WebFetch", "WebSearch"]);
+export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch"]);
 /** Those that read files, each by the argument that says where; for some it can be left out. */
 const PLACE_READ = new Map([
   [READ_TOOL, "file_path"],

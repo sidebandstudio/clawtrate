@@ -1,0 +1,145 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto of Nearby Home Prices's chats"
+          - button "Otto of Nearby Home Prices, working, 15 tasks, unread, home server operations": Otto of Nearby Home Prices
+          - button "New task with Otto of Nearby Home Prices"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Pip the Coordinator's chats" [expanded]
+          - button "Pip the Coordinator, a run failed, 4 tasks, planning": Pip the Coordinator planning
+          - button "New task with Pip the Coordinator"
+          - list "Pip the Coordinator's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Real estate"
+              - button "Settle Real estate"
+            - listitem:
+              - button "Trip to the coast in March, last run failed": Trip to the coast in March
+              - button "Settle Trip to the coast in March"
+            - listitem:
+              - button "Birthday dinner"
+              - button "Settle Birthday dinner"
+            - listitem:
+              - button "Show 1 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Cleo Reads Every Contract Twice's chats"
+          - button "Cleo Reads Every Contract Twice, 1 task, home server operations": Cleo Reads Every Contract Twice
+          - button "New task with Cleo Reads Every Contract Twice"
+        - listitem:
+          - button "Basil, Inspections and Repairs's chats"
+          - button "Basil, Inspections and Repairs, a run failed, 1 task, home server operations": Basil, Inspections and Repairs
+          - button "New task with Basil, Inspections and Repairs"
+        - listitem:
+          - button "Ada for Mortgages and Rates's chats"
+          - button "Ada for Mortgages and Rates, 1 task, home server operations": Ada for Mortgages and Rates
+          - button "New task with Ada for Mortgages and Rates"
+        - listitem:
+          - button "Marlow, Tours and Calendars's chats"
+          - button "Marlow, Tours and Calendars, 1 task, editing": Marlow, Tours and Calendars
+          - button "New task with Marlow, Tours and Calendars"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 8 bots": All 8 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Real estate, Pip the Coordinator leads. Who can see this?": Real estate
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Real estate" [level=1]
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Is 14 Willow Lane worth a tour?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: Pip the Coordinator asked Otto of Nearby Home Prices and 4 more
+    - article "Marlow, Tours and Calendars":
+      - heading "Marlow, Tours and Calendars 5:21 PM 4 actions by Marlow, Tours and Calendars. Open in Marlow, Tours and Calendars" [level=2]:
+        - text: Marlow, Tours and Calendars
+        - time: 5:21 PM
+        - button "4 actions by Marlow, Tours and Calendars. Open in Marlow, Tours and Calendars": 4 actions
+      - paragraph:
+        - strong: Thursday at 5:30 PM or Saturday at 10:00 AM.
+        - text: Both are open for a tour of 30 minutes.
+      - paragraph: Friday is taken all day.
+    - article "Ada for Mortgages and Rates":
+      - heading "Ada for Mortgages and Rates 5:21 PM 2 actions by Ada for Mortgages and Rates. Open in Ada for Mortgages and Rates" [level=2]:
+        - text: Ada for Mortgages and Rates
+        - time: 5:21 PM
+        - button "2 actions by Ada for Mortgages and Rates. Open in Ada for Mortgages and Rates": 2 actions
+      - paragraph: About $3,150 a month with 20 percent down.
+    - article "Basil, Inspections and Repairs":
+      - heading "Basil, Inspections and Repairs 5:21 PM" [level=2]:
+        - text: Basil, Inspections and Repairs
+        - time: 5:21 PM
+      - paragraph: Claude Code is used up until 7:20 PM.
+      - button "Move to Claude Code · Work"
+      - button "View in Providers"
+    - article "Cleo Reads Every Contract Twice":
+      - heading "Cleo Reads Every Contract Twice 5:22 PM 5 actions by Cleo Reads Every Contract Twice. Open in Cleo Reads Every Contract Twice" [level=2]:
+        - text: Cleo Reads Every Contract Twice
+        - time: 5:22 PM
+        - button "5 actions by Cleo Reads Every Contract Twice. Open in Cleo Reads Every Contract Twice": 5 actions
+      - paragraph: It doesn't say when the roof was done.
+    - article "Otto of Nearby Home Prices":
+      - heading "Otto of Nearby Home Prices 5:22 PM 9 actions by Otto of Nearby Home Prices. Open in Otto of Nearby Home Prices" [level=2]:
+        - text: Otto of Nearby Home Prices
+        - time: 5:22 PM
+        - button "9 actions by Otto of Nearby Home Prices. Open in Otto of Nearby Home Prices": 9 actions
+      - paragraph:
+        - strong: $608,000 to $624,000 is a fair range.
+        - text: The asking price of $620,000 is near its top.
+      - paragraph: "Three homes on the same street sold since August: $598,000, $611,000 and $627,000. The last one has a second bathroom."
+    - article "Pip the Coordinator":
+      - heading "Pip the Coordinator 5:22 PM" [level=2]:
+        - text: Pip the Coordinator
+        - time: 5:22 PM
+      - group "Pip the Coordinator":
+        - paragraph: It's worth a tour. Offer less than they ask.
+        - paragraph: The price is near the top of its range, and the home that sold for more has a second bathroom.
+        - list:
+          - listitem: Take Saturday at 10:00 AM. There's daylight, and time to see the street.
+          - listitem: Ask when the roof was last done.
+          - listitem: Start at $608,000.
+      - toolbar "Actions for Pip the Coordinator's message":
+        - button "Add a reaction to Pip the Coordinator's message"
+        - button "Reply in a thread to Pip the Coordinator's message"
+        - button "More for Pip the Coordinator's message"
+      - text: Also answered
+      - button "Go to Otto of Nearby Home Prices's answer": Otto of Nearby Home Prices
+      - button "Go to Marlow, Tours and Calendars's answer": Marlow, Tours and Calendars
+      - button "Go to Ada for Mortgages and Rates's answer": Ada for Mortgages and Rates
+      - button "Go to Cleo Reads Every Contract Twice's answer": Cleo Reads Every Contract Twice
+      - text: Basil, Inspections and Repairs didn't answer.
+    - status
+  - button "Attach files"
+  - textbox "Message Pip the Coordinator"
+  - button "Send to Pip the Coordinator" [disabled]
+  - status: Pip the Coordinator has answered, after Marlow, Tours and Calendars.
+- status

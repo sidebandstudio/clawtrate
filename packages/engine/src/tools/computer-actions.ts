@@ -24,6 +24,13 @@ export const input = {
   keys: z.string().min(1).max(80).optional(),
   text: z.string().min(1).max(4096).optional(),
 };
+
+/**
+ * All a bot on View only may do. Anything not here is refused to it, an action added later among
+ * them (`bots/mac-level.ts`).
+ */
+export const VIEW_ONLY_ACTIONS: ReadonlySet<string> = new Set(["screenshot"]);
+
 const modifiers = new Map([
   ["cmd", "cmd"],
   ["command", "cmd"],

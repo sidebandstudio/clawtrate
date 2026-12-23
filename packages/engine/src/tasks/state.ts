@@ -123,6 +123,8 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
   return {
     kind: action.kind,
     ...(action.computer === undefined ? {} : { computer: action.computer }),
+    ...(action.macLevel === undefined ? {} : { macLevel: action.macLevel }),
+    ...(action.macControl === undefined ? {} : { macControl: action.macControl }),
     ...(action.command === undefined
       ? {}
       : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),
@@ -256,8 +258,11 @@ const ACTIVITY_AT = `COALESCE(
   CASE WHEN (SELECT check_in_id FROM messages WHERE task_id = tasks.id
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
-/** The tasks not archived, pinned first, then by their last message (or creation), newest first. */
-export function shellTasks(db: DatabaseSync): ShellTask[] {
+/**
+ * The tasks not archived, pinned first, then by their last message (or creation), newest first.
+ * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
+ */
+export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const { asks, open } = openRequests(db);
   const routines = routineTasks(db);
   return db
@@ -273,7 +278,9 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
-         ${ACTIVITY_AT} AS activity_at
+         ${ACTIVITY_AT} AS activity_at,
+         (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
+           WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -304,6 +311,7 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+      ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       activityAt: row.activity_at === null ? null : Number(row.activity_at),
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),

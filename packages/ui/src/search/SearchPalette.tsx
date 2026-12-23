@@ -1080,7 +1080,7 @@ export function SearchPalette({
 
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
-  const computerUse = computerUseShown(state);
+  const computerUse = computerUseShown(state, bridge);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {

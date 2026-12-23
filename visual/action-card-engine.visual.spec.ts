@@ -306,6 +306,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
+    test("#4187: a command that would close the person's accounts in the chat says so before Allow", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      const { exact: _, ...once } = EXACT;
+      const asked = exactApproval("open", null);
+      held.requests = [{ ...asked, action: { ...once, closesAccounts: true } }];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card).toContainText(
+        "If you allow this, Otto can't use your accounts in this chat any more.",
+      );
+      await picture(card, `approval-engine-closes-dark-${size.name}.png`);
+    });
+
     test("#3705: an older engine's connector approval asks only about this send", async ({
       page,
     }) => {

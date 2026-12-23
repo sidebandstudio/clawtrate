@@ -618,7 +618,7 @@ function saveDraft(use: GoogleUse) {
 }
 
 /** Each tool that uses a connected account, by its name, with what it uses the account for. */
-const ACCOUNT_TOOLS: Readonly<Record<string, ConnectionCapability>> = {
+export const ACCOUNT_TOOLS: Readonly<Record<string, ConnectionCapability>> = {
   read_calendar: "calendar-read",
   read_gmail: "read",
   [DRAFT_TOOL]: "draft",

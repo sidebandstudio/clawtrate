@@ -329,6 +329,9 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.unfinished != null && {
         unfinished: payload.unfinished as NonNullable<Message["unfinished"]>,
       }),
+      ...(payload.chatStopped != null && {
+        chatStopped: payload.chatStopped as NonNullable<Message["chatStopped"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -549,6 +552,11 @@ export const PROJECT: Record<string, Projector> = {
       record,
       (line) =>
         line.kind === "bot-setting-changed" && line.changeId === text(event.payload, "changeId"),
+    ),
+  "computer.level.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "mac-view-only" && line.changeId === text(event.payload, "changeId"),
     ),
   // With the level that applies from the Undo, as the projector keeps it; an engine from before it
   // says none, and the line keeps the one it named.
@@ -929,7 +937,10 @@ export const PROJECT: Record<string, Projector> = {
   "request.changed"(record, event) {
     const { payload } = event;
     const action = payload.action as RequestAction | undefined;
-    if (payload.status === "answered" && action?.macAccess === "granted")
+    if (
+      payload.status === "answered" &&
+      (action?.macAccess === "granted" || action?.macControl === "given")
+    )
       return editRequest(record, payload, (request) =>
         request.status === "answered" ? { ...request, action } : request,
       );

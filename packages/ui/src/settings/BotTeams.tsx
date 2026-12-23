@@ -19,6 +19,7 @@ import {
   type BotTeamSettings,
   type ProposedBotTeam,
   type Task,
+  type TeamChat,
 } from "@clawtrate/core";
 import {
   useContext,
@@ -30,7 +31,7 @@ import {
   type RefObject,
 } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import {
@@ -78,6 +79,15 @@ export const TEAM_PAGE_WORDS = {
   counted: (count: number, lead: string | null) =>
     `${count} ${count === 1 ? "bot" : "bots"} · ${lead === null ? "Needs a lead" : `${lead} leads`}`,
   messages: (lead: string) => `Each bot sends its replies to ${lead} only.`,
+  messagesOpen: (lead: string) => `${lead} answers you, and everyone's answers stand in the chat.`,
+  routes: { lead: "Through the lead", open: "Team chat" },
+  chooseLeadRoute: (lead: string) => `${lead} answers you. The others' answers are one press away.`,
+  chooseOpenRoute: (lead: string) =>
+    `${lead} answers you, and everyone's answers stand in the chat. Uses more of your plans.`,
+  openReads:
+    "Everyone on the team reads what is said here, including what a bot found in your accounts.",
+  chatStays: "The chat you have stays as it began.",
+  startsNew: "Open chat starts a new one.",
   leadAsks: (lead: string) =>
     `${lead} asks before changes, so you'll get a card before each message it sends to the team.`,
   botRemoved: (name: string) => `${name} was removed.`,
@@ -405,7 +415,9 @@ export function BotTeamsSection({
                       title="Messages"
                       line={
                         <>
-                          {TEAM_PAGE_WORDS.messages(lead.name)}
+                          {team.route === "open"
+                            ? TEAM_PAGE_WORDS.messagesOpen(lead.name)
+                            : TEAM_PAGE_WORDS.messages(lead.name)}
                           {lead.bot?.permissions === "ask" && (
                             <span className="sp-team-why">
                               {TEAM_PAGE_WORDS.leadAsks(lead.name)}
@@ -413,7 +425,11 @@ export function BotTeamsSection({
                           )}
                         </>
                       }
-                    />
+                    >
+                      {connection.botTeamOpen === true && (
+                        <span>{TEAM_PAGE_WORDS.routes[team.route]}</span>
+                      )}
+                    </SettingsRow>
                   )}
                   {asks && (
                     <SettingsOpenRow
@@ -481,6 +497,73 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
         )
       }
     />
+  );
+}
+
+/** How the team's bots talk: right under who leads. */
+function RouteChoice({
+  team,
+  lead,
+  route,
+  onChoose,
+}: {
+  team: BotTeam | null;
+  lead: string;
+  route: TeamChat["route"];
+  onChoose: (route: TeamChat["route"]) => void;
+}) {
+  const id = useId();
+  // How each chat the team has now began: one made the other way stays as it is.
+  const began = useClawtrateSelector((state) =>
+    Object.values(state.tasksByBot)
+      .flatMap((tasks) => tasks ?? [])
+      .flatMap(({ teamChat }) => (teamChat && teamChat.teamId === team?.id ? teamChat.route : []))
+      .join(),
+  );
+  const changed = team !== null && route !== team.route && began !== "";
+  const choices = [
+    ["lead", TEAM_PAGE_WORDS.chooseLeadRoute(lead)],
+    ["open", TEAM_PAGE_WORDS.chooseOpenRoute(lead)],
+  ] as const;
+  return (
+    <div
+      className="sp-team-route"
+      role="radiogroup"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-more`}
+      data-testid="team-route"
+    >
+      <h3 id={`${id}-title`}>Messages</h3>
+      <div className="sp-card">
+        {choices.map(([each, line]) => (
+          <label key={each}>
+            <input
+              type="radio"
+              name={`${id}-route`}
+              value={each}
+              checked={route === each}
+              aria-labelledby={`${id}-${each}`}
+              aria-describedby={`${id}-${each}-line`}
+              onChange={() => onChoose(each)}
+            />
+            <i aria-hidden="true" />
+            <span>
+              <b id={`${id}-${each}`}>{TEAM_PAGE_WORDS.routes[each]}</b>
+              <span id={`${id}-${each}-line`}>{line}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div id={`${id}-more`} aria-live="polite">
+        {route === "open" && <p>{TEAM_PAGE_WORDS.openReads}</p>}
+        {changed && (
+          <p data-quiet="">
+            {TEAM_PAGE_WORDS.chatStays}
+            {!began.split(",").includes(route) && ` ${TEAM_PAGE_WORDS.startsNew}`}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -557,6 +640,8 @@ export function BotTeamSheet({
   const lead =
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
+  const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
+  const [route, setRoute] = useState<TeamChat["route"]>(team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const gone = suggested?.gone ?? null;
@@ -611,6 +696,7 @@ export function BotTeamSheet({
         goal: goal.trim(),
         example: example.trim(),
         leadBotId: lead.id,
+        route,
         members: members.map((each) => ({
           botId: each.id,
           role: (roles[each.id] ?? "").trim(),
@@ -807,6 +893,14 @@ export function BotTeamSheet({
                   <p className="b-hint">{TEAM_PAGE_WORDS.leadAsks(lead.name)}</p>
                 )}
               </div>
+              {mayBeOpen && (
+                <RouteChoice
+                  team={team}
+                  lead={lead?.name ?? "The lead"}
+                  route={route}
+                  onChoose={setRoute}
+                />
+              )}
               {members.map((each) => (
                 <label key={each.id} className="b-field sp-team-role">
                   <span>

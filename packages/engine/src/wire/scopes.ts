@@ -169,11 +169,22 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 // A paired manager gets only the listed Mac operations, only on a host that offers them.
 const MAC_CALLS = {
   "computer.set": "owner",
+  // What a bot may do on this Mac, and its own change of that, put back.
+  "computer.level": "owner",
+  "computer.level.undo": "owner",
   "computer.settings": "owner",
   "computer.view": "owner",
   "computer.control": "owner",
   "computer.input": "owner",
 } as const;
+
+/** Those of a host that offers no view of its screen. */
+const MAC_ACCESS_CALLS: ReadonlySet<string> = new Set([
+  "computer.set",
+  "computer.level",
+  "computer.level.undo",
+  "computer.settings",
+]);
 
 /**
  * The scope each call kind needs: a request answered at once that changes something outside the
@@ -202,6 +213,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "serviceLinks.confirm": "manage",
   "serviceLinks.cancel": "manage",
   "serviceLinks.bot": "manage",
+  "serviceLinks.use": "manage",
   "serviceLinks.unlink": "manage",
   "serviceLinks.retry": "manage",
   "serviceLinks.waiting": "manage",
@@ -210,6 +222,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "serviceLinks.dismiss": "manage",
   "serviceLinks.again": "manage",
   ...MAC_CALLS,
+  // The menu bar's Stop computer use, from Settings: never a paired manager's.
+  "computer.stop": "owner",
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
@@ -330,8 +344,7 @@ export function callScope(
   virtualScreen = false,
 ): Scope | undefined {
   if (virtualScreen && kind === "computer.view") return "manage";
-  if (macComputer === "access" && (kind === "computer.set" || kind === "computer.settings"))
-    return "manage";
+  if (macComputer === "access" && MAC_ACCESS_CALLS.has(kind)) return "manage";
   if (macComputer === true && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }
