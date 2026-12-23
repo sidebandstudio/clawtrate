@@ -1302,10 +1302,14 @@ describe("A line whose message Discord never told of", () => {
     const { engine, delivery } = await direct(null);
     await server.world.host.settled();
     await server.send(engine, delivery, { as: "status", status: "done" });
+    server.world.pass(10 * MINUTE);
     await server.send(engine, delivery, offer);
     await minute();
+    // What came before the offer is gone first, so nothing else wakes the room when it is due.
+    server.world.pass(KEEP_MS - 5 * MINUTE);
+    await server.world.host.tick();
     expect(kept("offer:")).toHaveLength(1);
-    server.world.pass(KEEP_MS);
+    server.world.pass(5 * MINUTE);
     await server.world.host.tick();
     expect(kept("offer:")).toEqual([]);
   });
