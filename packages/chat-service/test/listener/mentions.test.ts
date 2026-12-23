@@ -447,10 +447,13 @@ describe("A mention in a server", () => {
       server.gateway.happen("MESSAGE_CREATE", message);
       await soon(() => expect(server.gateway.texts(message.id)).toEqual([expected]));
     };
-    for (const no of ["refused", "full"] as const) {
+    for (const no of ["refused", "gone"] as const) {
       result = no;
       await line(LINES.serverNot(PERSON));
     }
+    // The service itself says this one too, and then the engine knows of nothing.
+    result = "full";
+    await line(LINES.serverCouldnt());
     result = "waiting";
     await line(LINES.serverWaiting(PERSON));
     engine.socket.terminate();

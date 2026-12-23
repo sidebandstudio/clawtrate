@@ -169,7 +169,7 @@ export class Mentions {
     this.#keepThread(thread, link.placeId);
     const says = (content: string) =>
       this.#room.turn(lane(linkId, thread), () => this.#say(linkId, thread, content));
-    /** Only what the engine itself answered can be seen in Clawtrate. */
+    /** In a server, "see why in Clawtrate" is only for what the engine surely answered itself. */
     const no = (line: (bot: string) => string, shared = LINES.serverCouldnt()) =>
       says(server === null ? line(bot) : shared);
     if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES) return no(LINES.refused);
@@ -216,9 +216,7 @@ export class Mentions {
         silent: LINES.unreachable,
         spent: LINES.today,
       }[result],
-      result === "refused" || result === "full" || result === "gone"
-        ? LINES.serverNot(named(user))
-        : undefined,
+      result === "refused" || result === "gone" ? LINES.serverNot(named(user)) : undefined,
     );
   }
 
